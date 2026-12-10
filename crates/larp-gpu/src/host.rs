@@ -5663,6 +5663,8 @@ pub(crate) fn late_signal(fence: usize, value: u64) -> bool {
     line.line.push(Late::Signal(fence, value));
     LATE_STATS[14].fetch_add(1, Ordering::Relaxed);
     drop(line);
+    // Fork (`LARP_FORK_OVERLAP`): may show it to the title ahead of the card.
+    crate::forkoverlap::signalled_late(fence, value);
     // A signal alone (behind a settle under way) has no flight to wake
     // the helper thread for it.
     LINE_MOVED.notify_one();
@@ -5727,6 +5729,14 @@ pub(crate) fn late_met(wait: &crate::list::ValueWait) -> Option<[u64; 2]> {
             return None;
         }
     }
+    settle_now(WHY_VALUE);
+    wait.met().then_some([0; 2])
+}
+
+/// Fork (`LARP_FORK_OVERLAP`, `crate::forkoverlap::ahead_in`): a memory
+/// wait at a fence shown ahead of the card: the flights are settled (the
+/// truth then reaches every value shown) and memory is asked.
+pub(crate) fn late_met_settled(wait: &crate::list::ValueWait) -> Option<[u64; 2]> {
     settle_now(WHY_VALUE);
     wait.met().then_some([0; 2])
 }
@@ -7010,6 +7020,25 @@ impl Host {
         let mut runs = copy_runs(copies);
         if runs.is_empty() {
             return;
+        }
+        // Fork (`LARP_FORK_OVERLAP`, `crate::forkoverlap::copies_behind`): the
+        // title, shown a fence ahead of the card, may rewrite heap bytes a
+        // flight still reads; its copies go behind everything sent to the
+        // other host queues (signalled under the submission lock, held here).
+        if crate::forkoverlap::copies_behind() {
+            for q in 0..2 {
+                let value = self.signalled[q].load(Ordering::Acquire);
+                // SAFETY: our fences and copy queue; the values' signals are
+                // on their queues already.
+                unsafe {
+                    if value > 0
+                        && self.fences[q].GetCompletedValue() < value
+                        && let Err(e) = self.copy_queue.Wait(&self.fences[q], value)
+                    {
+                        fail(format_args!("the copy queue could not be told to wait for a host queue ({e})"));
+                    }
+                }
+            }
         }
         let emit_run = |list: &ID3D12GraphicsCommandList,
                         run: &mut [usize],
@@ -8646,6 +8675,7 @@ impl Host {
                     // not known here, so all are named. (With the fault
                     // report on, fences stay blocked and the wait for the
                     // first unfinished flight names it, [`wait_card`].)
+                    crate::forkoverlap::removal_state();
                     say_flights(&flights, "landing at the removal", 3, true);
                     let runs: Vec<&HostList> = flights.iter().flat_map(|f| f.order.iter().map(|&i| f.lists[i].host())).collect();
                     fail(format_args!(
@@ -8702,8 +8732,18 @@ impl Host {
                     }
                     landed.push((flight.lists, flight.order));
                 }
-                Late::Write(at, what, bytes, _) => what.write(at as *mut u8, bytes),
-                Late::Signal(fence, value) => crate::fence::set(fence as crate::object::This, value),
+                Late::Write(at, what, bytes, _) => {
+                    // Fork (`LARP_FORK_OVERLAP`): counted by address.
+                    let value = if let crate::queue::Written::Value(v) = what { Some(v) } else { None };
+                    what.write(at as *mut u8, bytes);
+                    crate::forkoverlap::wrote(at, value);
+                }
+                Late::Signal(fence, value) => {
+                    crate::fence::set(fence as crate::object::This, value);
+                    // Fork (`LARP_FORK_OVERLAP`): the next signal of it in
+                    // the air may be shown now.
+                    crate::forkoverlap::landed(fence, value);
+                }
             }
         }
         if last > 0 {
@@ -13365,6 +13405,7 @@ impl Meter {
                  {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
                 making = crate::pipeline::making(),
             );
+            crate::forkoverlap::report(frames);
             crate::cardzones::report();
             crate::shadow::memory_line();
             if let Some(report) = ON_EVERY_REPORT.get() {

@@ -1,3 +1,5 @@
+> **larp-leapfrog:** this is larp-amd 4.6.1 with one added change, CPU/GPU frame overlap. See [FORK.md](FORK.md) for what changed, measurements and known issues.
+
 # larp (Community Enhanced Fork)
 
 A modified version of [VIctory](https://github.com/Marvisak/VIctory), a
