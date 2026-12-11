@@ -148,16 +148,19 @@ struct Pool {
     heaps: Vec<Option<Heap>>,
     /// Said once: no more heaps of this kind can be made.
     refused: bool,
+    /// [fork] When a heap may be tried again after an out-of-memory refusal (ms,
+    /// `host::now_ms`; 0: never, the refusal stands). `CLANCY_FORK_HEAP_RETRY=1` alone.
+    retry_at: u64,
 }
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
 static POOLS: Mutex<[Pool; 5]> = Mutex::new([
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
-    Pool { heaps: Vec::new(), refused: false },
+    Pool { heaps: Vec::new(), refused: false, retry_at: 0 },
+    Pool { heaps: Vec::new(), refused: false, retry_at: 0 },
+    Pool { heaps: Vec::new(), refused: false, retry_at: 0 },
+    Pool { heaps: Vec::new(), refused: false, retry_at: 0 },
+    Pool { heaps: Vec::new(), refused: false, retry_at: 0 },
 ]);
 
 /// Buffers placed, buffers given back, pieces lost (a buffer that took no
@@ -208,7 +211,12 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             return Some((h.heap.clone(), i, at));
         }
         if pool.refused {
-            return None;
+            // [fork] After an out-of-memory refusal one take tries again once the pause is
+            // over (`fork_heap_retry`); the others keep committing meanwhile.
+            if pool.retry_at == 0 || crate::host::now_ms() < pool.retry_at {
+                return None;
+            }
+            pool.retry_at = 0;
         }
     }
     let desc = D3D12_HEAP_DESC {
@@ -230,12 +238,25 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     let mut heap: Option<ID3D12Heap> = None;
     // SAFETY: plain creation.
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    let error = made.as_ref().err().map(|e| e.code());
     let Some(heap) = made.ok().and(heap) else {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
-        if !pool.refused {
+        let retry = fork_heap_retry() && error == Some(HRESULT(crate::object::E_OUTOFMEMORY));
+        if retry {
+            let first = !pool.refused;
             pool.refused = true;
-            tracing::warn!(kind = kind as usize, "no heap for placed buffers: buffers of this kind are committed from now on");
+            pool.retry_at = crate::host::now_ms() + FORK_HEAP_RETRY_MS;
+            if first {
+                tracing::warn!(
+                    kind = kind as usize,
+                    "fork heaps: out of memory making a heap for placed buffers; committed for {FORK_HEAP_RETRY_MS} ms, then tried again (CLANCY_FORK_HEAP_RETRY)"
+                );
+            }
+        } else if !pool.refused || pool.retry_at != 0 {
+            pool.refused = true;
+            pool.retry_at = 0;
+            tracing::warn!(kind = kind as usize, ?error, "no heap for placed buffers: buffers of this kind are committed from now on");
         }
         return None;
     };
@@ -254,6 +275,12 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     let made = Heap { heap: heap.clone(), free, free_bytes: heap_size() - len, empty_since: None };
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
+    if pool.refused {
+        // [fork] A retry after an out-of-memory refusal made one: heaps again (`fork_heap_retry`).
+        pool.refused = false;
+        pool.retry_at = 0;
+        tracing::info!(kind = kind as usize, "fork heaps: heaps for placed buffers are made again");
+    }
     let number = match pool.heaps.iter().position(Option::is_none) {
         Some(i) => {
             pool.heaps[i] = Some(made);
@@ -265,6 +292,24 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
     };
     Some((heap, number, 0))
+}
+
+/// [fork] The pause after an out-of-memory refusal before a heap is tried again (larp #4620).
+const FORK_HEAP_RETRY_MS: u64 = 1000;
+
+/// [fork] Whether a heap refused for want of memory is tried again after a pause
+/// (`CLANCY_FORK_HEAP_RETRY=1`; off by default: the refusal then stands for the run, as
+/// before). Ported in spirit from larp #4620 (larp-leapfrog): over the budget on an 8 GB card
+/// one transient `E_OUTOFMEMORY` otherwise commits every later buffer of the kind separately.
+fn fork_heap_retry() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("CLANCY_FORK_HEAP_RETRY").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("fork heaps: a heap refused for want of memory is tried again after {FORK_HEAP_RETRY_MS} ms (CLANCY_FORK_HEAP_RETRY=1)");
+        }
+        on
+    })
 }
 
 /// Gives a placed buffer's piece back ([`put_back`]), counted.
