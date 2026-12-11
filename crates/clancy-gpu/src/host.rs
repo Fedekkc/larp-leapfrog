@@ -15222,6 +15222,8 @@ impl Meter {
                 // Kept for the summary a crashed run ends with.
                 clancy_core::runinfo::set("card memory", line.trim_start());
                 tracing::info!("{line}");
+                // [fork] The VRAM governor's look (`CLANCY_FORK_VRAM=1`; nothing while off).
+                crate::forkvram::tick(groups[0][1], groups[0][0]);
             }
             crate::reflex::line();
             crate::cardzones::report();

@@ -10,6 +10,8 @@ mod copyback;
 #[cfg(windows)]
 mod fetch;
 mod fgtools;
+/// [fork] `clancy-fork.env` beside the program.
+mod fork_env;
 mod header;
 mod heap_events;
 mod hooks;
@@ -474,9 +476,14 @@ pub(crate) fn purge_delay_set() -> Option<i64> {
 }
 
 fn main() -> Result<()> {
+    // [fork] First, before any thread: the fork's switches from `clancy-fork.env`.
+    let fork_vars = fork_env::load();
     let _ = PURGE_DELAY_SET.set(tune_mimalloc());
     agility::choose();
     clancy_core::logging::init();
+    if !fork_vars.is_empty() {
+        tracing::info!("fork: variables from clancy-fork.env: {}", fork_vars.join(" "));
+    }
     clancy_tracy::thread_name("clancy-main");
     clancy_tracy::wait_for_profiler();
     let cli = Cli::parse();

@@ -266,8 +266,19 @@ const MOST_TEXTURE_DROP: u32 = 2;
 /// The levels below the title's choice; read at every band the title
 /// chooses.
 pub fn texture_drop() -> u32 {
+    // [fork] The larger of the player's and the VRAM governor's (`crate::forkvram`, 0 while it
+    // is off), at most the bands less the coarsest.
+    (TEXTURE_DROP.load(Relaxed) as u32).max(crate::forkvram::texture_drop_floor()).min(FORK_MOST_TEXTURE_DROP)
+}
+
+/// [fork] The player's texture detail alone (the governor adds to it).
+pub(crate) fn user_texture_drop() -> u32 {
     TEXTURE_DROP.load(Relaxed) as u32
 }
+
+/// [fork] The most levels the player and the governor together take: of the four bands the
+/// coarsest stays.
+const FORK_MOST_TEXTURE_DROP: u32 = 3;
 
 /// The title's band choice is the layer's: [`ask_texture_drop`] reaches it.
 pub fn texture_drop_placed() {
