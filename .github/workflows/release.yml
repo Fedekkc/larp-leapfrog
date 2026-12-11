@@ -1,0 +1,85 @@
+# [fork fase 1] Al pushear un tag v* (p. ej. v2.0.0): compila, arma el zip como el de
+# Clancy + su .sha256 y crea la release en GitHub como BORRADOR (se publica a mano).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag existente a armar (v...)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CLANCY_COMMIT: ${{ github.sha }}
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Toolchain de rust-toolchain.toml
+        shell: pwsh
+        run: |
+          $tc = Get-Content rust-toolchain.toml -Raw
+          $channel = [regex]::Match($tc, 'channel\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $channel) { throw 'rust-toolchain.toml sin channel' }
+          rustup toolchain install $channel --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+          rustc -Vv
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+          save-if: false
+
+      - name: Build
+        shell: pwsh
+        run: |
+          # La version que build.rs graba en el binario: el tag tal cual (Clancy loguea "v1.7.1").
+          $env:CLANCY_RELEASE_VERSION = $env:TAG
+          cargo build --locked --release -p clancy -p clancy-launcher
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Tests (sin GPU)
+        run: cargo test --locked --release --workspace --no-fail-fast
+
+      - name: Zip + sha256
+        shell: pwsh
+        run: |
+          $name = "larp-leapfrog-$($env:TAG.TrimStart('v')).zip"
+          ./tools/package_zip.ps1 -Zip "dist/$name"
+          Get-Content "dist/$name.sha256"
+
+      - name: Release borrador
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          $notes = "Borrador armado por release.yml desde $($env:TAG) ($env:GITHUB_SHA). " +
+                   "Verificar el .sha256 y probar el zip antes de publicar. Fork GPL-3.0-or-later de Clancy."
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @files --clobber
+          } else {
+            gh release create $env:TAG @files --draft --verify-tag --title "larp-leapfrog $($env:TAG)" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ env.TAG }}
+          path: dist/*
