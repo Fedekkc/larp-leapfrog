@@ -2,7 +2,11 @@
   larp-leapfrog: the release zip, with the same layout as Clancy's (tools\package.ps1 makes the folder).
 
   Usage (after: cargo build --locked --release -p clancy -p clancy-launcher):
-    powershell -ExecutionPolicy Bypass -File tools\leapfrog\package.ps1 -Dist <empty folder> [-LauncherName "Clancy Launcher.exe"]
+    powershell -ExecutionPolicy Bypass -File tools\leapfrog\package.ps1 -Dist <empty folder> [-LauncherName "Clancy Launcher.exe"] [-Name <zip name without .zip>]
+
+  The only packaging script of the fork (it replaces Fase 1's tools\package_zip.ps1): the local release
+  and .github\workflows\build.yml / release.yml use it. -Name defaults to larp-leapfrog-<VERSION>; CI
+  builds of a branch add the commit (larp-leapfrog-<VERSION>-<sha8>).
 
   Writes <Dist>\larp-leapfrog-<VERSION>\ (the folder), <Dist>\larp-leapfrog-<VERSION>.zip (its files at
   the zip's root, '/' separators, as Clancy's) and <Dist>\larp-leapfrog-<VERSION>.zip.sha256
@@ -10,13 +14,14 @@
   clancy-fork.env) is in the folder: no third-party binary ships (Agility SDK, FSR, DLSS are
   downloaded by the launcher).
 #>
-param([Parameter(Mandatory = $true)][string]$Dist, [string]$LauncherName = 'Clancy Launcher.exe')
+param([Parameter(Mandatory = $true)][string]$Dist, [string]$LauncherName = 'Clancy Launcher.exe', [string]$Name)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
 $version = ([IO.File]::ReadAllText((Join-Path $repo 'VERSION'))).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION '$version' is not X.Y.Z (the launcher's update check needs it)" }
-$name = "larp-leapfrog-$version"
+$name = if ($Name) { $Name } else { "larp-leapfrog-$version" }
+if ($name -notmatch '^[A-Za-z0-9._-]+$') { throw "-Name '$name': letters, digits, '.', '_', '-' only" }
 New-Item -ItemType Directory -Force $Dist | Out-Null
 $Dist = (Resolve-Path -LiteralPath $Dist).Path
 $out = Join-Path $Dist $name
@@ -43,9 +48,12 @@ $bad = Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object {
 }
 $badDirs = 'data', 'cache', 'logs', 'backups' | Where-Object { Test-Path -LiteralPath (Join-Path $out $_) }
 if ($bad -or $badDirs) { throw "must not ship: $($bad.FullName) $badDirs" }
-foreach ($f in 'bin\clancy.exe', $LauncherName, 'VERSION', 'LICENSE', 'NOTICE', 'README.txt', 'Clancy.cmd') {
+foreach ($f in 'bin\clancy.exe', $LauncherName, 'VERSION', 'LICENSE', 'NOTICE', 'README.txt', 'Clancy.cmd', 'bin\shader-replace') {
     if (-not (Test-Path -LiteralPath (Join-Path $out $f))) { throw "missing $f" }
 }
+# build.rs compiles shaders\replace into target\shader-replace: an empty folder means it did not.
+$shaders = @(Get-ChildItem -LiteralPath (Join-Path $out 'bin\shader-replace') -File -Recurse).Count
+if ($shaders -lt 1) { throw 'bin\shader-replace is empty: build.rs compiled no replacement shaders' }
 
 # The zip: files only, at its root, '/' separators (as Clancy's zips).
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -64,5 +72,5 @@ try {
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$zip.sha256", "$hash  $name.zip`n")
 $count = (Get-ChildItem -LiteralPath $out -Recurse -File).Count
-"Ready: $zip ($count files)"
+"Ready: $zip ($count files, $shaders replacement shaders)"
 "SHA-256: $hash"
