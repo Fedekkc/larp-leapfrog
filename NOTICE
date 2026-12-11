@@ -71,6 +71,28 @@ truekeys (https://github.com/FiveNine/truekeys), by FiveNine, GPL-3.0, for the
 native keyboard and mouse controls (its release's files and licences are kept
 in bin\truekeys; apps/clancy-launcher/src/nativekeys.rs runs its installer).
 
+larp-leapfrog
+-------------
+
+larp-leapfrog is a modified version of Clancy 1.7.1
+(https://github.com/ka1qux/clancy-larp), GPL-3.0-or-later. Brought over from
+larp (https://github.com/larpcity/larp, also gamingwithhomie/larp),
+GPL-3.0-or-later, adapted to this tree's names (11/12/2026):
+- #2004 (commit c5f9a1d1, egemego and contributors): packed index decode
+  bounded and NaN/Inf positions dropped before bottom-level builds
+  (crates/clancy-gpu/src/rt.rs; CLANCY_FORK_RT_BOUNDS=0 unbinds it).
+- commit f93a07e9: depth twins and the layer's own textures named by a
+  legacy barrier are held by the host list until its reset
+  (crates/clancy-gpu/src/list.rs).
+- #4927 (commit de4ae5b4): the console prebuild hook guarded and empty
+  packed index buffers sized to nothing (crates/clancy-gpu/src/bvh.rs).
+- #5690 (commit f5fb9e26, MrHumanRebel): the streaming pressure that thins
+  far streamed textures first (crates/clancy-gpu/src/cardmem.rs, pager.rs,
+  frame.rs, apps/clancy/src/hooks.rs; CLANCY_FORK_PRESSURE=1).
+- #4620 (commit f6c29944, cjt42554-crypto), in spirit, rewritten for this
+  tree: a heap refused for want of memory is tried again after a pause
+  (crates/clancy-gpu/src/heaps.rs; CLANCY_FORK_HEAP_RETRY=1).
+
 Changes in this tree were made with Claude Code (https://claude.com/claude-code).
 
 This repository contains no game files, code or assets, and it is not
