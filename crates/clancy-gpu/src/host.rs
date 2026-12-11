@@ -16046,8 +16046,11 @@ impl Host {
         let own = (desc.Width as u32, desc.Height);
         // `CLANCY_DISPLAY_SIZE` first (the back buffer at the screen's size),
         // else the output mode chosen at the start, else the largest plane.
-        let (width, height) = crate::dxgi::asked_display_size()
-            .unwrap_or_else(|| crate::output_mode::for_planes(own, over.iter().map(|p| (p.2, p.3))));
+        // [fork] (CLANCY_FORK_SWAP_NATIVE=1, `crate::forkswap`; only without `CLANCY_DISPLAY_SIZE`): the monitor's
+        // size where the planes' is larger and of its shape.
+        let (width, height) = crate::dxgi::asked_display_size().unwrap_or_else(|| {
+            crate::forkswap::size(crate::output_mode::for_planes(own, over.iter().map(|p| (p.2, p.3))), title_window)
+        });
         if clancy_core::NATIVE_OUTPUT.get() == Some(&own) {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| println!("resolution     title presented a {}x{} primary plane", own.0, own.1));
@@ -16341,6 +16344,8 @@ impl Host {
                 }
                 crate::xefg::before_present();
                 presented(p.swap_chain.Present(present_interval(), present_flags()));
+                // [fork] How long it took (the line "fork swap", with a fork switch of the swap chain or pacing on).
+                crate::forkswap::host_presented(called.elapsed(), [p.width, p.height], TEARING.load(Ordering::Relaxed));
                 crate::xefg::after_present();
                 if streamline {
                     crate::slfg::after_present();
@@ -16417,7 +16422,9 @@ impl Host {
                 }
             };
             OVERSIZED_SWAPCHAIN.store(oversized, Ordering::Relaxed);
-            TEARING.store(!no_tearing && !oversized && asked.is_ok() && tearing.as_bool(), Ordering::Relaxed);
+            // [fork] (CLANCY_FORK_TEARING=1, `crate::forkswap`): tearing even with an oversized swap chain.
+            let oversized_blocks = oversized && !crate::forkswap::tearing();
+            TEARING.store(!no_tearing && !oversized_blocks && asked.is_ok() && tearing.as_bool(), Ordering::Relaxed);
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
