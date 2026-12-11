@@ -2,7 +2,7 @@
   larp-leapfrog: the release zip, with the same layout as Clancy's (tools\package.ps1 makes the folder).
 
   Usage (after: cargo build --locked --release -p clancy -p clancy-launcher):
-    powershell -ExecutionPolicy Bypass -File tools\leapfrog\package.ps1 -Dist <empty folder> [-LauncherName "Clancy Launcher.exe"] [-Name <zip name without .zip>]
+    powershell -ExecutionPolicy Bypass -File tools\leapfrog\package.ps1 -Dist <empty folder> [-LauncherName "larp-leapfrog Launcher.exe"] [-Name <zip name without .zip>]
 
   The only packaging script of the fork (it replaces Fase 1's tools\package_zip.ps1): the local release
   and .github\workflows\build.yml / release.yml use it. -Name defaults to larp-leapfrog-<VERSION>; CI
@@ -14,7 +14,7 @@
   clancy-fork.env) is in the folder: no third-party binary ships (Agility SDK, FSR, DLSS are
   downloaded by the launcher).
 #>
-param([Parameter(Mandatory = $true)][string]$Dist, [string]$LauncherName = 'Clancy Launcher.exe', [string]$Name)
+param([Parameter(Mandatory = $true)][string]$Dist, [string]$LauncherName = 'larp-leapfrog Launcher.exe', [string]$Name)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))
@@ -37,6 +37,9 @@ if ($LauncherName -ne 'Clancy Launcher.exe') {
     [IO.File]::WriteAllText((Join-Path $out 'Clancy.cmd'), $cmd)
 }
 
+# The fork's marker: the launcher updates only a folder that has it, from a zip whose marker is the release's.
+[IO.File]::WriteAllText((Join-Path $out 'LEAPFROG_VERSION'), "$version`r`n")
+
 # README.txt: leapfrog's note on top of Clancy's.
 $top = [IO.File]::ReadAllText((Join-Path $repo 'tools\leapfrog\README-leapfrog.txt')) -replace 'VERSION_HERE', $version
 $readme = Join-Path $out 'README.txt'
@@ -48,7 +51,7 @@ $bad = Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object {
 }
 $badDirs = 'data', 'cache', 'logs', 'backups' | Where-Object { Test-Path -LiteralPath (Join-Path $out $_) }
 if ($bad -or $badDirs) { throw "must not ship: $($bad.FullName) $badDirs" }
-foreach ($f in 'bin\clancy.exe', $LauncherName, 'VERSION', 'LICENSE', 'NOTICE', 'README.txt', 'Clancy.cmd', 'bin\shader-replace') {
+foreach ($f in 'bin\clancy.exe', $LauncherName, 'VERSION', 'LEAPFROG_VERSION', 'LICENSE', 'NOTICE', 'README.txt', 'Clancy.cmd', 'bin\shader-replace') {
     if (-not (Test-Path -LiteralPath (Join-Path $out $f))) { throw "missing $f" }
 }
 # build.rs compiles shaders\replace into target\shader-replace: an empty folder means it did not.
