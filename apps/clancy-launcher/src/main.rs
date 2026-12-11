@@ -11,6 +11,7 @@
 #![windows_subsystem = "windows"]
 
 mod cachesize;
+mod adopt;
 mod deps;
 #[cfg(test)]
 mod iconres;

@@ -1,7 +1,25 @@
 # larp-leapfrog: the fork's texts, looked up before the base file of the language (a key here
 # replaces the base one). English and Spanish complete; Portuguese partial (English for the rest).
+a_fork_installed = larp-leapfrog {0} instalado nesta pasta
+adopt_banner = Esta pasta é do Clancy: bin\\clancy.exe não é o do larp-leapfrog
+adopt_banner_note = Instale o fork aqui: os arquivos do Clancy ficam no backup e dá para voltar.
+adopt_installing = Instalando o larp-leapfrog
+adopt_note = De um zip que você baixou (o de uma release, ou o artefato do GitHub Actions que o traz dentro) ou da última release no GitHub. O que for substituído vai antes para o backup.
+adopt_pick_title = Escolha o zip do larp-leapfrog (larp-leapfrog-*.zip)
+adopt_picking = Escolhendo o zip
+adopt_preparing = Preparando o larp-leapfrog
+adopt_title = Instalar o larp-leapfrog nesta pasta
+adopt_what = O executável desta pasta não é o do larp-leapfrog: os interruptores do fork não fazem nada com ele. O botão instala o fork aqui; seus saves (data), o cache, os logs e as DLLs não são tocados, e "Voltar ao Clancy" desfaz a mudança.
+b_adopt_github = Do GitHub
+b_adopt_github_tip = Baixa a última release de github.com/Fedekkc/larp-leapfrog e confere o SHA-256
+b_adopt_zip = Instalar de um zip baixado…
+b_adopt_zip_tip = Abre a janela de arquivos em Downloads com o larp-leapfrog-*.zip mais novo já escolhido
+b_back = Voltar ao Clancy
 b_backup = Fazer backup
 b_restore = Restaurar...
+back_note = Devolve os arquivos do Clancy de {0}; os do fork ficam guardados em backups. Seus saves não são tocados.
+back_title = Voltar ao Clancy
+back_working = Voltando ao Clancy
 d_perf = Desempenho
 d_perf_sub = Última partida, memória, peças, logs
 d_saves = Saves
@@ -14,6 +32,18 @@ g_no_run = Jogue uma partida para ver
 g_vram = Memória de vídeo
 grp_about = Sobre
 grp_saves = Saves
+m_adopt_ask = Instalar o larp-leapfrog {0} nesta pasta?\n\nDe: {1}\n\nO que muda: bin\\clancy.exe, bin\\shader-replace, VERSION, Clancy.cmd e os outros arquivos do zip são substituídos pelos do fork, e entram larp-leapfrog Launcher.exe e LEAPFROG_VERSION. Antes, os do Clancy {2} são copiados para backups\\clancy-{2}-<data>. Se Clancy Launcher.exe estiver aqui, as atualizações automáticas dele são desligadas (update_check = off no launcher.ini, com backup) para que ele não grave o Clancy por cima do fork.\n\nNão são tocados: data (seus saves), cache, logs, as DLLs de bin\\D3D12 e bin\\fsr, suas configurações.\n\nDá para voltar quando quiser com "Voltar ao Clancy" (Desempenho > Experimental).
+m_adopt_bad = O larp-leapfrog não foi instalado: {0}\n\nSe chegou a copiar algo, os arquivos do Clancy estão em backups e "Voltar ao Clancy" os restaura.
+m_adopt_blocked = Clancy Launcher.exe continua na pasta, com as atualizações desligadas para não gravar por cima do fork: de agora em diante abra o jogo pelo larp-leapfrog Launcher.
+m_adopt_done = Pronto: o larp-leapfrog {0} está instalado nesta pasta. Os arquivos do Clancy estão em {1}. O launcher abre de novo.
+m_adopt_nohash = Não há um .sha256 ao lado do zip: não dá para conferir se o arquivo está inteiro e é o publicado. Continue só se você mesmo o baixou da página do fork.
+m_adopt_none = Ainda não há nenhuma release do larp-leapfrog publicada no GitHub. Enquanto isso, instale de um zip baixado (o artefato do GitHub Actions serve como está).
+m_adopt_nozip = A janela de arquivos não abriu e não há nenhum larp-leapfrog-*.zip em Downloads. Baixe o zip (ou o artefato do GitHub Actions) e tente de novo.
+m_adopt_welcome = O larp-leapfrog {0} está instalado nesta pasta; as atualizações do fork são feitas daqui (Ajustes > Launcher). Os arquivos do Clancy estão em {1}, e "Voltar ao Clancy" (Desempenho > Experimental) os restaura.
+m_back_ask = Voltar ao Clancy?\n\nOs arquivos do Clancy de {0} voltam (bin\\clancy.exe, bin\\shader-replace, VERSION, Clancy.cmd...) e as atualizações do Clancy Launcher ficam como estavam. Os do fork são guardados antes em backups\\leapfrog-<versão>-<data>. Seus saves, o cache e as DLLs não são tocados.
+m_back_bad = Não foi possível voltar ao Clancy: {0}
+m_back_done = Você voltou ao Clancy {0} (de {1}). Os arquivos do fork estão em {2}. Abra o jogo com o Clancy Launcher.exe; para voltar ao fork, use "Instalar o larp-leapfrog nesta pasta".
+m_close_game = Feche o jogo primeiro.
 sec_detail = Detalhe
 sec_game = Jogo
 sec_launcher = Launcher

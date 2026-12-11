@@ -447,8 +447,12 @@ impl App {
         {
             out.push((self.t("a_driver").to_owned(), pal::WARN, Sheet::Perf, None));
         }
-        if self.fork_exe == Some(false) {
+        // A folder of Clancy has the banner (with its button) instead.
+        if self.fork_exe == Some(false) && !self.needs_fork() {
             out.push((self.t("a_not_fork").to_owned(), pal::WARN, Sheet::Perf, None));
+        }
+        if let Some(v) = &self.installed {
+            out.push((fmt(self.t("a_fork_installed"), &[v]), pal::GOOD, Sheet::Perf, None));
         }
         out
     }
@@ -505,7 +509,8 @@ impl App {
         let col_w = ((full.width() - 2.0 * pad) / 4.0).min(250.0);
         let alerts = self.alerts();
         let alerts_h = if alerts.is_empty() { 0.0 } else { 40.0 };
-        let fixed = 24.0 + alerts_h + 66.0 + 34.0;
+        let banner_h = if self.needs_fork() { 78.0 } else { 0.0 };
+        let fixed = 24.0 + banner_h + alerts_h + 66.0 + 34.0;
         let free = dock.top() - full.top() - fixed;
         let gauges_h = (free * 0.72).clamp(190.0, 300.0);
         let d = (gauges_h - 72.0).min(col_w - 28.0).max(110.0);
@@ -535,7 +540,12 @@ impl App {
             ui.painter().with_clip_rect(Rect::from_min_size(at, vec2(w, 20.0))).galley(at, g, pal::DIM);
         }
         // PLAY, the notes above it, the summary under it.
-        let y = line_y + 24.0 + gap * 0.9;
+        let mut y = line_y + 24.0 + gap * 0.9;
+        if banner_h > 0.0 {
+            let w = (full.width() - 2.0 * pad).min(860.0);
+            self.fork_banner(ui, Rect::from_min_size(pos2(full.center().x - w / 2.0, y), vec2(w, banner_h - 14.0)));
+            y += banner_h;
+        }
         if !alerts.is_empty() {
             self.draw_alerts(ui, pos2(full.center().x, y + 14.0), &alerts, full.width() - 2.0 * pad);
         }
@@ -586,6 +596,50 @@ impl App {
                 self.sheet = a.2;
                 self.jump = a.3;
             }
+        }
+    }
+
+    /// [larp-leapfrog] The banner of a folder of Clancy: its `clancy.exe` is not the fork's, and
+    /// the buttons that install the fork here (from a zip downloaded, or from GitHub).
+    fn fork_banner(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let tone = pal::WARN;
+        glass::on(ui.painter(), |cv| {
+            glass::glow(cv, rect.center(), rect.width() * 0.4, tone.gamma_multiply(0.06));
+            glass::gradient(cv, rect, 18.0, tone.gamma_multiply(0.22), tone.gamma_multiply(0.07), glass::Dir::Right);
+            glass::rim(cv, rect, 18.0, 1.2, tone.gamma_multiply(0.7), glass::white(0.04));
+            glass::arc(cv, pos2(rect.left() + 30.0, rect.center().y), 12.0, 2.0, 0.0, std::f32::consts::TAU, false, |_| tone);
+        });
+        ui.painter().text(pos2(rect.left() + 30.0, rect.center().y), Align2::CENTER_CENTER, "!", look::black_font(14.0), tone);
+        let busy = self.adopt_progress();
+        let (mut zip, mut github) = (false, false);
+        let buttons_w = if busy.is_some() { 260.0 } else { 372.0 };
+        let text_rect = Rect::from_min_max(pos2(rect.left() + 54.0, rect.top() + 10.0), pos2(rect.right() - buttons_w - 16.0, rect.bottom() - 8.0));
+        let title = ui.painter().layout(self.t("adopt_banner").to_owned(), semi(13.5), pal::TEXT, text_rect.width());
+        let note = ui.painter().layout(self.t("adopt_banner_note").to_owned(), look::note_font(), pal::SUB, text_rect.width());
+        let th = title.size().y + 3.0 + note.size().y;
+        let ty = rect.center().y - th / 2.0;
+        let title_h = title.size().y;
+        ui.painter().with_clip_rect(text_rect).galley(pos2(text_rect.left(), ty), title, pal::TEXT);
+        ui.painter().with_clip_rect(text_rect).galley(pos2(text_rect.left(), ty + title_h + 3.0), note, pal::SUB);
+        let right = Rect::from_min_max(pos2(rect.right() - buttons_w - 8.0, rect.top()), pos2(rect.right() - 14.0, rect.bottom()));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        match busy {
+            Some(p) => {
+                child.add(egui::Label::new(egui::RichText::new(p).font(look::note_font()).color(pal::TEXT)).truncate());
+            }
+            None => {
+                child.add_enabled_ui(self.task.is_none(), |ui| {
+                    github = look::button(ui, self.t("b_adopt_github"), false, 96.0, 34.0).on_hover_text(self.t("b_adopt_github_tip")).clicked();
+                    ui.add_space(4.0);
+                    zip = look::button(ui, self.t("b_adopt_zip"), true, 200.0, 34.0).on_hover_text(self.t("b_adopt_zip_tip")).clicked();
+                });
+            }
+        }
+        if zip {
+            self.adopt_from_zip();
+        }
+        if github {
+            self.adopt_from_github();
         }
     }
 

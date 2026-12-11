@@ -484,6 +484,51 @@ pub fn pick_folder(title: &str, start: &str, new_folder: bool) -> Option<PathBuf
     }
 }
 
+/// [larp-leapfrog] What Windows' file dialog answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picked {
+    File(PathBuf),
+    Cancelled,
+    /// The dialog did not open (its error code).
+    Failed(u32),
+}
+
+/// A `.zip` the user picks (Windows' Open dialog), starting in `start_dir` with `file` filled in.
+pub fn pick_zip(title: &str, start_dir: Option<&Path>, file: Option<&Path>) -> Picked {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+    let title = wide(title);
+    let filter: Vec<u16> = "larp-leapfrog (*.zip)\0*.zip\0\0".encode_utf16().collect();
+    let start = start_dir.map(wide_path);
+    let mut buf = vec![0u16; 4096];
+    if let Some(name) = file.and_then(|f| f.file_name()) {
+        let w: Vec<u16> = name.to_string_lossy().encode_utf16().take(buf.len() - 1).collect();
+        buf[..w.len()].copy_from_slice(&w);
+    }
+    let mut info = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: filter.as_ptr(),
+        nFilterIndex: 1,
+        lpstrFile: buf.as_mut_ptr(),
+        nMaxFile: buf.len() as u32,
+        lpstrInitialDir: start.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+        lpstrTitle: title.as_ptr(),
+        Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // SAFETY: a sized structure whose strings and buffer live through the call. No owner: it
+    // runs on a thread of its own, the launcher's window going on.
+    let ok = unsafe { GetOpenFileNameW(&mut info) } != 0;
+    if !ok {
+        // SAFETY: a plain query of the last dialog's error (0: cancelled).
+        let e = unsafe { CommDlgExtendedError() };
+        return if e == 0 { Picked::Cancelled } else { Picked::Failed(e) };
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Picked::File(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+}
+
 /// A Unix time as the user's short date and time (as .NET's `g` format gives it).
 pub fn local_time(unix: i64) -> String {
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
