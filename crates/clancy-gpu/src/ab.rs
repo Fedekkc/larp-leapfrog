@@ -306,6 +306,15 @@ mod tests {
             assert_eq!(fps_mark(), "");
             assert!(!active());
         }
+        // GetProcessTimes counts in scheduler ticks (~15.6 ms): early in a test run it can still
+        // read 0, so work until it moves (or give up after 5 s of wall time).
+        let start = std::time::Instant::now();
+        let mut spin = 0u64;
+        while process_cpu() == 0 && start.elapsed() < std::time::Duration::from_secs(5) {
+            for i in 0..100_000u64 {
+                spin = std::hint::black_box(spin.wrapping_mul(31).wrapping_add(i));
+            }
+        }
         assert!(process_cpu() > 0);
     }
 }
