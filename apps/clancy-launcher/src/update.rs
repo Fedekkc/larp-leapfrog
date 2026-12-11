@@ -1,9 +1,12 @@
 //! Updates: the latest release by the release page's redirect (GitHub's API only when there is
 //! none: it answers 60 requests an hour per address), and the update installed over this folder.
+//! [larp-leapfrog] The fork's releases (github.com/Fedekkc/larp-leapfrog, `larp-leapfrog-<v>.zip`
+//! and its `.sha256`), installed only into a folder of the fork (`LEAPFROG_VERSION`) and only
+//! from a zip of the fork (its `LEAPFROG_VERSION` the release's): Clancy's are never installed.
 
 use std::path::{Path, PathBuf};
 
-use crate::paths::{LAUNCHER_EXE, RELEASE_API, RELEASE_DOWNLOAD, RELEASE_LATEST, RELEASES_API, REPO_URL, Root};
+use crate::paths::{FORK_VERSION_FILE, LAUNCHER_EXE, RELEASE_API, RELEASE_DOWNLOAD, RELEASE_LATEST, RELEASES_API, REPO_URL, Root};
 use crate::services::robocopy;
 
 /// A release's version as numbers (`v1.5.6` or `1.5.6`).
@@ -55,7 +58,7 @@ impl Release {
         self.order.3 != u32::MAX
     }
     pub fn name(&self) -> String {
-        format!("Clancy-{}.zip", self.version_text())
+        format!("larp-leapfrog-{}.zip", self.version_text())
     }
     /// The release's page on GitHub, with its notes.
     pub fn notes_url(&self) -> String {
@@ -126,6 +129,9 @@ pub type Progress = std::sync::Arc<std::sync::Mutex<String>>;
 /// the release's can take its place.
 pub fn install(root: &Root, release: &Release, progress: &Progress) -> anyhow::Result<()> {
     use anyhow::{Context, bail};
+    if !root.updatable() {
+        bail!("not a larp-leapfrog release folder (no {FORK_VERSION_FILE} beside the launcher)");
+    }
     if crate::paths::game_running() {
         bail!("{}", "close the game first");
     }
@@ -154,12 +160,12 @@ pub fn install(root: &Root, release: &Release, progress: &Progress) -> anyhow::R
         say("unzip".into());
         let x = work.join("x");
         clancy_net::unzip(&zip, &x, &[])?;
-        let version = std::fs::read_to_string(x.join("VERSION")).ok().and_then(|t| t.lines().next().map(|l| l.trim().to_owned()));
+        let version = std::fs::read_to_string(x.join(FORK_VERSION_FILE)).ok().and_then(|t| t.lines().next().map(|l| l.trim().trim_start_matches('\u{feff}').to_owned()));
         if !x.join("bin").join("clancy.exe").is_file() || version.is_none() {
-            bail!("the zip is not a Clancy release folder");
+            bail!("the zip is not a larp-leapfrog release folder (bin\\clancy.exe and {FORK_VERSION_FILE})");
         }
         if version.as_deref() != Some(release.version_text().as_str()) {
-            bail!("the zip's VERSION is not the release's");
+            bail!("the zip's {FORK_VERSION_FILE} is not the release's");
         }
         say("copy".into());
         // The replacement shaders as the release has them (a shader dropped there must go).
@@ -202,16 +208,11 @@ pub fn old_path(exe: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// At the start: what an update left (the previous launcher renamed) and what the PowerShell
-/// launcher's folders kept after updates (they only add files), which antivirus programs flag.
+/// At the start: what an update left (the previous launcher renamed). [larp-leapfrog] Only
+/// that: the old PowerShell launcher's files are Clancy's to tidy, not this launcher's.
 pub fn tidy(root: &Root) {
     let me = root.dir.join(LAUNCHER_EXE);
     let _ = std::fs::remove_file(old_path(&me));
-    if root.packaged && me.is_file() {
-        for leftover in ["launcher.ps1", "install-deps.ps1", "install-deps.cmd"] {
-            let _ = std::fs::remove_file(root.dir.join(leftover));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -227,7 +228,7 @@ mod tests {
         assert_eq!(order_of("v1.7.0-linux.1"), None);
         assert_eq!(order_of("v2026.12.06"), None);
         let r = release_of_tag("v1.7.0-test.1").unwrap();
-        assert_eq!((r.version_text().as_str(), r.name().as_str(), r.is_test()), ("1.7.0-test.1", "Clancy-1.7.0-test.1.zip", true));
+        assert_eq!((r.version_text().as_str(), r.name().as_str(), r.is_test()), ("1.7.0-test.1", "larp-leapfrog-1.7.0-test.1.zip", true));
         let json = r#"[{"tag_name": "v1.7.0-test.1","prerelease":true},{"tag_name":"v1.6.5"},{"tag_name":"v1.7.0-linux.1"}]"#;
         assert_eq!(tags_in_json(json), ["v1.7.0-test.1", "v1.6.5", "v1.7.0-linux.1"]);
         assert_eq!(version_of("v1.5.6"), Some((1, 5, 6)));
@@ -235,7 +236,7 @@ mod tests {
         assert_eq!(version_of("v2026.12.06.1"), None);
         assert!(version_of("v1.5.6").unwrap() > version_of("1.5.5").unwrap());
         let r = release_of_tag("v1.5.6").unwrap();
-        assert_eq!(r.zip_url(), "https://github.com/ka1qux/clancy-larp/releases/download/v1.5.6/Clancy-1.5.6.zip");
+        assert_eq!(r.zip_url(), "https://github.com/Fedekkc/larp-leapfrog/releases/download/v1.5.6/larp-leapfrog-1.5.6.zip");
         assert_eq!(tag_in_json(r#"{"url":"x","tag_name": "v1.5.6","name":"y"}"#).as_deref(), Some("v1.5.6"));
     }
 }
