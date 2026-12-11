@@ -1,48 +1,147 @@
-//! The window: the header (name, version, status, language), the pages on the left (Game,
-//! Display, Quality, Controls, Advanced, Mods, Tools), the footer (close on play, PLAY), as
-//! `launcher.ps1` drew them, and the work behind them (the update check, the downloads, the
-//! update) on threads of their own so that the window is never held.
+//! The window, as larp-leapfrog draws it: a cockpit on one screen, no pages. At the top a title
+//! bar of its own (the frog, the name, the language, minimize / maximize / close); in the middle
+//! the gauges of the card and of the last game (`cockpit.rs`), and PLAY; at the foot three
+//! doors, Saves, Performance and Settings, that slide a panel over the cockpit (`sheets.rs`).
+//! What the panels hold is ordered by what the player wants to do, and holds everything the
+//! launcher does: the DLLs and their checks, the suggestion, the logs and the report's zip, the
+//! cache, the memory check, NVIDIA's shader heap, every option of the game, the fork's switches
+//! (`bin\clancy-fork.env`, the CPU/GPU overlap off unless turned on), the saves' backups, the
+//! window's look, and About.
+//!
+//! The work behind it (the update check, the downloads, the update, the card's memory, the log)
+//! runs on threads of its own so that the window is never held, and the window paints only when
+//! something changes or moves: no frame is drawn while it stands still.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align, Align2, CornerRadius, FontFamily, Layout, RichText, Sense, Stroke, vec2};
 
+use crate::glass::{self, pal};
 use crate::paths::{self, Ask, GameExe, Kind, Root};
 use crate::settings::Settings;
 use crate::system::{self, Hardware, RES_SIZES};
 use crate::texts::{Lang, fmt, text};
 use crate::update::{self, Progress, Release};
-use crate::{cachesize, keymap, nativekeys, deps, donors, mods, optiscaler, options, play, services};
+use crate::{deps, fork, lastrun, mods, optiscaler, options, play, services, vram, win_fx};
 
-mod brand;
-mod theme;
-mod widgets;
-mod frame;
-mod page_game;
-mod page_display;
-mod page_quality;
-mod page_controls;
-mod page_options;
-mod page_advanced;
-mod page_mods;
-mod page_tools;
-mod pages;
+mod cockpit;
+mod look;
+mod sheets;
+mod upstream18;
 
-use theme::*;
-pub use theme::{fonts, style, window_icon};
-use widgets::*;
+/// The system fonts the launcher draws with, egui's own where one is missing: Segoe UI for the
+/// text, its Semibold for labels, its Light for the gauges' numbers, its Black for the name and
+/// PLAY. With `cjk`, Windows' Chinese fonts (Microsoft YaHei, JhengHei) behind them, for the
+/// Chinese texts (Segoe UI has no Han characters); loaded only then (20 MB and more).
+pub fn fonts(ctx: &egui::Context, cjk: bool) {
+    let mut defs = egui::FontDefinitions::default();
+    let dir = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
+    let mut load = |name: &str, files: &[&str]| -> bool {
+        for f in files {
+            if let Ok(bytes) = std::fs::read(dir.join(f)) {
+                defs.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+                return true;
+            }
+        }
+        false
+    };
+    let regular = load("segoe", &["segoeui.ttf"]);
+    let semi = load("segoe-semibold", &["seguisb.ttf"]);
+    let light = load("segoe-light", &["segoeuil.ttf", "segoeuisl.ttf"]);
+    let black = load("segoe-black", &["seguibl.ttf", "segoeuib.ttf"]);
+    let mut fallback: Vec<String> = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    if cjk {
+        for (name, files) in [("jhenghei", ["msjh.ttc", "msjh.ttf"]), ("yahei", ["msyh.ttc", "msyh.ttf"])] {
+            if load(name, &files) {
+                fallback.insert(0, name.to_owned());
+            }
+        }
+    }
+    let with = |first: &[&str]| -> Vec<String> { first.iter().map(|s| (*s).to_owned()).chain(fallback.iter().cloned()).collect() };
+    if regular {
+        defs.families.insert(FontFamily::Proportional, with(&["segoe"]));
+    }
+    let base: &[&str] = if regular { &["segoe"] } else { &[] };
+    let first = |name: &'static str, ok: bool| -> Vec<String> { if ok { with(&[name]) } else { with(base) } };
+    defs.families.insert(FontFamily::Name("semibold".into()), first("segoe-semibold", semi));
+    defs.families.insert(FontFamily::Name("light".into()), first("segoe-light", light));
+    defs.families.insert(FontFamily::Name("black".into()), if black { with(&["segoe-black"]) } else { first("segoe-semibold", semi) });
+    ctx.set_fonts(defs);
+}
 
-/// The pages: id, text key, glyph.
-const PAGES: [(&str, &str, char); 5] = [
-    ("home", "tab_home", '\u{E80F}'),
-    ("graphics", "tab_graphics", '\u{E7F4}'),
-    ("controls", "tab_controls", '\u{E962}'),
-    ("game_mods", "tab_game_mods", '\u{E7FC}'),
-    ("support", "tab_support", '\u{E90F}'),
-];
+/// The style of egui's own widgets (text fields, lists, sliders, scroll bars) as glass: see-
+/// through fields with a light rim, round, popups of nearly opaque ink (nothing blurs behind
+/// them), lime for selection and aqua for focus.
+pub fn style(ctx: &egui::Context) {
+    use look::c;
+    ctx.global_style_mut(|s| {
+        let v = &mut s.visuals;
+        *v = egui::Visuals::dark();
+        v.panel_fill = egui::Color32::TRANSPARENT;
+        v.window_fill = pal::POPUP;
+        v.window_stroke = Stroke::new(1.0, glass::white(0.14));
+        v.window_corner_radius = CornerRadius::same(14);
+        v.window_shadow = egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: glass::black(0.45) };
+        v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: glass::black(0.40) };
+        v.menu_corner_radius = CornerRadius::same(12);
+        v.extreme_bg_color = c::FIELD;
+        v.faint_bg_color = c::FIELD_OFF;
+        v.override_text_color = Some(pal::TEXT);
+        v.selection.bg_fill = pal::LIME.gamma_multiply(0.45);
+        v.selection.stroke = Stroke::new(1.0, pal::TEXT);
+        v.hyperlink_color = pal::AQUA;
+        for (w, fill, line) in [
+            (&mut v.widgets.inactive, c::FIELD, c::FIELD_LINE),
+            (&mut v.widgets.hovered, c::FIELD_HOVER, glass::white(0.26)),
+            (&mut v.widgets.active, c::FIELD_DOWN, pal::AQUA),
+            (&mut v.widgets.open, c::FIELD, pal::AQUA),
+        ] {
+            w.weak_bg_fill = fill;
+            w.bg_fill = fill;
+            w.bg_stroke = Stroke::new(1.0, line);
+            w.corner_radius = CornerRadius::same(10);
+        }
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c::HAIRLINE);
+        v.widgets.noninteractive.corner_radius = CornerRadius::same(10);
+        v.slider_trailing_fill = true;
+        s.spacing.item_spacing = vec2(8.0, 6.0);
+        s.spacing.button_padding = vec2(14.0, 6.0);
+        s.spacing.interact_size = vec2(40.0, 32.0);
+        s.spacing.menu_margin = egui::Margin::same(8);
+        s.spacing.scroll = egui::style::ScrollStyle { bar_width: 6.0, floating: true, ..egui::style::ScrollStyle::thin() };
+        s.text_styles.insert(egui::TextStyle::Body, look::body());
+        s.text_styles.insert(egui::TextStyle::Button, look::body());
+        s.text_styles.insert(egui::TextStyle::Small, look::small());
+    });
+}
+
+/// The panels that slide over the cockpit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sheet {
+    None,
+    /// Saves: the game folder, the saves and their backups (from the left).
+    Saves,
+    /// Performance: the last game, the card's memory, the fork's switches, the DLLs, the
+    /// diagnosis (from the right).
+    Perf,
+    /// Settings: every option of the game and of the launcher (from below).
+    Settings,
+}
+
+impl Sheet {
+    /// `--page n`: 1 Saves, 2 Performance, 3 Settings, else none.
+    fn of(n: usize) -> Sheet {
+        match n {
+            1 => Sheet::Saves,
+            2 => Sheet::Perf,
+            3 => Sheet::Settings,
+            _ => Sheet::None,
+        }
+    }
+}
 
 enum Check {
     Idle,
@@ -60,9 +159,6 @@ enum Work {
     MoveCache(PathBuf, PathBuf),
     /// OptiScaler (or MFG Unlocker) installed in `bin`; NVIDIA Streamline fetched first (`true`).
     OptiScaler(optiscaler::Part, bool),
-    /// The native keyboard and mouse controls set up in the game's folder (`true`) or taken out;
-    /// the second: set up by themselves (said only if it failed).
-    NativeKeys(bool, bool),
 }
 
 struct Task {
@@ -83,10 +179,8 @@ enum Then {
     ImportSaves(PathBuf),
     /// The last crash, reported (its crash and its time as shown).
     Report(services::Crash, String),
-    /// The suggestion's changes, applied: the launcher's, then the game's own options.
-    Reco(Vec<(&'static str, String)>, Vec<(&'static str, String)>),
-    /// A Graphics profile: the launcher's changes, and the game's own options.
-    Profile(Vec<(&'static str, String)>, Vec<(&'static str, String)>),
+    /// The suggestion's changes, applied.
+    Reco(Vec<(&'static str, String)>),
     /// PLAY again from its check number `n` (see [`App::play`]).
     Play(u8),
     /// This folder's game left running (`pids`), ended; then PLAY goes on.
@@ -98,12 +192,6 @@ enum Then {
     Update(Release),
     /// The shader cache's folder emptied.
     ClearCache(PathBuf),
-    /// The pipeline folders of other drivers or cards removed.
-    RemoveOld(Vec<PathBuf>),
-    /// Removing them declined at this size (MiB): not offered again before they grow 2 GB more.
-    DeclineOld(u64),
-    /// The driver's shader caches emptied.
-    ClearDriver(Vec<PathBuf>),
     /// The shader cache's contents moved to the folder just chosen.
     MoveCache(PathBuf, PathBuf),
     Reset,
@@ -113,6 +201,8 @@ enum Then {
     VirtualMemory,
     /// OptiScaler (or MFG Unlocker) downloaded and installed (the Mods page).
     OptiScaler(optiscaler::Part),
+    /// [larp-leapfrog] The saves of this backup put in place (the ones of now set aside first).
+    Restore(PathBuf),
 }
 
 /// A question or a note, shown in the launcher's own window. Not Windows' message box:
@@ -124,21 +214,6 @@ struct Dialog {
     ask: Ask,
     yes: Then,
     no: Then,
-    /// Lines with a box each, shown where [`PICKS`] stands in `text` (1.9): the changes of a
-    /// suggestion or a profile, an unticked one left as it is. Empty: a plain question.
-    picks: Vec<(String, bool)>,
-}
-
-/// Where a dialog's boxes go in its text.
-const PICKS: &str = "\u{1}";
-
-/// The changes `ours` (the launcher's) then `game` (the game's own) that `keep` leaves ticked:
-/// the boxes stand in that order.
-fn picked<A, B>(ours: Vec<A>, game: Vec<B>, keep: &[bool]) -> (Vec<A>, Vec<B>) {
-    let n = ours.len();
-    let ours = ours.into_iter().enumerate().filter(|(i, _)| keep.get(*i).copied().unwrap_or(true)).map(|(_, x)| x).collect();
-    let game = game.into_iter().enumerate().filter(|(i, _)| keep.get(n + *i).copied().unwrap_or(true)).map(|(_, x)| x).collect();
-    (ours, game)
 }
 
 pub struct App {
@@ -150,16 +225,16 @@ pub struct App {
     has_intel_mfg: bool,
     hw: Option<Hardware>,
     hw_rx: Option<Receiver<Hardware>>,
-    page: usize,
     frames: u32,
     check: Check,
     task: Option<Task>,
+    cache_mb: Option<u64>,
     reco_pending_first: bool,
     lang_arg: Option<String>,
     /// The questions and notes waiting, the first one shown.
     dialogs: VecDeque<Dialog>,
-    /// The folder picker's answer, while it is open (on a thread of its own).
-    /// A folder dialog's answer, and the setting it is for (`game_dir`, `cache_dir`).
+    /// A folder dialog's answer, while it is open (on a thread of its own), and the setting it
+    /// is for (`game_dir`, `cache_dir`, `import`).
     folder_rx: Option<(Receiver<Option<PathBuf>>, &'static str)>,
     /// When the power state was last read, and why Windows holds the PC back (`power_r_*`).
     power: (Option<std::time::Instant>, Option<&'static str>),
@@ -173,28 +248,26 @@ pub struct App {
     /// Windows' GPU timeout as last read (`None` inside: not set, 2 s), and the answer of the
     /// Administrator run that changes it, while it runs (on a thread of its own).
     tdr: (Option<Option<u32>>, Option<Receiver<Option<u32>>>),
-    /// The game's last crash (of three days) as Support read it, once.
-    last_crash: Option<Option<services::Crash>>,
-    /// The supporters' running line of the side bar (empty: none to show), and the list being
-    /// fetched (on a thread of its own, once, beside the update check).
-    donors: (Vec<donors::Donor>, Option<Receiver<Vec<donors::Donor>>>),
-    /// The side bar's top supporters were clicked: Support scrolls to its supporters' list.
-    scroll_to_donors: bool,
-    /// The game started to prepare its shaders (Tools), while it runs, and when it started.
-    preparing: Option<(std::process::Child, std::time::Instant)>,
-    /// The native keyboard and mouse controls were set up once by themselves this session (or
-    /// tried): not again until the player asks.
-    keys_tried: bool,
-    /// The shader caches' sizes (Support), and the thread measuring them.
-    cache_sizes: Option<cachesize::Sizes>,
-    cache_sizes_rx: Option<Receiver<cachesize::Sizes>>,
-    /// Removing the old pipeline folders was offered this session.
-    old_offered: bool,
-    /// The key editor waiting for a key for this function of `keymap::FUNCTIONS`, and whether
-    /// every key was up since (so the click that started it is not taken).
-    key_wait: Option<(usize, bool)>,
-    /// What the key editor's last change did.
-    key_note: String,
+    /// [larp-leapfrog] `bin\clancy-fork.env` as last read.
+    fork_env: fork::ForkEnv,
+    /// Whether `bin\clancy.exe` is the fork's (`None`: not known yet), and its check's answer.
+    fork_exe: Option<bool>,
+    fork_exe_rx: Option<Receiver<Option<bool>>>,
+    /// The panel open over the cockpit, and the one asked for at the start (`--page`).
+    sheet: Sheet,
+    /// The section of the Settings panel to scroll to (its chip clicked).
+    jump: Option<usize>,
+    /// The card's memory now (`vram.rs`), and its reader.
+    vram: Option<vram::Vram>,
+    vram_rx: Option<Receiver<vram::Vram>>,
+    /// The last run's numbers (`lastrun.rs`): the log's time they are of, and the reader.
+    last: Option<lastrun::LastRun>,
+    last_at: Option<std::time::SystemTime>,
+    last_rx: Option<Receiver<(Option<lastrun::LastRun>, Option<std::time::SystemTime>)>>,
+    /// When the frog last leapt (egui's time), for its animation.
+    hop_at: f64,
+    /// Saves of another install beside this one (looked for when the Saves panel opens).
+    other_saves: Option<Option<(PathBuf, usize, i64)>>,
 }
 
 /// The Game options page's state: F10's catalogue (asked of `clancy.exe` once a language) and
@@ -227,16 +300,35 @@ impl App {
         let first_open = !root.ini().is_file();
         let s = Settings::load(&root.ini());
         let lang = Self::lang_of(lang_arg.as_deref().unwrap_or(s.get("ui_language")));
-        let last = s.get("last_tab");
-        let last = pages::page_of_old(last).unwrap_or(last);
-        let page = page_arg.filter(|&p| p < PAGES.len()).unwrap_or_else(|| PAGES.iter().position(|p| p.0 == last).unwrap_or(0));
+        let sheet = Sheet::of(page_arg.unwrap_or(0));
         let layer = root.layer.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let _ = tx.send(system::hardware(layer.as_ref()));
         });
-        let check = if !root.packaged { Check::Dev } else { Check::Idle };
+        let check = if !root.updatable() { Check::Dev } else { Check::Idle };
+        let fork_env = root.layer.as_ref().map(|l| fork::ForkEnv::load(&l.bin.join(fork::ENV_FILE))).unwrap_or_default();
+        let fork_exe_rx = root.layer.as_ref().map(|l| {
+            let (tx, rx) = channel();
+            let exe = l.exe.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(fork::is_fork_exe(&exe));
+            });
+            rx
+        });
         let mut app = App {
+            fork_env,
+            fork_exe: None,
+            fork_exe_rx,
+            sheet,
+            jump: None,
+            vram: None,
+            vram_rx: None,
+            last: None,
+            last_at: None,
+            last_rx: None,
+            hop_at: f64::NEG_INFINITY,
+            other_saves: None,
             saved: s.clone(),
             s,
             lang,
@@ -244,10 +336,10 @@ impl App {
             has_intel_mfg: system::has_intel_mfg(),
             hw: None,
             hw_rx: Some(rx),
-            page,
             frames: 0,
             check,
             task: None,
+            cache_mb: None,
             reco_pending_first: first_open,
             lang_arg,
             dialogs: VecDeque::new(),
@@ -257,16 +349,6 @@ impl App {
             opts: OptionsView::default(),
             running: (None, Vec::new()),
             tdr: (None, None),
-            last_crash: None,
-            donors: (Vec::new(), None),
-            scroll_to_donors: false,
-            preparing: None,
-            keys_tried: false,
-            cache_sizes: None,
-            cache_sizes_rx: None,
-            old_offered: false,
-            key_wait: None,
-            key_note: String::new(),
             root,
         };
         app.take_f10_changes();
@@ -324,7 +406,7 @@ impl App {
     }
 
     fn say_then(&mut self, text: impl Into<String>, kind: Kind, then: Then) {
-        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::Ok, yes: then, no: Then::Nothing, picks: Vec::new() });
+        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::Ok, yes: then, no: Then::Nothing });
     }
 
     /// A question: `yes` follows a Yes, nothing a No.
@@ -333,70 +415,50 @@ impl App {
     }
 
     fn ask_or(&mut self, text: impl Into<String>, kind: Kind, yes: Then, no: Then) {
-        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::YesNo, yes, no, picks: Vec::new() });
-    }
-
-    /// A question whose `lines` each have a box, all ticked; `yes` gets only the ticked ones
-    /// (a [`Then::Reco`] or [`Then::Profile`], its changes in the lines' order).
-    fn ask_picks(&mut self, text: impl Into<String>, lines: Vec<String>, yes: Then) {
-        let picks = lines.into_iter().map(|l| (l, true)).collect();
-        self.dialogs.push_back(Dialog { text: text.into(), kind: Kind::Question, ask: Ask::YesNo, yes, no: Then::Nothing, picks });
+        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::YesNo, yes, no });
     }
 
     /// The first dialog waiting, over the window (which takes nothing else meanwhile); what
     /// its answer leads to once answered. Enter is Yes (OK), Escape No, as Windows' box had.
     fn show_dialog(&mut self, ctx: &egui::Context) -> Option<Then> {
-        let untick = self.t("reco_untick").to_owned();
-        let (yes_label, no_label) = match self.dialogs.front()?.ask {
-            Ask::Ok => (self.t("b_ok").to_owned(), None),
-            Ask::YesNo => (self.t("b_yes").to_owned(), Some(self.t("b_no").to_owned())),
+        let d = self.dialogs.front()?;
+        let (yes_label, no_label) = match d.ask {
+            Ask::Ok => (self.t("b_ok"), None),
+            Ask::YesNo => (self.t("b_yes"), Some(self.t("b_no"))),
         };
-        let d = self.dialogs.front_mut()?;
-        let ok_only = d.ask == Ask::Ok;
         let (mark, color) = match d.kind {
-            Kind::Info => ("i", c::SUB),
-            Kind::Question => ("?", c::SUB),
-            Kind::Warning => ("!", Color32::from_rgb(232, 170, 60)),
-            Kind::Error => ("!", c::ACCENT),
+            Kind::Info => ("i", pal::AQUA),
+            Kind::Question => ("?", pal::AQUA),
+            Kind::Warning => ("!", pal::WARN),
+            Kind::Error => ("!", pal::BAD),
         };
         let mut answer = None;
-        let frame = egui::Frame::new().fill(c::CARD).stroke(Stroke::new(1.0, c::CARD_LINE)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(20));
-        let shown = egui::Modal::new(egui::Id::unique("dialog")).frame(frame).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
+        let frame = egui::Frame::new()
+            .fill(pal::POPUP)
+            .stroke(Stroke::new(1.0, glass::white(0.16)))
+            .corner_radius(CornerRadius::same(20))
+            .shadow(egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: glass::black(0.55) })
+            .inner_margin(egui::Margin::same(24));
+        let shown = egui::Modal::new(egui::Id::unique("dialog")).frame(frame).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
             let w = (ctx.content_rect().width() - 120.0).clamp(280.0, 560.0);
             ui.set_width(w);
-            let (before, after) = d.text.split_once(PICKS).unwrap_or((&d.text, ""));
             ui.horizontal_top(|ui| {
-                ui.label(RichText::new(mark).font(head_font(22.0)).color(color));
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(before.trim_end()).font(body()).color(c::TEXT)).wrap());
-                    if !d.picks.is_empty() {
-                        ui.add_space(8.0);
-                        // Long lists scroll: the box stays inside the window.
-                        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 300.0).max(120.0)).show(ui, |ui| {
-                            for (line, on) in &mut d.picks {
-                                ui.checkbox(on, RichText::new(line.as_str()).font(body()).color(if *on { c::TEXT } else { c::SUB }));
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(&untick).font(desc()).color(c::SUB));
-                        ui.add_space(8.0);
-                    }
-                    if !after.trim().is_empty() {
-                        ui.add(egui::Label::new(RichText::new(after.trim_start()).font(body()).color(c::TEXT)).wrap());
-                    }
-                });
+                let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                glass::on(ui.painter(), |cv| glass::arc(cv, r.center(), 15.0, 2.5, 0.0, std::f32::consts::TAU, false, |_| color));
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, mark, look::black_font(16.0), color);
+                ui.add_space(12.0);
+                ui.add(egui::Label::new(RichText::new(&d.text).font(look::body()).color(pal::TEXT)).wrap());
             });
             ui.add_space(16.0);
             // As tall as the buttons (a layout of its own would take the height left).
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), |ui| {
-                if let Some(no) = &no_label
-                    && button(ui, no, false, 96.0, 32.0).clicked()
+                if let Some(no) = no_label
+                    && look::button(ui, no, false, 96.0, 34.0).clicked()
                 {
                     answer = Some(false);
                 }
                 ui.add_space(8.0);
-                if button(ui, &yes_label, true, 96.0, 32.0).clicked() {
+                if look::button(ui, yes_label, true, 96.0, 34.0).clicked() {
                     answer = Some(true);
                 }
             });
@@ -407,29 +469,12 @@ impl App {
                 answer = Some(true);
             } else if shown.should_close() && !shown.backdrop_response.clicked() {
                 // Escape (a click beside the box does not answer it).
-                answer = Some(ok_only);
+                answer = Some(d.ask == Ask::Ok);
             }
         }
         let yes = answer?;
         let d = self.dialogs.pop_front()?;
-        if !yes {
-            return Some(d.no);
-        }
-        if d.picks.is_empty() {
-            return Some(d.yes);
-        }
-        let keep: Vec<bool> = d.picks.iter().map(|p| p.1).collect();
-        Some(match d.yes {
-            Then::Reco(ours, game) => {
-                let (ours, game) = picked(ours, game, &keep);
-                Then::Reco(ours, game)
-            }
-            Then::Profile(ours, game) => {
-                let (ours, game) = picked(ours, game, &keep);
-                Then::Profile(ours, game)
-            }
-            other => other,
-        })
+        Some(if yes { d.yes } else { d.no })
     }
 
     /// What an answer leads to.
@@ -441,26 +486,10 @@ impl App {
             Then::Saves(Some(folder)) => self.import_saves(&folder),
             Then::ImportSaves(from) => self.replace_saves(&from),
             Then::Report(crash, when) => self.report(&crash, &when),
-            Then::Reco(changes, game) => {
+            Then::Reco(changes) => {
                 for (k, v) in changes {
                     self.s.set(k, v);
                 }
-                self.write_game_options(&game);
-            }
-            Then::Profile(changes, game) => {
-                // Ultra turned off puts the game's options back, as its switch does.
-                let was_ultra = self.s.on("quality_ultra");
-                for (k, v) in changes {
-                    self.s.set(k, v);
-                }
-                if was_ultra
-                    && !self.s.on("quality_ultra")
-                    && let Some(layer) = &self.root.layer
-                    && let Err(e) = play::ultra_off(layer, self.s.get("game_dir"))
-                {
-                    self.say(format!("{}: {e}", self.t("opt_not_written")), Kind::Warning);
-                }
-                self.write_game_options(&game);
             }
             Then::Play(n) => self.play(ctx, n),
             Then::EndGame(pids) => {
@@ -499,31 +528,7 @@ impl App {
             }
             Then::ClearCache(dir) => {
                 services::clear_cache(&dir);
-                self.cache_sizes = None;
-            }
-            Then::RemoveOld(dirs) => {
-                if paths::game_running() {
-                    self.say(self.t("m_close_game"), Kind::Warning);
-                } else {
-                    let freed = self.cache_sizes.as_ref().map_or(0, |s| s.old_mb);
-                    let stayed = cachesize::remove(&dirs);
-                    self.cache_sizes = None;
-                    if stayed == 0 {
-                        self.say(fmt(self.t("m_cache_old_removed"), &[&cachesize::gb(freed, self.comma())]), Kind::Info);
-                    } else {
-                        self.say(self.t("m_cache_in_use"), Kind::Warning);
-                    }
-                }
-            }
-            Then::DeclineOld(mb) => self.s.set("cache_old_seen", mb.to_string()),
-            Then::ClearDriver(dirs) => {
-                if paths::game_running() {
-                    self.say(self.t("m_close_game"), Kind::Warning);
-                } else {
-                    let stayed: usize = dirs.iter().map(|d| cachesize::empty(d)).sum();
-                    self.cache_sizes = None;
-                    self.say(self.t(if stayed == 0 { "m_driver_cleared" } else { "m_cache_in_use" }).to_owned(), if stayed == 0 { Kind::Info } else { Kind::Warning });
-                }
+                self.cache_mb = None;
             }
             Then::MoveCache(from, to) => {
                 if paths::game_running() {
@@ -536,6 +541,7 @@ impl App {
                 let dir = self.s.get("game_dir").to_owned();
                 self.s.reset(&dir);
             }
+            Then::Restore(backup) => self.restore_saves(&backup),
             Then::VirtualMemory => {
                 let _ = std::process::Command::new("SystemPropertiesPerformance.exe").spawn();
             }
@@ -571,7 +577,7 @@ impl App {
     }
 
     fn start_check(&mut self) {
-        if !self.root.packaged {
+        if !self.root.updatable() {
             self.check = Check::Dev;
             return;
         }
@@ -589,8 +595,14 @@ impl App {
     fn first_frames(&mut self, ctx: &egui::Context) {
         self.frames += 1;
         if self.frames == 2 {
-            dark_title_bar();
+            win_fx::apply(win_fx::Backdrop::of(self.s.get("lf_backdrop")));
             update::tidy(&self.root);
+            // The card's memory now, and the last run's log, read on threads of their own.
+            let wake = ctx.clone();
+            self.vram_rx = Some(vram::watch(std::time::Duration::from_secs(2), move || wake.request_repaint()));
+            self.read_last_run(ctx);
+            // The frog leaps once as the window opens.
+            self.hop_at = ctx.input(|i| i.time);
         }
         if self.frames != 3 {
             return;
@@ -600,11 +612,6 @@ impl App {
         self.offer_crash();
         if self.s.get("update_check") == "on" {
             self.start_check();
-            let (tx, rx) = channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(donors::fetch().unwrap_or_default());
-            });
-            self.donors.1 = Some(rx);
         }
         ctx.request_repaint();
     }
@@ -619,7 +626,7 @@ impl App {
         if !play::has_fsr(layer) {
             sets.push(deps::Set::Fsr);
         }
-        if self.has_nvidia && !play::has_dlss_all(layer) {
+        if self.has_nvidia && !play::has_dlss(layer) {
             sets.push(deps::Set::Dlss);
         }
         self.ask(self.t("m_deps_first"), Kind::Question, Then::Deps(sets));
@@ -719,7 +726,7 @@ impl App {
             what = what.chars().take(300).collect::<String>() + "...";
         }
         let when = paths::local_time(crash.when);
-        let ask = format!("{}\n\n{}", fmt(self.t("m_crash_found"), &[&when, &what]), self.t(services::crash_hint(&crash.what)));
+        let ask = fmt(self.t("m_crash_found"), &[&when, &what]);
         self.ask(ask, Kind::Warning, Then::Report(crash, when));
     }
 
@@ -730,7 +737,8 @@ impl App {
             self.say(self.t("m_no_zip"), Kind::Warning);
         }
         let hw = self.hw.clone().unwrap_or_else(|| system::hardware(Some(&layer)));
-        let url = services::report_url(crash, &self.root.version, &hw.gpu, hw.vram_gb, hw.ram_gb, when, zip.as_deref());
+        let version = format!("{} (Clancy {})", self.root.shown_version(), self.root.version);
+        let url = services::report_url(crash, &version, &hw.gpu, hw.vram_gb, hw.ram_gb, when, zip.as_deref());
         paths::open(&url);
     }
 
@@ -754,43 +762,17 @@ impl App {
                     "stream_budget" => self.t("budget"),
                     "frame_generation" => self.t("framegen"),
                     "texture_upgrades" => self.t("upgrades"),
-                    "dlss_version" => self.t("dlss_version"),
-                    "hdr" => self.t("hdr"),
                     _ => self.t("texture"),
                 };
-                let (from, to) = if key == "hdr" {
-                    let word = |v: &str| self.t(if v == "on" { "on" } else { "off" }).to_owned();
-                    (word(&now), word(&want))
-                } else {
-                    (self.label_of(key, &now), self.label_of(key, &want))
-                };
-                lines.push(format!("{name}: {from}  ->  {to}"));
+                lines.push(format!("{name}: {}  ->  {}", self.label_of(key, &now), self.label_of(key, &want)));
                 changes.push((key, want));
             }
         }
-        // The game's own options: the crowd and traffic by the processor, the distances on
-        // small cards.
-        let mut game = Vec::new();
-        for (key, want) in system::recommendation_game(&hw) {
-            let default = if key.ends_with("_density") { "100%" } else { "1" };
-            let now = self.game_option(key, default);
-            if now != want {
-                let name = match key {
-                    "crowd_density" => self.t("dens_crowd"),
-                    "traffic_density" => self.t("dens_traffic"),
-                    "object_detail_distance" => self.t("dist_render"),
-                    "grass_lod" => self.t("dist_grass"),
-                    _ => self.t("dist_textures"),
-                };
-                let shown = |v: &str| v.replace('.', if self.comma() { "," } else { "." });
-                lines.push(format!("{name}: {}  ->  {}", shown(&now), shown(&want)));
-                game.push((key, want));
-            }
+        if hw.ram_gb > 0.0 && hw.ram_gb < 15.5 {
+            lines.push(self.t("reco_ram").to_owned());
         }
-        // A note, not a change: it goes above the boxes.
-        let ram = if hw.ram_gb > 0.0 && hw.ram_gb < 15.5 { format!("{}\n\n", self.t("reco_ram")) } else { String::new() };
-        let pc = if hw.cpu.is_empty() { format!("{}, {:.0} GB", hw.gpu, hw.vram_gb) } else { format!("{}, {:.0} GB, {}", hw.gpu, hw.vram_gb, hw.cpu) };
-        if changes.is_empty() && game.is_empty() {
+        let pc = format!("{}, {:.0} GB", hw.gpu, hw.vram_gb);
+        if changes.is_empty() {
             if !first && !again {
                 self.say(fmt(self.t("m_reco_same"), &[&pc]), Kind::Info);
             }
@@ -803,80 +785,7 @@ impl App {
         } else {
             "m_reco"
         };
-        self.ask_picks(fmt(self.t(key), &[&pc, &format!("{ram}{PICKS}")]), lines, Then::Reco(changes, game));
-    }
-
-    /// The game's own options `values` written into its `settings.ini` (live while it runs).
-    fn write_game_options(&mut self, values: &[(&'static str, String)]) {
-        if values.is_empty() {
-            return;
-        }
-        let written = self.root.layer.as_ref().and_then(|l| options::Files::of(l, self.s.get("game_dir"))).map(|files| options::set_values(&files.settings, values));
-        if let Some(Err(e)) = written {
-            self.say(format!("{}: {e}", self.t("opt_not_written")), Kind::Warning);
-        }
-        self.opts.read = None;
-    }
-
-    /// A game option's value in its `settings.ini` now (`default` where it has none).
-    fn game_option(&self, key: &str, default: &str) -> String {
-        self.root
-            .layer
-            .as_ref()
-            .and_then(|l| options::Files::of(l, self.s.get("game_dir")))
-            .and_then(|f| options::value_in(&options::read_text(&f.settings), key))
-            .unwrap_or_else(|| default.to_owned())
-    }
-
-    /// A Graphics profile: what it changes, asked before it is applied.
-    fn profile(&mut self, which: system::Profile) {
-        let Some(hw) = self.hw.clone() else { return };
-        let (ours, game) = system::profile(&hw, which);
-        let mut lines = Vec::new();
-        let mut changes = Vec::new();
-        for (key, want) in ours {
-            let now = self.s.get(key).to_owned();
-            if now != want {
-                let name = match key {
-                    "upscaler" => self.t("upscaler"),
-                    "frame_rate" => self.t("rate"),
-                    "console" => self.t("console"),
-                    "frame_generation" => self.t("framegen"),
-                    "quality_ultra" => self.t("ultra"),
-                    _ => self.t("texture"),
-                };
-                let (from, to) = if key == "quality_ultra" { (self.t("on").to_owned(), self.t("off").to_owned()) } else { (self.label_of(key, &now), self.label_of(key, &want)) };
-                lines.push(format!("{name}: {from}  ->  {to}"));
-                changes.push((key, want));
-            }
-        }
-        let mut options = Vec::new();
-        for (key, want) in game {
-            let default = if key.ends_with("_density") { "100%" } else { "1" };
-            let now = self.game_option(key, default);
-            if now != want {
-                let name = match key {
-                    "object_detail_distance" => self.t("dist_render"),
-                    "grass_lod" => self.t("dist_grass"),
-                    "crowd_density" => self.t("dens_crowd"),
-                    "traffic_density" => self.t("dens_traffic"),
-                    _ => self.t("dist_textures"),
-                };
-                let shown = |v: &str| v.replace('.', if self.comma() { "," } else { "." });
-                lines.push(format!("{name}: {}  ->  {}", shown(&now), shown(&want)));
-                options.push((key, want));
-            }
-        }
-        let name = self.t(match which {
-            system::Profile::Light => "prof_light",
-            system::Profile::Balanced => "prof_balanced",
-            system::Profile::High => "prof_high",
-        });
-        if lines.is_empty() {
-            self.say(fmt(self.t("m_profile_same"), &[name]), Kind::Info);
-            return;
-        }
-        self.ask_picks(fmt(self.t("m_profile"), &[name, PICKS]), lines, Then::Profile(changes, options));
+        self.ask(fmt(self.t(key), &[&pc, &lines.join("\n")]), Kind::Question, Then::Reco(changes));
     }
 
     /// The label a picker shows for `value` of `key`.
@@ -980,11 +889,6 @@ impl App {
                 v
             }
             "fsr_version" => vec![("newest".into(), t("v_newest")), ("3.1".into(), "FSR 3.1".into())],
-            "dlss_version" => vec![
-                ("newest".into(), format!("{} ({})", t("v_newest"), deps::DLSS_VERSION)),
-                (deps::DLSS_OLDER[0].0.into(), deps::DLSS_OLDER[0].0.into()),
-                (deps::DLSS_OLDER[1].0.into(), format!("{} ({})", deps::DLSS_OLDER[1].0, t("v_dlss_cnn"))),
-            ],
             "sharpening" => {
                 let mut v = vec![("default".to_owned(), t("v_sharp_default")), ("off".to_owned(), t("v_off_f"))];
                 for x in ["0.2", "0.4", "0.6", "0.8"] {
@@ -1052,18 +956,11 @@ impl App {
     /// Yes goes on from the next check.
     fn play(&mut self, ctx: &egui::Context, from: u8) {
         let Some(layer) = self.root.layer.clone() else { return };
-        // A card without what the game's pipelines need: said plainly, rather than the game
-        // closing at once with no word.
-        if from == 0 && self.hw.as_ref().is_some_and(|h| h.unsupported) {
-            let gpu = self.hw.as_ref().map_or_else(String::new, |h| h.gpu.clone());
-            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu]), Kind::Error);
-            return;
-        }
         if from == 0 {
             match self.game_state() {
                 GameExe::Ok => {}
                 other => {
-                    self.page = 0;
+                    self.sheet = Sheet::Saves;
                     let msg = match other {
                         GameExe::Empty(n) => fmt(self.t("m_game_empty"), &[&paths::format_bytes(n)]),
                         GameExe::Cloud => self.t("m_game_cloud").to_owned(),
@@ -1088,7 +985,7 @@ impl App {
             return;
         }
         if from <= 2 && !play::has_agility(Some(&layer)) {
-            self.page = 0;
+            self.sheet = Sheet::Perf;
             self.ask(self.t("m_agility"), Kind::Warning, Then::Play(3));
             return;
         }
@@ -1129,6 +1026,12 @@ impl App {
             self.say_then(fmt(self.t("m_rebar"), &[self.t("rebar_tip")]), Kind::Info, Then::Play(7));
             return;
         }
+        // [larp-leapfrog] The overlap written off where the fork's file does not name it, so that
+        // what the Performance panel shows is what runs.
+        if let Err(e) = fork::ensure_explicit(&layer.bin) {
+            eprintln!("{}: {e}", fork::ENV_FILE);
+        }
+        self.fork_env = fork::ForkEnv::load(&layer.bin.join(fork::ENV_FILE));
         self.save_choices();
         match play::start(&self.s, &layer) {
             // Choices that did not reach the game are said, and the launcher stays to say it.
@@ -1143,32 +1046,6 @@ impl App {
             Err(e) => {
                 self.say(fmt(self.t("m_failed"), &[&e.to_string()]), Kind::Error);
             }
-        }
-    }
-
-    /// Tools' Prepare: the game started only to make the shaders earlier games used
-    /// ([`play::prepare`]), when there is a list of them and the game is not running.
-    fn prepare_shaders(&mut self) {
-        let Some(layer) = self.root.layer.clone() else {
-            self.say(self.t("m_no_layer"), Kind::Warning);
-            return;
-        };
-        if self.game_state() != GameExe::Ok {
-            self.say(self.t("m_folder"), Kind::Warning);
-            return;
-        }
-        if !paths::game_processes_of(&layer.exe).is_empty() || paths::game_running() {
-            self.say(self.t("m_close_game"), Kind::Warning);
-            return;
-        }
-        if !play::has_pipeline_list(&self.s, &layer) {
-            self.say(self.t("m_prepare_none"), Kind::Info);
-            return;
-        }
-        self.save_choices();
-        match play::prepare(&self.s, &layer) {
-            Ok(child) => self.preparing = Some((child, std::time::Instant::now())),
-            Err(e) => self.say(fmt(self.t("m_failed"), &[&e.to_string()]), Kind::Error),
         }
     }
 
@@ -1274,80 +1151,11 @@ impl App {
                     let _ = tx.send(result.map_err(told));
                 });
             }
-            Work::NativeKeys(on, _) => {
-                let on = *on;
-                let game = PathBuf::from(self.s.get("game_dir").trim());
-                std::thread::spawn(move || {
-                    let result = if on { nativekeys::install(&layer.bin, &game, &p) } else { nativekeys::uninstall(&layer.bin, &game) };
-                    let _ = tx.send(result.map_err(told));
-                });
-            }
         }
         self.task = Some(Task { work, progress, done: rx });
     }
 
-    /// Whether numbers in this language take a decimal comma.
-    fn comma(&self) -> bool {
-        !matches!(self.lang.code(), "en" | "zh-CN" | "zh-TW")
-    }
-
     fn poll(&mut self, ctx: &egui::Context) {
-        // The shader caches' sizes, measured once (again after a cleanup); with old pipeline
-        // folders past 3 GB, their removal is offered once a session.
-        if self.cache_sizes.is_none()
-            && self.cache_sizes_rx.is_none()
-            && let Some(layer) = &self.root.layer
-        {
-            let cache = paths::cache_dir(&layer.home, self.s.get("cache_dir"));
-            let (tx, rx) = channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(cachesize::measure(&cache));
-            });
-            self.cache_sizes_rx = Some(rx);
-        }
-        if let Some(rx) = &self.cache_sizes_rx
-            && let Ok(sizes) = rx.try_recv()
-        {
-            self.cache_sizes_rx = None;
-            let seen = self.s.get("cache_old_seen").parse::<u64>().unwrap_or(0);
-            if !self.old_offered && sizes.old_mb >= 3072 && sizes.old_mb >= seen + 2048 && !paths::game_running() {
-                self.old_offered = true;
-                let text = fmt(self.t("m_cache_old_offer"), &[&cachesize::gb(sizes.old_mb, self.comma())]);
-                self.ask_or(text, Kind::Question, Then::RemoveOld(sizes.old.clone()), Then::DeclineOld(sizes.old_mb));
-            }
-            self.cache_sizes = Some(sizes);
-            ctx.request_repaint();
-        }
-        // The native keyboard and mouse controls, an optional mod (Mods) for keyboard and mouse
-        // players: once turned on, set up again by themselves when the game's folder lost them
-        // or an older launcher put them there.
-        if !self.keys_tried && self.task.is_none() && self.ok() && self.s.on("native_keys") {
-            self.keys_tried = true;
-            // Not there, or put there by an older launcher (its installer keeps the player's
-            // changed bindings); one the player set up by hand is left as it is.
-            let ours = self.s.get("native_keys_version");
-            if !nativekeys::installed(Path::new(self.s.get("game_dir").trim())) || (!ours.is_empty() && ours != nativekeys::VERSION) {
-                self.start_task(Work::NativeKeys(true, true));
-            }
-        }
-        // The shaders' preparation: said when the game it started has left.
-        if let Some((child, began)) = &mut self.preparing
-            && let Ok(Some(status)) = child.try_wait()
-        {
-            let took = clock(began.elapsed());
-            self.preparing = None;
-            if status.success() {
-                self.say(fmt(self.t("m_prepared"), &[&took]), Kind::Info);
-            } else {
-                let code = status.code().map_or_else(|| "?".to_owned(), |c| format!("{c:#x}"));
-                self.say(fmt(self.t("m_prepare_failed"), &[&code]), Kind::Warning);
-            }
-        }
-        if let Some(rx) = &self.donors.1
-            && let Ok(list) = rx.try_recv()
-        {
-            self.donors = (list, None);
-        }
         if let Some(rx) = &self.hw_rx
             && let Ok(hw) = rx.try_recv()
         {
@@ -1366,7 +1174,7 @@ impl App {
         if let Check::Checking(rx) = &self.check
             && let Ok(r) = rx.try_recv()
         {
-            let mine = update::order_of(&self.root.version);
+            let mine = update::order_of(self.root.shown_version());
             self.check = match r {
                 Ok(Some(rel)) if mine.is_some_and(|m| rel.order > m) => Check::New(rel),
                 Ok(_) => Check::Latest,
@@ -1387,11 +1195,11 @@ impl App {
                     self.say(e, Kind::Warning);
                 }
                 (Some(Work::MoveCache(_, to)), Ok(_)) => {
-                    self.cache_sizes = None;
+                    self.cache_mb = None;
                     self.say(fmt(self.t("m_cache_moved"), &[&to.display().to_string()]), Kind::Info);
                 }
                 (Some(Work::MoveCache(..)), Err(e)) => {
-                    self.cache_sizes = None;
+                    self.cache_mb = None;
                     self.say(fmt(self.t("m_cache_move_bad"), &[&e]), Kind::Warning);
                 }
                 (Some(Work::OptiScaler(part, _)), result) => {
@@ -1402,19 +1210,6 @@ impl App {
                         (_, Err(e)) => self.say(fmt(self.t("m_os_failed"), &[&e]), Kind::Warning),
                     }
                 }
-                (Some(Work::NativeKeys(on, quiet)), result) => match result {
-                    Ok(_) if on => {
-                        self.s.set("native_keys_version", nativekeys::VERSION);
-                        if !quiet {
-                            self.say(fmt(self.t("m_keys_done"), &[nativekeys::VERSION]), Kind::Info);
-                        }
-                    }
-                    Ok(_) => {
-                        self.s.set("native_keys_version", "");
-                        self.say(self.t("m_keys_removed").to_owned(), Kind::Info);
-                    }
-                    Err(e) => self.say(fmt(self.t("m_keys_failed"), &[&e]), Kind::Warning),
-                },
                 (Some(Work::Deps(_)), Ok(lines)) => {
                     self.say(fmt(self.t("m_deps_done"), &[&lines.join("
 ")]), Kind::Info);
@@ -1434,6 +1229,25 @@ impl App {
                 (None, _) => {}
             }
         }
+        if let Some(rx) = &self.fork_exe_rx
+            && let Ok(is) = rx.try_recv()
+        {
+            self.fork_exe = is;
+            self.fork_exe_rx = None;
+        }
+        if let Some(rx) = &self.vram_rx {
+            // The newest read (several may wait after a pause).
+            while let Ok(v) = rx.try_recv() {
+                self.vram = Some(v);
+            }
+        }
+        if let Some(rx) = &self.last_rx
+            && let Ok((run, at)) = rx.try_recv()
+        {
+            self.last = run;
+            self.last_at = at;
+            self.last_rx = None;
+        }
         if let Some(rx) = &self.tdr.1
             && let Ok(code) = rx.try_recv()
         {
@@ -1445,14 +1259,23 @@ impl App {
                 None => {}
             }
         }
+        // Windows holding the PC below its speed (battery saver, the battery, a saving plan or
+        // power mode): a note on the cockpit while it lasts, read again every few seconds.
+        if self.power.0.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(5)) {
+            self.power = (Some(std::time::Instant::now()), system::power_limit());
+        }
         // This folder's game, looked for once a second (a process list each frame would cost).
         if let Some(layer) = &self.root.layer
             && self.running.0.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
         {
             self.running = (Some(std::time::Instant::now()), paths::game_processes_of(&layer.exe));
         }
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() || self.tdr.1.is_some() || self.preparing.is_some() {
+        // [larp-leapfrog] The window rests while nothing moves: woken each second only while this
+        // folder's game runs, so that "Terminar juego" turns back into PLAY when it ends.
+        if !self.running.1.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() || self.fork_exe_rx.is_some() || self.last_rx.is_some() || self.tdr.1.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
@@ -1465,77 +1288,163 @@ impl App {
         let rel = rel.clone();
         let bytes = clancy_net::size(&rel.zip_url()).unwrap_or(18 << 20);
         let mb = ((bytes as f64) / f64::from(1u32 << 20)).round().max(1.0);
-        let ask = fmt(self.t("m_update"), &[&self.root.version, &rel.version_text(), &format!("{mb:.0}")]);
+        let ask = fmt(self.t("m_update"), &[self.root.shown_version(), &rel.version_text(), &format!("{mb:.0}")]);
         self.ask(ask, Kind::Question, Then::Update(rel));
     }
 
+    /// Ctrl+1/2/3 open the panels, Escape closes the one open; Enter is PLAY on the cockpit.
     fn keys(&mut self, ctx: &egui::Context) -> bool {
         let mut play = false;
+        let quiet = !egui::Popup::is_any_open(ctx) && self.dialogs.is_empty();
         ctx.input(|i| {
             if i.modifiers.ctrl && !i.modifiers.alt {
-                let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5];
-                for (n, k) in keys.iter().enumerate() {
-                    if i.key_pressed(*k) {
-                        self.page = n;
+                for (k, sheet) in [(egui::Key::Num1, Sheet::Saves), (egui::Key::Num2, Sheet::Perf), (egui::Key::Num3, Sheet::Settings)] {
+                    if i.key_pressed(k) {
+                        self.sheet = if self.sheet == sheet { Sheet::None } else { sheet };
                     }
                 }
-                if i.key_pressed(egui::Key::PageDown) {
-                    self.page = (self.page + 1) % PAGES.len();
-                }
-                if i.key_pressed(egui::Key::PageUp) {
-                    self.page = (self.page + PAGES.len() - 1) % PAGES.len();
-                }
+            } else if i.key_pressed(egui::Key::Escape) && quiet && self.sheet != Sheet::None {
+                self.sheet = Sheet::None;
             } else if i.key_pressed(egui::Key::Enter) && !i.modifiers.any() {
                 play = true;
             }
         });
-        play && !egui::Popup::is_any_open(ctx) && self.task.is_none() && self.dialogs.is_empty() && self.folder_rx.is_none()
+        play && quiet && self.sheet == Sheet::None && self.task.is_none() && self.folder_rx.is_none()
     }
 }
+// ---- [larp-leapfrog] the fork's work: the last run, the saves, the switches ----
 
-use egui::Widget as _;
+impl App {
+    /// The last run's log read on a thread of its own (once at the start, then when it changed
+    /// and the game is done writing it: not while a game runs).
+    fn read_last_run(&mut self, ctx: &egui::Context) {
+        let Some(layer) = &self.root.layer else { return };
+        if self.last_rx.is_some() {
+            return;
+        }
+        let log = layer.home.join("logs").join("play.log");
+        let (tx, rx) = channel();
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let at = std::fs::metadata(&log).and_then(|m| m.modified()).ok();
+            let _ = tx.send((lastrun::read(&log), at));
+            wake.request_repaint();
+        });
+        self.last_rx = Some(rx);
+    }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// When the window gets the focus back: the log read again if a game wrote it since (and has
+    /// been quiet for 10 s), the fork's file again (it can be edited by hand).
+    fn on_focus(&mut self, ctx: &egui::Context) {
+        let Some(layer) = self.root.layer.clone() else { return };
+        self.fork_env = fork::ForkEnv::load(&layer.bin.join(fork::ENV_FILE));
+        let log = layer.home.join("logs").join("play.log");
+        let Ok(at) = std::fs::metadata(&log).and_then(|m| m.modified()) else { return };
+        let quiet = at.elapsed().is_ok_and(|e| e.as_secs() >= 10);
+        if Some(at) != self.last_at && quiet && !paths::game_running() {
+            self.read_last_run(ctx);
+        }
+    }
+
+    /// The title's data folder (`data\<title>`), where `saves` and its backups are.
+    fn title_dir(&self) -> Option<PathBuf> {
+        let layer = self.root.layer.as_ref()?;
+        Some(fork::title_dir(&layer.home, paths::title_id(self.s.get("game_dir")).as_deref()))
+    }
+
+    /// The saves backed up by hand into `data\<title>\saves_respaldo_<time>`.
+    fn backup_now(&mut self) {
+        let Some(title) = self.title_dir() else {
+            self.say(self.t("m_no_layer"), Kind::Warning);
+            return;
+        };
+        let id = title.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match fork::backup_saves(&title, &paths::stamp_now(), "") {
+            Ok(Some(to)) => self.say(fmt(self.t("m_sv_done"), &[&to.display().to_string()]), Kind::Info),
+            Ok(None) => self.say(fmt(self.t("m_sv_none"), &[&id]), Kind::Info),
+            Err(e) => self.say(fmt(self.t("m_sv_failed"), &[&e.to_string()]), Kind::Warning),
+        }
+    }
+
+    /// Asks before a backup's saves are put in place.
+    fn ask_restore(&mut self, name: &str, saves: PathBuf) {
+        if paths::game_running() {
+            self.say(self.t("m_close_game"), Kind::Warning);
+        } else {
+            self.ask(fmt(self.t("m_sv_restore"), &[name]), Kind::Question, Then::Restore(saves));
+        }
+    }
+
+    fn restore_saves(&mut self, backup: &std::path::Path) {
+        if paths::game_running() {
+            self.say(self.t("m_close_game"), Kind::Warning);
+            return;
+        }
+        let Some(title) = self.title_dir() else { return };
+        match fork::restore_saves(&title, backup, &paths::stamp_now()) {
+            Ok(aside) => {
+                let was = aside.map_or_else(|| "-".to_owned(), |a| a.display().to_string());
+                self.say(fmt(self.t("m_sv_restored"), &[&was]), Kind::Info);
+            }
+            Err(e) => self.say(fmt(self.t("m_sv_failed"), &[&e.to_string()]), Kind::Warning),
+        }
+    }
+
+    /// A new folder for the shader cache (upstream 1.8): kept, and what the old one holds
+    /// offered to move there (a cache left behind means every shader compiled again).
+    fn cache_folder_chosen(&mut self, to: PathBuf) {
+        let Some(layer) = self.root.layer.clone() else { return };
+        let from = paths::cache_dir(&layer.home, self.s.get("cache_dir"));
+        if paths::nested(&from, &to) && from != to {
+            self.say(self.t("m_cache_nested"), Kind::Warning);
+            return;
+        }
+        if to == layer.home.join("cache") {
+            self.s.set("cache_dir", "");
+        } else {
+            self.s.set("cache_dir", to.display().to_string().trim_end_matches('\\'));
+        }
+        self.cache_mb = None;
+        let mb = paths::folder_mb(&from);
+        if from != to && mb > 0 {
+            let ask = fmt(self.t("m_cache_move"), &[&mb.to_string(), &to.display().to_string()]);
+            self.ask(ask, Kind::Question, Then::MoveCache(from, to));
+        }
+    }
+
+    /// The fork's file written (after a switch changed).
+    fn save_env(&mut self) {
+        let Some(layer) = self.root.layer.clone() else {
+            self.say(self.t("m_no_layer"), Kind::Warning);
+            return;
+        };
+        let path = layer.bin.join(fork::ENV_FILE);
+        if let Err(e) = self.fork_env.save(&path) {
+            self.say(fmt(self.t("m_lf_write"), &[&path.display().to_string(), &e.to_string()]), Kind::Warning);
+        }
+    }
+
+    /// The draws of a frame (eframe's `ui`, and the preview's).
+    pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.first_frames(&ctx);
+        if ctx.input(|i| i.focused) != ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("lf-focused")).unwrap_or(true)) {
+            let focused = ctx.input(|i| i.focused);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lf-focused"), focused));
+            if focused && self.frames > 3 {
+                self.on_focus(&ctx);
+            }
+        }
         self.poll(&ctx);
         let enter = self.keys(&ctx);
-        let nav_w = {
-            let widest = PAGES.iter().map(|p| ctx.fonts_mut(|f| f.layout_no_wrap(self.t(p.1).to_owned(), head_font(12.5), c::TEXT).size().x)).fold(0.0, f32::max);
-            (12.0 + 44.0 + widest + 24.0).max(224.0)
-        };
-        // The side bar the window's full height (the mark at its top, the pages, the supporters),
-        // then the footer (the status and PLAY) under the page.
-        egui::Panel::left("nav").exact_size(nav_w).resizable(false).frame(egui::Frame::new().fill(c::BASE)).show(ui, |ui| self.nav(ui));
-        egui::Panel::bottom("footer").exact_size(76.0).frame(egui::Frame::new().fill(c::BASE)).show(ui, |ui| self.footer(ui, &ctx, 0.0));
-        // The page on a rounded panel of its own, lifted off the window's ground.
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(c::BASE).inner_margin(egui::Margin { left: 0, right: 12, top: 12, bottom: 0 })).show(ui, |ui| {
-            egui::Frame::new().fill(c::PAGE).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin { left: 36, right: 14, top: 26, bottom: 6 }).show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 22, top: 0, bottom: 20 }).show(ui, |ui| {
-                    ui.set_width((ui.available_width()).max(360.0));
-                    let id = PAGES[self.page].0;
-                    if id != "home" {
-                        page_title(ui, self.t(PAGES[self.page].1), self.t(&format!("sub_{id}")));
-                    }
-                    match self.page {
-                        0 => self.page_home(ui),
-                        1 => self.page_graphics(ui),
-                        2 => self.page_controls(ui),
-                        3 => self.page_game_mods(ui),
-                        _ => self.page_support(ui),
-                    }
-                });
-            });
-            });
-        });
-        self.s.set("last_tab", PAGES[self.page].0);
-        // The mods folders read again when the Mods page is next shown.
-        if PAGES[self.page].0 != "game_mods" {
-            self.mods_view = None;
-        }
+        // The background: the backdrop's veil (or the solid gradient) and the pond's light.
+        let screen = ctx.content_rect();
+        let glass_on = win_fx::glass_active();
+        glass::on(&ctx.layer_painter(egui::LayerId::background()), |cv| glass::background(cv, screen, glass_on));
+        egui::Panel::top("title").exact_size(look::TITLE_H).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| self.title_bar(ui));
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.cockpit(ui));
+        self.sheets(&ctx);
+        resize_edges(ui);
         if enter && self.root.layer.is_some() {
             self.play(&ctx, 0);
         }
@@ -1547,4 +1456,83 @@ impl eframe::App for App {
             self.save_choices();
         }
     }
+}
+
+/// The window's edges and corners resize it (it has no system frame).
+fn resize_edges(ui: &mut egui::Ui) {
+    use egui::{CursorIcon, ResizeDirection as D, pos2};
+    let ctx = ui.ctx().clone();
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
+        return;
+    }
+    let r = ctx.content_rect();
+    let (e, k) = (5.0, 12.0);
+    let zones = [
+        (egui::Rect::from_min_max(r.min, pos2(r.left() + k, r.top() + k)), D::NorthWest, CursorIcon::ResizeNwSe),
+        (egui::Rect::from_min_max(pos2(r.right() - k, r.top()), pos2(r.right(), r.top() + k)), D::NorthEast, CursorIcon::ResizeNeSw),
+        (egui::Rect::from_min_max(pos2(r.left(), r.bottom() - k), pos2(r.left() + k, r.bottom())), D::SouthWest, CursorIcon::ResizeNeSw),
+        (egui::Rect::from_min_max(pos2(r.right() - k, r.bottom() - k), r.max), D::SouthEast, CursorIcon::ResizeNwSe),
+        (egui::Rect::from_min_max(r.min, pos2(r.right(), r.top() + e)), D::North, CursorIcon::ResizeVertical),
+        (egui::Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), D::South, CursorIcon::ResizeVertical),
+        (egui::Rect::from_min_max(r.min, pos2(r.left() + e, r.bottom())), D::West, CursorIcon::ResizeHorizontal),
+        (egui::Rect::from_min_max(pos2(r.right() - e, r.top()), r.max), D::East, CursorIcon::ResizeHorizontal),
+    ];
+    for (n, (rect, dir, cursor)) in zones.into_iter().enumerate() {
+        let resp = ui.interact(rect, ui.scope_id().with(("lf-resize", n)), Sense::drag());
+        if resp.hovered() || resp.dragged() {
+            ctx.set_cursor_icon(cursor);
+        }
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+            break;
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+
+    /// See-through: the window paints its own background (over the backdrop, or opaque).
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+}
+
+/// The window's icon: the frog on a rounded square of the pond's ink, 32 x 32 (4 x 4 samples a
+/// pixel).
+pub fn window_icon() -> egui::IconData {
+    let n = 32usize;
+    let parts = glass::frog_parts(0.0);
+    let ink = pal::SOLID_TOP.to_array();
+    let mut rgba = vec![0u8; n * n * 4];
+    for y in 0..n {
+        for x in 0..n {
+            let (mut acc, mut cover) = ([0f32; 3], 0f32);
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let (fx, fy) = (x as f32 + (sx as f32 + 0.5) / 4.0, y as f32 + (sy as f32 + 0.5) / 4.0);
+                    // The rounded square (radius 8).
+                    let (cx, cy) = (fx.clamp(8.0, 24.0), fy.clamp(8.0, 24.0));
+                    if (fx - cx).powi(2) + (fy - cy).powi(2) > 64.0 {
+                        continue;
+                    }
+                    cover += 1.0 / 16.0;
+                    // The frog in the square's middle 26 pixels.
+                    let p = egui::pos2((fx - 3.0) / 26.0, (fy - 3.0) / 26.0);
+                    let c = glass::frog_color_at(&parts, p).map_or(ink, |c| c.to_array());
+                    for i in 0..3 {
+                        acc[i] += f32::from(c[i]) / 16.0;
+                    }
+                }
+            }
+            if cover <= 0.0 {
+                continue;
+            }
+            let i = (y * n + x) * 4;
+            rgba[i..i + 4].copy_from_slice(&[(acc[0] / cover) as u8, (acc[1] / cover) as u8, (acc[2] / cover) as u8, (cover * 255.0) as u8]);
+        }
+    }
+    egui::IconData { rgba, width: n as u32, height: n as u32 }
 }

@@ -4,18 +4,21 @@
 
 use std::path::{Path, PathBuf};
 
-pub const REPO_URL: &str = "https://github.com/ka1qux/clancy-larp";
-/// Where a player can support the project (a PIX donation page, LivePix).
-pub const DONATE_URL: &str = "https://livepix.gg/ka1qux";
-/// Clancy's Discord server (1.9): a permanent invite.
-pub const DISCORD_URL: &str = "https://discord.gg/CTUvmvEMRu";
-/// The same donation as a PIX "copy and paste" code (a random key; any amount), for a bank app.
-pub const PIX_CODE: &str = "00020101021126580014br.gov.bcb.pix0136a608181f-dd05-4d02-aa97-12161256f2175204000053039865802BR5920KAIQUE C DE OLIVEIRA6009SAO PAULO62070503***6304FE77";
-pub const RELEASE_LATEST: &str = "https://github.com/ka1qux/clancy-larp/releases/latest";
-pub const RELEASE_API: &str = "https://api.github.com/repos/ka1qux/clancy-larp/releases/latest";
+// [larp-leapfrog] The fork's repository: its updates, its issues (crash reports) and its page.
+// Clancy's own updates would install Clancy over the fork, so they are not looked for.
+pub const REPO_URL: &str = "https://github.com/Fedekkc/larp-leapfrog";
+pub const RELEASE_LATEST: &str = "https://github.com/Fedekkc/larp-leapfrog/releases/latest";
+pub const RELEASE_API: &str = "https://api.github.com/repos/Fedekkc/larp-leapfrog/releases/latest";
 /// The last 30 releases and pre-releases (the test channel).
-pub const RELEASES_API: &str = "https://api.github.com/repos/ka1qux/clancy-larp/releases?per_page=30";
-pub const RELEASE_DOWNLOAD: &str = "https://github.com/ka1qux/clancy-larp/releases/download";
+pub const RELEASES_API: &str = "https://api.github.com/repos/Fedekkc/larp-leapfrog/releases?per_page=30";
+pub const RELEASE_DOWNLOAD: &str = "https://github.com/Fedekkc/larp-leapfrog/releases/download";
+/// Clancy's page, for the About page's credit.
+pub const CLANCY_URL: &str = "https://github.com/ka1qux/clancy-larp";
+/// [larp-leapfrog] The file a larp-leapfrog release folder has beside the launcher: the fork's
+/// version (one line). Without it the folder is not the fork's, and no update is installed.
+pub const FORK_VERSION_FILE: &str = "LEAPFROG_VERSION";
+/// The launcher's own version (shown where the folder has no [`FORK_VERSION_FILE`]).
+pub const LAUNCHER_VERSION: &str = "2.0.0";
 pub const AGILITY_PAGE: &str = "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2";
 pub const FSR_PAGE: &str = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/main/Kits/FidelityFX/signedbin";
 pub const DLSS_PAGE: &str = "https://github.com/NVIDIA/DLSS";
@@ -24,8 +27,11 @@ pub const SDL_PAGE: &str = "https://github.com/libsdl-org/SDL/releases/tag/relea
 pub const XESS_PAGE: &str = "https://github.com/intel/xess/releases/tag/v3.0.2";
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
 /// The launcher's own file name in a packaged folder (not `clancy.exe`: a process of that name
-/// is the game to [`game_running`]).
-pub const LAUNCHER_EXE: &str = "Clancy Launcher.exe";
+/// is the game to [`game_running`]). [larp-leapfrog] Its own name, beside Clancy's launcher
+/// without taking its place.
+pub const LAUNCHER_EXE: &str = "larp-leapfrog Launcher.exe";
+/// [larp-leapfrog] The launcher's settings file (Clancy's is `launcher.ini`).
+pub const INI: &str = "launcher-leapfrog.ini";
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -54,6 +60,9 @@ pub struct Root {
     /// A release folder (`bin\clancy.exe` beside the launcher): updates are offered.
     pub packaged: bool,
     pub version: String,
+    /// [larp-leapfrog] The fork's version from [`FORK_VERSION_FILE`]: a larp-leapfrog release
+    /// folder, the only kind updates are installed into.
+    pub fork_version: Option<String>,
 }
 
 impl Root {
@@ -88,11 +97,37 @@ impl Root {
             .and_then(|t| t.lines().next().map(|l| l.trim().to_owned()))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "0.0.0".to_owned());
-        Root { dir: dir.to_path_buf(), layer, packaged, version }
+        let fork_version = std::fs::read_to_string(dir.join(FORK_VERSION_FILE))
+            .ok()
+            .and_then(|t| t.lines().next().map(|l| l.trim().trim_start_matches('\u{feff}').to_owned()))
+            .filter(|v| crate::update::order_of(v).is_some());
+        Root { dir: dir.to_path_buf(), layer, packaged, version, fork_version }
     }
 
+    /// Whether updates are looked for and installed here: a release folder of the fork.
+    pub fn updatable(&self) -> bool {
+        self.packaged && self.fork_version.is_some()
+    }
+
+    /// The version shown and compared with releases: the fork's, else the launcher's own.
+    pub fn shown_version(&self) -> &str {
+        self.fork_version.as_deref().unwrap_or(LAUNCHER_VERSION)
+    }
+
+    /// [larp-leapfrog] The launcher's own settings file (`launcher-leapfrog.ini`), so that Clancy's
+    /// launcher beside it keeps its `launcher.ini` as it is; [`Root::adopt_ini`] starts it from
+    /// that one.
     pub fn ini(&self) -> PathBuf {
-        self.dir.join("launcher.ini")
+        self.dir.join(INI)
+    }
+
+    /// At the first start beside Clancy's launcher: its `launcher.ini` copied as this launcher's
+    /// settings (read only: Clancy's file is not changed). Nothing when this one has its own.
+    pub fn adopt_ini(&self) {
+        let (mine, clancys) = (self.ini(), self.dir.join("launcher.ini"));
+        if !mine.exists() && clancys.is_file() {
+            let _ = std::fs::copy(&clancys, &mine);
+        }
     }
 }
 
