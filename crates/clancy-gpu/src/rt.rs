@@ -3527,6 +3527,10 @@ fn record_jobs(
                 // SAFETY: an open list, live buffers (the copy is held by the list).
                 unsafe {
                     let vertex_count = job.geometries[g].Anonymous.Triangles.VertexCount;
+                    // [fork] larp #2004 bounds on by default; CLANCY_FORK_RT_BOUNDS=0 hands the
+                    // shader limits nothing reaches (A/B: as before, but for the block check).
+                    let (vertex_count, ib_bytes) =
+                        if fork_rt_bounds() { (vertex_count, ib_bytes) } else { (u32::MAX, u32::MAX - 16) };
                     let constants = [triangles, u32::from(swap), bias as u32, vertex_count, ib_bytes];
                     l.list.SetComputeRoot32BitConstants(0, 5, constants.as_ptr().cast(), 0);
                     l.list.SetComputeRootShaderResourceView(1, source);
@@ -4593,6 +4597,18 @@ struct RootShape {
     constants: u32,
     srvs: u32,
     uavs: u32,
+}
+
+/// [fork] Whether the packed-index decode bounds its reads and indices (larp #2004, larp-leapfrog):
+/// on unless `CLANCY_FORK_RT_BOUNDS=0`. An index past the vertices or a read past the index
+/// buffer makes a degenerate triangle instead of a BLAS build that reads out of bounds.
+fn fork_rt_bounds() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("CLANCY_FORK_RT_BOUNDS").map_or(true, |v| v.trim() != "0");
+        tracing::info!(on, "fork rt: packed index decode bounded, NaN/Inf positions dropped (CLANCY_FORK_RT_BOUNDS)");
+        on
+    })
 }
 
 const DECODE_ROOT: RootShape = RootShape { constants: 5, srvs: 1, uavs: 1 };
