@@ -1,0 +1,28 @@
+# larp-leapfrog: the fork's texts, looked up before the base file of the language (a key here
+# replaces the base one). English and Spanish complete; Portuguese partial (English for the rest).
+b_backup = Fazer backup
+b_restore = Restaurar...
+d_perf = Desempenho
+d_perf_sub = Última partida, memória, peças, logs
+d_saves = Saves
+d_saves_sub = Pasta do jogo, backups, restaurar
+d_settings = Ajustes
+d_settings_sub = Tela, fluidez, controles, jogo
+g_crash = Estabilidade
+g_fg = Geração de quadros
+g_no_run = Jogue uma partida para ver
+g_vram = Memória de vídeo
+grp_about = Sobre
+grp_saves = Saves
+sec_detail = Detalhe
+sec_game = Jogo
+sec_launcher = Launcher
+sec_pads = Controles
+sec_screen = Tela
+sec_smooth = Fluidez
+sec_tech = Técnico
+sh_close = Fechar (Esc)
+subtitle = Um fork do Clancy para Windows (Direct3D 12)
+win_close = Fechar
+win_max = Maximizar
+win_min = Minimizar

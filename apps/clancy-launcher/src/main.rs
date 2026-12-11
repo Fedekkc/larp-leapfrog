@@ -1,13 +1,19 @@
 //! The Clancy launcher (`Clancy Launcher.exe`): what `launcher.ps1` did, as a native window with
-//! no script behind it.
+//! no script behind it. [larp-leapfrog] The fork's launcher (`larp-leapfrog Launcher.exe`):
+//! the same work, drawn as a cockpit of glass on Windows 11's backdrop (`ui.rs`), with the
+//! fork's switches, the saves' backups, the card's memory live and the last game's numbers,
+//! and the fork's updates.
 //!
-//! Arguments: `--lang en|pt` (the launcher's language, over `launcher.ini`); `--page 0..5` (the
-//! page it opens on); `--dry-run` (no window: prints what PLAY would write and start, to the
+//! Arguments: `--lang <code>` (the launcher's language, over its ini); `--page 0..3` (the panel
+//! it opens with: 1 Saves, 2 Performance, 3 Settings); `--dry-run` (no window: prints what PLAY would write and start, to the
 //! console it was started from); `--update` (no window: what the update button does, told
 //! there); `--get-deps` (no window: the DLLs a new folder is offered, fetched and checked).
 #![windows_subsystem = "windows"]
 
 mod deps;
+mod fork;
+mod glass;
+mod lastrun;
 mod paths;
 mod play;
 mod services;
@@ -16,12 +22,15 @@ mod system;
 mod texts;
 mod ui;
 mod update;
+mod vram;
+mod win_fx;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let lang = args.iter().position(|a| a == "--lang").and_then(|i| args.get(i + 1)).cloned();
     let page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).and_then(|p| p.parse::<usize>().ok());
     let root = paths::Root::find();
+    root.adopt_ini();
     if args.iter().any(|a| a == "--dry-run") {
         std::process::exit(dry_run(&root));
     }
@@ -33,15 +42,19 @@ fn main() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([940.0, 720.0])
-            .with_min_inner_size([760.0, 480.0])
-            .with_title("Clancy")
+            .with_inner_size([1040.0, 760.0])
+            .with_min_inner_size([820.0, 560.0])
+            .with_title("larp-leapfrog")
+            .with_app_id("larp-leapfrog")
+            // Its own title bar, and see-through for Windows 11's backdrop (`win_fx`).
+            .with_decorations(false)
+            .with_transparent(true)
             .with_icon(std::sync::Arc::new(ui::window_icon())),
         centered: true,
         ..Default::default()
     };
     eframe::run_native(
-        "Clancy",
+        "larp-leapfrog",
         options,
         Box::new(move |cc| {
             let app = ui::App::new(root, lang, page);
@@ -91,8 +104,8 @@ fn update_now(root: &paths::Root) -> i32 {
     use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
     // SAFETY: the parent's console, if it has one.
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
-    if !root.packaged {
-        println!("not a release folder (no bin\\clancy.exe beside the launcher)");
+    if !root.updatable() {
+        println!("not a larp-leapfrog release folder (bin\\clancy.exe and {} beside the launcher): no update", paths::FORK_VERSION_FILE);
         return 1;
     }
     let release = match update::latest() {
@@ -106,8 +119,8 @@ fn update_now(root: &paths::Root) -> i32 {
             return 1;
         }
     };
-    let mine = update::order_of(&root.version);
-    println!("installed {}, latest {}", root.version, release.version_text());
+    let mine = update::order_of(root.shown_version());
+    println!("installed {}, latest {}", root.shown_version(), release.version_text());
     if !mine.is_some_and(|m| release.order > m) {
         println!("up to date");
         return 0;
