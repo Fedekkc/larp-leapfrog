@@ -117,6 +117,10 @@ mod queues;
 pub mod reflex;
 pub mod regions;
 mod residency;
+/// [fork] Frame generation pacing from larp-leapfrog (`CLANCY_FORK_FG_PACE=1`).
+mod forkfgpace;
+/// [fork] The window's swap chain from larp-leapfrog (`CLANCY_FORK_SWAP_NATIVE=1`, `CLANCY_FORK_TEARING=1`).
+mod forkswap;
 /// [fork] VRAM governor for 8 GB cards (`CLANCY_FORK_VRAM=1`).
 mod forkvram;
 pub mod resource;
