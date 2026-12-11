@@ -560,9 +560,12 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
     // A piece of a heap of ours (`crate::heaps`): a build writes its
     // structure and uses its scratch as it likes, and the decoded inputs and
     // instance arrays are written before the build reads them.
+    // [fork] Structures live as long as the title keeps them, the rest one build: with
+    // `CLANCY_FORK_HEAP_SPLIT=1` structures take heaps of their own (`crate::heaps::long_kind`).
+    let long = matches!(what, "ray tracing prebuilt structures" | "ray tracing structure memory");
     if let Some(made) = crate::heaps::buffer(
         &host.device,
-        crate::heaps::Kind::Card,
+        if long { crate::heaps::long_kind() } else { crate::heaps::Kind::Card },
         crate::hostmem::Pool::RayTracing,
         size.max(256).next_multiple_of(256),
         state,
