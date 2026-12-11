@@ -150,6 +150,9 @@ pub(crate) struct Shadow {
     written_in: usize,
     /// Of such a copy: the bytes counted for it in [`UPLOAD_MAPPED`].
     written_counted: u64,
+    /// [fork] Of such a copy made in the PC's memory instead (`CLANCY_FORK_COPIES_PC=1`,
+    /// [`fork_pc_for`]): its bytes, counted by `crate::forkvram`; 0 where not.
+    fork_pc: u64,
 }
 
 /// The host heap a copy's buffer is placed in, from [`LEAD`] to its end,
@@ -519,6 +522,31 @@ fn upload_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8, u64)> {
         None => {
             UPLOAD_MAPPED[0].fetch_sub(counted, Ordering::Relaxed);
             UPLOAD_MAPPED[2].fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+}
+
+/// [fork] Where the card is past its target (with hysteresis) and `CLANCY_FORK_COPIES_PC=1`
+/// (`crate::forkvram::copies_to_pc`): a buffer of `size` bytes in the PC's memory the CPU
+/// maps write-combined (`crate::copyheaps::pc_mapped_buffer`), for a copy that would else
+/// go to card memory the CPU maps or, past the budget, to the card "as before". Used as
+/// [`upload_mapped_for`]'s are (written by the CPU, never read; shaders read it over the
+/// bus), counted apart: `out` takes its bytes, and the third member (bytes counted in
+/// [`UPLOAD_MAPPED`]) is 0. Only where card memory the CPU maps is in use
+/// (`CLANCY_BUFOBJ_MAPPED`), so the copies keep the paths they have.
+fn fork_pc_for(size: u64, out: &mut u64) -> Option<(ID3D12Resource, *mut u8, u64)> {
+    if !upload_mapped() || !crate::forkvram::copies_to_pc(size) {
+        return None;
+    }
+    match crate::copyheaps::pc_mapped_buffer(size) {
+        Some((buffer, data)) => {
+            crate::forkvram::pc_copy_made(size);
+            *out = size;
+            Some((buffer, data, 0))
+        }
+        None => {
+            crate::forkvram::pc_copy_refused();
             None
         }
     }
@@ -1637,6 +1665,9 @@ impl Drop for Shadow {
         if self.written_counted != 0 {
             UPLOAD_MAPPED[0].fetch_sub(self.written_counted, Ordering::Relaxed);
         }
+        if self.fork_pc != 0 {
+            crate::forkvram::pc_copy_gone(self.fork_pc);
+        }
         if self.uploaded.is_some() {
             UPLOADED_LIVE[0].fetch_sub(1, Ordering::Relaxed);
             UPLOADED_LIVE[1].fetch_sub(self.len.next_multiple_of(1 << 16), Ordering::Relaxed);
@@ -2165,6 +2196,7 @@ impl Shadow {
             slab: None,
             written_in: 0,
             written_counted: 0,
+            fork_pc: 0,
         }
     }
 
@@ -2208,8 +2240,9 @@ impl Shadow {
         let taken = !window && crate::regions::in_taken(start as usize, len as usize);
         // A taken buffer that is no readback object: in card memory the CPU
         // maps where asked (`CLANCY_BUFOBJ_MAPPED`, [`upload_mapped_for`]).
+        let mut fork_pc = 0;
         let mapped = if taken && crate::copyback::readbacks::of(start as usize, len as usize).is_none() {
-            upload_mapped_for(size)
+            fork_pc_for(size, &mut fork_pc).or_else(|| upload_mapped_for(size))
         } else {
             None
         };
@@ -2253,6 +2286,7 @@ impl Shadow {
             shadow.written_in = data as usize;
             shadow.written_counted = counted;
         }
+        shadow.fork_pc = fork_pc;
         OWNED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         OWNED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         if window {
@@ -2434,7 +2468,8 @@ impl Shadow {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
         // In card memory the CPU maps where asked (`CLANCY_BUFOBJ_MAPPED`).
-        let mapped = upload_mapped_for(size);
+        let mut fork_pc = 0;
+        let mapped = fork_pc_for(size, &mut fork_pc).or_else(|| upload_mapped_for(size));
         let buffer = match &mapped {
             Some((buffer, ..)) => buffer.clone(),
             None => crate::copyheaps::buffer(size, |heap, offset| host()?.uav_buffer_from(heap, offset, size))
@@ -2451,6 +2486,7 @@ impl Shadow {
             shadow.written_in = data as usize;
             shadow.written_counted = counted;
         }
+        shadow.fork_pc = fork_pc;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         UPLOADED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         Some(shadow)
@@ -4723,6 +4759,15 @@ fn windows_in_heaps() -> (u64, u64) {
 
 /// Small copies asked for this frame, by placement ([`SMALL`]).
 fn note_small(shadow: &Shadow) {
+    // [fork] A copy in the PC's memory (`CLANCY_FORK_COPIES_PC`): counted once a frame it is
+    // asked for, with its bytes (what shaders may read of it over the bus, at least once).
+    if shadow.fork_pc != 0 {
+        let frame = crate::frame::current();
+        if shadow.seen.load(Ordering::Relaxed) != frame && shadow.seen.swap(frame, Ordering::Relaxed) != frame {
+            crate::forkvram::pc_copy_asked(shadow.fork_pc);
+        }
+        return;
+    }
     if !shadow.owned && !shadow.mapped && shadow.len.next_multiple_of(1 << 16) < CARD_LEAST {
         // Read first: most asks find it noted (a store each time made
         // every binding thread write the copy's line).
@@ -4834,7 +4879,12 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
                 }
                 match &entry.object {
                     // A buffer object in its class: its copy as made.
-                    Some(object) if object.in_class() => return Some(shadow.clone()),
+                    Some(object) if object.in_class() => {
+                        // [fork] Counts asks of copies in the PC's memory alone: an uploaded
+                        // copy is owned, which `note_small` counts nothing else of.
+                        note_small(shadow);
+                        return Some(shadow.clone());
+                    }
                     // One that left its class: once its uploaded copy is
                     // replaced (below), the mirrored copy.
                     Some(_) if shadow.uploaded.is_some() => {}

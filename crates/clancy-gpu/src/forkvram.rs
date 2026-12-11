@@ -20,7 +20,7 @@
 //! going up doubles that wait (at most 10 min). A line `fork vram:` every
 //! `CLANCY_FORK_VRAM_LOG_S` seconds (default 5).
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -149,6 +149,7 @@ fn plan(level: u32, user: u32, max_drop: u32, base: u64, floor: u64, step: u64) 
 /// One look, with the system's figures of the card's own memory (`used`, `budget`, bytes);
 /// called with every frame line (about every 5 s, `crate::host`).
 pub(crate) fn tick(used: u64, budget: u64) {
+    vram2_line(used, budget);
     let p = params();
     if !p.on || budget == 0 {
         return;
@@ -235,9 +236,182 @@ pub(crate) fn tick(used: u64, budget: u64) {
     );
 }
 
+// ---------------------------------------------------------------------------------------------
+// [fork] Fase 2: card memory given back structurally, each behind its own switch, off by
+// default, with a `fork vram2:` line (every `CLANCY_FORK_VRAM_LOG_S` s, default 5) when any is
+// on:
+// - `CLANCY_FORK_HEAP_SPLIT=1` (`crate::heaps::fork_split`): long-lived card buffers (ray
+//   tracing's structures) in heaps of their own, pieces cut best fit;
+// - `CLANCY_FORK_COPIES_PC=1` ([`copies_to_pc`]): while the card is past its target, buffer
+//   objects' and taken buffers' copies (CPU-written) go to the PC's memory, write-combined,
+//   instead of the card's.
+
+struct Params2 {
+    pc: bool,
+    pc_most: u64,
+    hyst: u64,
+    calm_ms: u64,
+    log_s: u64,
+}
+
+fn params2() -> &'static Params2 {
+    static P: OnceLock<Params2> = OnceLock::new();
+    P.get_or_init(|| {
+        let p = Params2 {
+            pc: std::env::var("CLANCY_FORK_COPIES_PC").is_ok_and(|v| v.trim() == "1"),
+            pc_most: env_u64("CLANCY_FORK_COPIES_PC_MAX_KB", 1024).clamp(64, 64 << 10) << 10,
+            hyst: env_u64("CLANCY_FORK_COPIES_PC_HYST_MB", 256) * MB,
+            calm_ms: env_u64("CLANCY_FORK_COPIES_PC_CALM_S", 30).max(5) * 1000,
+            log_s: env_u64("CLANCY_FORK_VRAM_LOG_S", 5).max(1),
+        };
+        if p.pc {
+            tracing::info!(
+                max_kb = p.pc_most >> 10,
+                hyst_mb = p.hyst / MB,
+                calm_s = p.calm_ms / 1000,
+                "fork vram2: CPU-written copies made in the PC's memory while the card is past its target (CLANCY_FORK_COPIES_PC=1)"
+            );
+        }
+        p
+    })
+}
+
+/// Whether copies go to the PC's memory now (hysteresis, [`pc_decide`]), when it last began
+/// to be calm (ms, `crate::host::now_ms`; 0: not calm), and its switches.
+static PC_MODE: AtomicBool = AtomicBool::new(false);
+static PC_CALM_SINCE: AtomicU64 = AtomicU64::new(0);
+static PC_SWITCHES: AtomicU64 = AtomicU64::new(0);
+/// Copies in the PC's memory: bytes alive, count alive, made, refused (no heap or buffer),
+/// asks (once a frame each) and their bytes since the last line.
+static PC: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+/// One step of the hysteresis: on past `target`; off once `used` has stayed `hyst` under it
+/// for `calm_ms`; in between it holds (and calm starts over). The new mode and calm start.
+fn pc_decide(mode: bool, used: u64, target: u64, hyst: u64, calm_since: u64, now: u64, calm_ms: u64) -> (bool, u64) {
+    if used > target {
+        return (true, 0);
+    }
+    if used.saturating_add(hyst) >= target {
+        return (mode, 0);
+    }
+    if calm_since == 0 {
+        return (mode, now.max(1));
+    }
+    if now.saturating_sub(calm_since) >= calm_ms { (false, calm_since) } else { (mode, calm_since) }
+}
+
+/// Whether a CPU-written copy of `size` bytes is to be made in the PC's memory
+/// (`CLANCY_FORK_COPIES_PC=1`, `CLANCY_FORK_COPIES_PC_MAX_KB`, default 1024): while the card's
+/// use is past the layer's target (`crate::cardmem::Figures::target`), until it has stayed
+/// `CLANCY_FORK_COPIES_PC_HYST_MB` (256) under it for `CLANCY_FORK_COPIES_PC_CALM_S` (30) s.
+/// Copies made there stay there for their life (nothing moves a live copy).
+pub(crate) fn copies_to_pc(size: u64) -> bool {
+    let p = params2();
+    if !p.pc || size > p.pc_most {
+        return false;
+    }
+    let Some(f) = crate::cardmem::figures() else { return PC_MODE.load(Relaxed) };
+    let was = PC_MODE.load(Relaxed);
+    let (mode, calm) = pc_decide(
+        was,
+        f.used,
+        f.target(),
+        p.hyst,
+        PC_CALM_SINCE.load(Relaxed),
+        crate::host::now_ms(),
+        p.calm_ms,
+    );
+    PC_CALM_SINCE.store(calm, Relaxed);
+    if mode != was && PC_MODE.compare_exchange(was, mode, Relaxed, Relaxed).is_ok() {
+        PC_SWITCHES.fetch_add(1, Relaxed);
+    }
+    mode
+}
+
+pub(crate) fn pc_copy_made(bytes: u64) {
+    PC[0].fetch_add(bytes, Relaxed);
+    PC[1].fetch_add(1, Relaxed);
+    PC[2].fetch_add(1, Relaxed);
+}
+
+pub(crate) fn pc_copy_refused() {
+    PC[3].fetch_add(1, Relaxed);
+}
+
+pub(crate) fn pc_copy_gone(bytes: u64) {
+    PC[0].fetch_sub(bytes, Relaxed);
+    PC[1].fetch_sub(1, Relaxed);
+}
+
+pub(crate) fn pc_copy_asked(bytes: u64) {
+    PC[4].fetch_add(1, Relaxed);
+    PC[5].fetch_add(bytes, Relaxed);
+}
+
+/// The `fork vram2:` line, with each frame line's figures (`tick`), when a fase 2 switch is on.
+fn vram2_line(used: u64, budget: u64) {
+    let p = params2();
+    let split = crate::heaps::fork_split();
+    if !p.pc && !split {
+        return;
+    }
+    static LAST: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let frame = crate::frame::current();
+    let frames = match *last {
+        Some((t, _)) if t.elapsed().as_secs() < p.log_s => return,
+        Some((_, f)) => frame.saturating_sub(f).max(1),
+        None => 1,
+    };
+    *last = Some((Instant::now(), frame));
+    drop(last);
+    let ([short, tiles, long], long_released) = crate::heaps::fork_card_kinds();
+    let free = short[1] + tiles[1] + long[1];
+    let kind = |k: [u64; 4]| format!("{} heaps {} MB free ({} empty, largest hole {} MB)", k[0], k[1] / MB, k[2], k[3] / MB);
+    let long_in_use = (long[0] * crate::heaps::fork_long_heap_bytes()).saturating_sub(long[1]);
+    let asks = PC[4].swap(0, Relaxed);
+    let asked = PC[5].swap(0, Relaxed);
+    tracing::info!(
+        "fork vram2: card's own in use {} MB of {} MB; placed-buffer heaps on the card (CLANCY_FORK_HEAP_SPLIT {}):          per-frame {}; tiles {}; long-lived {}; free in them {} MB; long-lived pieces kept out of the per-frame heaps          {} MB, long-lived heaps released {}; copies in the PC's memory (CLANCY_FORK_COPIES_PC {}, placing there now: {},          switches {}): {} MB alive in {} copies (card memory recovered), {} made, {} refused; asked per frame {:.1}          copies {:.2} MB (a floor of what shaders read of them over the bus)",
+        used / MB,
+        budget / MB,
+        if split { "on" } else { "off" },
+        kind(short),
+        kind(tiles),
+        kind(long),
+        free / MB,
+        long_in_use / MB,
+        long_released,
+        if p.pc { "on" } else { "off" },
+        if PC_MODE.load(Relaxed) { "yes" } else { "no" },
+        PC_SWITCHES.load(Relaxed),
+        PC[0].load(Relaxed) / MB,
+        PC[1].load(Relaxed),
+        PC[2].load(Relaxed),
+        PC[3].load(Relaxed),
+        asks as f64 / frames as f64,
+        asked as f64 / frames as f64 / MB as f64,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_go_to_the_pc_past_the_target_and_come_back_only_after_a_calm_stretch() {
+        let (t, h, calm) = (6000 * MB, 256 * MB, 30_000);
+        // Past the target: on, calm reset.
+        assert_eq!(pc_decide(false, 6100 * MB, t, h, 0, 1_000, calm), (true, 0));
+        // Under it but within the hysteresis: holds, calm reset.
+        assert_eq!(pc_decide(true, 5900 * MB, t, h, 5_000, 6_000, calm), (true, 0));
+        // Well under: calm starts, then holds until the calm stretch is over.
+        assert_eq!(pc_decide(true, 5500 * MB, t, h, 0, 10_000, calm), (true, 10_000));
+        assert_eq!(pc_decide(true, 5500 * MB, t, h, 10_000, 39_999, calm), (true, 10_000));
+        assert_eq!(pc_decide(true, 5500 * MB, t, h, 10_000, 40_000, calm), (false, 10_000));
+        // Off stays off while there is room.
+        assert_eq!(pc_decide(false, 5500 * MB, t, h, 10_000, 90_000, calm), (false, 10_000));
+    }
 
     #[test]
     fn the_ladder_drops_textures_first_then_the_pool_to_its_floor() {
