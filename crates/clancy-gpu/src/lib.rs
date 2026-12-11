@@ -115,6 +115,8 @@ mod queues;
 pub mod reflex;
 pub mod regions;
 mod residency;
+/// [fork] CPU/GPU overlap from larp-leapfrog (`CLANCY_FORK_OVERLAP=1`, experimental, off by default).
+mod forkoverlap;
 /// [fork] Frame generation pacing from larp-leapfrog (`CLANCY_FORK_FG_PACE=1`).
 mod forkfgpace;
 /// [fork] The window's swap chain from larp-leapfrog (`CLANCY_FORK_SWAP_NATIVE=1`, `CLANCY_FORK_TEARING=1`).
