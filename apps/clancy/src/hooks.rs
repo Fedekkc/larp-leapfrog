@@ -2454,7 +2454,9 @@ extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f
         thresholds.iter().position(|&t| t > x).unwrap_or(n as usize)
     };
     let band = 3u32.saturating_sub(i as u32);
-    band.saturating_sub(clancy_hle::cardmem::texture_drop())
+    // [fork] The texture detail (player and governor), or the streaming pressure's thinning by
+    // distance where that asks for more (`clancy_hle::cardmem::band_drop`, larp #5690).
+    band.saturating_sub(clancy_hle::cardmem::band_drop(band))
 }
 
 /// Replaces the title's band choice of streamed textures in the image at

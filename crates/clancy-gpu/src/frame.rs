@@ -270,6 +270,8 @@ pub(crate) extern "system" fn wait(
         // The title's frame as it begins one: the origin event's new token.
         clancy_tracy::frame_mark_named!("title frame (origin event)");
         crate::host::tick();
+        // [fork] streaming pressure (CLANCY_FORK_PRESSURE=1; nothing while off).
+        crate::cardmem::pressure_tick(frame);
         crate::stall::start();
         crate::reflex::submit_begin();
         if !token.is_null() {

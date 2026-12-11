@@ -1519,6 +1519,7 @@ fn add(i: usize, n: u64) {
 /// [`REFUSED_ROOM`]): counted, and its bytes summed.
 fn refuse(i: usize, bytes: u64) {
     add(i, 1);
+    REFUSED_TOTAL.fetch_add(1, Relaxed);
     add(if i == REFUSED_BUDGET { REFUSED_BUDGET_BYTES } else { REFUSED_ROOM_BYTES }, bytes);
 }
 
@@ -1662,6 +1663,18 @@ pub(crate) fn stream_left() -> Option<u64> {
     TITLE.get()?;
     let (used, budget) = title_use();
     Some(budget.saturating_sub(used))
+}
+
+/// [fork] Hand-outs refused since the start, for any reason: never reset, so a reader takes
+/// differences (`crate::cardmem`'s streaming pressure; larp #5690, larp-leapfrog).
+static REFUSED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] The streamed pool as the streaming pressure reads it: hand-outs refused since the
+/// start, and the title's pool use and budget in bytes. `None` before the title is known.
+pub(crate) fn pressure_sample() -> Option<(u64, u64, u64)> {
+    TITLE.get()?;
+    let (used, budget) = title_use();
+    Some((REFUSED_TOTAL.load(Relaxed), used, budget))
 }
 
 /// The title's streamed pool's use and budget, in bytes.
