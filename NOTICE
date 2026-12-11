@@ -60,8 +60,14 @@ Third-party code with its own notices: D3D12 Memory Allocator
 larp-leapfrog
 -------------
 
-larp-leapfrog is a modified version of Clancy 1.7.1
-(https://github.com/ka1qux/clancy-larp), GPL-3.0-or-later. Brought over from
+larp-leapfrog 2 (https://github.com/Fedekkc/larp-leapfrog, by Fedekkc) is a
+modified version of Clancy 1.7.5 (https://github.com/ka1qux/clancy-larp,
+commit fa05f2f), GPL-3.0-or-later; its changes were written on Clancy 1.7.1
+and carried over. Its own changes (FORK.md): the CPU/GPU overlap of
+larp-leapfrog 1 (a fork of larp-amd 4.6.1; crates/clancy-gpu/src/forkoverlap.rs,
+off by default), the VRAM governor (forkvram.rs), frame generation pacing
+(forkfgpace.rs), the swap chain switches (forkswap.rs) and the fork's
+variables file (apps/clancy/src/fork_env.rs). Brought over from
 larp (https://github.com/larpcity/larp, also gamingwithhomie/larp),
 GPL-3.0-or-later, adapted to this tree's names (11/12/2026):
 - #2004 (commit c5f9a1d1, egemego and contributors): packed index decode
