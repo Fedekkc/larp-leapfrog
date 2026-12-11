@@ -66,6 +66,18 @@ jobs:
           $short = "${{ github.sha }}".Substring(0, 8)
           ./tools/leapfrog/package.ps1 -Dist dist -Name "larp-leapfrog-$v-$short"
 
+      # El contenido del zip en el log (se puede revisar sin bajar el artefacto).
+      - name: Contenido del zip
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Get-ChildItem dist -File -Filter '*.zip' | Select-Object -First 1
+          $z = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try { $z.Entries | ForEach-Object { '{0,12}  {1}' -f $_.Length, $_.FullName } } finally { $z.Dispose() }
+          Get-Content "$($zip.FullName).sha256"
+          $dll = @([IO.Compression.ZipFile]::OpenRead($zip.FullName).Entries | Where-Object { $_.FullName -like '*.dll' })
+          if ($dll.Count) { throw "DLL en el zip: $($dll.FullName)" }
+
       - uses: actions/upload-artifact@v5
         with:
           name: larp-leapfrog-${{ github.sha }}
