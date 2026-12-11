@@ -27,7 +27,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0 # git describe --tags (version en build.rs)
 
@@ -71,7 +71,7 @@ jobs:
           $short = "${{ github.sha }}".Substring(0, 8)
           ./tools/package_zip.ps1 -Zip "dist/larp-leapfrog-$v-$short.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: larp-leapfrog-${{ github.sha }}
           path: |
