@@ -1,98 +1,40 @@
-//! The window: the header (name, version, status, language), the pages on the left (Game,
-//! Display, Quality, Controls, Advanced, Tools), the footer (close on play, PLAY), as
-//! `launcher.ps1` drew them, and the work behind them (the update check, the downloads, the
-//! update) on threads of their own so that the window is never held.
+//! The window, as larp-leapfrog draws it: a cockpit on one screen, no pages. At the top a title
+//! bar of its own (the frog, the name, the language, minimize / maximize / close); in the middle
+//! the gauges of the card and of the last game (`cockpit.rs`), and PLAY; at the foot three
+//! doors, Saves, Performance and Settings, that slide a panel over the cockpit (`sheets.rs`).
+//! What the panels hold is ordered by what the player wants to do, and holds everything the
+//! launcher does: the DLLs and their checks, the suggestion, the logs and the report's zip, the
+//! cache, the memory check, NVIDIA's shader heap, every option of the game, the fork's switches
+//! (`bin\clancy-fork.env`, the CPU/GPU overlap off unless turned on), the saves' backups, the
+//! window's look, and About.
+//!
+//! The work behind it (the update check, the downloads, the update, the card's memory, the log)
+//! runs on threads of its own so that the window is never held, and the window paints only when
+//! something changes or moves: no frame is drawn while it stands still.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align, Align2, CornerRadius, FontFamily, Layout, RichText, Sense, Stroke, vec2};
 
+use crate::glass::{self, pal};
 use crate::paths::{self, Ask, GameExe, Kind, Root};
 use crate::settings::Settings;
 use crate::system::{self, Hardware, RES_SIZES};
 use crate::texts::{Lang, fmt, text};
 use crate::update::{self, Progress, Release};
-use crate::{deps, play, services};
+use crate::{deps, fork, lastrun, play, services, vram, win_fx};
 
-mod ui_colors {
-    use eframe::egui::Color32;
-    pub const BASE: Color32 = Color32::from_rgb(14, 14, 14);
-    pub const SIDE: Color32 = Color32::from_rgb(18, 18, 18);
-    pub const PAGE: Color32 = Color32::from_rgb(22, 22, 22);
-    pub const CARD: Color32 = Color32::from_rgb(30, 30, 30);
-    pub const CARD_LINE: Color32 = Color32::from_rgb(44, 44, 44);
-    pub const FIELD: Color32 = Color32::from_rgb(40, 40, 40);
-    pub const FIELD_HOVER: Color32 = Color32::from_rgb(52, 52, 52);
-    pub const FIELD_DOWN: Color32 = Color32::from_rgb(34, 34, 34);
-    pub const FIELD_LINE: Color32 = Color32::from_rgb(70, 70, 70);
-    pub const FIELD_OFF: Color32 = Color32::from_rgb(33, 33, 33);
-    pub const TEXT: Color32 = Color32::from_rgb(237, 237, 237);
-    pub const SUB: Color32 = Color32::from_rgb(154, 154, 154);
-    pub const DIM: Color32 = Color32::from_rgb(122, 122, 122);
-    pub const WHITE: Color32 = Color32::from_rgb(255, 255, 255);
-    pub const LINE: Color32 = Color32::from_rgb(40, 40, 40);
-    pub const ACCENT: Color32 = Color32::from_rgb(200, 16, 46);
-    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(222, 36, 66);
-    pub const ACCENT_DOWN: Color32 = Color32::from_rgb(160, 12, 36);
-    pub const OFF: Color32 = Color32::from_rgb(58, 58, 58);
-    pub const FOCUS: Color32 = Color32::from_rgb(240, 72, 96);
-    pub const GOOD: Color32 = Color32::from_rgb(102, 187, 106);
-    pub const WARN: Color32 = Color32::from_rgb(230, 184, 0);
-    pub const BAD: Color32 = Color32::from_rgb(236, 76, 82);
-    pub const NAV_HOVER: Color32 = Color32::from_rgb(25, 25, 25);
-    pub const NAV_SEL: Color32 = Color32::from_rgb(32, 32, 32);
-    pub const NAV_TEXT: Color32 = Color32::from_rgb(186, 186, 186);
-    pub const NAV_HINT: Color32 = Color32::from_rgb(96, 96, 96);
-    pub const BANNER_TEXT: Color32 = Color32::from_rgb(206, 206, 206);
-    pub const KEYCAP: Color32 = Color32::from_rgb(80, 80, 80);
-}
-use ui_colors as c;
+mod cockpit;
+mod look;
+mod sheets;
 
-/// Point sizes of `launcher.ps1` as pixels at 96 DPI (egui scales by the screen's own).
-fn pt(points: f32) -> f32 {
-    points * 96.0 / 72.0
-}
-fn body() -> FontId {
-    FontId::new(pt(9.75), FontFamily::Proportional)
-}
-fn title_font() -> FontId {
-    FontId::new(pt(10.0), FontFamily::Proportional)
-}
-fn desc() -> FontId {
-    FontId::new(pt(9.0), FontFamily::Proportional)
-}
-fn small() -> FontId {
-    FontId::new(pt(8.25), FontFamily::Proportional)
-}
-fn strong() -> FontId {
-    FontId::new(pt(9.0), FontFamily::Name("semibold".into()))
-}
-fn cond(points: f32) -> FontId {
-    FontId::new(pt(points), FontFamily::Name("cond".into()))
-}
-fn head_font(points: f32) -> FontId {
-    FontId::new(pt(points), FontFamily::Name("head".into()))
-}
-fn icon(points: f32) -> FontId {
-    FontId::new(pt(points), FontFamily::Name("icons".into()))
-}
-
-/// The pages: id, text key, glyph.
-const PAGES: [(&str, &str, char); 6] = [
-    ("game", "tab_game", '\u{E7FC}'),
-    ("display", "tab_display", '\u{E7F4}'),
-    ("quality", "tab_quality", '\u{E91B}'),
-    ("controls", "tab_controls", '\u{E962}'),
-    ("advanced", "tab_advanced", '\u{E9E9}'),
-    ("tools", "tab_tools", '\u{E90F}'),
-];
-
-/// The system fonts the launcher draws with (Segoe UI, Bahnschrift, Segoe's icons), egui's own
-/// where one is missing; with `cjk`, Windows' Chinese fonts (Microsoft YaHei, JhengHei) behind
-/// them, for the Chinese texts (Segoe UI has no Han characters). Loaded only then: 20 MB and more.
+/// The system fonts the launcher draws with, egui's own where one is missing: Segoe UI for the
+/// text, its Semibold for labels, its Light for the gauges' numbers, its Black for the name and
+/// PLAY. With `cjk`, Windows' Chinese fonts (Microsoft YaHei, JhengHei) behind them, for the
+/// Chinese texts (Segoe UI has no Han characters); loaded only then (20 MB and more).
 pub fn fonts(ctx: &egui::Context, cjk: bool) {
     let mut defs = egui::FontDefinitions::default();
     let dir = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
@@ -105,10 +47,10 @@ pub fn fonts(ctx: &egui::Context, cjk: bool) {
         }
         false
     };
-    let ui = load("segoe", &["segoeui.ttf"]);
+    let regular = load("segoe", &["segoeui.ttf"]);
     let semi = load("segoe-semibold", &["seguisb.ttf"]);
-    let bahn = load("bahnschrift", &["bahnschrift.ttf"]);
-    let icons = load("icons", &["SegoeIcons.ttf", "segmdl2.ttf"]);
+    let light = load("segoe-light", &["segoeuil.ttf", "segoeuisl.ttf"]);
+    let black = load("segoe-black", &["seguibl.ttf", "segoeuib.ttf"]);
     let mut fallback: Vec<String> = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if cjk {
         for (name, files) in [("jhenghei", ["msjh.ttc", "msjh.ttf"]), ("yahei", ["msyh.ttc", "msyh.ttf"])] {
@@ -118,74 +60,86 @@ pub fn fonts(ctx: &egui::Context, cjk: bool) {
         }
     }
     let with = |first: &[&str]| -> Vec<String> { first.iter().map(|s| (*s).to_owned()).chain(fallback.iter().cloned()).collect() };
-    if ui {
+    if regular {
         defs.families.insert(FontFamily::Proportional, with(&["segoe"]));
     }
-    let semibold = if semi { with(&["segoe-semibold", "segoe"]) } else { with(&["segoe"]) };
-    defs.families.insert(FontFamily::Name("semibold".into()), semibold.clone());
-    defs.families.insert(FontFamily::Name("cond".into()), if bahn { with(&["bahnschrift"]) } else { semibold.clone() });
-    defs.families.insert(FontFamily::Name("head".into()), if bahn { with(&["bahnschrift"]) } else { semibold });
-    defs.families.insert(FontFamily::Name("icons".into()), if icons { with(&["icons"]) } else { fallback.clone() });
+    let base: &[&str] = if regular { &["segoe"] } else { &[] };
+    let first = |name: &'static str, ok: bool| -> Vec<String> { if ok { with(&[name]) } else { with(base) } };
+    defs.families.insert(FontFamily::Name("semibold".into()), first("segoe-semibold", semi));
+    defs.families.insert(FontFamily::Name("light".into()), first("segoe-light", light));
+    defs.families.insert(FontFamily::Name("black".into()), if black { with(&["segoe-black"]) } else { first("segoe-semibold", semi) });
     ctx.set_fonts(defs);
 }
 
-/// The dark style: the window's colours on egui's widgets (text fields, lists, scroll bars).
+/// The style of egui's own widgets (text fields, lists, sliders, scroll bars) as glass: see-
+/// through fields with a light rim, round, popups of nearly opaque ink (nothing blurs behind
+/// them), lime for selection and aqua for focus.
 pub fn style(ctx: &egui::Context) {
+    use look::c;
     ctx.global_style_mut(|s| {
         let v = &mut s.visuals;
         *v = egui::Visuals::dark();
-        v.panel_fill = c::PAGE;
-        v.window_fill = c::CARD;
+        v.panel_fill = egui::Color32::TRANSPARENT;
+        v.window_fill = pal::POPUP;
+        v.window_stroke = Stroke::new(1.0, glass::white(0.14));
+        v.window_corner_radius = CornerRadius::same(14);
+        v.window_shadow = egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: glass::black(0.45) };
+        v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: glass::black(0.40) };
+        v.menu_corner_radius = CornerRadius::same(12);
         v.extreme_bg_color = c::FIELD;
-        v.override_text_color = Some(c::TEXT);
-        v.selection.bg_fill = c::ACCENT;
-        v.selection.stroke = Stroke::new(1.0, c::WHITE);
-        v.widgets.inactive.weak_bg_fill = c::FIELD;
-        v.widgets.inactive.bg_fill = c::FIELD;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, c::FIELD_LINE);
-        v.widgets.inactive.corner_radius = CornerRadius::same(5);
-        v.widgets.hovered.weak_bg_fill = c::FIELD_HOVER;
-        v.widgets.hovered.bg_fill = c::FIELD_HOVER;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, c::FIELD_LINE);
-        v.widgets.hovered.corner_radius = CornerRadius::same(5);
-        v.widgets.active.weak_bg_fill = c::FIELD_DOWN;
-        v.widgets.active.bg_fill = c::FIELD_DOWN;
-        v.widgets.active.bg_stroke = Stroke::new(1.0, c::FOCUS);
-        v.widgets.active.corner_radius = CornerRadius::same(5);
-        v.widgets.open.weak_bg_fill = c::FIELD;
-        v.widgets.open.bg_stroke = Stroke::new(1.0, c::FOCUS);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c::CARD_LINE);
-        s.spacing.item_spacing = vec2(8.0, 4.0);
-        s.spacing.button_padding = vec2(12.0, 6.0);
+        v.faint_bg_color = c::FIELD_OFF;
+        v.override_text_color = Some(pal::TEXT);
+        v.selection.bg_fill = pal::LIME.gamma_multiply(0.45);
+        v.selection.stroke = Stroke::new(1.0, pal::TEXT);
+        v.hyperlink_color = pal::AQUA;
+        for (w, fill, line) in [
+            (&mut v.widgets.inactive, c::FIELD, c::FIELD_LINE),
+            (&mut v.widgets.hovered, c::FIELD_HOVER, glass::white(0.26)),
+            (&mut v.widgets.active, c::FIELD_DOWN, pal::AQUA),
+            (&mut v.widgets.open, c::FIELD, pal::AQUA),
+        ] {
+            w.weak_bg_fill = fill;
+            w.bg_fill = fill;
+            w.bg_stroke = Stroke::new(1.0, line);
+            w.corner_radius = CornerRadius::same(10);
+        }
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c::HAIRLINE);
+        v.widgets.noninteractive.corner_radius = CornerRadius::same(10);
+        v.slider_trailing_fill = true;
+        s.spacing.item_spacing = vec2(8.0, 6.0);
+        s.spacing.button_padding = vec2(14.0, 6.0);
         s.spacing.interact_size = vec2(40.0, 32.0);
-        s.text_styles.insert(egui::TextStyle::Body, body());
-        s.text_styles.insert(egui::TextStyle::Button, body());
-        s.text_styles.insert(egui::TextStyle::Small, small());
+        s.spacing.menu_margin = egui::Margin::same(8);
+        s.spacing.scroll = egui::style::ScrollStyle { bar_width: 6.0, floating: true, ..egui::style::ScrollStyle::thin() };
+        s.text_styles.insert(egui::TextStyle::Body, look::body());
+        s.text_styles.insert(egui::TextStyle::Button, look::body());
+        s.text_styles.insert(egui::TextStyle::Small, look::small());
     });
 }
 
-/// The window's title bar dark, its caption the header's colour (Windows 10 20H1 and later).
-fn dark_title_bar() {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
-    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, IsWindowVisible};
-    unsafe extern "system" fn each(hwnd: HWND, _: LPARAM) -> windows_sys::core::BOOL {
-        // SAFETY: a window of this thread; attributes of four bytes.
-        unsafe {
-            if IsWindowVisible(hwnd) != 0 {
-                let on: u32 = 1;
-                if DwmSetWindowAttribute(hwnd, 20, (&raw const on).cast(), 4) != 0 {
-                    DwmSetWindowAttribute(hwnd, 19, (&raw const on).cast(), 4);
-                }
-                let caption: u32 = 0x000E_0E0E;
-                DwmSetWindowAttribute(hwnd, 35, (&raw const caption).cast(), 4);
-            }
+/// The panels that slide over the cockpit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sheet {
+    None,
+    /// Saves: the game folder, the saves and their backups (from the left).
+    Saves,
+    /// Performance: the last game, the card's memory, the fork's switches, the DLLs, the
+    /// diagnosis (from the right).
+    Perf,
+    /// Settings: every option of the game and of the launcher (from below).
+    Settings,
+}
+
+impl Sheet {
+    /// `--page n`: 1 Saves, 2 Performance, 3 Settings, else none.
+    fn of(n: usize) -> Sheet {
+        match n {
+            1 => Sheet::Saves,
+            2 => Sheet::Perf,
+            3 => Sheet::Settings,
+            _ => Sheet::None,
         }
-        1
     }
-    // SAFETY: the windows of this thread, each given to `each`.
-    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), 0) };
 }
 
 enum Check {
@@ -232,6 +186,8 @@ enum Then {
     Relaunch,
     /// Windows' Performance Options opened (its Advanced tab has the page file).
     VirtualMemory,
+    /// [larp-leapfrog] The saves of this backup put in place (the ones of now set aside first).
+    Restore(PathBuf),
 }
 
 /// A question or a note, shown in the launcher's own window. Not Windows' message box:
@@ -254,7 +210,6 @@ pub struct App {
     has_intel_mfg: bool,
     hw: Option<Hardware>,
     hw_rx: Option<Receiver<Hardware>>,
-    page: usize,
     frames: u32,
     check: Check,
     task: Option<Task>,
@@ -265,6 +220,26 @@ pub struct App {
     dialogs: VecDeque<Dialog>,
     /// The folder picker's answer, while it is open (on a thread of its own).
     folder_rx: Option<Receiver<Option<PathBuf>>>,
+    /// [larp-leapfrog] `bin\clancy-fork.env` as last read.
+    fork_env: fork::ForkEnv,
+    /// Whether `bin\clancy.exe` is the fork's (`None`: not known yet), and its check's answer.
+    fork_exe: Option<bool>,
+    fork_exe_rx: Option<Receiver<Option<bool>>>,
+    /// The panel open over the cockpit, and the one asked for at the start (`--page`).
+    sheet: Sheet,
+    /// The section of the Settings panel to scroll to (its chip clicked).
+    jump: Option<usize>,
+    /// The card's memory now (`vram.rs`), and its reader.
+    vram: Option<vram::Vram>,
+    vram_rx: Option<Receiver<vram::Vram>>,
+    /// The last run's numbers (`lastrun.rs`): the log's time they are of, and the reader.
+    last: Option<lastrun::LastRun>,
+    last_at: Option<std::time::SystemTime>,
+    last_rx: Option<Receiver<(Option<lastrun::LastRun>, Option<std::time::SystemTime>)>>,
+    /// When the frog last leapt (egui's time), for its animation.
+    hop_at: f64,
+    /// Saves of another install beside this one (looked for when the Saves panel opens).
+    other_saves: Option<Option<(PathBuf, usize, i64)>>,
 }
 
 impl App {
@@ -272,14 +247,35 @@ impl App {
         let first_open = !root.ini().is_file();
         let s = Settings::load(&root.ini());
         let lang = Self::lang_of(lang_arg.as_deref().unwrap_or(s.get("ui_language")));
-        let page = page_arg.filter(|&p| p < PAGES.len()).unwrap_or_else(|| PAGES.iter().position(|p| p.0 == s.get("last_tab")).unwrap_or(0));
+        let sheet = Sheet::of(page_arg.unwrap_or(0));
         let layer = root.layer.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let _ = tx.send(system::hardware(layer.as_ref()));
         });
-        let check = if !root.packaged { Check::Dev } else { Check::Idle };
+        let check = if !root.updatable() { Check::Dev } else { Check::Idle };
+        let fork_env = root.layer.as_ref().map(|l| fork::ForkEnv::load(&l.bin.join(fork::ENV_FILE))).unwrap_or_default();
+        let fork_exe_rx = root.layer.as_ref().map(|l| {
+            let (tx, rx) = channel();
+            let exe = l.exe.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(fork::is_fork_exe(&exe));
+            });
+            rx
+        });
         App {
+            fork_env,
+            fork_exe: None,
+            fork_exe_rx,
+            sheet,
+            jump: None,
+            vram: None,
+            vram_rx: None,
+            last: None,
+            last_at: None,
+            last_rx: None,
+            hop_at: f64::NEG_INFINITY,
+            other_saves: None,
             saved: s.clone(),
             s,
             lang,
@@ -287,7 +283,6 @@ impl App {
             has_intel_mfg: system::has_intel_mfg(),
             hw: None,
             hw_rx: Some(rx),
-            page,
             frames: 0,
             check,
             task: None,
@@ -344,31 +339,38 @@ impl App {
             Ask::YesNo => (self.t("b_yes"), Some(self.t("b_no"))),
         };
         let (mark, color) = match d.kind {
-            Kind::Info => ("i", c::SUB),
-            Kind::Question => ("?", c::SUB),
-            Kind::Warning => ("!", Color32::from_rgb(232, 170, 60)),
-            Kind::Error => ("!", c::ACCENT),
+            Kind::Info => ("i", pal::AQUA),
+            Kind::Question => ("?", pal::AQUA),
+            Kind::Warning => ("!", pal::WARN),
+            Kind::Error => ("!", pal::BAD),
         };
         let mut answer = None;
-        let frame = egui::Frame::new().fill(c::CARD).stroke(Stroke::new(1.0, c::CARD_LINE)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(20));
-        let shown = egui::Modal::new(egui::Id::unique("dialog")).frame(frame).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
+        let frame = egui::Frame::new()
+            .fill(pal::POPUP)
+            .stroke(Stroke::new(1.0, glass::white(0.16)))
+            .corner_radius(CornerRadius::same(20))
+            .shadow(egui::Shadow { offset: [0, 16], blur: 48, spread: 0, color: glass::black(0.55) })
+            .inner_margin(egui::Margin::same(24));
+        let shown = egui::Modal::new(egui::Id::unique("dialog")).frame(frame).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
             let w = (ctx.content_rect().width() - 120.0).clamp(280.0, 560.0);
             ui.set_width(w);
             ui.horizontal_top(|ui| {
-                ui.label(RichText::new(mark).font(head_font(22.0)).color(color));
-                ui.add_space(10.0);
-                ui.add(egui::Label::new(RichText::new(&d.text).font(body()).color(c::TEXT)).wrap());
+                let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                glass::on(ui.painter(), |cv| glass::arc(cv, r.center(), 15.0, 2.5, 0.0, std::f32::consts::TAU, false, |_| color));
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, mark, look::black_font(16.0), color);
+                ui.add_space(12.0);
+                ui.add(egui::Label::new(RichText::new(&d.text).font(look::body()).color(pal::TEXT)).wrap());
             });
             ui.add_space(16.0);
             // As tall as the buttons (a layout of its own would take the height left).
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), |ui| {
                 if let Some(no) = no_label
-                    && button(ui, no, false, 96.0, 32.0).clicked()
+                    && look::button(ui, no, false, 96.0, 34.0).clicked()
                 {
                     answer = Some(false);
                 }
                 ui.add_space(8.0);
-                if button(ui, yes_label, true, 96.0, 32.0).clicked() {
+                if look::button(ui, yes_label, true, 96.0, 34.0).clicked() {
                     answer = Some(true);
                 }
             });
@@ -437,6 +439,7 @@ impl App {
                 let dir = self.s.get("game_dir").to_owned();
                 self.s.reset(&dir);
             }
+            Then::Restore(backup) => self.restore_saves(&backup),
             Then::VirtualMemory => {
                 let _ = std::process::Command::new("SystemPropertiesPerformance.exe").spawn();
             }
@@ -463,7 +466,7 @@ impl App {
     }
 
     fn start_check(&mut self) {
-        if !self.root.packaged {
+        if !self.root.updatable() {
             self.check = Check::Dev;
             return;
         }
@@ -481,8 +484,14 @@ impl App {
     fn first_frames(&mut self, ctx: &egui::Context) {
         self.frames += 1;
         if self.frames == 2 {
-            dark_title_bar();
+            win_fx::apply(win_fx::Backdrop::of(self.s.get("lf_backdrop")));
             update::tidy(&self.root);
+            // The card's memory now, and the last run's log, read on threads of their own.
+            let wake = ctx.clone();
+            self.vram_rx = Some(vram::watch(std::time::Duration::from_secs(2), move || wake.request_repaint()));
+            self.read_last_run(ctx);
+            // The frog leaps once as the window opens.
+            self.hop_at = ctx.input(|i| i.time);
         }
         if self.frames != 3 {
             return;
@@ -561,7 +570,8 @@ impl App {
             self.say(self.t("m_no_zip"), Kind::Warning);
         }
         let hw = self.hw.clone().unwrap_or_else(|| system::hardware(Some(&layer)));
-        let url = services::report_url(crash, &self.root.version, &hw.gpu, hw.vram_gb, hw.ram_gb, when, zip.as_deref());
+        let version = format!("{} (Clancy {})", self.root.shown_version(), self.root.version);
+        let url = services::report_url(crash, &version, &hw.gpu, hw.vram_gb, hw.ram_gb, when, zip.as_deref());
         paths::open(&url);
     }
 
@@ -783,7 +793,7 @@ impl App {
             match self.game_state() {
                 GameExe::Ok => {}
                 other => {
-                    self.page = 0;
+                    self.sheet = Sheet::Saves;
                     let msg = match other {
                         GameExe::Empty(n) => fmt(self.t("m_game_empty"), &[&paths::format_bytes(n)]),
                         GameExe::Cloud => self.t("m_game_cloud").to_owned(),
@@ -808,7 +818,7 @@ impl App {
             return;
         }
         if from <= 2 && !play::has_agility(Some(&layer)) {
-            self.page = 0;
+            self.sheet = Sheet::Perf;
             self.ask(self.t("m_agility"), Kind::Warning, Then::Play(3));
             return;
         }
@@ -842,6 +852,12 @@ impl App {
             self.say_then(fmt(self.t("m_rebar"), &[self.t("rebar_tip")]), Kind::Info, Then::Play(7));
             return;
         }
+        // [larp-leapfrog] The overlap written off where the fork's file does not name it, so that
+        // what the Performance panel shows is what runs.
+        if let Err(e) = fork::ensure_explicit(&layer.bin) {
+            eprintln!("{}: {e}", fork::ENV_FILE);
+        }
+        self.fork_env = fork::ForkEnv::load(&layer.bin.join(fork::ENV_FILE));
         let _ = self.s.save(&self.root.ini());
         self.saved = self.s.clone();
         match play::start(&self.s, &layer) {
@@ -940,7 +956,7 @@ impl App {
         if let Check::Checking(rx) = &self.check
             && let Ok(r) = rx.try_recv()
         {
-            let mine = update::order_of(&self.root.version);
+            let mine = update::order_of(self.root.shown_version());
             self.check = match r {
                 Ok(Some(rel)) if mine.is_some_and(|m| rel.order > m) => Check::New(rel),
                 Ok(_) => Check::Latest,
@@ -975,7 +991,26 @@ impl App {
                 self.s.set("game_dir", p.display().to_string().trim_end_matches('\\'));
             }
         }
-        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() {
+        if let Some(rx) = &self.fork_exe_rx
+            && let Ok(is) = rx.try_recv()
+        {
+            self.fork_exe = is;
+            self.fork_exe_rx = None;
+        }
+        if let Some(rx) = &self.vram_rx {
+            // The newest read (several may wait after a pause).
+            while let Ok(v) = rx.try_recv() {
+                self.vram = Some(v);
+            }
+        }
+        if let Some(rx) = &self.last_rx
+            && let Ok((run, at)) = rx.try_recv()
+        {
+            self.last = run;
+            self.last_at = at;
+            self.last_rx = None;
+        }
+        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() || self.fork_exe_rx.is_some() || self.last_rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
@@ -988,883 +1023,141 @@ impl App {
         let rel = rel.clone();
         let bytes = clancy_net::size(&rel.zip_url()).unwrap_or(18 << 20);
         let mb = ((bytes as f64) / f64::from(1u32 << 20)).round().max(1.0);
-        let ask = fmt(self.t("m_update"), &[&self.root.version, &rel.version_text(), &format!("{mb:.0}")]);
+        let ask = fmt(self.t("m_update"), &[self.root.shown_version(), &rel.version_text(), &format!("{mb:.0}")]);
         self.ask(ask, Kind::Question, Then::Update(rel));
     }
 
+    /// Ctrl+1/2/3 open the panels, Escape closes the one open; Enter is PLAY on the cockpit.
     fn keys(&mut self, ctx: &egui::Context) -> bool {
         let mut play = false;
+        let quiet = !egui::Popup::is_any_open(ctx) && self.dialogs.is_empty();
         ctx.input(|i| {
             if i.modifiers.ctrl && !i.modifiers.alt {
-                let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6];
-                for (n, k) in keys.iter().enumerate() {
-                    if i.key_pressed(*k) {
-                        self.page = n;
+                for (k, sheet) in [(egui::Key::Num1, Sheet::Saves), (egui::Key::Num2, Sheet::Perf), (egui::Key::Num3, Sheet::Settings)] {
+                    if i.key_pressed(k) {
+                        self.sheet = if self.sheet == sheet { Sheet::None } else { sheet };
                     }
                 }
-                if i.key_pressed(egui::Key::PageDown) {
-                    self.page = (self.page + 1) % PAGES.len();
-                }
-                if i.key_pressed(egui::Key::PageUp) {
-                    self.page = (self.page + PAGES.len() - 1) % PAGES.len();
-                }
+            } else if i.key_pressed(egui::Key::Escape) && quiet && self.sheet != Sheet::None {
+                self.sheet = Sheet::None;
             } else if i.key_pressed(egui::Key::Enter) && !i.modifiers.any() {
                 play = true;
             }
         });
-        play && !egui::Popup::is_any_open(ctx) && self.task.is_none() && self.dialogs.is_empty() && self.folder_rx.is_none()
+        play && quiet && self.sheet == Sheet::None && self.task.is_none() && self.folder_rx.is_none()
     }
 }
-
-// ---- widgets ----
-
-fn paint_text(ui: &egui::Ui, pos: egui::Pos2, anchor: Align2, s: &str, font: FontId, color: Color32) -> Rect {
-    ui.painter().text(pos, anchor, s, font, color)
-}
-
-/// A section heading (upper case, dim).
-fn head(ui: &mut egui::Ui, s: &str, first: bool) {
-    if !first {
-        ui.add_space(12.0);
-    }
-    ui.add_space(4.0);
-    ui.label(RichText::new(s.to_uppercase()).font(cond(11.5)).color(c::SUB));
-    ui.add_space(2.0);
-}
-
-/// A card: the title and its note on the left, the control on the right.
-fn card(ui: &mut egui::Ui, title: &str, note: &str, enabled: bool, control: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new()
-        .fill(c::CARD)
-        .stroke(Stroke::new(1.0, c::CARD_LINE))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(16, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::Sides::new().shrink_left().spacing(24.0).show(
-                ui,
-                |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(title).font(title_font()).color(if enabled { c::TEXT } else { c::DIM }));
-                        if !note.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(note).font(desc()).color(c::SUB)).wrap());
-                        }
-                    });
-                },
-                |ui| {
-                    ui.add_enabled_ui(enabled, control);
-                },
-            );
-        });
-    ui.add_space(4.0);
-}
-
-/// An on/off switch (42 x 22) with "On"/"Off" beside it; true when it changed.
-fn toggle(ui: &mut egui::Ui, value: &mut bool, on: &str, off: &str) -> bool {
-    let enabled = ui.is_enabled();
-    let word = if *value { on } else { off };
-    let word_w = ui.fonts_mut(|f| f.layout_no_wrap(on.to_owned(), body(), c::TEXT).size().x.max(f.layout_no_wrap(off.to_owned(), body(), c::TEXT).size().x));
-    let (rect, resp) = ui.allocate_exact_size(vec2(44.0 + 12.0 + word_w + 4.0, 30.0), Sense::click());
-    let mut changed = false;
-    if resp.clicked() {
-        *value = !*value;
-        changed = true;
-    }
-    let sw = Rect::from_min_size(pos2(rect.right() - 3.0 - 42.0, rect.center().y - 11.0), vec2(42.0, 22.0));
-    let hover = resp.hovered();
-    let p = ui.painter();
-    if !enabled {
-        p.rect_filled(sw, CornerRadius::same(11), c::FIELD_OFF);
-        p.rect_stroke(sw, CornerRadius::same(11), Stroke::new(1.5, c::CARD_LINE), StrokeKind::Inside);
-    } else if *value {
-        p.rect_filled(sw, CornerRadius::same(11), if hover { c::ACCENT_HOVER } else { c::ACCENT });
-    } else {
-        p.rect_stroke(sw, CornerRadius::same(11), Stroke::new(1.5, if hover { c::TEXT } else { c::SUB }), StrokeKind::Inside);
-    }
-    let d = 12.0;
-    let x = if *value { sw.right() - 5.0 - d } else { sw.left() + 5.0 };
-    let knob = if !enabled {
-        c::DIM
-    } else if *value {
-        c::WHITE
-    } else if hover {
-        c::TEXT
-    } else {
-        c::SUB
-    };
-    p.circle_filled(pos2(x + d / 2.0, sw.center().y), d / 2.0, knob);
-    let color = if !enabled {
-        c::DIM
-    } else if *value {
-        c::TEXT
-    } else {
-        c::SUB
-    };
-    paint_text(ui, pos2(sw.left() - 12.0, rect.center().y), Align2::RIGHT_CENTER, word, body(), color);
-    if resp.has_focus() {
-        ui.painter().rect_stroke(rect.shrink(1.0), CornerRadius::same(4), Stroke::new(1.0, c::FOCUS), StrokeKind::Inside);
-    }
-    changed
-}
-
-/// A list of choices (250 wide); true when it changed.
-fn picker(ui: &mut egui::Ui, id: &str, values: &[String], labels: &[String], current: &mut String, width: f32) -> bool {
-    let index = values.iter().position(|v| v == current).unwrap_or(0);
-    let shown = labels.get(index).cloned().unwrap_or_default();
-    let mut picked = index;
-    egui::ComboBox::from_id_salt(id).width(width).height(400.0).selected_text(RichText::new(shown).font(body())).show_ui(ui, |ui| {
-        for (i, l) in labels.iter().enumerate() {
-            ui.selectable_value(&mut picked, i, RichText::new(l).font(body()));
-        }
-    });
-    if (picked != index || values.get(index) != Some(current)) && picked < values.len() {
-        *current = values[picked].clone();
-        return true;
-    }
-    false
-}
-
-/// A button: the accent's (`primary`) or the fields' colours.
-fn button(ui: &mut egui::Ui, s: &str, primary: bool, min_width: f32, height: f32) -> egui::Response {
-    let enabled = ui.is_enabled();
-    let (fill, stroke, color) = if primary {
-        (if enabled { c::ACCENT } else { c::OFF }, Stroke::NONE, if enabled { c::WHITE } else { c::DIM })
-    } else {
-        (if enabled { c::FIELD } else { c::FIELD_OFF }, Stroke::new(1.0, c::FIELD_LINE), if enabled { c::TEXT } else { c::DIM })
-    };
-    let b = egui::Button::new(RichText::new(s).color(color).font(if primary { cond(17.0) } else { body() }))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(if primary { 6 } else { 5 }))
-        .min_size(vec2(min_width, height));
-    let r = ui.add(b);
-    if primary && enabled && r.hovered() {
-        ui.painter().rect_filled(r.rect, CornerRadius::same(6), Color32::from_white_alpha(14));
-    }
-    r
-}
-
-/// An information bar (`warn`: the warning's colour and glyph).
-fn banner(ui: &mut egui::Ui, s: &str, warn: bool) {
-    egui::Frame::new().fill(c::CARD).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin { left: 44, right: 16, top: 11, bottom: 11 }).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(s).font(desc()).color(c::BANNER_TEXT)).wrap());
-        let r = ui.min_rect();
-        let outer = r.expand2(vec2(0.0, 11.0));
-        let left = outer.left() - 44.0;
-        ui.painter().rect_filled(Rect::from_min_size(pos2(left, outer.top() + 6.0), vec2(3.0, outer.height() - 12.0)), 1.0, if warn { c::WARN } else { c::SUB });
-        paint_text(ui, pos2(left + 24.0, outer.center().y), Align2::CENTER_CENTER, if warn { "\u{E7BA}" } else { "\u{E946}" }, icon(11.0), if warn { c::WARN } else { c::SUB });
-    });
-    ui.add_space(4.0);
-}
+// ---- [larp-leapfrog] the fork's work: the last run, the saves, the switches ----
 
 impl App {
-    fn toggle_card(&mut self, ui: &mut egui::Ui, key: &str, title: &str, note: &str, enabled: bool) {
-        let (on, off) = (self.t("on"), self.t("off"));
-        let mut v = self.s.on(key);
-        card(ui, self.t(title), if note.is_empty() { "" } else { self.t(note) }, enabled, |ui| {
-            if toggle(ui, &mut v, on, off) {}
-        });
-        self.s.set(key, if v { "on" } else { "off" });
-    }
-
-    fn picker_card(&mut self, ui: &mut egui::Ui, key: &str, title: &str, note: &str, enabled: bool) -> bool {
-        let (values, labels) = self.choices(key);
-        let mut cur = self.s.get(key).to_owned();
-        let mut changed = false;
-        card(ui, self.t(title), if note.is_empty() { "" } else { self.t(note) }, enabled, |ui| {
-            changed = picker(ui, key, &values, &labels, &mut cur, 250.0);
-        });
-        if changed || !values.contains(&cur) {
-            // An unknown value (an older one, a DLSS choice on another card) is the first.
-            if !values.contains(&cur) && !values.is_empty() {
-                cur = values[0].clone();
-            }
-            self.s.set(key, cur);
-        }
-        changed
-    }
-
-    fn header(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.max_rect();
-        let brand = paint_text(ui, pos2(rect.left() + 20.0, rect.top() + 10.0), Align2::LEFT_TOP, "CLANCY", cond(25.0), c::TEXT);
-        let (sub, color) = match &self.check {
-            Check::New(r) => (format!("v{}  ·  {}", self.root.version, fmt(self.t("upd_banner"), &[&r.version_text()])), c::ACCENT),
-            _ => (format!("v{}  ·  {}", self.root.version, self.t("subtitle")), c::SUB),
-        };
-        paint_text(ui, pos2(rect.left() + 23.0, brand.bottom() - 4.0), Align2::LEFT_TOP, &sub, desc(), color);
-        // The language, then the status pill to its left.
-        let mut lang_value = self.lang.code().to_owned();
-        let langs: Vec<String> = Lang::ALL.iter().map(|l| l.code().to_owned()).collect();
-        let names: Vec<String> = Lang::ALL.iter().map(|l| l.name().to_owned()).collect();
-        let lang_rect = Rect::from_min_size(pos2(rect.right() - 24.0 - 150.0, rect.center().y - 16.0), vec2(150.0, 32.0));
-        let mut changed = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(lang_rect), |ui| {
-            changed = picker(ui, "ui_language", &langs, &names, &mut lang_value, 140.0);
-        })
-        .response
-        .on_hover_text(self.t("lang_tip"));
-        if changed {
-            self.s.set("ui_language", lang_value.as_str());
-            self.lang = App::lang_of(&lang_value);
-            if matches!(self.lang, Lang::ZhCn | Lang::ZhTw) {
-                fonts(ui.ctx(), true);
-            }
-            self.lang_arg = None;
-        }
-        let ok = self.ok();
-        let label = if ok { self.t("ready") } else { self.t("missing") };
-        let w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), strong(), c::TEXT).size().x) + 44.0;
-        let pill = Rect::from_min_size(pos2(lang_rect.left() - 12.0 - w, rect.center().y - 14.0), vec2(w, 28.0));
-        let resp = ui.interact(pill, ui.scope_id().with("pill"), if ok { Sense::hover() } else { Sense::click() });
-        let p = ui.painter();
-        if ok {
-            p.rect_filled(pill, CornerRadius::same(14), c::CARD);
-            p.rect_stroke(pill, CornerRadius::same(14), Stroke::new(1.0, c::CARD_LINE), StrokeKind::Inside);
-            p.circle_filled(pos2(pill.left() + 17.0, pill.center().y), 4.0, c::GOOD);
-            paint_text(ui, pos2(pill.left() + 28.0, pill.center().y), Align2::LEFT_CENTER, label, strong(), c::TEXT);
-        } else {
-            p.rect_filled(pill, CornerRadius::same(14), if resp.hovered() { c::ACCENT_HOVER } else { c::ACCENT });
-            p.circle_filled(pos2(pill.left() + 17.0, pill.center().y), 4.0, c::WHITE);
-            paint_text(ui, pos2(pill.left() + 28.0, pill.center().y), Align2::LEFT_CENTER, label, strong(), c::WHITE);
-            if resp.on_hover_text(self.t("missing_tip")).clicked() {
-                self.page = 0;
-            }
-        }
-    }
-
-    fn nav(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.max_rect();
-        ui.painter().vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, c::LINE));
-        for (n, (_, key, glyph)) in PAGES.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(rect.left(), rect.top() + 14.0 + 48.0 * n as f32), vec2(rect.width() - 1.0, 46.0));
-            let resp = ui.interact(r, ui.scope_id().with(("nav", n)), Sense::click()).on_hover_text(fmt(self.t("nav_tip"), &[&format!("Ctrl+{}", n + 1)]));
-            if resp.clicked() {
-                self.page = n;
-            }
-            let sel = self.page == n;
-            let p = ui.painter();
-            p.rect_filled(r, 0.0, if sel { c::NAV_SEL } else if resp.hovered() { c::NAV_HOVER } else { c::SIDE });
-            if sel {
-                p.rect_filled(Rect::from_min_size(pos2(r.left(), r.top() + 8.0), vec2(3.0, r.height() - 16.0)), 0.0, c::ACCENT);
-            }
-            paint_text(ui, pos2(r.left() + 32.0, r.center().y), Align2::CENTER_CENTER, &glyph.to_string(), icon(13.0), if sel { c::TEXT } else { c::SUB });
-            paint_text(ui, pos2(r.left() + 56.0, r.center().y), Align2::LEFT_CENTER, self.t(key), head_font(11.5), if sel || resp.hovered() { c::TEXT } else { c::NAV_TEXT });
-            paint_text(ui, pos2(r.right() - 14.0, r.center().y), Align2::RIGHT_CENTER, &format!("Ctrl+{}", n + 1), small(), c::NAV_HINT);
-        }
-    }
-
-    fn footer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, nav_w: f32) {
-        let rect = ui.max_rect();
-        ui.painter().hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, c::LINE));
-        let play_label = self.t("play");
-        let play_w = (ui.fonts_mut(|f| f.layout_no_wrap(play_label.to_owned(), cond(17.0), c::TEXT).size().x) + 90.0).max(210.0);
-        let play_rect = Rect::from_min_size(pos2(rect.right() - 24.0 - play_w, rect.center().y - 24.0), vec2(play_w, 48.0));
-        let enabled = self.root.layer.is_some() && self.task.is_none();
-        let mut clicked = false;
-        ui.scope_builder(egui::UiBuilder::new().max_rect(play_rect), |ui| {
-            ui.add_enabled_ui(enabled, |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(play_w, 48.0), Sense::click());
-                let on = ui.is_enabled();
-                let fill = if !on {
-                    c::OFF
-                } else if resp.is_pointer_button_down_on() {
-                    c::ACCENT_DOWN
-                } else if resp.hovered() {
-                    c::ACCENT_HOVER
-                } else {
-                    c::ACCENT
-                };
-                ui.painter().rect_filled(r, CornerRadius::same(6), fill);
-                if resp.has_focus() {
-                    ui.painter().rect_stroke(r.shrink(3.0), CornerRadius::same(4), Stroke::new(1.5, c::WHITE), StrokeKind::Inside);
-                }
-                let tw = ui.fonts_mut(|f| f.layout_no_wrap(play_label.to_owned(), cond(17.0), c::TEXT).size().x);
-                let left = r.center().x - (13.0 + 12.0 + tw) / 2.0;
-                let cy = r.center().y;
-                let h = 13.0 * 0.58;
-                let color = if on { c::WHITE } else { c::DIM };
-                ui.painter().add(egui::Shape::convex_polygon(vec![pos2(left, cy - h), pos2(left + 13.0, cy), pos2(left, cy + h)], color, Stroke::NONE));
-                paint_text(ui, pos2(left + 25.0, cy), Align2::LEFT_CENTER, play_label, cond(17.0), color);
-                let r = resp;
-                clicked = r.on_hover_text(self.t("play_tip")).clicked();
-            });
-        });
-        // The Enter keycap left of PLAY.
-        let kw = ui.fonts_mut(|f| f.layout_no_wrap("Enter".to_owned(), small(), c::SUB).size().x) + 16.0;
-        let key = Rect::from_min_size(pos2(play_rect.left() - 12.0 - kw, rect.center().y - 11.0), vec2(kw, 22.0));
-        let mut close = self.s.on("close_on_play");
-        let cap = self.t("close_on_play");
-        let toggle_x = rect.left() + nav_w + 24.0;
-        let cap_w = ui.fonts_mut(|f| f.layout_no_wrap(cap.to_owned(), body(), c::TEXT).size().x);
-        let collides = toggle_x + 44.0 + 12.0 + cap_w + 12.0 > key.left();
-        if !collides {
-            let p = ui.painter();
-            p.rect_stroke(key, CornerRadius::same(4), Stroke::new(1.0, c::KEYCAP), StrokeKind::Inside);
-            paint_text(ui, key.center(), Align2::CENTER_CENTER, "Enter", small(), c::SUB);
-        }
-        let tx = if collides { rect.left() + 20.0 } else { toggle_x };
-        let tr = Rect::from_min_size(pos2(tx, rect.center().y - 15.0), vec2(44.0 + 12.0 + cap_w + 4.0, 30.0));
-        let resp = ui.interact(tr, ui.scope_id().with("close_on_play"), Sense::click());
-        if resp.clicked() {
-            close = !close;
-        }
-        let sw = Rect::from_min_size(pos2(tr.left() + 3.0, tr.center().y - 11.0), vec2(42.0, 22.0));
-        let p = ui.painter();
-        if close {
-            p.rect_filled(sw, CornerRadius::same(11), if resp.hovered() { c::ACCENT_HOVER } else { c::ACCENT });
-            p.circle_filled(pos2(sw.right() - 11.0, sw.center().y), 6.0, c::WHITE);
-        } else {
-            p.rect_stroke(sw, CornerRadius::same(11), Stroke::new(1.5, if resp.hovered() { c::TEXT } else { c::SUB }), StrokeKind::Inside);
-            p.circle_filled(pos2(sw.left() + 11.0, sw.center().y), 6.0, if resp.hovered() { c::TEXT } else { c::SUB });
-        }
-        paint_text(ui, pos2(sw.right() + 12.0, tr.center().y), Align2::LEFT_CENTER, cap, body(), c::TEXT);
-        self.s.set("close_on_play", if close { "on" } else { "off" });
-        if clicked {
-            self.play(ctx, 0);
-        }
-    }
-
-    // ---- pages ----
-
-    fn page_game(&mut self, ui: &mut egui::Ui) {
-        if let Check::New(r) = &self.check {
-            let mut title = fmt(self.t("home_upd"), &[&r.version_text()]);
-            if r.is_test() {
-                title = format!("{title} ({})", self.t("upd_tests"));
-            }
-            let b = fmt(self.t("b_update"), &[&r.version_text()]);
-            let url = r.notes_url();
-            let (mut go, mut notes) = (false, false);
-            card(ui, &title, self.t("home_upd_note"), self.task.is_none(), |ui| {
-                go = button(ui, &b, false, 120.0, 32.0).clicked();
-                notes = button(ui, self.t("b_notes"), false, 120.0, 32.0).clicked();
-            });
-            if notes {
-                paths::open(&url);
-            }
-            if go {
-                self.on_update();
-            }
-        }
-        // A driver of the card older than half a year: said, with the maker's page, until the
-        // player dismisses it for that driver (a laptop maker's driver may be all there is).
-        if let Some(d) = self.hw.as_ref().and_then(|h| h.driver.clone())
-            && d.age_days() > system::DRIVER_OLD_DAYS
-            && self.s.get("driver_dismissed") != d.version
-        {
-            let note = fmt(self.t("drv_old_note"), &[&d.month_year(), &d.version]);
-            let (mut open, mut dismiss) = (false, false);
-            card(ui, self.t("drv_old"), &note, true, |ui| {
-                open = button(ui, self.t("b_driver"), false, 120.0, 32.0).clicked();
-                dismiss = button(ui, self.t("b_driver_dismiss"), false, 120.0, 32.0).clicked();
-            });
-            if open {
-                paths::open(d.page);
-            }
-            if dismiss {
-                self.s.set("driver_dismissed", d.version.as_str());
-            }
-        }
-        head(ui, self.t("grp_game"), true);
-        // The game folder: a field and Browse.
-        let mut dir = self.s.get("game_dir").to_owned();
-        let mut browse = false;
-        egui::Frame::new().fill(c::CARD).stroke(Stroke::new(1.0, c::CARD_LINE)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(self.t("game_folder")).font(title_font()));
-                ui.add_space(14.0);
-                ui.label(RichText::new(self.t("browse_desc")).font(desc()).color(c::SUB));
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let bw = ui.fonts_mut(|f| f.layout_no_wrap(self.t("browse").to_owned(), body(), c::TEXT).size().x) + 36.0;
-                ui.add_sized(vec2(ui.available_width() - bw - 10.0, 32.0), egui::TextEdit::singleline(&mut dir).font(body()).align(Align2::LEFT_CENTER).margin(vec2(10.0, 6.0)));
-                browse = button(ui, self.t("browse"), false, bw, 32.0).clicked();
-            });
-        });
-        ui.add_space(4.0);
-        if browse && self.folder_rx.is_none() {
-            let (tx, rx) = channel();
-            let (title, start) = (self.t("browse_desc"), dir.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(paths::pick_folder(title, &start));
-            });
-            self.folder_rx = Some(rx);
-        }
-        self.s.set("game_dir", dir.trim_end_matches('\\'));
-        // The suggestion for this PC.
-        let note = match &self.hw {
-            Some(hw) => fmt(
-                self.t("reco_note"),
-                &[&hw.gpu, &format!("{:.0}", hw.vram_gb), &hw.screen_w.to_string(), &hw.screen_h.to_string(), &hw.hz.to_string(), &format!("{:.0}", hw.ram_gb)],
-            ),
-            None => self.t("reco_wait").to_owned(),
-        };
-        let mut reco = false;
-        let has_hw = self.hw.is_some();
-        card(ui, self.t("reco"), &note, true, |ui| {
-            ui.add_enabled_ui(has_hw, |ui| reco = button(ui, self.t("b_reco"), false, 120.0, 32.0).clicked());
-        });
-        if reco {
-            self.recommend(false, false);
-        }
-        self.picker_card(ui, "console", "console", "console_note", true);
-        self.picker_card(ui, "language", "game_language", "game_language_note", true);
-        self.picker_card(ui, "prompts", "prompts", "prompts_note", true);
-        self.toggle_card(ui, "skip_intro", "skip_intro", "skip_intro_note", true);
-        head(ui, self.t("grp_status"), false);
-        self.status(ui);
-    }
-
-    fn status(&mut self, ui: &mut egui::Ui) {
-        let layer = self.root.layer.clone();
-        let l = layer.as_ref();
-        if self.cache_mb.is_none() && let Some(layer) = l {
-            self.cache_mb = Some(paths::folder_mb(&layer.home.join("cache")));
-        }
-        #[derive(Clone, Copy, PartialEq)]
-        enum Dot {
-            Good,
-            Warn,
-            Bad,
-        }
-        let mut rows: Vec<(&str, Dot, String, String, Option<deps::Set>)> = Vec::new();
-        let found = self.t("found").to_owned();
-        match l {
-            Some(layer) => rows.push(("st_layer", Dot::Good, found.clone(), layer.exe.display().to_string(), None)),
-            None => rows.push(("st_layer", Dot::Bad, self.t("not_found").to_owned(), String::new(), None)),
-        }
-        if play::has_agility(l) {
-            rows.push(("st_agility", Dot::Good, found.clone(), l.map(|l| l.bin.join("D3D12").join("D3D12Core.dll").display().to_string()).unwrap_or_default(), None));
-        } else {
-            rows.push(("st_agility", Dot::Bad, self.t("agility_missing").to_owned(), String::new(), Some(deps::Set::Agility)));
-        }
-        if play::has_fsr(l) {
-            rows.push(("st_fsr", Dot::Good, found.clone(), l.map(|l| l.bin.join("fsr").display().to_string()).unwrap_or_default(), None));
-        } else {
-            rows.push(("st_fsr", Dot::Warn, self.t("fsr_missing").to_owned(), String::new(), Some(deps::Set::Fsr)));
-        }
-        if self.has_nvidia {
-            if play::has_dlss(l) {
-                rows.push(("st_dlss", Dot::Good, found.clone(), l.map(|l| l.bin.join("dlss").display().to_string()).unwrap_or_default(), None));
-            } else {
-                rows.push(("st_dlss", Dot::Warn, self.t("dlss_missing").to_owned(), String::new(), Some(deps::Set::Dlss)));
-            }
-        }
-        if play::has_xess(l) {
-            rows.push(("st_xess", Dot::Good, found.clone(), l.map(|l| l.bin.join("xess").display().to_string()).unwrap_or_default(), None));
-        } else {
-            rows.push(("st_xess", Dot::Warn, self.t("xess_missing").to_owned(), String::new(), Some(deps::Set::Xess)));
-        }
-        // Streamline: NVIDIA cards only (DLSS frame generation's other backend, OptiScaler's way in).
-        if self.has_nvidia {
-            if play::has_streamline(l) {
-                rows.push(("st_streamline", Dot::Good, found.clone(), l.map(|l| l.bin.join("streamline").display().to_string()).unwrap_or_default(), None));
-            } else {
-                rows.push(("st_streamline", Dot::Warn, self.t("streamline_missing").to_owned(), String::new(), Some(deps::Set::Streamline)));
-            }
-        }
-        if self.s.on("sdl_pads") {
-            if play::has_sdl(l) {
-                rows.push(("st_sdl", Dot::Good, found.clone(), l.map(|l| l.bin.join("sdl").display().to_string()).unwrap_or_default(), None));
-            } else {
-                rows.push(("st_sdl", Dot::Warn, self.t("sdl_missing").to_owned(), String::new(), Some(deps::Set::Sdl)));
-            }
-        }
-        // Resizable BAR: the game's buffers written straight into the card's memory (1.7.1);
-        // without it each frame takes longer to prepare.
-        // Off in use but on in the card (or unknown): this Windows or driver gives no way to map
-        // it, not the BIOS (1.7.5: the card was said off when it was on).
-        match self.hw.as_ref().map(|h| (h.rebar, h.bar)) {
-            Some((Some(true), _)) => rows.push(("st_rebar", Dot::Good, self.t("rebar_on").to_owned(), self.t("rebar_tip").to_owned(), None)),
-            Some((Some(false), Some(false))) => rows.push(("st_rebar", Dot::Warn, self.t("rebar_off").to_owned(), self.t("rebar_tip").to_owned(), None)),
-            Some((Some(false), _)) => rows.push(("st_rebar", Dot::Warn, self.t("rebar_unused").to_owned(), self.t("rebar_unused_tip").to_owned(), None)),
-            _ => {}
-        }
-        if let Some(d) = self.hw.as_ref().and_then(|h| h.driver.clone()) {
-            let old = d.age_days() > system::DRIVER_OLD_DAYS;
-            let text = fmt(self.t(if old { "drv_state_old" } else { "drv_state" }), &[&d.month_year(), &d.version]);
-            rows.push(("st_driver", if old { Dot::Warn } else { Dot::Good }, text, d.page.to_owned(), None));
-        }
-        let dir = self.s.get("game_dir").trim().to_owned();
-        let game = match self.game_state() {
-            GameExe::Ok => (Dot::Good, self.t("game_ok").to_owned()),
-            GameExe::Empty(n) => (Dot::Bad, fmt(self.t("game_empty"), &[&paths::format_bytes(n)])),
-            GameExe::Cloud => (Dot::Bad, self.t("game_cloud").to_owned()),
-            GameExe::Missing => (Dot::Bad, if dir.is_empty() { self.t("game_none") } else { self.t("game_wrong") }.to_owned()),
-        };
-        rows.push(("st_game", game.0, game.1, dir, None));
-        match (l, self.cache_mb) {
-            (Some(layer), Some(mb)) => rows.push((
-                "st_cache",
-                Dot::Good,
-                if mb == 0 { self.t("cache_empty").to_owned() } else { fmt(self.t("cache_mb"), &[&mb.to_string()]) },
-                layer.home.join("cache").display().to_string(),
-                None,
-            )),
-            _ => rows.push(("st_cache", Dot::Bad, "-".to_owned(), String::new(), None)),
-        }
-        let busy = self.task.is_some();
-        let mut get: Option<deps::Set> = None;
-        egui::Frame::new().fill(c::CARD).stroke(Stroke::new(1.0, c::CARD_LINE)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(16, 6)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let name_w = rows.iter().map(|r| ui.fonts_mut(|f| f.layout_no_wrap(self.t(r.0).to_owned(), body(), c::TEXT).size().x)).fold(0.0, f32::max) + 24.0;
-            for (key, dot, value, tip, set) in &rows {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(28.0);
-                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 28.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 5.0, match dot {
-                        Dot::Good => c::GOOD,
-                        Dot::Warn => c::WARN,
-                        Dot::Bad => c::BAD,
-                    });
-                    let w = name_w.min(ui.available_width() * 0.45);
-                    ui.allocate_ui_with_layout(vec2(w, 28.0), Layout::left_to_right(Align::Center), |ui| {
-                        ui.set_min_width(w);
-                        ui.add(egui::Label::new(RichText::new(self.t(key)).font(body())).truncate());
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(set) = set {
-                            let url = match set {
-                                deps::Set::Agility => paths::AGILITY_PAGE,
-                                deps::Set::Fsr => paths::FSR_PAGE,
-                                deps::Set::Dlss => paths::DLSS_PAGE,
-                                deps::Set::Xess => paths::XESS_PAGE,
-                                deps::Set::Sdl => paths::SDL_PAGE,
-                                deps::Set::Streamline => paths::STREAMLINE_PAGE,
-                            };
-                            let r = ui.add_enabled_ui(!busy && self.root.layer.is_some(), |ui| button(ui, self.t("get_it"), false, 60.0, 26.0)).inner;
-                            if r.on_hover_text(format!("{}\n{url}", self.t("get_it_tip"))).clicked() {
-                                get = Some(*set);
-                            }
-                        }
-                        let resp = ui.add(egui::Label::new(RichText::new(value).font(body()).color(c::SUB)).truncate());
-                        if !tip.is_empty() {
-                            resp.on_hover_text(tip);
-                        }
-                    });
-                });
-            }
-        });
-        ui.add_space(4.0);
-        if let Some(task) = &self.task
-            && let Work::Deps(_) = task.work
-        {
-            let p = task.progress.lock().map(|p| p.clone()).unwrap_or_default();
-            banner(ui, &format!("… {p}"), false);
-        }
-        if let Some(set) = get {
-            self.start_task(Work::Deps(vec![set]));
-        }
-    }
-
-    fn page_display(&mut self, ui: &mut egui::Ui) {
-        head(ui, self.t("grp_window"), true);
-        self.picker_card(ui, "window_mode", "window", "window_note", true);
-        if system::displays().len() > 1 || self.s.get("monitor") != "primary" {
-            self.picker_card(ui, "monitor", "monitor", "monitor_note", true);
-        }
-        self.picker_card(ui, "resolution", "resolution", "resolution_note", true);
-        self.toggle_card(ui, "screen_size", "screen", "screen_note", true);
-        head(ui, self.t("grp_frame"), false);
-        // The cap: any whole number of frames a second, typed, dragged or stepped one by one.
-        let mut rate = play::frame_rate(self.s.get("frame_rate"));
-        card(ui, self.t("rate"), self.t("rate_note"), true, |ui| {
-            if button(ui, "+", false, 32.0, 32.0).clicked() {
-                rate += 1;
-            }
-            ui.add_sized(vec2(90.0, 32.0), egui::DragValue::new(&mut rate).range(play::RATE_RANGE).speed(0.25).suffix(" FPS"));
-            if button(ui, "\u{2212}", false, 32.0, 32.0).clicked() {
-                rate -= 1;
-            }
-            for (v, label) in [(60, "60"), (30, "30")] {
-                if button(ui, label, rate == v, 44.0, 32.0).clicked() {
-                    rate = v;
-                }
-            }
-        });
-        let rate = rate.clamp(*play::RATE_RANGE.start(), *play::RATE_RANGE.end());
-        self.s.set("frame_rate", rate.to_string());
-        self.toggle_card(ui, "vsync", "vsync", "vsync_note", true);
-        self.toggle_card(ui, "even_pacing", "pacing", "pacing_note", true);
-        self.toggle_card(ui, "hdr", "hdr", "hdr_note", true);
-        let mut tenths = (self.s.get("exposure").parse::<f64>().unwrap_or(0.0) * 10.0).round() as i32;
-        let lang = self.lang;
-        card(ui, self.t("exposure"), self.t("exposure_note"), true, |ui| {
-            let v = f64::from(tenths) / 10.0;
-            let mut shown = if tenths == 0 { "0.0".to_owned() } else { format!("{v:+.1}") };
-            if lang.decimal_comma() {
-                shown = shown.replace('.', ",");
-            }
-            ui.label(RichText::new(shown).font(body()));
-            let r = ui.add_sized(vec2(194.0, 32.0), egui::Slider::new(&mut tenths, -20..=20).show_value(false).handle_shape(egui::style::HandleShape::Circle).trailing_fill(true));
-            if r.double_clicked() {
-                tenths = 0;
-            }
-        });
-        let v = f64::from(tenths) / 10.0;
-        self.s.set("exposure", if tenths == 0 { "0".to_owned() } else { format!("{v:.1}") });
-        banner(ui, self.t("live_note"), false);
-    }
-
-    fn page_quality(&mut self, ui: &mut egui::Ui) {
-        let fsr = play::has_fsr(self.root.layer.as_ref());
-        ui.horizontal(|ui| {
-            ui.add_space(0.0);
-            ui.label(RichText::new(self.t("grp_aa").to_uppercase()).font(cond(11.5)).color(c::SUB));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (key, value, label) in [("pre_fps", "fsr performance", "v_fsr_performance"), ("pre_balanced", "fsr quality", "v_fsr_quality"), ("pre_best", "fsr native", "v_fsr_native")] {
-                    let sel = self.s.get("upscaler") == value && self.s.get("fsr_version") == "newest" && self.s.get("sharpening") == "default";
-                    let r = ui.add_enabled_ui(fsr, |ui| {
-                        egui::Button::new(RichText::new(self.t(key)).font(head_font(10.0)).color(if sel { c::TEXT } else { c::SUB }))
-                            .fill(c::FIELD)
-                            .stroke(Stroke::new(if sel { 1.5 } else { 1.0 }, if sel { c::ACCENT } else { c::FIELD_LINE }))
-                            .corner_radius(CornerRadius::same(5))
-                            .min_size(vec2(60.0, 30.0))
-                            .ui(ui)
-                    });
-                    if r.inner.on_hover_text(fmt(self.t("pre_tip"), &[self.t(label)])).clicked() {
-                        self.s.set("upscaler", value);
-                        self.s.set("fsr_version", "newest");
-                        self.s.set("sharpening", "default");
-                    }
-                }
-                ui.label(RichText::new(self.t("presets")).font(desc()).color(c::SUB));
-            });
-        });
-        ui.add_space(4.0);
-        self.picker_card(ui, "upscaler", "upscaler", "upscaler_note", true);
-        let uses_fsr = fsr && self.s.get("upscaler") != "game taa";
-        self.picker_card(ui, "fsr_version", "fsr_version", "fsr_version_note", uses_fsr);
-        self.picker_card(ui, "sharpening", "sharpening", "sharpening_note", uses_fsr);
-        self.picker_card(ui, "frame_generation", "framegen", "framegen_note", uses_fsr);
-        // DLSS frame generation's backend: Streamline only on an NVIDIA card with it fetched and
-        // DLSS's frames asked for; otherwise the picker is off and Clancy's own is used.
-        if self.has_nvidia {
-            let usable = play::streamline_usable(&self.s, self.root.layer.as_ref());
-            self.picker_card(ui, "fg_backend", "fg_backend", "fg_backend_note", usable);
-        }
-        let up = self.s.get("upscaler");
-        if !fsr {
-            banner(ui, self.t("no_fsr"), true);
-        } else if up.ends_with(" native") && self.s.get("console") == "series-s" {
-            // The Series S profile has no room for native size at boot: PLAY makes it quality.
-            banner(ui, self.t("native_series_s"), true);
-        } else if !up.ends_with(" native") && up != "game taa" {
-            banner(ui, self.t("upscaling_note"), false);
-        }
-        head(ui, self.t("grp_memory"), false);
-        self.picker_card(ui, "texture_detail", "texture", "texture_note", true);
-        self.picker_card(ui, "stream_budget", "budget", "budget_note", true);
-        self.picker_card(ui, "texture_upgrades", "upgrades", "upgrades_note", true);
-        head(ui, self.t("grp_ultra"), false);
-        self.toggle_card(ui, "quality_ultra", "ultra", "ultra_note", true);
-    }
-
-    fn page_controls(&mut self, ui: &mut egui::Ui) {
-        head(ui, self.t("grp_input"), true);
-        self.picker_card(ui, "input", "input", "input_note", true);
-        self.toggle_card(ui, "first_person", "first_person", "first_person_note", true);
-        head(ui, self.t("grp_mouse"), false);
-        self.picker_card(ui, "mouse_sens", "sens", "", true);
-        self.toggle_card(ui, "invert_y", "invert", "invert_note", true);
-        head(ui, self.t("grp_pad"), false);
-        // Under SDL the DualSense's trigger effects and light bar are not sent: the switch is off there.
-        let sdl = self.s.on("sdl_pads");
-        self.toggle_card(ui, "ds_triggers", "triggers", if sdl { "triggers_sdl" } else { "triggers_note" }, !sdl);
-        let was = self.s.on("sdl_pads");
-        self.toggle_card(ui, "sdl_pads", "sdl", "sdl_note", true);
-        // Turned on with SDL3 not here: fetched at once (as the status row's Get would).
-        if !was && self.s.on("sdl_pads") && !play::has_sdl(self.root.layer.as_ref()) && self.task.is_none() && self.root.layer.is_some() {
-            self.start_task(Work::Deps(vec![deps::Set::Sdl]));
-        }
-        if let Some(task) = &self.task
-            && let Work::Deps(_) = task.work
-        {
-            let p = task.progress.lock().map(|p| p.clone()).unwrap_or_default();
-            banner(ui, &format!("… {p}"), false);
-        }
-        banner(ui, self.t("pad_note"), false);
-    }
-
-    fn page_advanced(&mut self, ui: &mut egui::Ui) {
-        head(ui, self.t("grp_debug"), true);
-        self.toggle_card(ui, "perf_panel", "perf", "perf_note", true);
-        self.toggle_card(ui, "metrics", "metrics", "metrics_note", true);
-        head(ui, self.t("grp_audio"), false);
-        self.picker_card(ui, "audio_lock", "audio_lock", "audio_lock_note", true);
-        head(ui, self.t("grp_weather"), false);
-        self.toggle_card(ui, "weather_fix", "weather", "weather_note", true);
-        head(ui, self.t("grp_rt"), false);
-        self.toggle_card(ui, "rt_omm", "rt_omm", "rt_omm_note", true);
-        head(ui, self.t("grp_pipelines"), false);
-        self.toggle_card(ui, "pipelines_all", "all_pipes", "all_pipes_note", true);
-        self.picker_card(ui, "pipeline_wait", "wait", "wait_note", true);
-        head(ui, self.t("grp_extra"), false);
-        let mut extra = self.s.get("extra").to_owned();
-        egui::Frame::new().fill(c::CARD).stroke(Stroke::new(1.0, c::CARD_LINE)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(self.t("extra_title")).font(title_font()));
-            ui.add(egui::Label::new(RichText::new(self.t("extra")).font(desc()).color(c::SUB)).wrap());
-            ui.add_space(6.0);
-            ui.add_sized(vec2(ui.available_width(), 32.0), egui::TextEdit::singleline(&mut extra).font(body()).align(Align2::LEFT_CENTER).margin(vec2(10.0, 6.0)));
-        });
-        self.s.set("extra", extra.trim());
-    }
-
-    fn page_tools(&mut self, ui: &mut egui::Ui) {
-        let keys = ["b_open", "b_zip", "b_clear", "b_reset", "b_check"];
-        let bw = keys.iter().map(|k| ui.fonts_mut(|f| f.layout_no_wrap(self.t(k).to_owned(), body(), c::TEXT).size().x) + 36.0).fold(120.0, f32::max);
-        let layer = self.root.layer.clone();
-        head(ui, self.t("grp_files"), true);
-        self.toggle_card(ui, "save_backup", "save_backup", "save_backup_note", true);
-        self.toggle_card(ui, "memory_check", "mem_check", "mem_check_note", true);
-        let mut act = "";
-        card(ui, self.t("t_logs"), self.t("t_logs_note"), true, |ui| {
-            if button(ui, self.t("b_open"), false, bw, 32.0).clicked() {
-                act = "logs";
-            }
-        });
-        card(ui, self.t("t_zip"), self.t("t_zip_note"), true, |ui| {
-            if button(ui, self.t("b_zip"), false, bw, 32.0).clicked() {
-                act = "zip";
-            }
-        });
-        card(ui, self.t("t_saves"), self.t("t_saves_note"), true, |ui| {
-            if button(ui, self.t("b_open"), false, bw, 32.0).clicked() {
-                act = "saves";
-            }
-        });
-        card(ui, self.t("t_cache"), self.t("t_cache_note"), true, |ui| {
-            if button(ui, self.t("b_clear"), false, bw, 32.0).clicked() {
-                act = "cache";
-            }
-        });
-        head(ui, self.t("grp_launcher"), false);
-        card(ui, self.t("t_reset"), self.t("t_reset_note"), true, |ui| {
-            if button(ui, self.t("b_reset"), false, bw, 32.0).clicked() {
-                act = "reset";
-            }
-        });
-        card(ui, self.t("t_page"), self.t("t_page_note"), true, |ui| {
-            if button(ui, self.t("b_open"), false, bw, 32.0).clicked() {
-                act = "page";
-            }
-        });
-        let note = format!(
-            "{}{}",
-            fmt(self.t("upd_current"), &[&self.root.version]),
-            match &self.check {
-                Check::Idle => String::new(),
-                Check::Checking(_) => self.t("upd_checking").to_owned(),
-                Check::Latest => self.t("upd_latest").to_owned(),
-                Check::New(r) => fmt(self.t("upd_new"), &[&r.version_text()]),
-                Check::Failed(e) => fmt(self.t("upd_failed"), &[e]),
-                Check::Dev => self.t("upd_dev").to_owned(),
-            }
-        );
-        let upd_label = match &self.check {
-            Check::New(r) => fmt(self.t("b_update"), &[&r.version_text()]),
-            _ => self.t("b_check").to_owned(),
-        };
-        let can = !matches!(self.check, Check::Dev | Check::Checking(_)) && self.task.is_none();
-        card(ui, self.t("t_update"), &note, true, |ui| {
-            ui.add_enabled_ui(can, |ui| {
-                if button(ui, &upd_label, false, bw, 32.0).clicked() {
-                    act = "update";
-                }
-            });
-            if let Check::New(r) = &self.check
-                && button(ui, self.t("b_notes"), false, bw, 32.0).clicked()
-            {
-                paths::open(&r.notes_url());
-            }
-        });
-        // The test channel: test builds (pre-releases) offered as updates too; a check again
-        // when it changes.
-        let tests_were = self.s.on("update_tests");
-        self.toggle_card(ui, "update_tests", "upd_tests", "upd_tests_note", true);
-        if tests_were != self.s.on("update_tests") && self.task.is_none() && !matches!(self.check, Check::Dev) {
-            self.start_check();
-        }
-        if let Some(task) = &self.task
-            && let Work::Update(_) = task.work
-        {
-            let p = task.progress.lock().map(|p| p.clone()).unwrap_or_default();
-            banner(ui, &format!("… {p}"), false);
-        }
-        if matches!(act, "logs" | "saves" | "zip" | "cache") && layer.is_none() {
-            self.say(self.t("m_no_layer"), Kind::Warning);
+    /// The last run's log read on a thread of its own (once at the start, then when it changed
+    /// and the game is done writing it: not while a game runs).
+    fn read_last_run(&mut self, ctx: &egui::Context) {
+        let Some(layer) = &self.root.layer else { return };
+        if self.last_rx.is_some() {
             return;
         }
-        match act {
-            "logs" | "saves" => {
-                if let Some(l) = layer {
-                    let d = l.home.join(if act == "logs" { "logs" } else { "data" });
-                    let _ = std::fs::create_dir_all(&d);
-                    paths::open(&d.display().to_string());
-                }
-            }
-            "zip" => {
-                if let Some(l) = layer
-                    && services::log_zip(&l).is_none()
-                {
-                    self.say(self.t("m_no_zip"), Kind::Warning);
-                }
-            }
-            "cache" => {
-                if let Some(l) = layer {
-                    if paths::game_running() {
-                        self.say(self.t("m_close_game"), Kind::Warning);
-                    } else {
-                        let ask = fmt(self.t("m_clear"), &[&paths::folder_mb(&l.home.join("cache")).to_string()]);
-                        self.ask(ask, Kind::Question, Then::ClearCache(l));
-                    }
-                }
-            }
-            "reset" => self.ask(self.t("m_reset"), Kind::Question, Then::Reset),
-            "page" => paths::open(paths::REPO_URL),
-            "update" => self.on_update(),
-            _ => {}
+        let log = layer.home.join("logs").join("play.log");
+        let (tx, rx) = channel();
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let at = std::fs::metadata(&log).and_then(|m| m.modified()).ok();
+            let _ = tx.send((lastrun::read(&log), at));
+            wake.request_repaint();
+        });
+        self.last_rx = Some(rx);
+    }
+
+    /// When the window gets the focus back: the log read again if a game wrote it since (and has
+    /// been quiet for 10 s), the fork's file again (it can be edited by hand).
+    fn on_focus(&mut self, ctx: &egui::Context) {
+        let Some(layer) = self.root.layer.clone() else { return };
+        self.fork_env = fork::ForkEnv::load(&layer.bin.join(fork::ENV_FILE));
+        let log = layer.home.join("logs").join("play.log");
+        let Ok(at) = std::fs::metadata(&log).and_then(|m| m.modified()) else { return };
+        let quiet = at.elapsed().is_ok_and(|e| e.as_secs() >= 10);
+        if Some(at) != self.last_at && quiet && !paths::game_running() {
+            self.read_last_run(ctx);
         }
     }
-}
 
-use egui::Widget as _;
+    /// The title's data folder (`data\<title>`), where `saves` and its backups are.
+    fn title_dir(&self) -> Option<PathBuf> {
+        let layer = self.root.layer.as_ref()?;
+        Some(fork::title_dir(&layer.home, paths::title_id(self.s.get("game_dir")).as_deref()))
+    }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// The saves backed up by hand into `data\<title>\saves_respaldo_<time>`.
+    fn backup_now(&mut self) {
+        let Some(title) = self.title_dir() else {
+            self.say(self.t("m_no_layer"), Kind::Warning);
+            return;
+        };
+        let id = title.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match fork::backup_saves(&title, &paths::stamp_now(), "") {
+            Ok(Some(to)) => self.say(fmt(self.t("m_sv_done"), &[&to.display().to_string()]), Kind::Info),
+            Ok(None) => self.say(fmt(self.t("m_sv_none"), &[&id]), Kind::Info),
+            Err(e) => self.say(fmt(self.t("m_sv_failed"), &[&e.to_string()]), Kind::Warning),
+        }
+    }
+
+    /// Asks before a backup's saves are put in place.
+    fn ask_restore(&mut self, name: &str, saves: PathBuf) {
+        if paths::game_running() {
+            self.say(self.t("m_close_game"), Kind::Warning);
+        } else {
+            self.ask(fmt(self.t("m_sv_restore"), &[name]), Kind::Question, Then::Restore(saves));
+        }
+    }
+
+    fn restore_saves(&mut self, backup: &std::path::Path) {
+        if paths::game_running() {
+            self.say(self.t("m_close_game"), Kind::Warning);
+            return;
+        }
+        let Some(title) = self.title_dir() else { return };
+        match fork::restore_saves(&title, backup, &paths::stamp_now()) {
+            Ok(aside) => {
+                let was = aside.map_or_else(|| "-".to_owned(), |a| a.display().to_string());
+                self.say(fmt(self.t("m_sv_restored"), &[&was]), Kind::Info);
+            }
+            Err(e) => self.say(fmt(self.t("m_sv_failed"), &[&e.to_string()]), Kind::Warning),
+        }
+    }
+
+    /// The fork's file written (after a switch changed).
+    fn save_env(&mut self) {
+        let Some(layer) = self.root.layer.clone() else {
+            self.say(self.t("m_no_layer"), Kind::Warning);
+            return;
+        };
+        let path = layer.bin.join(fork::ENV_FILE);
+        if let Err(e) = self.fork_env.save(&path) {
+            self.say(fmt(self.t("m_lf_write"), &[&path.display().to_string(), &e.to_string()]), Kind::Warning);
+        }
+    }
+
+    /// The draws of a frame (eframe's `ui`, and the preview's).
+    pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.first_frames(&ctx);
+        if ctx.input(|i| i.focused) != ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("lf-focused")).unwrap_or(true)) {
+            let focused = ctx.input(|i| i.focused);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("lf-focused"), focused));
+            if focused && self.frames > 3 {
+                self.on_focus(&ctx);
+            }
+        }
         self.poll(&ctx);
         let enter = self.keys(&ctx);
-        let nav_w = {
-            let widest = PAGES.iter().map(|p| ctx.fonts_mut(|f| f.layout_no_wrap(self.t(p.1).to_owned(), head_font(11.5), c::TEXT).size().x)).fold(0.0, f32::max);
-            let hint = ctx.fonts_mut(|f| f.layout_no_wrap("Ctrl+6".to_owned(), small(), c::TEXT).size().x);
-            (56.0 + widest + 18.0 + hint + 16.0).max(200.0)
-        };
-        egui::Panel::top("header").exact_size(66.0).frame(egui::Frame::new().fill(c::BASE)).show(ui, |ui| self.header(ui));
-        egui::Panel::top("stripe").exact_size(2.0).frame(egui::Frame::new().fill(c::ACCENT)).show(ui, |_| {});
-        egui::Panel::bottom("footer").exact_size(66.0).frame(egui::Frame::new().fill(c::BASE)).show(ui, |ui| self.footer(ui, &ctx, nav_w));
-        egui::Panel::left("nav").exact_size(nav_w).resizable(false).frame(egui::Frame::new().fill(c::SIDE)).show(ui, |ui| self.nav(ui));
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(c::PAGE)).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: 12, bottom: 12 }).show(ui, |ui| {
-                    ui.set_width((ui.available_width()).max(360.0));
-                    match self.page {
-                        0 => self.page_game(ui),
-                        1 => self.page_display(ui),
-                        2 => self.page_quality(ui),
-                        3 => self.page_controls(ui),
-                        4 => self.page_advanced(ui),
-                        _ => self.page_tools(ui),
-                    }
-                });
-            });
-        });
-        self.s.set("last_tab", PAGES[self.page].0);
+        // The background: the backdrop's veil (or the solid gradient) and the pond's light.
+        let screen = ctx.content_rect();
+        let glass_on = win_fx::glass_active();
+        glass::on(&ctx.layer_painter(egui::LayerId::background()), |cv| glass::background(cv, screen, glass_on));
+        egui::Panel::top("title").exact_size(look::TITLE_H).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| self.title_bar(ui));
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.cockpit(ui));
+        self.sheets(&ctx);
+        resize_edges(ui);
         if enter && self.root.layer.is_some() {
             self.play(&ctx, 0);
         }
@@ -1879,26 +1172,80 @@ impl eframe::App for App {
     }
 }
 
-/// The window's icon: the accent's rounded square with a white C (32 x 32).
+/// The window's edges and corners resize it (it has no system frame).
+fn resize_edges(ui: &mut egui::Ui) {
+    use egui::{CursorIcon, ResizeDirection as D, pos2};
+    let ctx = ui.ctx().clone();
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
+        return;
+    }
+    let r = ctx.content_rect();
+    let (e, k) = (5.0, 12.0);
+    let zones = [
+        (egui::Rect::from_min_max(r.min, pos2(r.left() + k, r.top() + k)), D::NorthWest, CursorIcon::ResizeNwSe),
+        (egui::Rect::from_min_max(pos2(r.right() - k, r.top()), pos2(r.right(), r.top() + k)), D::NorthEast, CursorIcon::ResizeNeSw),
+        (egui::Rect::from_min_max(pos2(r.left(), r.bottom() - k), pos2(r.left() + k, r.bottom())), D::SouthWest, CursorIcon::ResizeNeSw),
+        (egui::Rect::from_min_max(pos2(r.right() - k, r.bottom() - k), r.max), D::SouthEast, CursorIcon::ResizeNwSe),
+        (egui::Rect::from_min_max(r.min, pos2(r.right(), r.top() + e)), D::North, CursorIcon::ResizeVertical),
+        (egui::Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), D::South, CursorIcon::ResizeVertical),
+        (egui::Rect::from_min_max(r.min, pos2(r.left() + e, r.bottom())), D::West, CursorIcon::ResizeHorizontal),
+        (egui::Rect::from_min_max(pos2(r.right() - e, r.top()), r.max), D::East, CursorIcon::ResizeHorizontal),
+    ];
+    for (n, (rect, dir, cursor)) in zones.into_iter().enumerate() {
+        let resp = ui.interact(rect, ui.scope_id().with(("lf-resize", n)), Sense::drag());
+        if resp.hovered() || resp.dragged() {
+            ctx.set_cursor_icon(cursor);
+        }
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+            break;
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+
+    /// See-through: the window paints its own background (over the backdrop, or opaque).
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+}
+
+/// The window's icon: the frog on a rounded square of the pond's ink, 32 x 32 (4 x 4 samples a
+/// pixel).
 pub fn window_icon() -> egui::IconData {
     let n = 32usize;
+    let parts = glass::frog_parts(0.0);
+    let ink = pal::SOLID_TOP.to_array();
     let mut rgba = vec![0u8; n * n * 4];
     for y in 0..n {
         for x in 0..n {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // A rounded square (radius 7).
-            let (cx, cy) = (fx.clamp(7.0, 25.0), fy.clamp(7.0, 25.0));
-            let inside = (fx - cx).powi(2) + (fy - cy).powi(2) <= 49.0;
-            if !inside {
+            let (mut acc, mut cover) = ([0f32; 3], 0f32);
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let (fx, fy) = (x as f32 + (sx as f32 + 0.5) / 4.0, y as f32 + (sy as f32 + 0.5) / 4.0);
+                    // The rounded square (radius 8).
+                    let (cx, cy) = (fx.clamp(8.0, 24.0), fy.clamp(8.0, 24.0));
+                    if (fx - cx).powi(2) + (fy - cy).powi(2) > 64.0 {
+                        continue;
+                    }
+                    cover += 1.0 / 16.0;
+                    // The frog in the square's middle 26 pixels.
+                    let p = egui::pos2((fx - 3.0) / 26.0, (fy - 3.0) / 26.0);
+                    let c = glass::frog_color_at(&parts, p).map_or(ink, |c| c.to_array());
+                    for i in 0..3 {
+                        acc[i] += f32::from(c[i]) / 16.0;
+                    }
+                }
+            }
+            if cover <= 0.0 {
                 continue;
             }
-            let (dx, dy) = (fx - 16.0, fy - 16.0);
-            let r = (dx * dx + dy * dy).sqrt();
-            let angle = dy.atan2(dx).to_degrees();
-            let ring = (6.5..=10.5).contains(&r) && !(-40.0..=40.0).contains(&angle);
             let i = (y * n + x) * 4;
-            let (cr, cg, cb) = if ring { (255, 255, 255) } else { (200, 16, 46) };
-            rgba[i..i + 4].copy_from_slice(&[cr, cg, cb, 255]);
+            rgba[i..i + 4].copy_from_slice(&[(acc[0] / cover) as u8, (acc[1] / cover) as u8, (acc[2] / cover) as u8, (cover * 255.0) as u8]);
         }
     }
     egui::IconData { rgba, width: n as u32, height: n as u32 }

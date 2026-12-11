@@ -66,7 +66,7 @@ pub fn report_url(crash: &Crash, version: &str, gpu: &str, vram_gb: f64, ram_gb:
     let title: String = format!("Crash: {what}").chars().take(120).collect();
     let zip_name = zip.and_then(|z| z.file_name()).map_or_else(|| "from the logs folder".to_owned(), |n| n.to_string_lossy().into_owned());
     let body = format!(
-        "**Clancy** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n",
+        "**larp-leapfrog** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n",
         vram_gb.round(),
         ram_gb.round(),
         crash.what
@@ -210,7 +210,7 @@ mod tests {
     fn the_report_address_is_escaped_and_named() {
         let c = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into() };
         let url = report_url(&c, "1.5.6", "AMD Radeon RX 7800 XT", 15.9, 31.8, "08/12/2026 12:00", Some(Path::new("C:\\x\\clancy-logs-1.zip")));
-        assert!(url.starts_with("https://github.com/ka1qux/clancy-larp/issues/new?title=Crash%3A%20unhandled%20exception%200x80000003&body="));
+        assert!(url.starts_with("https://github.com/Fedekkc/larp-leapfrog/issues/new?title=Crash%3A%20unhandled%20exception%200x80000003&body="));
         assert!(url.contains("%2A%2AGPU%2A%2A%20AMD%20Radeon%20RX%207800%20XT%20%2816%20GB%29"));
         assert!(url.contains("clancy-logs-1.zip"));
         assert_eq!(escape("a b~é"), "a%20b~%C3%A9");
