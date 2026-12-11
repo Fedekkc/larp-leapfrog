@@ -280,6 +280,41 @@ pub fn shader_opt() -> u32 {
     *PASSES.get_or_init(|| parse_shader_opt(std::env::var("CLANCY_SHADER_OPT").ok().as_deref()))
 }
 
+/// larp-leapfrog 2 (fork): `CLANCY_FORK_SHADER_OPT`. `1`: a read of the host's tables
+/// (`t252` lists, `t253`, `t255`; in a program that stores to no buffer, a heap view's
+/// read too) whose place is made of user data and constants alone, repeated in blocks
+/// none of which is above the others, is done once at the end of the nearest block above
+/// them all (`bitcode::opt`, `Module::fork_hoist`). `2`: every such read at the end of the
+/// entry block. Unset or `0`: off (the translation as upstream's). Needs the [`FIXED`]
+/// pass of [`shader_opt`]. Part of the translation: the shader cache keys on it
+/// ([`crate::SWITCHES`]).
+///
+/// [`FIXED`]: bitcode::opt::FIXED
+pub fn fork_shader_opt() -> u32 {
+    static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("CLANCY_FORK_SHADER_OPT").ok().as_deref().map(str::trim) {
+        Some("1") => 1,
+        Some("2") => 2,
+        _ => 0,
+    })
+}
+
+/// larp-leapfrog 2 (fork): `CLANCY_FORK_SHADER_STATS=1` keeps the counts of the last
+/// program finished on the thread ([`fork_last_stats`]), for the offline measurement.
+/// Changes no translation.
+pub fn fork_stats_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CLANCY_FORK_SHADER_STATS").is_some_and(|v| v != "0"))
+}
+
+pub use bitcode::opt::ForkStats;
+
+/// The counts of the last program finished on this thread, before and after the fork's
+/// pass ([`fork_stats_on`]).
+pub fn fork_last_stats() -> [ForkStats; 2] {
+    bitcode::opt::FORK_LAST.with(std::cell::Cell::get)
+}
+
 /// Whether pixel-shader discard calls are deferred to a unified exit block.
 /// This is an opt-in workaround for an AMD RDNA 2 DXIL compiler miscompile;
 /// it leaves translations unchanged unless CLANCY_DEFER_DISCARDS=1.

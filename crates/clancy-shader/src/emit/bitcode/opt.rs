@@ -2281,6 +2281,563 @@ impl Module {
     }
 }
 
+// ---------------------------------------------------------------------------
+// larp-leapfrog 2 (fork, Fase 3): `CLANCY_FORK_SHADER_OPT` (`emit::fork_shader_opt`).
+//
+// The [`FIXED`] pass gives a read of the host's own tables (the lists of view
+// slots `t252`, the shifts `t253`, the strides `t255`) the result of the same
+// read in a block above it. A read repeated in blocks none of which is above
+// the others (each side of a branch, each arm of a walk) stays one read per
+// block: CS_ScreenProbes_ActivateRays (39f0e9aeb156a61c) reads one list entry
+// (table 0, byte 0x640) in 78 such blocks. Here a read whose place the program
+// computes from its user data and constants alone (no lane's value, no join,
+// no other memory) is computed once more at the end of the nearest block above
+// every block that reads it (mode 1), or of the entry (mode 2), and every read
+// gives that one's result; [`Module::optimise`] then drops the old reads.
+//
+// Exactness: a table of the host is never stored to by the program, and its
+// place (user data and constants) is the same wherever the program reads it,
+// so the value is the same. The read now also runs on paths that did not run
+// it: a list's place is a table's user-data dword plus an offset the program
+// names in its code, and the host builds each list up to every entry the
+// stage names (`clancy-gpu` `draw.rs` `stage_lists`); a read through a heap
+// view (constants in the heap) is bounds-checked by D3D12. Reads through any
+// other root view (memory, no bounds) are left where they are.
+
+/// What [`Module::fork_hoist`] and [`Module::fork_stats`] count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ForkStats {
+    /// Instructions and joins in the blocks reached.
+    pub insts: u32,
+    /// Buffer and texture reads (`bufferLoad`, `rawBufferLoad`, `textureLoad`, `sample*`).
+    pub loads: u32,
+    /// Reads of the host's tables (`t252`/`t253`/`t255`).
+    pub table_reads: u32,
+    /// Of those, reads whose place is user data and constants alone.
+    pub table_fixed_place: u32,
+    /// Reads moved by the last [`Module::fork_hoist`] (groups, reads replaced).
+    pub hoisted_groups: u32,
+    pub hoisted_reads: u32,
+    /// Blocks reached.
+    pub blocks: u32,
+    /// Operands whose value is not computed above where they are read (must be 0).
+    pub bad: u32,
+}
+
+thread_local! {
+    /// The counts of the last module finished on this thread (`[before, after]`
+    /// the fork's pass; both the same when it is off). For the offline tool.
+    pub(crate) static FORK_LAST: std::cell::Cell<[ForkStats; 2]> =
+        const { std::cell::Cell::new([ForkStats { insts: 0, loads: 0, table_reads: 0, table_fixed_place: 0, hoisted_groups: 0, hoisted_reads: 0, blocks: 0, bad: 0 }; 2]) };
+}
+
+/// Calls whose result is the same in every lane and every block for the whole
+/// run, given the same arguments: constant-buffer rows (user data among them),
+/// handles, plain arithmetic.
+fn fork_place_call(name: &str) -> bool {
+    let short = name.strip_prefix("dx.op.").unwrap_or(name);
+    short.starts_with("cbufferLoadLegacy")
+        || short.starts_with("createHandle")
+        || short.starts_with("annotateHandle")
+        || short.starts_with("binary.")
+        || short.starts_with("tertiary.")
+        || short.starts_with("unary.")
+}
+
+impl Module {
+    /// Whether `h` (a handle argument) is a heap view's (bounds-checked) handle.
+    fn fork_heap_handle(&self, h: V) -> bool {
+        let mut v = h;
+        for _ in 0..4 {
+            let V::Inst(i) = v else { return false };
+            let Op::Call(f, args) = &self.insts[i as usize].op else { return false };
+            let name = self.funcs[*f as usize].name.as_str();
+            if name == "dx.op.annotateHandle" {
+                let Some(&a) = args.get(1) else { return false };
+                v = a;
+                continue;
+            }
+            return name.starts_with("dx.op.createHandleFromHeap");
+        }
+        false
+    }
+
+    /// Whether `v` is made of user data and constants alone (memo: 0 unknown,
+    /// 1 yes, 2 no), reading the host's tables (or heap views, `heap_ok`) on
+    /// the way.
+    fn fork_fixed_place(&self, v: V, ff: &FixedFuncs, every: bool, memo: &mut [u8], depth: u32) -> bool {
+        let i = match v {
+            V::Const(_) | V::Global(_) | V::Func(_) => return true,
+            V::Inst(i) => i,
+        };
+        match memo[i as usize] {
+            1 => return true,
+            2 => return false,
+            _ => {}
+        }
+        if depth > 48 {
+            return false;
+        }
+        let ok = match &self.insts[i as usize].op {
+            Op::Phi(_) | Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) => false,
+            Op::Load(p) => {
+                // Only the module's constant tables.
+                let base = match *p {
+                    V::Inst(g) => match &self.insts[g as usize].op {
+                        Op::Gep(_, base, _) => *base,
+                        _ => *p,
+                    },
+                    _ => *p,
+                };
+                matches!(base, V::Global(g) if self.globals[g as usize].init.is_some())
+                    && self.fork_fixed_place(*p, ff, every, memo, depth + 1)
+            }
+            Op::Call(f, args) => {
+                let name = self.funcs[*f as usize].name.as_str();
+                let read = self.fork_movable_read(i, ff, every);
+                (read || fork_place_call(name))
+                    && args.iter().all(|&a| self.fork_fixed_place(a, ff, every, memo, depth + 1))
+            }
+            op => {
+                let mut all = true;
+                for_each_operand(op, |a| all = all && self.fork_fixed_place(a, ff, every, memo, depth + 1));
+                all
+            }
+        };
+        memo[i as usize] = if ok { 1 } else { 2 };
+        ok
+    }
+
+    /// Whether `i` is a read the fork may move: a read of the host's tables,
+    /// or (in a program that stores to no buffer) of a heap view.
+    fn fork_movable_read(&self, i: u32, ff: &FixedFuncs, every: bool) -> bool {
+        if !self.fixed_read(i, false, ff) {
+            if !every || !self.fixed_read(i, true, ff) {
+                return false;
+            }
+            let Op::Call(_, args) = &self.insts[i as usize].op else { return false };
+            return args.get(1).is_some_and(|&h| self.fork_heap_handle(h));
+        }
+        true
+    }
+
+    /// A hash of what `v` computes, the same for two equal computations.
+    fn fork_hash(&self, v: V, memo: &mut FxHashMap<u32, u64>) -> u64 {
+        let i = match v {
+            V::Const(c) => return 0x1000_0000_0000_0000 ^ u64::from(c),
+            V::Global(g) => return 0x2000_0000_0000_0000 ^ u64::from(g),
+            V::Func(f) => return 0x3000_0000_0000_0000 ^ u64::from(f),
+            V::Inst(i) => i,
+        };
+        if let Some(&h) = memo.get(&i) {
+            return h;
+        }
+        let inst = &self.insts[i as usize];
+        let mut ops = Vec::new();
+        for_each_operand(&inst.op, |a| ops.push(a));
+        let tag: u64 = match &inst.op {
+            Op::Bin(b, ..) => 0x100 | *b as u64,
+            Op::Cast(c, _) => 0x200 | *c as u64,
+            Op::Cmp(p, ..) => 0x300 | u64::from(*p),
+            Op::Select(..) => 0x400,
+            Op::Extract(_, n) => 0x500 ^ (u64::from(*n) << 16),
+            Op::Call(f, _) => 0x600 ^ (u64::from(*f) << 16),
+            Op::Gep(t, ..) => 0x700 ^ (u64::from(t.0) << 16),
+            Op::Load(_) => 0x800,
+            _ => 0x900 ^ (u64::from(i) << 16),
+        };
+        let mut h = FxHasher::default();
+        tag.hash(&mut h);
+        inst.ty.0.hash(&mut h);
+        for a in ops {
+            self.fork_hash(a, memo).hash(&mut h);
+        }
+        let h = h.finish();
+        memo.insert(i, h);
+        h
+    }
+
+    /// Whether `a` and `b` compute the same (the same operations on the same
+    /// constants and user data).
+    fn fork_same(&self, a: V, b: V, depth: u32) -> bool {
+        if a == b {
+            return true;
+        }
+        let (V::Inst(x), V::Inst(y)) = (a, b) else { return false };
+        if depth > 64 {
+            return false;
+        }
+        let (p, q) = (&self.insts[x as usize], &self.insts[y as usize]);
+        if p.ty != q.ty {
+            return false;
+        }
+        let head = match (&p.op, &q.op) {
+            (Op::Bin(m, ..), Op::Bin(n, ..)) => m == n,
+            (Op::Cast(m, _), Op::Cast(n, _)) => m == n,
+            (Op::Cmp(m, ..), Op::Cmp(n, ..)) => m == n,
+            (Op::Select(..), Op::Select(..)) | (Op::Load(_), Op::Load(_)) => true,
+            (Op::Extract(_, m), Op::Extract(_, n)) => m == n,
+            (Op::Call(m, _), Op::Call(n, _)) => m == n,
+            (Op::Gep(m, ..), Op::Gep(n, ..)) => m == n,
+            _ => false,
+        };
+        if !head {
+            return false;
+        }
+        let (mut l, mut r) = (Vec::new(), Vec::new());
+        for_each_operand(&p.op, |v| l.push(v));
+        for_each_operand(&q.op, |v| r.push(v));
+        l.len() == r.len() && l.iter().zip(&r).all(|(&u, &w)| self.fork_same(u, w, depth + 1))
+    }
+
+    /// The counts of [`ForkStats`] for the module as it is.
+    pub(crate) fn fork_stats(&self) -> ForkStats {
+        let mut s = ForkStats::default();
+        if self.blocks.is_empty() {
+            return s;
+        }
+        let reached = self.reached();
+        let ff = self.fixed_funcs();
+        let every = !self.stores_to_buffers();
+        let mut memo = vec![0u8; self.insts.len()];
+        let is_load: Vec<bool> = self
+            .funcs
+            .iter()
+            .map(|f| {
+                let n = f.name.strip_prefix("dx.op.").unwrap_or(&f.name);
+                n.starts_with("bufferLoad") || n.starts_with("rawBufferLoad") || n.starts_with("textureLoad")
+                    || n.starts_with("sample") || n.starts_with("textureGather")
+            })
+            .collect();
+        for (b, blk) in self.blocks.iter().enumerate() {
+            if !reached[b] {
+                continue;
+            }
+            s.blocks += 1;
+            s.insts += (blk.phis.len() + blk.body.len()) as u32;
+            for &i in &blk.body {
+                if let Op::Call(f, args) = &self.insts[i as usize].op {
+                    if is_load[*f as usize] {
+                        s.loads += 1;
+                    }
+                    if self.fixed_read(i, false, &ff) {
+                        s.table_reads += 1;
+                        if args.iter().all(|&a| self.fork_fixed_place(a, &ff, every, &mut memo, 0)) {
+                            s.table_fixed_place += 1;
+                        }
+                    }
+                }
+            }
+        }
+        s
+    }
+
+    /// Operands read where their value is not computed above (an instruction of
+    /// a block that does not dominate the reader, or later in the same block).
+    pub(crate) fn fork_bad_operands(&self) -> u32 {
+        if self.blocks.is_empty() {
+            return 0;
+        }
+        let tree = self.dominator_tree();
+        let n = self.blocks.len();
+        let mut idom = vec![usize::MAX; n];
+        let mut depth = vec![0u32; n];
+        idom[0] = 0;
+        for &b in &tree.order {
+            for &c in &tree.children[b] {
+                idom[c] = b;
+                depth[c] = depth[b] + 1;
+            }
+        }
+        let dominates = |a: usize, mut b: usize| {
+            if idom[a] == usize::MAX || idom[b] == usize::MAX {
+                return false;
+            }
+            while depth[b] > depth[a] {
+                b = idom[b];
+            }
+            a == b
+        };
+        let mut at = vec![(usize::MAX, 0u32); self.insts.len()];
+        for &b in &tree.order {
+            let blk = &self.blocks[b];
+            for &p in &blk.phis {
+                at[p as usize] = (b, 0);
+            }
+            for (k, &i) in blk.body.iter().enumerate() {
+                at[i as usize] = (b, k as u32 + 1);
+            }
+        }
+        let mut bad = 0;
+        for &b in &tree.order {
+            let blk = &self.blocks[b];
+            for &p in &blk.phis {
+                if let Op::Phi(inc) = &self.insts[p as usize].op {
+                    for &(v, from) in inc {
+                        if let V::Inst(d) = v
+                            && idom.get(from).is_some_and(|&x| x != usize::MAX)
+                            && !(at[d as usize].0 != usize::MAX && dominates(at[d as usize].0, from))
+                        {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+            let mut check = |i: Option<u32>, v: V| {
+                let V::Inst(d) = v else { return };
+                let (db, dk) = at[d as usize];
+                let ok = match i {
+                    Some(i) => {
+                        let (_, ik) = at[i as usize];
+                        db != usize::MAX && if db == b { dk < ik } else { dominates(db, b) }
+                    }
+                    None => db != usize::MAX && dominates(db, b),
+                };
+                if !ok {
+                    bad += 1;
+                }
+            };
+            for &i in &blk.body {
+                for_each_operand(&self.insts[i as usize].op, |v| check(Some(i), v));
+            }
+            if let Some(Term::CondBr(c, ..)) = blk.term {
+                check(None, c);
+            }
+        }
+        bad
+    }
+
+    /// The module as text (blocks reached, as larp's offline dumps), for the offline tool.
+    pub(crate) fn fork_dump(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        if self.blocks.is_empty() {
+            return out;
+        }
+        let tree = self.dominator_tree();
+        let mut order = tree.order.clone();
+        order.sort_unstable();
+        let val = |v: V| -> String {
+            match v {
+                V::Inst(i) => format!("%{i}"),
+                V::Global(g) => format!("@{}", self.globals[g as usize].name),
+                V::Func(f) => format!("@{}", self.funcs[f as usize].name),
+                V::Const(c) => match &self.consts[c as usize].1 {
+                    Const::Int(x) => match self.types[self.consts[c as usize].0 .0 as usize] {
+                        TypeDef::Int(32) => format!("{}", *x as i32),
+                        _ => format!("{x}"),
+                    },
+                    Const::Float(b) => format!("{}f", f32::from_bits(*b)),
+                    Const::Undef => "undef".into(),
+                    Const::Aggregate(_) => "agg".into(),
+                },
+            }
+        };
+        for b in order {
+            let blk = &self.blocks[b];
+            let _ = writeln!(out, "B{b}:");
+            for &i in blk.phis.iter().chain(&blk.body) {
+                let inst = &self.insts[i as usize];
+                let s = match &inst.op {
+                    Op::Bin(o, a, c) => format!("{o:?} {}, {}", val(*a), val(*c)),
+                    Op::Cast(o, a) => format!("{o:?} {}", val(*a)),
+                    Op::Cmp(p, a, c) => format!("cmp{p} {}, {}", val(*a), val(*c)),
+                    Op::Select(a, c, d) => format!("select {}, {}, {}", val(*a), val(*c), val(*d)),
+                    Op::Extract(a, n) => format!("extract {}, {n}", val(*a)),
+                    Op::Call(f, args) => format!(
+                        "call {}({})",
+                        self.funcs[*f as usize].name,
+                        args.iter().map(|&a| val(a)).collect::<Vec<_>>().join(", ")
+                    ),
+                    Op::Phi(inc) => format!(
+                        "phi {}",
+                        inc.iter().map(|&(v, f)| format!("[{} B{f}]", val(v))).collect::<Vec<_>>().join(" ")
+                    ),
+                    Op::Gep(_, p, idx) => format!(
+                        "gep {}, {}",
+                        val(*p),
+                        idx.iter().map(|&a| val(a)).collect::<Vec<_>>().join(", ")
+                    ),
+                    Op::Load(p) => format!("load {}", val(*p)),
+                    Op::Store(p, v) => format!("store {}, {}", val(*p), val(*v)),
+                    Op::AtomicRmw(o, p, v) => format!("atomic{} {}, {}", *o as u8, val(*p), val(*v)),
+                    Op::CmpXchg(p, e, n) => format!("cmpxchg {}, {}, {}", val(*p), val(*e), val(*n)),
+                };
+                let _ = writeln!(out, "  %{i} = {s}");
+            }
+            let _ = match blk.term {
+                Some(Term::Br(t)) => writeln!(out, "  br B{t}"),
+                Some(Term::CondBr(c, t, f)) => writeln!(out, "  br {} ? B{t} : B{f}", val(c)),
+                Some(Term::Ret) => writeln!(out, "  ret"),
+                None => writeln!(out, "  (none)"),
+            };
+        }
+        out
+    }
+
+    /// The fork's pass (see above): `mode` 1 to the nearest block above every
+    /// read of a place, 2 to the entry. Returns (groups moved, reads replaced).
+    pub(crate) fn fork_hoist(&mut self, mode: u32) -> (u32, u32) {
+        if self.blocks.is_empty() || mode == 0 {
+            return (0, 0);
+        }
+        let tree = self.dominator_tree();
+        let n = self.blocks.len();
+        let mut idom = vec![usize::MAX; n];
+        let mut depth = vec![0u32; n];
+        idom[0] = 0;
+        for &b in &tree.order {
+            for &c in &tree.children[b] {
+                idom[c] = b;
+                depth[c] = depth[b] + 1;
+            }
+        }
+        let reached: Vec<bool> = idom.iter().map(|&d| d != usize::MAX).collect();
+        let mut block_of = vec![usize::MAX; self.insts.len()];
+        for (b, blk) in self.blocks.iter().enumerate() {
+            if !reached[b] {
+                continue;
+            }
+            for &p in &blk.phis {
+                block_of[p as usize] = b;
+            }
+            for &i in &blk.body {
+                block_of[i as usize] = b;
+            }
+        }
+        let ff = self.fixed_funcs();
+        let every = !self.stores_to_buffers();
+        let mut memo = vec![0u8; self.insts.len()];
+        // The reads that may move, grouped by what they compute.
+        let mut groups: FxHashMap<u64, Vec<Vec<u32>>> = FxHashMap::default();
+        let mut hashes: FxHashMap<u32, u64> = FxHashMap::default();
+        for &b in &tree.order {
+            for k in 0..self.blocks[b].body.len() {
+                let i = self.blocks[b].body[k];
+                if !self.fork_movable_read(i, &ff, every) {
+                    continue;
+                }
+                let Op::Call(_, args) = &self.insts[i as usize].op else { continue };
+                let args = args.clone();
+                if !args.iter().all(|&a| self.fork_fixed_place(a, &ff, every, &mut memo, 0)) {
+                    continue;
+                }
+                let h = self.fork_hash(V::Inst(i), &mut hashes);
+                let list = groups.entry(h).or_default();
+                match list.iter_mut().find(|g| self.fork_same(V::Inst(g[0]), V::Inst(i), 0)) {
+                    Some(g) => g.push(i),
+                    None => list.push(vec![i]),
+                }
+            }
+        }
+        let nca = |mut a: usize, mut b: usize| {
+            while a != b {
+                if depth[a] >= depth[b] {
+                    a = idom[a];
+                } else {
+                    b = idom[b];
+                }
+            }
+            a
+        };
+        let dominates = |a: usize, mut b: usize| {
+            while depth[b] > depth[a] {
+                b = idom[b];
+            }
+            a == b
+        };
+        let mut all: Vec<Vec<u32>> = groups.into_values().flatten().collect();
+        // A fixed order (the first read's place), so the output is the same each run.
+        all.sort_unstable_by_key(|g| g[0]);
+        let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
+        let (mut moved, mut replaced) = (0u32, 0u32);
+        if std::env::var_os("CLANCY_FORK_SHADER_DEBUG").is_some() {
+            let mut sizes: Vec<(usize, u32)> = all.iter().map(|g| (g.len(), g[0])).collect();
+            sizes.sort_unstable_by(|a, b| b.cmp(a));
+            eprintln!("fork hoist groups (reads, first): {sizes:?}");
+        }
+        for g in all {
+            let target = if mode >= 2 {
+                0
+            } else {
+                if g.len() < 2 {
+                    continue;
+                }
+                g.iter().map(|&i| block_of[i as usize]).reduce(nca).unwrap_or(0)
+            };
+            // A read in the target block itself is above the others already
+            // (FIXED gives them its result); one in the entry stays.
+            if g.iter().any(|&i| block_of[i as usize] == target) {
+                continue;
+            }
+            // The computation, again, at the end of the target block: what a
+            // block above it (or it) computes already is taken as it is.
+            let mut made: FxHashMap<u32, V> = FxHashMap::default();
+            let root = self.fork_clone(V::Inst(g[0]), target, &block_of, &dominates, &mut made);
+            moved += 1;
+            for &i in &g {
+                repl[i as usize] = Some(root);
+                replaced += 1;
+            }
+        }
+        if replaced == 0 {
+            return (0, 0);
+        }
+        repl.resize(self.insts.len(), None);
+        for blk in &mut self.blocks {
+            if let Some(Term::CondBr(c, t, f)) = blk.term {
+                blk.term = Some(Term::CondBr(resolve(&repl, c), t, f));
+            }
+        }
+        let (blocks, insts) = (&self.blocks, &mut self.insts);
+        for blk in blocks {
+            for &i in blk.phis.iter().chain(&blk.body) {
+                map_operands(&mut insts[i as usize].op, |v| resolve(&repl, v));
+            }
+        }
+        (moved, replaced)
+    }
+
+    /// `v` computed at the end of `target`: an instruction in a block above
+    /// `target` (or in it) as it is, any other one again from its operands.
+    fn fork_clone(
+        &mut self,
+        v: V,
+        target: usize,
+        block_of: &[usize],
+        dominates: &dyn Fn(usize, usize) -> bool,
+        made: &mut FxHashMap<u32, V>,
+    ) -> V {
+        let V::Inst(i) = v else { return v };
+        let b = block_of.get(i as usize).copied().unwrap_or(usize::MAX);
+        if b != usize::MAX && dominates(b, target) {
+            return v;
+        }
+        if let Some(&m) = made.get(&i) {
+            return m;
+        }
+        let mut op = self.insts[i as usize].op.clone();
+        let mut ops = Vec::new();
+        for_each_operand(&op, |a| ops.push(a));
+        let mut new_ops = Vec::with_capacity(ops.len());
+        for a in ops {
+            new_ops.push(self.fork_clone(a, target, block_of, dominates, made));
+        }
+        let mut k = 0;
+        map_operands(&mut op, |_| {
+            let r = new_ops[k];
+            k += 1;
+            r
+        });
+        let ty = self.insts[i as usize].ty;
+        let new = self.insts.len() as u32;
+        self.insts.push(Inst { ty, op });
+        self.blocks[target].body.push(new);
+        made.insert(i, V::Inst(new));
+        V::Inst(new)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
