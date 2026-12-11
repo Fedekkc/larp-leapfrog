@@ -882,7 +882,35 @@ impl Shader {
         // validator compares the flags with what the code uses).
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
-            self.m.optimise(passes);
+            // larp-leapfrog 2 (fork): `CLANCY_FORK_SHADER_OPT`, the reads of the host's
+            // tables at places made of user data and constants, once above the blocks
+            // that read them (`bitcode::opt`, `Module::fork_hoist`), between a clean-up
+            // that keeps every function (the moved reads name them by number) and the
+            // whole one, which gives every read the moved one's result. Off: as upstream.
+            let fork = super::fork_shader_opt();
+            if fork != 0 && passes & super::bitcode::opt::FIXED != 0 {
+                let dead = super::bitcode::opt::DEAD;
+                self.m.optimise(passes & !dead);
+                let (groups, reads) = self.m.fork_hoist(fork);
+                self.m.optimise(passes);
+                if super::fork_stats_on() {
+                    let mut after = self.m.fork_stats();
+                    after.hoisted_groups = groups;
+                    after.hoisted_reads = reads;
+                    after.bad = self.m.fork_bad_operands();
+                    super::bitcode::opt::FORK_LAST.with(|c| c.set([after, after]));
+                }
+            } else {
+                self.m.optimise(passes);
+                if super::fork_stats_on() {
+                    let mut now = self.m.fork_stats();
+                    now.bad = self.m.fork_bad_operands();
+                    super::bitcode::opt::FORK_LAST.with(|c| c.set([now, now]));
+                }
+            }
+            if super::fork_stats_on() && std::env::var_os("CLANCY_FORK_SHADER_DUMP").is_some() {
+                eprintln!("{}", self.m.fork_dump());
+            }
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),
