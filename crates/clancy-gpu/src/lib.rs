@@ -117,6 +117,8 @@ mod queues;
 pub mod reflex;
 pub mod regions;
 mod residency;
+/// [fork] VRAM governor for 8 GB cards (`CLANCY_FORK_VRAM=1`).
+mod forkvram;
 pub mod resource;
 pub mod root;
 pub mod rootsize;
