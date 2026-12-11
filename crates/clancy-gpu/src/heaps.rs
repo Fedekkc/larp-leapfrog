@@ -144,6 +144,9 @@ impl Heap {
 }
 
 /// Give memory pressure time to ease before another heap is asked for.
+// [fork] larp-leapfrog 2.0's CLANCY_FORK_HEAP_RETRY=1 (the same larp #4620 fix: a 1 s pause
+// after E_OUTOFMEMORY, then one try) is this, on by default since Clancy 1.8.x (02fa805); the
+// variable is a no-op from larp-leapfrog 2.1.0 on (FORK.md).
 const HEAP_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Whether heaps of a kind may be made. Out of memory pauses creation for

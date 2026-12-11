@@ -208,7 +208,7 @@ pub(crate) fn tick(used: u64, budget: u64) {
     let freed = if s.level > 0 { s.start_used.saturating_sub(used) } else { 0 };
     tracing::info!(
         "fork vram: card's own in use {} MB of a budget of {} MB (target {} MB, margin {} MB); level {}/{} ({}); \
-         streamed textures {} levels below the title's (player {}, governor {}); title's pool in use {} MB of {} MB \
+         streamed textures {} levels below the title's (player {}, governor {}, far-first pressure {}); title's pool in use {} MB of {} MB \
          (start {} MB, governor {}); kept mips {} MB{}; freed since this stretch began {} MB; steps down {} up {}, \
          wait to go up {} s",
         used / MB,
@@ -221,6 +221,7 @@ pub(crate) fn tick(used: u64, budget: u64) {
         crate::cardmem::texture_drop(),
         user,
         drop,
+        crate::cardmem::pressure_level(),
         pool_used / MB,
         pool_budget / MB,
         base / MB,
