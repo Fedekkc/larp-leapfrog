@@ -654,6 +654,13 @@ pub(crate) fn held_report() -> Vec<String> {
 /// bottom-of-pipe write that meets it (0: none), which the part behind the
 /// wait goes behind.
 fn value_met(wait: &crate::list::ValueWait) -> Option<[u64; 2]> {
+    // [fork] (`CLANCY_FORK_OVERLAP`): memory of a fence shown to the title
+    // ahead of the card is not what the card reached: the flights settle
+    // instead of the memory being read.
+    let (address, bytes) = wait.place();
+    if crate::forkoverlap::ahead_in(address, address + bytes) {
+        return crate::host::late_met_settled(wait);
+    }
     if wait.met() {
         return Some([0; 2]);
     }
@@ -960,6 +967,8 @@ extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Signal);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Signal);
     crate::framewaits::signalled(fence as usize, value);
+    // [fork] (`CLANCY_FORK_OVERLAP`): its signals counted per frame.
+    crate::forkoverlap::counted(fence as usize, if this.is_null() { u32::MAX } else { queue(this).kind }, value);
     // A queue that waits signals after what it holds.
     if hold(this, || Held::Signal(crate::fence::FenceRef::retain(fence), value)) {
         return S_OK;
@@ -1178,6 +1187,8 @@ extern "system" fn present(
     clancy_tracy::title_thread_name("title: presents");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Present);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);
+    // [fork] (`CLANCY_FORK_OVERLAP`): the title's frames are its presents.
+    crate::forkoverlap::presented();
     #[cfg(feature = "diagnostics")]
     crate::copystat::present_begins();
     #[cfg(feature = "diagnostics")]
