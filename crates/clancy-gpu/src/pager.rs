@@ -184,6 +184,41 @@ static ASKED: AtomicU64 = AtomicU64::new(0);
 /// in bytes; both 0 while the title's stands (nothing is lent).
 static OWN: AtomicU64 = AtomicU64::new(0);
 static LOWERED: AtomicU64 = AtomicU64::new(0);
+/// [fork] The pool budget the VRAM governor asks for (`crate::forkvram`), in bytes; 0: none
+/// (the one [`lower_budget`] set stands). Only ever under [`LOWERED`] ([`lowered_now`]).
+static FORK_POOL: AtomicU64 = AtomicU64::new(0);
+/// [fork] Changes of [`FORK_POOL`] asked for and applied to the category budgets (applied
+/// under the title's lock, at a settle).
+static FORK_CATS_WANT: AtomicU64 = AtomicU64::new(0);
+static FORK_CATS_DONE: AtomicU64 = AtomicU64::new(0);
+/// [fork] The title's own category budgets, as [`lower_budget`] read them.
+static ORIG_CATS: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
+
+/// [fork] The budget the pool goes back to outside the streaming pause: [`LOWERED`], or the
+/// VRAM governor's where it asks for less.
+fn lowered_now() -> u64 {
+    let lowered = LOWERED.load(Relaxed);
+    let fork = FORK_POOL.load(Relaxed) & !0xFFFF;
+    if lowered != 0 && fork != 0 { lowered.min(fork) } else { lowered }
+}
+
+/// [fork] The pool budget set at the start (0: the title's own stands, nothing to govern).
+pub(crate) fn fork_pool_base() -> u64 {
+    LOWERED.load(Relaxed)
+}
+
+/// [fork] The VRAM governor's pool budget (0: none); taken at the next hand-out or release.
+pub(crate) fn fork_set_pool(bytes: u64) {
+    if FORK_POOL.swap(bytes, Relaxed) != bytes {
+        FORK_CATS_WANT.fetch_add(1, Relaxed);
+    }
+}
+
+/// [fork] The title's pool use and budget, for the governor's line; `None` before install.
+pub(crate) fn fork_title_use() -> Option<(u64, u64)> {
+    TITLE.get()?;
+    Some(title_use())
+}
 /// The most the pool may hold in the title's streaming pause held now
 /// ([`Locked::pause_ceiling`]), set at the pause's first hand-out or
 /// release with figures of the card; 0 while none is set in one.
@@ -359,6 +394,7 @@ fn lower_budget() {
         // them before a hand-out.
         unsafe {
             c[0] = at.read_volatile();
+            ORIG_CATS[i].store(c[0], Relaxed);
             c[1] = ((u128::from(c[0]) * u128::from(asked) / u128::from(own)) as u64) & !0xFFFF;
             at.write_volatile(c[1]);
         }
@@ -562,6 +598,30 @@ impl Locked {
         ceiling
     }
 
+    /// [fork] The category budgets scaled to `lowered` as [`lower_budget`] scales them, where
+    /// the VRAM governor changed its pool budget since the last settle: the title's fit then
+    /// thins what is over a category's budget by its own level choice.
+    fn fork_categories(&self, lowered: u64) {
+        let want = FORK_CATS_WANT.load(Relaxed);
+        if want == FORK_CATS_DONE.load(Relaxed) {
+            return;
+        }
+        let own = OWN.load(Relaxed);
+        if own != 0 {
+            for (i, orig) in ORIG_CATS.iter().enumerate() {
+                let orig = orig.load(Relaxed);
+                if orig == 0 {
+                    continue;
+                }
+                let v = ((u128::from(orig) * u128::from(lowered) / u128::from(own)) as u64) & !0xFFFF;
+                // SAFETY: the title's ten budgets, eight bytes each in its mapped image, written
+                // under its pager lock that this holds.
+                unsafe { ((self.0.categories + i * 8) as *mut u64).write_volatile(v) };
+            }
+        }
+        FORK_CATS_DONE.store(want, Relaxed);
+    }
+
     /// The budget and the count of loans now, for [`Locked::unlend`].
     fn loans(&self) -> (u64, u64) {
         (self.budget(), LOANS.load(Relaxed))
@@ -598,10 +658,11 @@ impl Locked {
     /// a loan is decided by it ([`Locked::lend`]), so by the ceiling the
     /// budget was held to.
     fn settle(&self) -> Pause {
-        let lowered = LOWERED.load(Relaxed);
+        let lowered = lowered_now();
         if lowered == 0 {
             return Pause::Off;
         }
+        self.fork_categories(lowered);
         let budget = self.budget();
         let mb = |b: u64| b >> 20;
         if !self.streaming_pause() {

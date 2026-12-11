@@ -1705,7 +1705,8 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(Some(f.target()), kept_cap());
+        // [fork] The VRAM governor over the target lets the kept mips go (`crate::forkvram`).
+        self.limit = if crate::forkvram::shed_caches() { 0 } else { kept_limit(Some(f.target()), kept_cap()) };
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
