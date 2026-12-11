@@ -14960,9 +14960,11 @@ impl Meter {
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
-                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions; {busy}",
+                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions; {busy}{ab}",
                 making = crate::pipeline::making(),
                 busy = busy_text(busy),
+                // [fork] CLANCY_AB's side of this line (` | A/B side A bits 0`; nothing without CLANCY_AB).
+                ab = crate::ab::fps_mark(),
             );
             // [fork] The overlap's lines (`CLANCY_FORK_OVERLAP`; nothing while off).
             crate::forkoverlap::report(line_frames);
