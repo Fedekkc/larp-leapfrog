@@ -424,6 +424,7 @@ impl App {
         group(ui, self.t("p_experimental"), pal::WARN, |ui| {
             text_row(ui, self.t("lf_intro"), pal::SUB);
             status_row(ui, dot, self.t("lf_exe"), state, "", None, 150.0);
+            self.adopt_rows(ui);
             notice(ui, self.t("lf_overlap_warn"), pal::BAD);
             ui.add_space(4.0);
             let overlap = self.env_toggle_row(ui, "CLANCY_FORK_OVERLAP", "lf_overlap", "lf_overlap_note", has);
@@ -896,6 +897,46 @@ impl App {
         }
     }
 
+    /// [larp-leapfrog] In a folder of Clancy: "Install larp-leapfrog in this folder" (from a zip
+    /// downloaded, or from GitHub). In the fork installed over one: "Back to Clancy", and the
+    /// note that Clancy's launcher beside it no longer updates.
+    fn adopt_rows(&mut self, ui: &mut egui::Ui) {
+        let (mut zip, mut github, mut back) = (false, false, false);
+        let free = self.task.is_none() && !self.adopting();
+        if self.needs_fork() {
+            notice(ui, self.t("adopt_what"), pal::WARN);
+            look::row_under(ui, self.t("adopt_title"), self.t("adopt_note"), true, |ui| {
+                ui.add_enabled_ui(free, |ui| {
+                    ui.horizontal(|ui| {
+                        zip = button(ui, self.t("b_adopt_zip"), true, 150.0, 30.0).on_hover_text(self.t("b_adopt_zip_tip")).clicked();
+                        github = button(ui, self.t("b_adopt_github"), false, 96.0, 30.0).on_hover_text(self.t("b_adopt_github_tip")).clicked();
+                    });
+                });
+            });
+        }
+        if let Some(b) = self.can_go_back() {
+            if self.root.dir.join(crate::adopt::CLANCY_LAUNCHER).is_file() {
+                notice(ui, self.t("m_adopt_blocked"), pal::AQUA);
+            }
+            let name = b.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            row(ui, self.t("back_title"), &fmt(self.t("back_note"), &[&format!("backups\\{name}")]), true, |ui| {
+                ui.add_enabled_ui(free, |ui| back = button(ui, self.t("b_back"), false, 120.0, 30.0).clicked());
+            });
+        }
+        if let Some(p) = self.adopt_progress() {
+            notice(ui, &p, pal::AQUA);
+        }
+        if zip {
+            self.adopt_from_zip();
+        }
+        if github {
+            self.adopt_from_github();
+        }
+        if back {
+            self.ask_back();
+        }
+    }
+
     /// About: the frog, the fork, its credits (Clancy, larp, VIctory) and its licence.
     fn about(&mut self, ui: &mut egui::Ui) {
         let (mut fork_page, mut clancy_page) = (false, false);
@@ -926,6 +967,7 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(self.t(key)).font(look::note_font()).color(pal::SUB)).wrap());
                 ui.add_space(3.0);
             }
+            self.adopt_rows(ui);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 fork_page = button(ui, self.t("b_fork_page"), true, 130.0, 32.0).on_hover_text(self.t("t_page_note")).clicked();

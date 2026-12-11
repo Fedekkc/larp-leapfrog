@@ -25,7 +25,7 @@ use crate::settings::Settings;
 use crate::system::{self, Hardware, RES_SIZES};
 use crate::texts::{Lang, fmt, text};
 use crate::update::{self, Progress, Release};
-use crate::{deps, fork, lastrun, mods, optiscaler, options, play, services, vram, win_fx};
+use crate::{adopt, deps, fork, lastrun, mods, optiscaler, options, play, services, vram, win_fx};
 
 mod cockpit;
 mod look;
@@ -159,12 +159,35 @@ enum Work {
     MoveCache(PathBuf, PathBuf),
     /// OptiScaler (or MFG Unlocker) installed in `bin`; NVIDIA Streamline fetched first (`true`).
     OptiScaler(optiscaler::Part, bool),
+    /// [larp-leapfrog] The fork fetched (a release) or unzipped (a zip) and checked.
+    Prepare(Source),
+    /// [larp-leapfrog] The fork installed over this folder of Clancy.
+    Adopt(adopt::Prepared),
+    /// [larp-leapfrog] Clancy's files put back.
+    BackToClancy,
+}
+
+/// [larp-leapfrog] Where the fork comes from.
+#[derive(Clone)]
+enum Source {
+    GitHub,
+    Zip(PathBuf),
+}
+
+/// What a task gives back.
+enum Done {
+    Lines(Vec<String>),
+    Prepared(adopt::Prepared),
+    /// No release of the fork published yet.
+    NoRelease,
+    Installed(adopt::Installed),
+    Restored(adopt::Restored),
 }
 
 struct Task {
     work: Work,
     progress: Progress,
-    done: Receiver<Result<Vec<String>, String>>,
+    done: Receiver<Result<Done, String>>,
 }
 
 /// What an answer leads to.
@@ -203,6 +226,11 @@ enum Then {
     OptiScaler(optiscaler::Part),
     /// [larp-leapfrog] The saves of this backup put in place (the ones of now set aside first).
     Restore(PathBuf),
+    /// [larp-leapfrog] The fork prepared installed over this folder (or, declined, discarded).
+    Adopt(adopt::Prepared),
+    Discard(adopt::Prepared),
+    /// [larp-leapfrog] Back to Clancy (the newest backup of its files put back).
+    BackToClancy,
 }
 
 /// A question or a note, shown in the launcher's own window. Not Windows' message box:
@@ -268,6 +296,11 @@ pub struct App {
     hop_at: f64,
     /// Saves of another install beside this one (looked for when the Saves panel opens).
     other_saves: Option<Option<(PathBuf, usize, i64)>>,
+    /// [larp-leapfrog] The zip picked to install the fork from (Windows' dialog, or the newest
+    /// in Downloads where the dialog does not open: `true`), while the dialog is open.
+    zip_rx: Option<Receiver<(Option<PathBuf>, bool)>>,
+    /// [larp-leapfrog] The fork's version just installed over this folder (said this session).
+    installed: Option<String>,
 }
 
 /// The Game options page's state: F10's catalogue (asked of `clancy.exe` once a language) and
@@ -308,14 +341,7 @@ impl App {
         });
         let check = if !root.updatable() { Check::Dev } else { Check::Idle };
         let fork_env = root.layer.as_ref().map(|l| fork::ForkEnv::load(&l.bin.join(fork::ENV_FILE))).unwrap_or_default();
-        let fork_exe_rx = root.layer.as_ref().map(|l| {
-            let (tx, rx) = channel();
-            let exe = l.exe.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(fork::is_fork_exe(&exe));
-            });
-            rx
-        });
+        let fork_exe_rx = Self::check_fork_exe(&root);
         let mut app = App {
             fork_env,
             fork_exe: None,
@@ -329,6 +355,8 @@ impl App {
             last_rx: None,
             hop_at: f64::NEG_INFINITY,
             other_saves: None,
+            zip_rx: None,
+            installed: None,
             saved: s.clone(),
             s,
             lang,
@@ -367,6 +395,18 @@ impl App {
                 self.s.set(key, value);
             }
         }
+    }
+
+    /// Whether `bin\clancy.exe` is the fork's, read on a thread of its own.
+    fn check_fork_exe(root: &Root) -> Option<Receiver<Option<bool>>> {
+        root.layer.as_ref().map(|l| {
+            let (tx, rx) = channel();
+            let exe = l.exe.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(fork::is_fork_exe(&exe));
+            });
+            rx
+        })
     }
 
     /// Whether the launcher speaks Chinese, so that the fonts carry Han characters.
@@ -542,6 +582,22 @@ impl App {
                 self.s.reset(&dir);
             }
             Then::Restore(backup) => self.restore_saves(&backup),
+            Then::Adopt(prepared) => {
+                if paths::game_running() {
+                    prepared.discard();
+                    self.say(fmt(self.t("m_adopt_bad"), &[self.t("m_close_game")]), Kind::Warning);
+                } else {
+                    self.start_task(Work::Adopt(prepared));
+                }
+            }
+            Then::Discard(prepared) => prepared.discard(),
+            Then::BackToClancy => {
+                if paths::game_running() {
+                    self.say(fmt(self.t("m_back_bad"), &[self.t("m_close_game")]), Kind::Warning);
+                } else {
+                    self.start_task(Work::BackToClancy);
+                }
+            }
             Then::VirtualMemory => {
                 let _ = std::process::Command::new("SystemPropertiesPerformance.exe").spawn();
             }
@@ -607,6 +663,7 @@ impl App {
         if self.frames != 3 {
             return;
         }
+        self.offer_installed();
         self.offer_deps();
         self.offer_saves();
         self.offer_crash();
@@ -1116,19 +1173,19 @@ impl App {
                             }
                         }
                     }
-                    let _ = tx.send(Ok(lines));
+                    let _ = tx.send(Ok(Done::Lines(lines)));
                 });
             }
             Work::Update(release) => {
                 let release = release.clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(update::install(&root, &release, &p).map(|()| Vec::new()).map_err(told));
+                    let _ = tx.send(update::install(&root, &release, &p).map(|()| Done::Lines(Vec::new())).map_err(told));
                 });
             }
             Work::MoveCache(from, to) => {
                 let (from, to) = (from.clone(), to.clone());
                 std::thread::spawn(move || {
-                    let _ = tx.send(paths::move_cache(&from, &to, &p).map(|()| Vec::new()).map_err(|e| e.to_string()));
+                    let _ = tx.send(paths::move_cache(&from, &to, &p).map(|()| Done::Lines(Vec::new())).map_err(|e| e.to_string()));
                 });
             }
             Work::OptiScaler(part, streamline) => {
@@ -1148,7 +1205,34 @@ impl App {
                         lines.append(&mut done);
                         lines
                     });
-                    let _ = tx.send(result.map_err(told));
+                    let _ = tx.send(result.map(Done::Lines).map_err(told));
+                });
+            }
+            Work::Prepare(source) => {
+                let (source, tests) = (source.clone(), self.s.on("update_tests"));
+                std::thread::spawn(move || {
+                    let r = match source {
+                        Source::Zip(zip) => adopt::prepare_zip(&zip, &p).map(Done::Prepared),
+                        Source::GitHub => adopt::latest_release(tests).and_then(|rel| match rel {
+                            Some(rel) => adopt::prepare_release(&rel, &p).map(Done::Prepared),
+                            None => Ok(Done::NoRelease),
+                        }),
+                    };
+                    let _ = tx.send(r.map_err(|e| format!("{e:#}")));
+                });
+            }
+            Work::Adopt(prepared) => {
+                let (prepared, stamp) = (prepared.clone(), paths::stamp_now());
+                std::thread::spawn(move || {
+                    let r = adopt::install(&root, &prepared, &stamp, &p);
+                    prepared.discard();
+                    let _ = tx.send(r.map(Done::Installed).map_err(|e| format!("{e:#}")));
+                });
+            }
+            Work::BackToClancy => {
+                let stamp = paths::stamp_now();
+                std::thread::spawn(move || {
+                    let _ = tx.send(adopt::restore(&root.dir, &stamp).map(Done::Restored).map_err(|e| format!("{e:#}")));
                 });
             }
         }
@@ -1185,6 +1269,36 @@ impl App {
         if let Some(result) = finished {
             let task = self.task.take();
             match (task.map(|t| t.work), result) {
+                (Some(Work::Prepare(_)), Ok(Done::NoRelease)) => self.say(self.t("m_adopt_none"), Kind::Info),
+                (Some(Work::Prepare(_)), Ok(Done::Prepared(p))) => {
+                    let mut ask = fmt(self.t("m_adopt_ask"), &[&p.version, &p.from, &self.root.version]);
+                    if p.hash == adopt::Hash::Missing {
+                        ask = format!("{}\n\n{ask}", self.t("m_adopt_nohash"));
+                    }
+                    let kind = if p.hash == adopt::Hash::Missing { Kind::Warning } else { Kind::Question };
+                    self.ask_or(ask, kind, Then::Adopt(p.clone()), Then::Discard(p));
+                }
+                (Some(Work::Prepare(_)), Err(e)) => self.say(fmt(self.t("m_adopt_bad"), &[&e]), Kind::Warning),
+                (Some(Work::Adopt(_)), Ok(Done::Installed(i))) => {
+                    let backup = i.backup.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.s.set("lf_installed", format!("{}|{backup}", i.version));
+                    let mut done = fmt(self.t("m_adopt_done"), &[&i.version, &format!("backups\\{backup}")]);
+                    if i.blocked {
+                        done = format!("{done}\n\n{}", self.t("m_adopt_blocked"));
+                    }
+                    self.say_then(done, Kind::Info, Then::Relaunch);
+                }
+                (Some(Work::Adopt(_)), Err(e)) => self.say(fmt(self.t("m_adopt_bad"), &[&e]), Kind::Warning),
+                (Some(Work::BackToClancy), Ok(Done::Restored(r))) => {
+                    let name = |p: &std::path::Path| p.file_name().map(|n| format!("backups\\{}", n.to_string_lossy())).unwrap_or_default();
+                    self.root = Root::at(&self.root.dir);
+                    self.check = Check::Dev;
+                    self.installed = None;
+                    self.fork_exe = None;
+                    self.fork_exe_rx = Self::check_fork_exe(&self.root);
+                    self.say(fmt(self.t("m_back_done"), &[&self.root.version, &name(&r.from), &name(&r.fork)]), Kind::Info);
+                }
+                (Some(Work::BackToClancy), Err(e)) => self.say(fmt(self.t("m_back_bad"), &[&e]), Kind::Warning),
                 (Some(Work::Update(rel)), Ok(_)) => {
                     self.say_then(fmt(self.t("m_update_done"), &[&rel.version_text()]), Kind::Info, Then::Relaunch);
                 }
@@ -1210,7 +1324,7 @@ impl App {
                         (_, Err(e)) => self.say(fmt(self.t("m_os_failed"), &[&e]), Kind::Warning),
                     }
                 }
-                (Some(Work::Deps(_)), Ok(lines)) => {
+                (Some(Work::Deps(_)), Ok(Done::Lines(lines))) => {
                     self.say(fmt(self.t("m_deps_done"), &[&lines.join("
 ")]), Kind::Info);
                 }
@@ -1227,6 +1341,16 @@ impl App {
                 (Some(p), "import") => self.import_picked(&p),
                 (Some(p), _) => self.s.set("game_dir", p.display().to_string().trim_end_matches('\\')),
                 (None, _) => {}
+            }
+        }
+        if let Some(rx) = &self.zip_rx
+            && let Ok((zip, auto)) = rx.try_recv()
+        {
+            self.zip_rx = None;
+            match zip {
+                Some(zip) => self.start_task(Work::Prepare(Source::Zip(zip))),
+                None if auto => self.say(self.t("m_adopt_nozip"), Kind::Info),
+                None => {}
             }
         }
         if let Some(rx) = &self.fork_exe_rx
@@ -1275,7 +1399,7 @@ impl App {
         if !self.running.1.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
-        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() || self.fork_exe_rx.is_some() || self.last_rx.is_some() || self.tdr.1.is_some() {
+        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() || self.fork_exe_rx.is_some() || self.last_rx.is_some() || self.tdr.1.is_some() || self.zip_rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
@@ -1373,6 +1497,97 @@ impl App {
         } else {
             self.ask(fmt(self.t("m_sv_restore"), &[name]), Kind::Question, Then::Restore(saves));
         }
+    }
+
+    /// [larp-leapfrog] Whether this is a release folder of Clancy rather than of the fork: its
+    /// `bin\clancy.exe` is not the fork's, or there is no `LEAPFROG_VERSION` beside the launcher.
+    /// The fork can be installed over it then.
+    fn needs_fork(&self) -> bool {
+        self.root.packaged && (self.fork_exe == Some(false) || self.root.fork_version.is_none())
+    }
+
+    /// The fork installed over this folder can be taken back: a backup of Clancy's files is there.
+    fn can_go_back(&self) -> Option<PathBuf> {
+        if !self.root.packaged || (self.root.fork_version.is_none() && self.fork_exe != Some(true)) {
+            return None;
+        }
+        adopt::clancy_backups(&self.root.dir).pop()
+    }
+
+    /// Whether the fork is being fetched, unzipped or installed, or Clancy put back.
+    fn adopting(&self) -> bool {
+        self.zip_rx.is_some() || self.task.as_ref().is_some_and(|t| matches!(t.work, Work::Prepare(_) | Work::Adopt(_) | Work::BackToClancy))
+    }
+
+    /// What the fork's install is doing, for the window.
+    fn adopt_progress(&self) -> Option<String> {
+        if self.zip_rx.is_some() {
+            return Some(self.t("adopt_picking").to_owned());
+        }
+        let task = self.task.as_ref()?;
+        let what = match task.work {
+            Work::Prepare(_) => self.t("adopt_preparing"),
+            Work::Adopt(_) => self.t("adopt_installing"),
+            Work::BackToClancy => self.t("back_working"),
+            _ => return None,
+        };
+        let p = task.progress.lock().map(|p| p.clone()).unwrap_or_default();
+        Some(if p.is_empty() { format!("{what}…") } else { format!("{what}… {p}") })
+    }
+
+    /// "Install from a downloaded zip": Windows' dialog in Downloads, the newest
+    /// `larp-leapfrog-*.zip` there filled in; where the dialog does not open, that zip.
+    fn adopt_from_zip(&mut self) {
+        if self.adopting() || self.task.is_some() {
+            return;
+        }
+        let title = self.t("adopt_pick_title").to_owned();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let dir = adopt::downloads();
+            let newest = dir.as_deref().and_then(adopt::newest_zip);
+            let answer = match paths::pick_zip(&title, dir.as_deref(), newest.as_deref()) {
+                paths::Picked::File(p) => (Some(p), false),
+                paths::Picked::Cancelled => (None, false),
+                paths::Picked::Failed(_) => (newest, true),
+            };
+            let _ = tx.send(answer);
+        });
+        self.zip_rx = Some(rx);
+    }
+
+    /// "Install larp-leapfrog in this folder" from GitHub: the newest release (a test build where
+    /// the test channel is on or nothing else is published).
+    fn adopt_from_github(&mut self) {
+        if !self.adopting() && self.task.is_none() {
+            self.start_task(Work::Prepare(Source::GitHub));
+        }
+    }
+
+    /// "Back to Clancy", asked first.
+    fn ask_back(&mut self) {
+        let Some(b) = self.can_go_back() else { return };
+        let name = b.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.ask(fmt(self.t("m_back_ask"), &[&format!("backups\\{name}")]), Kind::Question, Then::BackToClancy);
+    }
+
+    /// At the first start after the fork was installed over this folder: said once.
+    fn offer_installed(&mut self) {
+        let note = self.s.get("lf_installed").to_owned();
+        if note.is_empty() {
+            return;
+        }
+        self.s.set("lf_installed", "");
+        let (version, backup) = note.split_once('|').unwrap_or((note.as_str(), ""));
+        if self.root.fork_version.as_deref() != Some(version) {
+            return;
+        }
+        self.installed = Some(version.to_owned());
+        let mut text = fmt(self.t("m_adopt_welcome"), &[version, &format!("backups\\{backup}")]);
+        if self.root.dir.join(adopt::CLANCY_LAUNCHER).is_file() {
+            text = format!("{text}\n\n{}", self.t("m_adopt_blocked"));
+        }
+        self.say(text, Kind::Info);
     }
 
     fn restore_saves(&mut self, backup: &std::path::Path) {

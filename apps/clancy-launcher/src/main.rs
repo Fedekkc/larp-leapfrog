@@ -10,6 +10,7 @@
 //! there); `--get-deps` (no window: the DLLs a new folder is offered, fetched and checked).
 #![windows_subsystem = "windows"]
 
+mod adopt;
 mod deps;
 mod fork;
 mod glass;
