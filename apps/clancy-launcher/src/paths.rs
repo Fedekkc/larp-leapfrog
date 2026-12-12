@@ -18,7 +18,9 @@ pub const CLANCY_URL: &str = "https://github.com/ka1qux/clancy-larp";
 /// version (one line). Without it the folder is not the fork's, and no update is installed.
 pub const FORK_VERSION_FILE: &str = "LEAPFROG_VERSION";
 /// The launcher's own version (shown where the folder has no [`FORK_VERSION_FILE`]).
-pub const LAUNCHER_VERSION: &str = "2.0.0";
+pub const LAUNCHER_VERSION: &str = "2.1.0";
+/// [larp-leapfrog] The Clancy release this fork is built on (the chip by the name, About).
+pub const CLANCY_BASE: &str = "1.8.2";
 pub const AGILITY_PAGE: &str = "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2";
 pub const FSR_PAGE: &str = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/main/Kits/FidelityFX/signedbin";
 pub const DLSS_PAGE: &str = "https://github.com/NVIDIA/DLSS";
@@ -112,6 +114,12 @@ impl Root {
     /// The version shown and compared with releases: the fork's, else the launcher's own.
     pub fn shown_version(&self) -> &str {
         self.fork_version.as_deref().unwrap_or(LAUNCHER_VERSION)
+    }
+
+    /// [larp-leapfrog] The Clancy this folder runs: the fork's base where the fork is installed
+    /// (its `VERSION` is the fork's own), else Clancy's `VERSION`.
+    pub fn clancy_version(&self) -> &str {
+        if self.fork_version.is_some() { CLANCY_BASE } else { &self.version }
     }
 
     /// [larp-leapfrog] The launcher's own settings file (`launcher-leapfrog.ini`), so that Clancy's

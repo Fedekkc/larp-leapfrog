@@ -7,7 +7,7 @@ about: O jogo fechou, travou ou algo não funciona / The game closed, froze or s
 >
 > **Scam:** Clancy never asks you to paste commands into PowerShell. If someone comments here with an `iex (irm ...)` command or similar, **do not run it**: it is a password stealer. Fixes come only through the launcher and the releases. See #354.
 
-**Versão do Clancy / Clancy version:**
+**Versión de larp-leapfrog / larp-leapfrog version:**
 **Placa de vídeo / GPU:**
 **RAM:**
 
