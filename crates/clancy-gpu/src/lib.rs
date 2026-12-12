@@ -120,6 +120,8 @@ mod forkfgpace;
 mod forkswap;
 /// [fork] VRAM governor for 8 GB cards (`CLANCY_FORK_VRAM=1`).
 mod forkvram;
+/// [fork] VRAM liberador: cold textures' residency priority lowered over the budget (`CLANCY_FORK_LIBERADOR=1`).
+mod forkfree;
 pub mod resource;
 pub mod root;
 pub mod rootsize;

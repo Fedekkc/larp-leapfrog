@@ -12,6 +12,9 @@
 //!    starved pool; 2300 is the automatic budget of 6 GB cards);
 //! 3. from level 1 on, the layer's kept mip textures (a cache) are not kept (`crate::mips`).
 //!
+//! With `CLANCY_FORK_LIBERADOR=1` none of the ladder above runs: `crate::forkfree` decides
+//! (step 3 alone, with hysteresis), and the pool budget is never lowered.
+//!
 //! Residency priorities (render targets high, streamed textures normal, staging low) are
 //! already set by `crate::residency`; nothing is evicted by hand here.
 //!
@@ -150,6 +153,16 @@ fn plan(level: u32, user: u32, max_drop: u32, base: u64, floor: u64, step: u64) 
 /// called with every frame line (about every 5 s, `crate::host`).
 pub(crate) fn tick(used: u64, budget: u64) {
     vram2_line(used, budget);
+    // [fork] With the liberador on (`crate::forkfree`), the governor only lets go of the layer's
+    // kept mip textures, with the liberador's hysteresis: no texture drop over the player's, no
+    // pool budget under the title's (the pool step below, `plan`, is what lowered it).
+    if crate::forkfree::on() {
+        let shed = crate::forkfree::tick(used, budget);
+        DROP.store(0, Relaxed);
+        crate::pager::fork_set_pool(0);
+        SHED.store(shed, Relaxed);
+        return;
+    }
     let p = params();
     if !p.on || budget == 0 {
         return;
