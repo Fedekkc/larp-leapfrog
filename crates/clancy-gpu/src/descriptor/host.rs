@@ -453,6 +453,10 @@ impl HostHeap {
             if !sampler {
                 host.log_video_memory("right after that view heap is made");
             }
+            // [fork] Read by every draw: HIGH with the liberador's hot switch (`crate::forkfree`).
+            if let Ok(made) = &heap {
+                crate::forkfree::hot_made(&host.device, made);
+            }
             heap
         };
         // A view heap: a null slot, the single slots and the staged views

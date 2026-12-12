@@ -388,7 +388,10 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     crate::residency::set_heap(
         device,
         &heap,
-        if matches!(kind, Kind::Card | Kind::CardLong) {
+        // [fork] With the liberador's hot switch (`crate::forkfree::hot`), the tiles heaps too:
+        // reserved buffers' tiles (ray tracing's structures, positions' pool) are read every
+        // frame, and LOW made them the system's first pick to move off the card.
+        if matches!(kind, Kind::Card | Kind::CardLong) || (kind == Kind::CardTiles && crate::forkfree::hot()) {
             crate::residency::Priority::Critical
         } else {
             crate::residency::Priority::Low
@@ -733,6 +736,24 @@ pub(crate) fn fork_card_kinds() -> ([[u64; 4]; 3], u64) {
         })
     });
     (kinds, FORK_LONG_RELEASED.load(Ordering::Relaxed))
+}
+
+/// [fork] For the `fork liberador:` line (`crate::forkfree`): the card heaps of placed buffers
+/// with under 10% of their bytes in use, their bytes and the bytes in use in them.
+pub(crate) fn fork_sparse() -> (u64, u64, u64) {
+    let pools = pools();
+    let mut out = (0, 0, 0);
+    for k in CARD_KINDS {
+        for h in pools[k].heaps.iter().flatten() {
+            let in_use = h.size.saturating_sub(h.free_bytes);
+            if in_use * 10 < h.size {
+                out.0 += 1;
+                out.1 += h.size;
+                out.2 += in_use;
+            }
+        }
+    }
+    out
 }
 
 /// For the line of `crate::made`: buffers placed and given back since the
