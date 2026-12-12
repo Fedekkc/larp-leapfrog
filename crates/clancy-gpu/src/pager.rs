@@ -209,6 +209,15 @@ pub(crate) fn fork_pool_base() -> u64 {
 
 /// [fork] The VRAM governor's pool budget (0: none); taken at the next hand-out or release.
 pub(crate) fn fork_set_pool(bytes: u64) {
+    // [fork] With the liberador on, the title's streaming budget is never lowered: a lowered one
+    // had the title ask for refused loads ~300 M times a minute in the pause menu and stop
+    // answering the pad (play.log, `CLANCY_FORK_VRAM` + `CLANCY_FORK_PRESSURE`).
+    let bytes = if bytes != 0 && crate::forkfree::on() {
+        crate::forkfree::pool_refused();
+        0
+    } else {
+        bytes
+    };
     if FORK_POOL.swap(bytes, Relaxed) != bytes {
         FORK_CATS_WANT.fetch_add(1, Relaxed);
     }
