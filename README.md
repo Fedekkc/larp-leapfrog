@@ -1,6 +1,6 @@
 # larp-leapfrog 2
 
-**larp-leapfrog 2.0.0 is [Clancy](https://github.com/ka1qux/clancy-larp) 1.7.5 with a few switches for 8 GB AMD cards.** Clancy is a layer that runs an Xbox Series title natively on Windows from files you supply. Each change made here is listed in [FORK.md](FORK.md), with the variable that turns it on and whether it has been tested. Clancy's own README follows below, unchanged.
+**larp-leapfrog 2.1.0 is [Clancy](https://github.com/ka1qux/clancy-larp) 1.8.2 with a few switches for 8 GB AMD cards, and a launcher of its own.** Clancy is a layer that runs an Xbox Series title natively on Windows from files you supply. Each change made here is listed in [FORK.md](FORK.md), with the variable that turns it on and whether it has been tested. Clancy's own README follows below, unchanged.
 
 > **This repository contains no game files, code or assets.** You need your own copy of the game. The project is not affiliated with or endorsed by the game's developer or publisher, or by Clancy's authors.
 
@@ -10,16 +10,16 @@
 
 ## Install
 
-1. Download `larp-leapfrog-2.0.0.zip` and its `.sha256` from [Releases](https://github.com/Fedekkc/larp-leapfrog/releases). Check the hash: in PowerShell, `Get-FileHash larp-leapfrog-2.0.0.zip` must print the same value as the `.sha256` file.
+1. Download `larp-leapfrog-2.1.0.zip` and its `.sha256` from [Releases](https://github.com/Fedekkc/larp-leapfrog/releases). Check the hash: in PowerShell, `Get-FileHash larp-leapfrog-2.1.0.zip` must print the same value as the `.sha256` file.
 2. Unzip it into a **new** folder. It has the same layout as a Clancy release (launcher, `bin\clancy.exe`, `bin\shader-replace\`, …). Don't unzip it over a Clancy folder you want to keep: Clancy's launcher can update that folder and replace `bin\clancy.exe`.
 3. From there, follow Clancy's steps ([Install and play](#install-and-play)). On first open, the launcher downloads DirectX 12 (Agility SDK) and FSR from Microsoft and AMD. None of those files ship in the zip. On NVIDIA cards, also run `nvidia-shader-heap.cmd`. Then pick the game folder and press PLAY.
 4. Saves: copy your `data\` folder from the Clancy folder (Clancy keeps saves there).
 
-With no `CLANCY_FORK_*` variable set, this build behaves as Clancy 1.7.5, apart from three always-on fixes from larp that guard against bad reads (see [FORK.md](FORK.md)). To turn a switch on, put a `CLANCY_FORK_*=…` line in `bin\clancy-fork.env`, or add it to the launcher's `extra` field.
+With no `CLANCY_FORK_*` variable set, this build behaves as Clancy 1.8.2, apart from one always-on fix from larp (a legacy barrier keeps its resources alive; see [FORK.md](FORK.md)). To turn a switch on, put a `CLANCY_FORK_*=…` line in `bin\clancy-fork.env`, or add it to the launcher's `extra` field.
 
 ## leapfrog 1 → leapfrog 2 (one PC, measured)
 
-PC: Ryzen 7 9700X, Radeon RX 6600 8 GB, 32 GB RAM, Windows 11, 2560x1440 monitor. These numbers come from play sessions in the open world on that PC. leapfrog 2 was measured on its Clancy **1.7.1** base. The 1.7.5 rebase in this release has not been measured yet.
+PC: Ryzen 7 9700X, Radeon RX 6600 8 GB, 32 GB RAM, Windows 11, 2560x1440 monitor. These numbers come from play sessions in the open world on that PC. leapfrog 2 was measured on its Clancy **1.7.1** base. The 1.8.2 base of 2.1.0 has not been measured yet.
 
 | | leapfrog 1 (larp-amd 4.6.1) | leapfrog 2 (Clancy base) |
 |---|---|---|

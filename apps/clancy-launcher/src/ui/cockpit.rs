@@ -107,7 +107,7 @@ impl App {
         // The name: "larp" light, "leapfrog" black.
         let a = text_at(ui, pos2(frog.right() + 10.0, cy), Align2::LEFT_CENTER, "larp-", look::light(17.0), pal::SUB);
         let b = text_at(ui, pos2(a.right() + 1.0, cy), Align2::LEFT_CENTER, "leapfrog", look::black_font(17.0), pal::TEXT);
-        let chip = format!("{}  ·  Clancy {}", self.root.shown_version(), self.root.version);
+        let chip = format!("{}  ·  Clancy {}", self.root.shown_version(), self.root.clancy_version());
         let g = ui.painter().layout_no_wrap(chip, look::small(), pal::SUB);
         let chip_rect = Rect::from_min_size(pos2(b.right() + 12.0, cy - 10.0), vec2(g.size().x + 18.0, 20.0));
         glass::on(ui.painter(), |cv| {

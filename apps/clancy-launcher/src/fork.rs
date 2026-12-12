@@ -19,7 +19,6 @@ pub const SWITCHES: &[(&str, &str)] = &[
     ("CLANCY_FORK_VRAM", "0"),
     ("CLANCY_FORK_PRESSURE", "0"),
     ("CLANCY_FORK_PRESSURE_MAX", "3"),
-    ("CLANCY_FORK_HEAP_RETRY", "0"),
     ("CLANCY_FORK_FG_PACE", "0"),
     ("CLANCY_FORK_SWAP_NATIVE", "0"),
     ("CLANCY_FORK_TEARING", "0"),
