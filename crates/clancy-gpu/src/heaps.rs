@@ -351,6 +351,9 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             crate::residency::Priority::Low
         },
     );
+    if kind == Kind::CardTiles && crate::forkfree::hot() {
+        crate::forkfree::hot_heap_raised();
+    }
     crate::host::name(&heap, || "a heap of placed buffers".into());
     let mut free = BTreeMap::new();
     if size > len {

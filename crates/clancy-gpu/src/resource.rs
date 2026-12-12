@@ -1736,8 +1736,10 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         let mut host = HostTexture::new(texture, layout);
         host.filled = fills(&r.desc);
         // [fork] The liberador lowers only committed read-only textures (`crate::forkfree`).
-        host.fork_candidate =
-            crate::forkfree::on() && host.flags & 7 == 0 && !crate::poolheap::is_pooled(&host.texture);
+        // (`forkfree::texture_kind`: not placed in the alias pool's heap, not reserved.)
+        host.fork_candidate = crate::forkfree::active()
+            && host.flags & 7 == 0
+            && crate::forkfree::texture_kind(&host.texture) == crate::forkfree::ObjKind::Committed;
         if !casts.is_empty() {
             use crate::formatviews::{N, add};
             add(N::Made, 1);
