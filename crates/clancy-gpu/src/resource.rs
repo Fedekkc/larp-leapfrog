@@ -1358,6 +1358,14 @@ pub(crate) struct HostTexture {
     /// Placed in the alias pool's heap (`crate::poolheap::in_heap`): its
     /// memory may hold what another member wrote ([`HostTexture::pooled`]).
     pooled: bool,
+    /// [fork] Its last use (`crate::host::moment`; 0: none noted), noted by
+    /// `HostList::uses` with the liberador on (`crate::forkfree`).
+    fork_used: std::sync::atomic::AtomicU64,
+    /// [fork] The residency priority the liberador set (`crate::forkfree::PRIO_NORMAL`..).
+    fork_prio: std::sync::atomic::AtomicU8,
+    /// [fork] A committed, read-only title texture whose priority the liberador may lower
+    /// (not a target, depth or UAV texture; not placed in the alias pool's heap).
+    fork_candidate: bool,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -1819,6 +1827,8 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         let mut host = HostTexture::new(texture, layout);
         host.filled = fills(&r.desc);
         host.pooled = crate::poolheap::in_heap(&host.texture);
+        // [fork] The liberador lowers only committed read-only textures (`crate::forkfree`).
+        host.fork_candidate = crate::forkfree::on() && host.flags & 7 == 0 && !host.pooled;
         if !casts.is_empty() {
             use crate::formatviews::{N, add};
             add(N::Made, 1);
@@ -2126,7 +2136,42 @@ impl HostTexture {
             cast_viewed: std::sync::atomic::AtomicBool::new(false),
             rest: None,
             pooled: false,
+            fork_used: std::sync::atomic::AtomicU64::new(0),
+            fork_prio: std::sync::atomic::AtomicU8::new(0),
+            fork_candidate: false,
         }
+    }
+
+    /// [fork] Notes a use now (`crate::forkfree::used`); true at its first.
+    pub(crate) fn fork_note_use(&self) -> bool {
+        let first = self.fork_used.load(std::sync::atomic::Ordering::Relaxed) == 0;
+        crate::host::note_used(&self.fork_used);
+        first
+    }
+
+    /// [fork] Its last use noted ([`HostTexture::fork_note_use`]).
+    pub(crate) fn fork_used_moment(&self) -> u64 {
+        self.fork_used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [fork] The priority the liberador last set.
+    pub(crate) fn fork_prio(&self) -> u8 {
+        self.fork_prio.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [fork] Sets it; the one before.
+    pub(crate) fn fork_set_prio(&self, prio: u8) -> u8 {
+        self.fork_prio.swap(prio, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [fork] Whether the liberador may lower its priority.
+    pub(crate) fn fork_candidate(&self) -> bool {
+        self.fork_candidate
+    }
+
+    /// [fork] The bytes the host gives it.
+    pub(crate) fn fork_bytes(&self) -> u64 {
+        self.bytes
     }
 
     /// A texture of the layer's own that rests in legacy state `rest`
