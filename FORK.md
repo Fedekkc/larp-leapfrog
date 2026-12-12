@@ -1,13 +1,19 @@
 # larp-leapfrog 2: what this fork changes
 
-Base: Clancy **1.7.5** (`fa05f2f`, tag `v1.7.5` of https://github.com/ka1qux/clancy-larp, GPL-3.0-or-later). Every change was first written and tested on Clancy 1.7.1 (`27cfceb`) and then carried over to 1.7.5 commit by commit. Any file not named here is Clancy's file, unchanged.
+Base: Clancy **1.8.2** (`2586a0c`, tag `v1.8.2` of https://github.com/ka1qux/clancy-larp, GPL-3.0-or-later), since larp-leapfrog **2.1.0** (branch `v2-182`). 2.0.0 was built on Clancy 1.7.5 (`fa05f2f`); its commits were replayed on 1.8.2 one by one, upstream's behaviour kept wherever the two met (conflicts below, under "Rebase onto 1.8.2"). Any file not named here is Clancy's file, unchanged.
 
 Status words used below:
-- **tested**: run in the game on the reference PC (Ryzen 7 9700X, RX 6600 8 GB, 32 GB, Windows 11, 2560x1440), on the 1.7.1 base.
-- **untested**: compiled or parsed, with unit tests where noted, but never run in the game.
+- **tested**: run in the game on the reference PC (Ryzen 7 9700X, RX 6600 8 GB, 32 GB, Windows 11, 2560x1440), on an earlier base (1.7.1 or 1.7.5).
+- **untested**: compiled (Windows CI), with unit tests where noted, but never run in the game.
 - **experimental**: tested, and found a problem. Off by default.
+- **no-op**: the variable is still read nowhere / does nothing; kept only so an old `clancy-fork.env` does not break.
 
-None of the 1.7.5 rebase has been compiled for Windows yet: the first `cargo build --locked --release` (see `tools/leapfrog/`) is the check.
+Nothing of the 1.8.2 rebase has been run in the game yet: the Windows CI build (`.github/workflows/build.yml`) is the only check so far.
+
+## What 1.8.2 brings that matters here
+- `CLANCY_ALIAS_INIT` **on by default** (upstream 6944a2d / 848fdc1, `crates/clancy-gpu/src/poolheap.rs`): each texture placed in the alias pool's heap is initialised before its first use. Upstream's fix for device losses in the first frames in the world on 8 GB cards, which is the hang seen with 2.0.0. `CLANCY_ALIAS_INIT=0` turns it off; nothing in the fork sets it.
+- Pooled heap growth retried after a transient out-of-memory error (upstream 02fa805, larp #4620), on by default: the same fix as the fork's `CLANCY_FORK_HEAP_RETRY`, which is now a no-op (below).
+- `clancy tdr` (Windows' GPU timeout), object detail distance held through the session, `CLANCY_RECORD_PRIORITY` (on), the larp #2004 / #4927 RT guards the fork had ported itself, and the launcher's Game options, Mods, saves import and END GAME (in the cockpit: [docs/LAUNCHER_UPSTREAM.md](docs/LAUNCHER_UPSTREAM.md)).
 
 ## Switches
 
@@ -15,17 +21,31 @@ The launcher clears the `CLANCY_*` variables it does not set itself. Put the swi
 
 | Change | Variable(s) | Default | Status | Code |
 |---|---|---|---|---|
-| Fork variables file | `bin\clancy-fork.env` (only `CLANCY_FORK_*`; never overrides a variable that is already set) | read if present | tested | `apps/clancy/src/fork_env.rs`, `main.rs` |
-| VRAM governor for 8 GB cards | `CLANCY_FORK_VRAM=1` | off | tested: does **not** get under budget (below) | `crates/clancy-gpu/src/forkvram.rs`, `pager.rs`, `cardmem.rs`, `mips.rs`, `host.rs` |
-| RT index/position bounds (larp #2004) | `CLANCY_FORK_RT_BOUNDS=0` turns it off | **on** | untested in game | `rt.rs` |
-| BVH prebuild guard (larp #4927) | none | always on | untested in game | `bvh.rs` |
+| Fork variables file | `bin\clancy-fork.env` (only `CLANCY_FORK_*` and `CLANCY_AB`; never overrides a variable that is already set) | read if present | tested | `apps/clancy/src/fork_env.rs`, `main.rs` |
+| VRAM governor for 8 GB cards | `CLANCY_FORK_VRAM=1` (+ `_MARGIN_MB`, `_HYST_MB`, `_FLOOR_MB`, `_POOL_STEP_MB`, `_MAX_DROP`, `_UP_S`, `_DOWN_S`, `_LOG_S`) | off | tested on 1.7.1: does **not** get under budget | `crates/clancy-gpu/src/forkvram.rs`, `pager.rs`, `cardmem.rs`, `mips.rs`, `host.rs` |
+| VRAM freer: residency priorities by use | `CLANCY_FORK_LIBERADOR=1` (+ `_COLD_S`, `_MIN_S`, `_MARGIN_MB`, `_HYST_MB`, `_CALM_S`, `_BATCH`, `_HOT`, `_SHED`, `_LOG_S`) | off | untested after the e176878 fix ([docs/FORK_LIBERADOR.md](docs/FORK_LIBERADOR.md)) | `forkfree.rs` |
+| RT index/position bounds (larp #2004) | `CLANCY_FORK_RT_BOUNDS=0` hands the decode limits nothing reaches (A/B only) | **on** (= upstream 1.8, which has the same fix, 62310c1) | upstream's | `rt.rs` |
+| BVH prebuild guard (larp #4927) | none | always on | upstream's since 1.8 (683c31f); the fork's copy is gone | `bvh.rs` |
 | Legacy barrier keeps its resources alive (larp f93a07e9) | none | always on | untested in game | `list.rs` |
-| Far-first texture pressure (larp #5690) | `CLANCY_FORK_PRESSURE=1`, `CLANCY_FORK_PRESSURE_MAX=1..4` (4) | off | untested (unit tests 6/6) | `cardmem.rs`, `pager.rs`, `frame.rs`, `apps/clancy/src/hooks.rs` |
-| Heap creation retry (idea of larp #4620) | `CLANCY_FORK_HEAP_RETRY=1` | off | untested | `heaps.rs` |
+| Far-first texture pressure (larp #5690) | `CLANCY_FORK_PRESSURE=1`, `CLANCY_FORK_PRESSURE_MAX=1..4` (4) | off | untested (unit tests) | `cardmem.rs`, `pager.rs`, `frame.rs`, `apps/clancy/src/hooks.rs` |
+| Heap creation retry (larp #4620) | `CLANCY_FORK_HEAP_RETRY` | — | **no-op** since 2.1.0: upstream 02fa805 does it, always | `heaps.rs` (upstream's) |
+| RT structures in heaps of their own | `CLANCY_FORK_HEAP_SPLIT=1` (+ `CLANCY_FORK_HEAP_LONG_MB`) | off | untested | `heaps.rs` (`Kind::CardLong`), `rt.rs` |
+| Small title copies in PC memory | `CLANCY_FORK_COPIES_PC=1` (+ `_MAX_KB`, `_HYST_MB`, `_CALM_S`) | off | untested | `shadow.rs`, `copyheaps.rs` |
+| Shader host-table read hoisting | `CLANCY_FORK_SHADER_OPT=1` (+ `CLANCY_FORK_SHADER_STATS`, `_DUMP`, `_DEBUG`) | off (upstream DXIL) | untested in game | `crates/clancy-shader` |
+| A/B sides and process CPU | `CLANCY_AB=…`, `CLANCY_FORK_AB_NOOP` | off | unit tests | `apps/clancy/src/ab.rs` |
 | FSR/DLSS frame generation pacing | `CLANCY_FORK_FG_PACE=1` | off | untested (does nothing with XeSS FG) | `forkfgpace.rs`, `dlssfg.rs` |
 | Swap chain at the monitor's size | `CLANCY_FORK_SWAP_NATIVE=1` | off | untested (Clancy's `screen_size=on` already does this) | `forkswap.rs`, `host.rs` |
 | Tearing with an oversized swap chain | `CLANCY_FORK_TEARING=1` | off | untested | `forkswap.rs`, `host.rs` |
 | CPU/GPU overlap (leapfrog 1) | `CLANCY_FORK_OVERLAP=1`, `CLANCY_FORK_OVERLAP_MAX=1..64` (2) | **off** | **experimental** | `forkoverlap.rs`, `fence.rs`, `queue.rs`, `host.rs` |
+
+## Rebase onto 1.8.2 (2.1.0)
+Conflicts and how they were settled (upstream first, the fork behind its flags):
+- `rt.rs`: 1.8 has larp #2004 itself (decode bounded, NaN/Inf positions dropped). Upstream's code kept; the fork's `fork_rt_bounds()` only swaps the limits handed to the shader when `CLANCY_FORK_RT_BOUNDS=0`. `bvh.rs`: identical to upstream's port, nothing of the fork's left.
+- `heaps.rs` (pressure/heap retry commit): upstream's `HeapCreation` (cooldown after E_OUTOFMEMORY, one retry at a time) taken whole; the fork's `refused`/`retry_at` and `fork_heap_retry()` dropped. `CLANCY_FORK_HEAP_RETRY` is a documented no-op, gone from the launcher's switches.
+- `heaps.rs` (Fase 2): `Kind::CardLong`, best fit and the spare trim kept on top of upstream's `HeapCreation` (six pools instead of five).
+- `dlssfg.rs`: 1.8 counts only the presents the swap chain took (`presented()` returns whether it did); the fork's FG pacing timing call goes after it.
+- Version files (`VERSION`, `Cargo.toml`, `Cargo.lock`): upstream's lock taken, the workspace crates set to the fork's version.
+- Launcher (`ui.rs`, `main.rs`, `paths.rs`, `services.rs`, `Cargo.toml`, texts): the cockpit kept; 1.8's page code dropped and its logic drawn in the cockpit (`ui/upstream18.rs`); the tasks' result type is the fork's `Done` (`Done::Lines` for upstream's cache move and OptiScaler); `es.txt` / `locales/es.json` are 1.8's with the fork's voseo where the line had not changed upstream. Details: [docs/LAUNCHER_UPSTREAM.md](docs/LAUNCHER_UPSTREAM.md).
 
 ## Each change
 
@@ -41,7 +61,7 @@ Measured on the 8 GB RX 6600: card memory still sits **~660 MB over the budget**
 
 ### Texture pressure and heap retry
 - `CLANCY_FORK_PRESSURE=1`: while the title's pool refuses requests, streamed textures are thinned by distance band, far ones first, up to `CLANCY_FORK_PRESSURE_MAX` levels. Log: `fork pressure: …`, and the `fork vram` line shows the pressure.
-- `CLANCY_FORK_HEAP_RETRY=1`: when creating a heap fails with E_OUTOFMEMORY, the heap is no longer left marked as committed for good. Creation is tried again after 1000 ms. Log: `fork heaps: …`.
+- `CLANCY_FORK_HEAP_RETRY=1` (2.0.0 only): when creating a heap failed with E_OUTOFMEMORY, creation was tried again after 1000 ms. Clancy 1.8 does the same on its own (02fa805), so from 2.1.0 the variable does nothing.
 
 ### Frame generation pacing and swap chain
 - `CLANCY_FORK_FG_PACE=1` (FSR/DLSS FG through Clancy's pacer only; XeSS FG paces itself): a moving average of 1/4, a finer timer for the last part of the wait, a generated picture is not shown right before the real one, and dropped pictures are counted. Log: `fork fg pace`. **Note:** 1.7.5 adds its own even pacing for AMD FG (`CLANCY_EVEN_PACING`, on by default). How the two interact has not been looked at. Leave `FG_PACE` off.
@@ -52,9 +72,9 @@ Measured on the 8 GB RX 6600: card memory still sits **~660 MB over the budget**
 This is leapfrog 1's change. For a fence the title signals on its direct queue every frame, the title is shown at most `CLANCY_FORK_OVERLAP_MAX` (default 2) signals ahead of the card, and only within the frame the card is running. While a fence is taken, the copy queue waits for the other host queues. On leapfrog 1 (larp-amd) it was on by default: about 18 → 21 fps there. On Clancy 1.7.1, a session with it on ended in **device removed** (11/12, 18:30, page fault, no DRED). That is why leapfrog 2 ships it **off**, and the log says `CLANCY_FORK_OVERLAP off (experimental …)`. If you try it and the game crashes, set `CLANCY_FORK_OVERLAP_MAX=1` or turn it off.
 
 ## Version and updates
-- `VERSION` and the workspace version are `2.0.0`. The update check in Clancy's launcher compares `VERSION` against the latest release by `vX.Y.Z` (`apps/clancy-launcher/src/update.rs`, `order_of`). Because 2.0.0 is above every 1.x, an upstream Clancy launcher placed in this folder will not offer Clancy 1.x over it. It would offer a future Clancy 2.x.
+- `VERSION`, the workspace version and the launcher's `LAUNCHER_VERSION` are `2.1.0` (2.0.0 on the 1.7.5 base). The update check in Clancy's launcher compares `VERSION` against the latest release by `vX.Y.Z` (`apps/clancy-launcher/src/update.rs`, `order_of`). Because 2.0.0 is above every 1.x, an upstream Clancy launcher placed in this folder will not offer Clancy 1.x over it. It would offer a future Clancy 2.x.
 - Why a Clancy folder updated itself to 1.7.5: the launcher checks for updates on start (`update_check=on` by default; `ui.rs` `start_check`), shows the new version, and when the user accepts (or with `--update`), `install()` downloads `Clancy-<v>.zip`, checks its `.sha256`, and copies it over the folder. That overwrites `bin\clancy.exe`, `bin\shader-replace\` and the launcher; `data\`, `cache\`, `logs\`, `launcher.ini` and the DLLs are kept.
-- **Still to change in the launcher (its own commit):** `paths.rs` `REPO_URL` / `RELEASE_*` should point to `Fedekkc/larp-leapfrog`, and `update.rs` `Release::name()` should become `larp-leapfrog-<v>.zip`. Releases have to be tagged `vX.Y.Z` (`v2.0.0`), and the zip's `VERSION` must equal the tag without `v`. Also `LAUNCHER_EXE`, if the launcher is renamed.
+- The launcher looks for the fork's releases: `paths.rs` `REPO_URL` / `RELEASE_*` point to `Fedekkc/larp-leapfrog` and `update.rs` `Release::name()` is `larp-leapfrog-<v>.zip`. Releases are tagged `vX.Y.Z`, and the zip's `VERSION` must equal the tag without `v`. The chip by the name and About show the Clancy base (`paths::CLANCY_BASE`, 1.8.2) where the fork is installed.
 - `CARGO_PKG_VERSION` also feeds the warm pipeline fingerprint (`pipeline/make.rs`), so the first run after the change retries guarded pipelines once.
 
 ## Credits

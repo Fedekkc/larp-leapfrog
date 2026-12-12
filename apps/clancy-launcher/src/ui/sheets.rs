@@ -961,7 +961,7 @@ impl App {
                 });
             });
             ui.add_space(10.0);
-            ui.add(egui::Label::new(RichText::new(fmt(self.t("ab_text"), &[&self.root.version])).font(look::body()).color(pal::TEXT)).wrap());
+            ui.add(egui::Label::new(RichText::new(fmt(self.t("ab_text"), &[self.root.clancy_version()])).font(look::body()).color(pal::TEXT)).wrap());
             ui.add_space(6.0);
             for key in ["ab_credits", "ab_logo", "ab_license", "ab_not_clancy"] {
                 ui.add(egui::Label::new(RichText::new(self.t(key)).font(look::note_font()).color(pal::SUB)).wrap());
