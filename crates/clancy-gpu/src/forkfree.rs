@@ -31,8 +31,15 @@
 //!    `CLANCY_FORK_LIBERADOR_HYST_MB` (256) under the line for `CLANCY_FORK_LIBERADOR_CALM_S`
 //!    (60) s, every texture goes back to `NORMAL`. Hot things go up: the tiles heaps of reserved
 //!    buffers (`crate::heaps` `Kind::CardTiles`, LOW before: geometry and ray tracing's memory
-//!    read every frame) and the shader-visible view heaps are made HIGH
-//!    (`CLANCY_FORK_LIBERADOR_HOT`, default on with the switch).
+//!    read every frame) are made HIGH
+//!    (`CLANCY_FORK_LIBERADOR_HOT`, default on with the switch). The
+//!    shader-visible view heaps are NOT touched any more (play.liberador_crash.log: the first
+//!    `SetResidencyPriority` on the 2 M-view heap removed the device, see [`ObjKind`]).
+//!    **What may be given a priority** ([`admissible`]): an `ID3D12Heap` or a live committed
+//!    resource, of the host's device, with a priority in `MINIMUM..=HIGH`; never a placed or
+//!    reserved resource (their memory is their heap's, or tiles') nor a descriptor heap. The
+//!    first refused or failed call turns the liberador's priority calls off for the session
+//!    (said once, as an error, with the device's removed reason), with no retry.
 //!    Nothing is evicted by hand (`Evict`/`MakeResident`): shaders reach views through the
 //!    whole view heap by index, so the layer cannot know before a submission every texture it
 //!    reads; an evicted texture read by the card removes the device. Priorities only order what
@@ -53,10 +60,11 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_RESIDENCY_PRIORITY, D3D12_RESIDENCY_PRIORITY_LOW, D3D12_RESIDENCY_PRIORITY_MINIMUM,
-    D3D12_RESIDENCY_PRIORITY_NORMAL, ID3D12Device, ID3D12Device1, ID3D12Pageable,
+    D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES, D3D12_RESIDENCY_PRIORITY,
+    D3D12_RESIDENCY_PRIORITY_HIGH, D3D12_RESIDENCY_PRIORITY_LOW, D3D12_RESIDENCY_PRIORITY_MINIMUM,
+    D3D12_RESIDENCY_PRIORITY_NORMAL, ID3D12Device, ID3D12Device1, ID3D12Pageable, ID3D12Resource,
 };
-use windows::core::Interface;
+use windows::core::{IUnknown, Interface};
 
 use crate::resource::HostTexture;
 
@@ -158,13 +166,126 @@ static REG: Mutex<Vec<Weak<HostTexture>>> = Mutex::new(Vec::new());
 /// [3] lowered to LOW, [4] lowered to MINIMUM, [5] hot heaps raised, [6] pool budgets refused
 /// (`crate::pager::fork_set_pool`), [7] shed switches.
 static N: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
-/// Cleared once the runtime says it has no `SetResidencyPriority`.
-static SUPPORTED: AtomicBool = AtomicBool::new(true);
+/// Cleared at the first refused or failed priority call: the liberador makes no other
+/// `SetResidencyPriority` call for the rest of the session (no retry).
+static ALIVE: AtomicBool = AtomicBool::new(true);
+
+/// Whether the liberador's priority calls are on: the switch, and no call refused or failed yet.
+#[inline]
+pub(crate) fn active() -> bool {
+    on() && ALIVE.load(Relaxed)
+}
+
+/// What an object handed to `SetResidencyPriority` is.
+///
+/// `ID3D12Pageable` "does not strongly indicate whether the application can manipulate the
+/// object's residency" (Microsoft, ID3D12Pageable). The liberador takes only the two kinds whose
+/// memory is their own and the system's to move: an `ID3D12Heap` and a committed resource (a
+/// resource and its implicit heap). A placed resource's memory is its heap's, a reserved one's is
+/// its tiles' heaps': neither is pageable by itself. A shader-visible descriptor heap is the
+/// driver's (it may be sub-allocated out of a larger hardware heap, in the card's
+/// write-combined memory): the one call on the 2 M-view heap (`HostHeap`, hot switch) is the
+/// call after which the device was removed with `DXGI_ERROR_INVALID_CALL` (play.liberador_crash.log).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObjKind {
+    Heap,
+    Committed,
+    Placed,
+    Reserved,
+    DescriptorHeap,
+    Other,
+}
+
+/// Why an object is not given a priority ([`admissible`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    Kind(ObjKind),
+    Priority(u32),
+    OtherDevice,
+}
+
+/// The priorities the liberador may set: `MINIMUM..=HIGH` (`MAXIMUM` is not guaranteed).
+const PRIO_FLOOR: u32 = D3D12_RESIDENCY_PRIORITY_MINIMUM.0 as u32;
+const PRIO_CEIL: u32 = D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32;
+
+/// Whether an object of `kind`, of the host's device or not (`same_device`), may be given
+/// priority `prio`.
+pub(crate) fn admissible(kind: ObjKind, prio: u32, same_device: bool) -> Result<(), Refusal> {
+    if !matches!(kind, ObjKind::Heap | ObjKind::Committed) {
+        return Err(Refusal::Kind(kind));
+    }
+    if !(PRIO_FLOOR..=PRIO_CEIL).contains(&prio) {
+        return Err(Refusal::Priority(prio));
+    }
+    if !same_device {
+        return Err(Refusal::OtherDevice);
+    }
+    Ok(())
+}
+
+/// A batch's check: every entry admissible, or the first that is not (its index and why). The
+/// whole batch goes or none of it.
+pub(crate) fn batch_admissible(items: &[(ObjKind, u32, bool)]) -> Result<(), (usize, Refusal)> {
+    for (i, &(kind, prio, same)) in items.iter().enumerate() {
+        admissible(kind, prio, same).map_err(|r| (i, r))?;
+    }
+    Ok(())
+}
+
+/// What a host texture is: placed in the alias pool's heap, reserved (the device gives it no
+/// heap properties), or committed (every other texture `crate::resource::hosted` makes is
+/// made with `CreateCommittedResource3`; the placed ones of `crate::texheap` are never
+/// candidates).
+pub(crate) fn texture_kind(texture: &ID3D12Resource) -> ObjKind {
+    if crate::poolheap::is_pooled(texture) {
+        return ObjKind::Placed;
+    }
+    let mut props = D3D12_HEAP_PROPERTIES::default();
+    let mut flags = D3D12_HEAP_FLAGS::default();
+    // SAFETY: a plain query of a live resource into our own out values.
+    if unsafe { texture.GetHeapProperties(Some(&mut props), Some(&mut flags)) }.is_err() {
+        return ObjKind::Reserved;
+    }
+    ObjKind::Committed
+}
+
+/// The COM identity of an object (its `IUnknown`), to compare devices.
+fn identity(object: &impl Interface) -> Option<usize> {
+    object.cast::<IUnknown>().ok().map(|u| u.as_raw() as usize)
+}
+
+/// Whether `pageable` was made by the device of identity `device`.
+fn of_device(device: Option<usize>, pageable: &ID3D12Pageable) -> bool {
+    let mut owner: Option<ID3D12Device> = None;
+    // SAFETY: a plain query of a live object into our own out value.
+    if unsafe { pageable.GetDevice(&mut owner) }.is_err() {
+        return false;
+    }
+    device.is_some() && owner.as_ref().and_then(|d| identity(d)) == device
+}
+
+/// The liberador's priority calls off for the rest of the session, said once as an error with
+/// what was refused or failed and the device's removed reason.
+fn disable(device: &ID3D12Device, why: &str, error: Option<&windows::core::Error>, n: usize) {
+    if !ALIVE.swap(false, Relaxed) {
+        return;
+    }
+    // SAFETY: a plain query of the live device.
+    let removed = unsafe { device.GetDeviceRemovedReason() }.err();
+    tracing::error!(
+        why,
+        error = ?error,
+        n,
+        device_removed = ?removed,
+        "fork liberador: a residency priority call was refused or failed: the liberador makes no other \
+         SetResidencyPriority call this session (no retry; the governor keeps the title's pool budget)"
+    );
+}
 
 /// `HostList::uses` named `copy` (only with the liberador on): its use noted, its priority
 /// back to `NORMAL` if it was lowered, and its first use registers it.
 pub(crate) fn used(copy: &Arc<HostTexture>) {
-    if !on() {
+    if !active() {
         return;
     }
     let first = copy.fork_note_use();
@@ -179,26 +300,19 @@ pub(crate) fn used(copy: &Arc<HostTexture>) {
     }
     if copy.fork_prio() != PRIO_NORMAL && copy.fork_set_prio(PRIO_NORMAL) != PRIO_NORMAL {
         N[2].fetch_add(1, Relaxed);
-        if let Some(host) = crate::host::host_if_initialized()
-            && let Ok(p) = copy.texture.cast::<ID3D12Pageable>()
-        {
-            set_many(&host.device, &[Some(p)], &[D3D12_RESIDENCY_PRIORITY_NORMAL]);
+        if let Some(host) = crate::host::host_if_initialized() {
+            set_textures(
+                &host.device,
+                &[(&copy.texture, D3D12_RESIDENCY_PRIORITY_NORMAL)],
+            );
         }
     }
 }
 
-/// A pageable the layer knows is used every frame (a view heap, a tiles heap): raised to `HIGH`
-/// with the liberador's hot switch.
-pub(crate) fn hot_made(device: &ID3D12Device, pageable: &impl Interface) {
-    if !hot() {
-        return;
-    }
-    if let Ok(p) = pageable.cast::<ID3D12Pageable>() {
-        let high = crate::residency::Priority::Critical.raw();
-        if set_many(device, &[Some(p)], &[high]) {
-            N[5].fetch_add(1, Relaxed);
-        }
-    }
+/// A tiles heap (an `ID3D12Heap` of `crate::heaps` `Kind::CardTiles`) raised to `HIGH` by the
+/// hot switch (the call is `crate::residency::set_heap`'s): counted for the line.
+pub(crate) fn hot_heap_raised() {
+    N[5].fetch_add(1, Relaxed);
 }
 
 /// [`crate::pager::fork_set_pool`] was asked to lower the title's pool budget while the
@@ -207,21 +321,74 @@ pub(crate) fn pool_refused() {
     N[6].fetch_add(1, Relaxed);
 }
 
-/// One `SetResidencyPriority` call for a batch; false if it did not take.
+/// Priorities for host textures: each checked ([`texture_kind`], [`admissible`]) and sent in
+/// one call; false if any was refused or the call failed (the liberador is then off).
+fn set_textures(
+    device: &ID3D12Device,
+    items: &[(&ID3D12Resource, D3D12_RESIDENCY_PRIORITY)],
+) -> bool {
+    let mut objects = Vec::with_capacity(items.len());
+    let mut prios = Vec::with_capacity(items.len());
+    let mut kinds = Vec::with_capacity(items.len());
+    for (texture, prio) in items {
+        let Ok(pageable) = texture.cast::<ID3D12Pageable>() else {
+            disable(
+                device,
+                "a texture without ID3D12Pageable",
+                None,
+                items.len(),
+            );
+            return false;
+        };
+        kinds.push(texture_kind(texture));
+        objects.push(Some(pageable));
+        prios.push(*prio);
+    }
+    set_many(device, &objects, &kinds, &prios)
+}
+
+/// One `SetResidencyPriority` call for a batch of the host's device; false if it was refused
+/// (an object not admissible: none is sent) or did not take. Either turns the liberador off.
 fn set_many(
     device: &ID3D12Device,
     objects: &[Option<ID3D12Pageable>],
+    kinds: &[ObjKind],
     prios: &[D3D12_RESIDENCY_PRIORITY],
 ) -> bool {
-    if objects.is_empty() || !SUPPORTED.load(Relaxed) {
+    if objects.is_empty() || !ALIVE.load(Relaxed) {
+        return false;
+    }
+    debug_assert!(objects.len() == kinds.len() && objects.len() == prios.len());
+    if objects.len() != kinds.len() || objects.len() != prios.len() {
+        disable(device, "arrays of different lengths", None, objects.len());
+        return false;
+    }
+    let me = identity(device);
+    let checks: Vec<(ObjKind, u32, bool)> = objects
+        .iter()
+        .zip(kinds)
+        .zip(prios)
+        .map(|((o, &k), p)| (k, p.0 as u32, o.as_ref().is_some_and(|o| of_device(me, o))))
+        .collect();
+    if let Err((i, why)) = batch_admissible(&checks) {
+        debug_assert!(
+            false,
+            "fork liberador: object {i} of a batch not admissible: {why:?}"
+        );
+        disable(
+            device,
+            &format!("object {i} of the batch not admissible: {why:?}"),
+            None,
+            objects.len(),
+        );
         return false;
     }
     let Ok(device1) = device.cast::<ID3D12Device1>() else {
-        SUPPORTED.store(false, Relaxed);
+        disable(device, "no ID3D12Device1", None, objects.len());
         return false;
     };
-    // SAFETY: both arrays are of `objects.len()` entries, every object a live pageable held
-    // by the caller for the call.
+    // SAFETY: both arrays are of `objects.len()` entries, every object a live pageable of this
+    // device held by the caller for the call, every priority in `MINIMUM..=HIGH`.
     let r = unsafe {
         device1.SetResidencyPriority(objects.len() as u32, objects.as_ptr(), prios.as_ptr())
     };
@@ -232,12 +399,23 @@ fn set_many(
         }
         Err(e) => {
             N[1].fetch_add(objects.len() as u64, Relaxed);
-            static SAID: AtomicBool = AtomicBool::new(false);
-            if !SAID.swap(true, Relaxed) {
-                tracing::warn!(error = %e, n = objects.len(), "fork liberador: SetResidencyPriority failed (said once; counted)");
-            }
+            disable(
+                device,
+                "SetResidencyPriority failed",
+                Some(&e),
+                objects.len(),
+            );
             false
         }
+    }
+}
+
+/// The system's priority for one of the liberador's (`PRIO_*`).
+fn prio_of(prio: u8) -> D3D12_RESIDENCY_PRIORITY {
+    match prio {
+        PRIO_MIN => D3D12_RESIDENCY_PRIORITY_MINIMUM,
+        PRIO_LOW => D3D12_RESIDENCY_PRIORITY_LOW,
+        _ => D3D12_RESIDENCY_PRIORITY_NORMAL,
     }
 }
 
@@ -304,6 +482,7 @@ pub(crate) fn tick(used: u64, budget: u64) -> bool {
     if !p.on || budget == 0 {
         return false;
     }
+    let alive = ALIVE.load(Relaxed);
     let now = crate::host::now_ms();
     let line = budget.saturating_sub(p.margin);
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -335,7 +514,7 @@ pub(crate) fn tick(used: u64, budget: u64) -> bool {
         }
         let want = wanted(pressing, cold, very_cold);
         let have = t.fork_prio();
-        let pushed = want != have && changes.len() < p.batch;
+        let pushed = alive && want != have && changes.len() < p.batch;
         if pushed {
             changes.push((t.clone(), want));
         }
@@ -349,22 +528,13 @@ pub(crate) fn tick(used: u64, budget: u64) -> bool {
     if !changes.is_empty()
         && let Some(host) = crate::host::host_if_initialized()
     {
-        let mut objects = Vec::with_capacity(changes.len());
-        let mut prios = Vec::with_capacity(changes.len());
-        let mut set = Vec::with_capacity(changes.len());
-        for (t, want) in &changes {
-            if let Ok(pg) = t.texture.cast::<ID3D12Pageable>() {
-                objects.push(Some(pg));
-                prios.push(match *want {
-                    PRIO_MIN => D3D12_RESIDENCY_PRIORITY_MINIMUM,
-                    PRIO_LOW => D3D12_RESIDENCY_PRIORITY_LOW,
-                    _ => D3D12_RESIDENCY_PRIORITY_NORMAL,
-                });
-                set.push((t, *want));
-            }
-        }
-        if set_many(&host.device, &objects, &prios) {
-            for (t, want) in set {
+        let items: Vec<(&ID3D12Resource, D3D12_RESIDENCY_PRIORITY)> = changes
+            .iter()
+            .map(|(t, want)| (&t.texture, prio_of(*want)))
+            .collect();
+        if set_textures(&host.device, &items) {
+            for (t, want) in &changes {
+                let want = *want;
                 // A use between the look and this call raised it already (`used`): a lowering
                 // that raced one is put back just below.
                 t.fork_set_prio(want);
@@ -377,13 +547,10 @@ pub(crate) fn tick(used: u64, budget: u64) -> bool {
                     && !crate::host::long_ago(t.fork_used_moment(), p.cold_ms, COLD_FRAMES)
                 {
                     t.fork_set_prio(PRIO_NORMAL);
-                    if let Ok(pg) = t.texture.cast::<ID3D12Pageable>() {
-                        set_many(
-                            &host.device,
-                            &[Some(pg)],
-                            &[D3D12_RESIDENCY_PRIORITY_NORMAL],
-                        );
-                    }
+                    set_textures(
+                        &host.device,
+                        &[(&t.texture, D3D12_RESIDENCY_PRIORITY_NORMAL)],
+                    );
                 }
             }
         }
@@ -399,7 +566,7 @@ pub(crate) fn tick(used: u64, budget: u64) -> bool {
     tracing::info!(
         "fork liberador: card's own in use {} MB of a budget of {} MB ({} MB over; line {} MB, {}); textures tracked {} \
          ({} MB): used within {} s {} MB, NORMAL {} MB, LOW {} MB, MINIMUM {} MB; changed this look {}; back to NORMAL at a use {}, \
-         lowered to LOW {}, to MINIMUM {} (since the start); priority calls {} ok {} failed; hot heaps raised {}; kept mips {} MB \
+         lowered to LOW {}, to MINIMUM {} (since the start); priority calls {} ok {} failed ({}); tiles heaps raised {}; kept mips {} MB \
          (letting go: {}, switches {}); title's pool budget lowerings refused {}; heaps of placed buffers under 10% in use: {} \
          ({} MB, {} MB in use, nothing moved)",
         used / MB,
@@ -420,6 +587,11 @@ pub(crate) fn tick(used: u64, budget: u64) -> bool {
         N[4].load(Relaxed),
         N[0].load(Relaxed),
         N[1].load(Relaxed),
+        if alive {
+            "on"
+        } else {
+            "off after a refused or failed call"
+        },
         N[5].load(Relaxed),
         crate::mips::kept_bytes() / MB,
         if shed { "yes" } else { "no" },
@@ -471,6 +643,75 @@ mod tests {
         assert_eq!(wanted(true, false, false), PRIO_NORMAL);
         assert_eq!(wanted(true, true, false), PRIO_LOW);
         assert_eq!(wanted(true, true, true), PRIO_MIN);
+    }
+
+    #[test]
+    fn only_heaps_and_committed_resources_are_given_a_priority() {
+        let n = D3D12_RESIDENCY_PRIORITY_NORMAL.0 as u32;
+        assert_eq!(admissible(ObjKind::Heap, n, true), Ok(()));
+        assert_eq!(admissible(ObjKind::Committed, n, true), Ok(()));
+        for k in [
+            ObjKind::Placed,
+            ObjKind::Reserved,
+            ObjKind::DescriptorHeap,
+            ObjKind::Other,
+        ] {
+            assert_eq!(admissible(k, n, true), Err(Refusal::Kind(k)));
+        }
+    }
+
+    #[test]
+    fn priorities_out_of_minimum_to_high_are_refused() {
+        for p in [
+            D3D12_RESIDENCY_PRIORITY_MINIMUM,
+            D3D12_RESIDENCY_PRIORITY_LOW,
+            D3D12_RESIDENCY_PRIORITY_NORMAL,
+            D3D12_RESIDENCY_PRIORITY_HIGH,
+        ] {
+            assert_eq!(admissible(ObjKind::Committed, p.0 as u32, true), Ok(()));
+        }
+        for p in [0u32, PRIO_FLOOR - 1, PRIO_CEIL + 1, 0xC800_0000] {
+            assert_eq!(
+                admissible(ObjKind::Committed, p, true),
+                Err(Refusal::Priority(p))
+            );
+        }
+    }
+
+    #[test]
+    fn another_device_is_refused_and_a_batch_goes_whole_or_not_at_all() {
+        let n = D3D12_RESIDENCY_PRIORITY_NORMAL.0 as u32;
+        assert_eq!(
+            admissible(ObjKind::Heap, n, false),
+            Err(Refusal::OtherDevice)
+        );
+        let good = [(ObjKind::Committed, n, true), (ObjKind::Heap, n, true)];
+        assert_eq!(batch_admissible(&good), Ok(()));
+        // The crash's call: a descriptor heap (the hot switch's view heap) in a batch.
+        let bad = [
+            (ObjKind::Committed, n, true),
+            (
+                ObjKind::DescriptorHeap,
+                D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32,
+                true,
+            ),
+            (ObjKind::Placed, n, true),
+        ];
+        assert_eq!(
+            batch_admissible(&bad),
+            Err((1, Refusal::Kind(ObjKind::DescriptorHeap)))
+        );
+        assert_eq!(batch_admissible(&[]), Ok(()));
+    }
+
+    #[test]
+    fn the_liberadors_priorities_are_admissible() {
+        for p in [PRIO_NORMAL, PRIO_LOW, PRIO_MIN, 7] {
+            assert_eq!(
+                admissible(ObjKind::Committed, prio_of(p).0 as u32, true),
+                Ok(())
+            );
+        }
     }
 
     #[test]
