@@ -206,6 +206,7 @@ sv_other_title = Saves found beside this folder
 sv_restore = Backups
 sv_restore_note = Restore first backs up the saves of now (…-antes-de-restaurar), then copies the backup chosen into saves. Nothing is deleted
 t_page_note = larp-leapfrog's source, issues and releases
+t_saves_note = The game's saves (data) and settings.ini
 upd_new = v{0} is out: Update downloads it from larp-leapfrog's GitHub, checks it and installs it over this folder (your saves, settings, cache and the DLLs stay).
 upd_not_fork = Updates come from github.com/Fedekkc/larp-leapfrog and install only into a larp-leapfrog release folder (one with LEAPFROG_VERSION). This folder is not one, so they are off here: nothing gets replaced.
 v_acrylic = Acrylic

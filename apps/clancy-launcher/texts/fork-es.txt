@@ -271,6 +271,7 @@ sv_other_title = Partidas encontradas al lado de esta carpeta
 sv_restore = Respaldos
 sv_restore_note = Restaurar primero respalda las partidas actuales (…-antes-de-restaurar) y después copia el respaldo elegido en saves. No se borra nada
 t_page_note = Código, reportes y versiones de larp-leapfrog
+t_saves_note = Las partidas guardadas del juego (data) y settings.ini
 t_tdr = Tiempo límite de la GPU en Windows (TDR)
 t_tdr_note = Windows reinicia la placa que tarda más de {0} s en un fotograma, y el juego se cierra con "device removed". Subirlo a 10 s puede ayudar si te pasa; pide administrador y vale después de reiniciar Windows
 upd_new = Salió la v{0}: Actualizar la baja del GitHub de larp-leapfrog, la verifica y la instala sobre esta carpeta (tus partidas, ajustes, caché y las DLL quedan).
