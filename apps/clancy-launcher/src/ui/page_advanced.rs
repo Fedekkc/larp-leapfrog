@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     pub(super) fn page_advanced(&mut self, ui: &mut egui::Ui) {
-        head(ui, self.t("grp_debug"), true);
+        head(ui, self.t("grp_debug"), false);
         self.toggle_card(ui, "perf_panel", "perf", "perf_note", true);
         self.toggle_card(ui, "metrics", "metrics", "metrics_note", true);
         head(ui, self.t("grp_audio"), false);

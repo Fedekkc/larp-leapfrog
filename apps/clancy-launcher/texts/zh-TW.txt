@@ -1,7 +1,6 @@
 # The launcher's texts in 繁體中文: one "key = text" a line, sorted by key.
 # In a text, \n is a new line and \\ a backslash; {0}, {1}... are filled in by the launcher.
 # A key missing here shows in English.
-adv_show = 顯示進階選項
 adv_show_note = 診斷、音訊、天氣、光線追蹤、管線、處理器優先順序和額外變數。除非有人請你修改，否則保持原樣。
 agility_missing = 缺少（必要）
 all_pipes = 啟動時建立所有已知管線

@@ -1,7 +1,6 @@
 # The launcher's texts in Türkçe: one "key = text" a line, sorted by key.
 # In a text, \n is a new line and \\ a backslash; {0}, {1}... are filled in by the launcher.
 # A key missing here shows in English.
-adv_show = Gelişmiş seçenekleri göster
 adv_show_note = Tanılama, ses, hava durumu, ışın izleme, ardışık düzenler, işlemci önceliği ve ek değişkenler. Değiştirmeniz istenmedikçe olduğu gibi bırakın.
 agility_missing = eksik (gerekli)
 all_pipes = Bilinen tüm ardışık düzenleri başlangıçta oluştur

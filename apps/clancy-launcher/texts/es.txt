@@ -1,7 +1,6 @@
 # The launcher's texts in Español: one "key = text" a line, sorted by key.
 # In a text, \n is a new line and \\ a backslash; {0}, {1}... are filled in by the launcher.
 # A key missing here shows in English.
-adv_show = Mostrar opciones avanzadas
 adv_show_note = Diagnóstico, audio, clima, trazado de rayos, pipelines, prioridad del procesador y variables extra. Déjalas como están salvo que te pidan cambiarlas.
 agility_missing = falta (obligatorio)
 all_pipes = Crear todos los pipelines conocidos al iniciar

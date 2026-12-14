@@ -1,7 +1,6 @@
 # The launcher's texts in Polski: one "key = text" a line, sorted by key.
 # In a text, \n is a new line and \\ a backslash; {0}, {1}... are filled in by the launcher.
 # A key missing here shows in English.
-adv_show = Pokaż opcje zaawansowane
 adv_show_note = Diagnostyka, dźwięk, pogoda, ray tracing, potoki, priorytet procesora i dodatkowe zmienne. Zostaw je bez zmian, chyba że ktoś poprosi o zmianę.
 agility_missing = brak (wymagane)
 all_pipes = Twórz wszystkie znane potoki przy starcie

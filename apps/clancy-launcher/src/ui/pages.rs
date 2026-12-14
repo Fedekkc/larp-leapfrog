@@ -115,14 +115,10 @@ impl App {
         self.page_tools(ui);
         self.donors_section(ui);
         ui.add_space(12.0);
-        let mut open = self.advanced_open;
-        card(ui, self.t("adv_show"), self.t("adv_show_note"), true, |ui| {
-            toggle(ui, &mut open, self.t("on"), self.t("off"));
-        });
-        self.advanced_open = open;
-        if open {
-            self.page_advanced(ui);
-        }
+        // Shown in full (1.9; behind a switch before, which players did not find).
+        head(ui, self.t("tab_advanced"), true);
+        banner(ui, self.t("adv_show_note"), false);
+        self.page_advanced(ui);
     }
 }
 

@@ -196,7 +196,6 @@ pub struct App {
     /// What the key editor's last change did.
     key_note: String,
     /// The Support page shows the advanced options.
-    advanced_open: bool,
 }
 
 /// The Game options page's state: F10's catalogue (asked of `clancy.exe` once a language) and
@@ -269,7 +268,6 @@ impl App {
             old_offered: false,
             key_wait: None,
             key_note: String::new(),
-            advanced_open: false,
             root,
         };
         app.take_f10_changes();
