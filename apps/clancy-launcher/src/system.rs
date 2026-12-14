@@ -574,6 +574,13 @@ pub fn recommendation_game(hw: &Hardware) -> Vec<(&'static str, String)> {
 /// the Light distances on the two lowest tiers, more texture upgrades only on the strongest.
 pub const RECO_VERSION: &str = "6";
 
+/// Whether the card has too little memory to hold every known pipeline from the start
+/// (Advanced > Make every known pipeline): over a gigabyte of it, on 8 GB cards what puts the
+/// game past the card's budget.
+pub fn holds_few_pipelines(hw: &Hardware) -> bool {
+    hw.vram_gb > 0.0 && hw.vram_gb < 10.0
+}
+
 /// The suggestion for `hw`: resolution, upscaler, frame rate, texture detail, console,
 /// streaming budget, texture upgrades a frame and, on cards under 9 GB, frame generation.
 ///
@@ -736,6 +743,9 @@ pub fn recommendation(hw: &Hardware) -> Vec<(&'static str, String)> {
     ];
     if small {
         out.push(("frame_generation", "off".to_owned()));
+    }
+    if holds_few_pipelines(hw) {
+        out.push(("pipelines_all", "off".to_owned()));
     }
     // The newest DLSS (its transformer model) costs RTX 20 and 30 cards more of the frame than
     // on RTX 40 and 50, whose tensor cores run it faster: 3.7.20's older model there.
@@ -1027,12 +1037,16 @@ mod tests {
         let r = recommendation(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165));
         assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["2560x1440", "fsr quality", "60", "full", "series-x", "default", "20"]);
         let r = recommendation(&hw("NVIDIA GeForce RTX 4060", 8.0, 1920, 1080, 60));
-        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["1920x1080", "dlss balanced", "30", "1 level down", "series-s", "default", "default", "off", "newest"]);
+        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["1920x1080", "dlss balanced", "30", "1 level down", "series-s", "default", "default", "off", "off", "newest"]);
         // 1.9: DLSS 3.7.20 on RTX 20 and 30 cards, HDR as Windows has it on the main monitor.
         let pick = |r: &[(&str, String)], k: &str| r.iter().find(|x| x.0 == k).map(|x| x.1.clone());
         assert_eq!(pick(&recommendation(&hw("NVIDIA GeForce RTX 3070", 8.0, 1920, 1080, 60)), "dlss_version").as_deref(), Some("3.7.20"));
         assert_eq!(pick(&recommendation(&hw("NVIDIA GeForce RTX 2060", 6.0, 1920, 1080, 60)), "dlss_version").as_deref(), Some("3.7.20"));
         assert_eq!(pick(&recommendation(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165)), "dlss_version"), None);
+        // Every pipeline held from the start: turned off where the card has little memory, else
+        // as the player has it.
+        assert_eq!(pick(&recommendation(&hw("AMD Radeon RX 7600", 8.0, 1920, 1080, 60)), "pipelines_all").as_deref(), Some("off"));
+        assert_eq!(pick(&recommendation(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165)), "pipelines_all"), None);
         let mut on = hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165);
         on.hdr = Some(true);
         assert_eq!(pick(&recommendation(&on), "hdr").as_deref(), Some("on"));
@@ -1061,7 +1075,7 @@ mod tests {
         assert_eq!((r[0].1.as_str(), r[1].1.as_str()), ("monitor", "dlss balanced"));
         // 1366x768 is in no list: its own size (1.7.2), a 768-line output.
         let r = recommendation(&hw("Intel Arc", 6.0, 1366, 768, 50));
-        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["monitor", "fsr balanced", "30", "2 levels down", "series-s", "default", "default", "off"]);
+        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["monitor", "fsr balanced", "30", "2 levels down", "series-s", "default", "default", "off", "off"]);
         // 2560x1600 (16:10) with an unknown card of 12 GB: the middle tier, Series X, the card's
         // own texture detail, the title's texture upgrades, frame generation left as chosen.
         let r = recommendation(&hw("AMD", 12.0, 2560, 1600, 60));

@@ -25,6 +25,14 @@ pub fn has_dlss(layer: Option<&Layer>) -> bool {
     layer.is_some_and(|l| l.bin.join("dlss").join("nvngx_dlss.dll").is_file())
 }
 
+/// Whether DLSS answers here: its file, and a card it runs on (`nvidia`) or OptiScaler, which
+/// answers for it on others (its `dxgi.dll` beside `clancy.exe`). Without either the layer has no
+/// upscaler at all where DLSS is asked for, and the game draws at its whole output size: an AMD
+/// card of 8 GB, its settings from a folder with OptiScaler, ran out of memory so.
+pub fn dlss_answers(layer: Option<&Layer>, nvidia: bool) -> bool {
+    has_dlss(layer) && (nvidia || layer.is_some_and(|l| l.bin.join("dxgi.dll").is_file()))
+}
+
 /// Whether every DLSS file is here, Ray Reconstruction's too (fetched with the others since
 /// 1.9): a folder from before shows DLSS as incomplete on the Game page, whose button fetches
 /// what is not there. The upscaler itself needs only [`has_dlss`].
@@ -146,6 +154,11 @@ fn exposure(value: &str) -> String {
 
 /// What `settings.ini` (`file`) and `menu_style.ini` (`menu`) of the title's data take.
 pub fn menu_choices(s: &Settings, layer: Option<&Layer>) -> (Values, Values) {
+    menu_choices_on(s, layer, crate::system::has_nvidia())
+}
+
+/// [`menu_choices`] on a PC with an NVIDIA card or without one.
+fn menu_choices_on(s: &Settings, layer: Option<&Layer>, nvidia: bool) -> (Values, Values) {
     let mut file: Values = Vec::new();
     let mut menu: Values = Vec::new();
     file.push(("language", if s.get("language") == "auto" { "default".into() } else { s.get("language").into() }));
@@ -160,7 +173,7 @@ pub fn menu_choices(s: &Settings, layer: Option<&Layer>) -> (Values, Values) {
     let series_s = s.get("console") == "series-s";
     let mut up = upscaler_for_console(s.get("upscaler"), series_s, series_s && native_stopped_as_series_s(layer));
     if let Some(mode) = mode_of(&up, "dlss ")
-        && !has_dlss(layer)
+        && !dlss_answers(layer, nvidia)
     {
         up = format!("fsr {mode}");
     }
@@ -1180,19 +1193,37 @@ mod tests {
     }
 
     #[test]
+    fn dlss_on_another_card_is_the_same_fsr_mode_unless_optiscaler_answers() {
+        let d = scratch("dlss-amd");
+        let layer = layer_in(&d, true, true);
+        let mut s = Settings::default();
+        s.set("upscaler", "dlss performance");
+        let chosen = |nvidia: bool| {
+            let (file, _) = menu_choices_on(&s, Some(&layer), nvidia);
+            let get = |k: &str| file.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+            (get("upscaler"), get("upscaler_mode"))
+        };
+        assert_eq!(chosen(true), ("dlss".to_owned(), "performance".to_owned()));
+        assert_eq!(chosen(false), ("fsr".to_owned(), "performance".to_owned()));
+        std::fs::write(layer.bin.join("dxgi.dll"), b"optiscaler").unwrap();
+        assert_eq!(chosen(false), ("dlss".to_owned(), "performance".to_owned()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn dlss_without_its_dll_is_the_same_fsr_mode_and_no_fsr_is_off() {
         let d = scratch("dlss");
         let mut s = Settings::default();
         s.set("upscaler", "dlss quality");
         s.set("frame_generation", "mvfg 3x");
-        let (file, _) = menu_choices(&s, Some(&layer_in(&d, true, false)));
+        let (file, _) = menu_choices_on(&s, Some(&layer_in(&d, true, false)), true);
         let get = |k: &str| file.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("upscaler"), Some("fsr"));
         assert_eq!(get("upscaler_mode"), Some("quality"));
         assert_eq!(get("frame_generator"), Some("mvfg"));
         assert_eq!(get("frame_generation"), Some("3x"));
         let d2 = scratch("nofsr");
-        let (file, menu) = menu_choices(&s, Some(&layer_in(&d2, false, false)));
+        let (file, menu) = menu_choices_on(&s, Some(&layer_in(&d2, false, false)), true);
         assert!(file.contains(&("upscaler", "off".into())));
         assert!(file.contains(&("frame_generation", "off".into())));
         assert!(menu.contains(&("display_mode", "borderless".into())));

@@ -5,6 +5,7 @@ adv_show_note = Diagnostyka, dźwięk, pogoda, ray tracing, potoki, priorytet pr
 agility_missing = brak (wymagane)
 all_pipes = Twórz wszystkie znane potoki przy starcie
 all_pipes_note = Mniej przycięć; wolniejszy start i więcej pamięci
+all_pipes_small = Zajmuje ponad 1 GB pamięci karty graficznej. Na karcie z 8 GB lub mniej gra może przekroczyć jej pojemność i zwolnić: lepiej wyłączyć.
 audio_lock = Trzymaj dźwięk gry w pamięci
 audio_lock_note = Na trzeszczący lub przerywany dźwięk w długich sesjach; rezerwuje na to do 1 GB RAM. Automatycznie: włączone przy 24 GB RAM lub więcej
 b_check = Sprawdź teraz

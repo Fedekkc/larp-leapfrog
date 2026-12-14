@@ -756,9 +756,10 @@ impl App {
                     "texture_upgrades" => self.t("upgrades"),
                     "dlss_version" => self.t("dlss_version"),
                     "hdr" => self.t("hdr"),
+                    "pipelines_all" => self.t("all_pipes"),
                     _ => self.t("texture"),
                 };
-                let (from, to) = if key == "hdr" {
+                let (from, to) = if matches!(key, "hdr" | "pipelines_all") {
                     let word = |v: &str| self.t(if v == "on" { "on" } else { "off" }).to_owned();
                     (word(&now), word(&want))
                 } else {
@@ -1360,6 +1361,10 @@ impl App {
             } else if self.s.get("reco_version") != system::RECO_VERSION {
                 // A launcher updated past a change of the suggestion: offered once again.
                 self.s.set("reco_version", system::RECO_VERSION);
+                self.recommend(false, true);
+            } else if self.s.on("pipelines_all") && !self.s.on("pipelines_all_told") && self.hw.as_ref().is_some_and(system::holds_few_pipelines) {
+                // Every pipeline held on a small card: offered once to turn it off.
+                self.s.set("pipelines_all_told", "on");
                 self.recommend(false, true);
             }
         }

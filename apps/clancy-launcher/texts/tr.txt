@@ -5,6 +5,7 @@ adv_show_note = Tanılama, ses, hava durumu, ışın izleme, ardışık düzenle
 agility_missing = eksik (gerekli)
 all_pipes = Bilinen tüm ardışık düzenleri başlangıçta oluştur
 all_pipes_note = Daha az takılma; daha yavaş açılış ve daha fazla bellek
+all_pipes_small = Ekran kartı belleğinin 1 GB'tan fazlasını tutar. 8 GB veya daha az belleği olan kartlarda oyun kartın kapasitesini aşıp yavaşlayabilir: kapalı olması daha iyi.
 audio_lock = Oyunun sesini bellekte tut
 audio_lock_note = Uzun oturumlarda cızırdayan veya takılan ses için; bunun için en fazla 1 GB RAM ayırır. Otomatik: 24 GB veya daha fazla RAM varsa açık
 b_check = Şimdi denetle

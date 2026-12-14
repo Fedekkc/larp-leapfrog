@@ -58,6 +58,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("quality_ultra", "off"),
     ("metrics", "off"),
     ("pipelines_all", "off"),
+    // Whether the suggestion to turn it off on a small card was shown.
+    ("pipelines_all_told", "off"),
     ("pipeline_wait", "off"),
     ("priority", "on"),
     ("mmcss", "on"),

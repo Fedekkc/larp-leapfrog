@@ -299,7 +299,7 @@
         "setting.decoration_texture_shift.label": "Scorrimento texture decorative",
         "setting.deepsurface_quality.about": "Qualità delle superfici profonde (neve, fango, sabbia che si deforma).",
         "setting.deepsurface_quality.label": "Qualità delle superfici profonde",
-        "setting.depth_of_field.about": "Sperimentale: la sfocatura di ciò che è fuori fuoco, anche mirando e nelle scene. Disattivato lascia tutto nitido. Non ancora confermato in gioco. Solo versione 1.0.2.1 del gioco.",
+        "setting.depth_of_field.about": "La sfocatura di ciò che è fuori fuoco, anche mirando e nelle scene. Disattivato lascia tutto nitido. Solo versione 1.0.2.1 del gioco.",
         "setting.depth_of_field.label": "Profondità di campo",
         "setting.desired_fps.about": "Un frame rate che il gioco mantiene accanto al limite; non è stato trovato nessun lettore.",
         "setting.desired_fps.label": "Frame rate desiderato",

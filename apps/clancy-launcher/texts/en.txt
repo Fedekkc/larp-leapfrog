@@ -5,6 +5,7 @@ adv_show_note = Diagnostics, audio, weather, ray tracing, pipelines, processor p
 agility_missing = missing (required)
 all_pipes = Make every known pipeline at the start
 all_pipes_note = Fewer hitches; a slower start and more memory
+all_pipes_small = This holds over 1 GB of the graphics card's memory. On a card of 8 GB or less the game can go past what the card has and slow down: better off.
 audio_lock = Keep the game's audio in memory
 audio_lock_note = For sound that crackles or stutters in long sessions; keeps up to 1 GB of RAM for it. Automatic: on with 24 GB of RAM or more
 b_check = Check now

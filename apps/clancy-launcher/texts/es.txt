@@ -5,6 +5,7 @@ adv_show_note = Diagnóstico, audio, clima, trazado de rayos, pipelines, priorid
 agility_missing = falta (obligatorio)
 all_pipes = Crear todos los pipelines conocidos al iniciar
 all_pipes_note = Menos tirones; inicio más lento y más memoria
+all_pipes_small = Esto ocupa más de 1 GB de la memoria de la tarjeta gráfica. En una tarjeta de 8 GB o menos el juego puede pasar de lo que la tarjeta admite y volverse lento: mejor desactivado.
 audio_lock = Mantener el audio del juego en memoria
 audio_lock_note = Para sonido que chasquea o se entrecorta en sesiones largas; reserva hasta 1 GB de RAM para ello. Automático: activado con 24 GB de RAM o más
 b_check = Buscar ahora

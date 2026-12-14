@@ -757,7 +757,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "depth_of_field",
         page: Page::Picture,
         label: "Depth of field",
-        about: "Experimental: the blur of what is out of focus, also when aiming and in scenes. Off keeps everything sharp. Not yet confirmed in game. Game build 1.0.2.1 only.",
+        about: "The blur of what is out of focus, also when aiming and in scenes. Off keeps everything sharp. Game build 1.0.2.1 only.",
         target: Target::DepthOfField,
         choices: SWITCH,
         when: When::Now,

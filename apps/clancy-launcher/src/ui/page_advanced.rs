@@ -24,6 +24,9 @@ impl App {
         }
         head(ui, self.t("grp_pipelines"), false);
         self.toggle_card(ui, "pipelines_all", "all_pipes", "all_pipes_note", true);
+        if self.s.on("pipelines_all") && self.hw.as_ref().is_some_and(system::holds_few_pipelines) {
+            banner(ui, self.t("all_pipes_small"), true);
+        }
         self.picker_card(ui, "pipeline_wait", "wait", "wait_note", true);
         head(ui, self.t("grp_cpu"), false);
         self.toggle_card(ui, "priority", "prio", "prio_note", true);

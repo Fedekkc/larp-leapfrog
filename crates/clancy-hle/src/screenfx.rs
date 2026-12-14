@@ -29,8 +29,8 @@
 //! How a variable's index is known: the title's table of them (0x1465d9a20,
 //! 24 bytes a variable: its index, its name's hash, its default) has the
 //! name's hash at that index, and the builder reads the value at that index
-//! itself (`VALUES + 4 * index`). The grain, the flares and the depth of
-//! field were not yet watched in game with their rows off, which their rows say.
+//! itself (`VALUES + 4 * index`). The grain and the flares were not yet
+//! watched in game with their rows off, which their rows say.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

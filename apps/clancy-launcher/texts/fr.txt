@@ -5,6 +5,7 @@ adv_show_note = Diagnostic, audio, météo, ray tracing, pipelines, priorité du
 agility_missing = manquant (requis)
 all_pipes = Créer tous les pipelines connus au démarrage
 all_pipes_note = Moins de saccades ; démarrage plus lent et plus de mémoire
+all_pipes_small = Cela occupe plus de 1 Go de la mémoire de la carte graphique. Sur une carte de 8 Go ou moins, le jeu peut dépasser ce qu'elle contient et ralentir : mieux vaut désactivé.
 audio_lock = Garder l'audio du jeu en mémoire
 audio_lock_note = Pour un son qui grésille ou saccade lors de longues sessions ; réserve jusqu'à 1 GB de RAM pour lui. Automatique : activé avec 24 GB de RAM ou plus
 b_check = Vérifier maintenant

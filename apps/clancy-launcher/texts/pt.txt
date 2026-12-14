@@ -5,6 +5,7 @@ adv_show_note = Diagnóstico, áudio, clima, ray tracing, pipelines, prioridade 
 agility_missing = faltando (obrigatório)
 all_pipes = Criar todos os pipelines conhecidos na abertura
 all_pipes_note = Menos engasgos; abre mais devagar e usa mais memória
+all_pipes_small = Isto ocupa mais de 1 GB da memória da placa de vídeo. Numa placa de 8 GB ou menos o jogo pode passar do que a placa comporta e ficar lento: melhor desligado.
 audio_lock = Manter o áudio do jogo na memória
 audio_lock_note = Para som que picota ou engasga em sessões longas; reserva até 1 GB de RAM para ele. Automático: ligado com 24 GB de RAM ou mais
 b_check = Procurar agora
