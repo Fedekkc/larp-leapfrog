@@ -366,6 +366,18 @@ fn let_go_released(gone: &[windows::Win32::Graphics::Direct3D12::ID3D12Resource]
     n[0]
 }
 
+/// `f` on every shader heap of the title that has a host heap; none of them is dropped meanwhile.
+pub(crate) fn each_shader_heap(mut f: impl FnMut(&Heap, &host::HostHeap)) {
+    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    for &(_, _, heap) in heaps.iter() {
+        // SAFETY: registered heaps are live (removed when dropped, under the write lock this read holds off).
+        let heap = unsafe { &*(heap as *const Heap) };
+        if let Some(Some(host)) = heap.host.get() {
+            f(heap, host);
+        }
+    }
+}
+
 /// Gives back dynamic slots of the host heap behind the title heap at
 /// `heap`, if that heap still exists.
 pub(crate) fn release_dynamic(heap: usize, first: u32, n: u32) {

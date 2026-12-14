@@ -970,7 +970,7 @@ extern "system" fn close(this: This) -> HRESULT {
 /// that resets a list records the title's frame; below `HIGHEST` (the title's
 /// job threads') it is raised to it. Asked at every reset, so a priority the
 /// title sets again later is raised again; never lowered.
-fn raise_recording_thread() {
+pub(crate) fn raise_recording_thread() {
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
     };
