@@ -602,7 +602,15 @@ thread_local! {
     static TEST_RT_TMIN: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
 
-/// Emits DXIL ray-validity checks (`origin`, `direction` ordered, and when `clamp_tmin`
+/// The farthest an origin's or direction's coordinate may be from 0 for its ray to be traced, as
+/// the structures' own positions and transforms have it (`clancy_gpu::rt`).
+const RAY_REACH: f32 = 1e10;
+/// A direction with no coordinate past this from 0 is none.
+const RAY_STILL: f32 = 1e-20;
+
+/// Emits DXIL ray-validity checks (`origin`, `direction` within [`RAY_REACH`], which nothing that
+/// is no number or infinite is, and a direction that goes somewhere: a ray that goes nowhere
+/// divides by zero at every box, and can send a card through a whole structure; and when `clamp_tmin`
 /// is set `tmin` ordered and `select(tmin > floor, tmin, floor) <= tmax`; otherwise
 /// `tmin <= tmax` directly, floored by `CLANCY_RT_TMIN` when non-zero) in block `c`,
 /// returning `(valid, non_negative_tmin)`.
@@ -634,10 +642,27 @@ fn emit_ray_valid(
     } else {
         (s.m.cmp(c, pred::OLE, tmin, tmax), tmin)
     };
+    let (reach, back) = (s.m.f32(RAY_REACH.to_bits()), s.m.f32((-RAY_REACH).to_bits()));
     for &v in origin.iter().chain(&direction) {
-        let ordered = s.m.cmp(c, pred::ORD, v, v);
-        valid = s.m.bin(c, Bin::And, valid, ordered);
+        // (false for what is no number)
+        let under = s.m.cmp(c, pred::OLT, v, reach);
+        let over = s.m.cmp(c, pred::OGT, v, back);
+        valid = s.m.bin(c, Bin::And, valid, under);
+        valid = s.m.bin(c, Bin::And, valid, over);
     }
+    let (still, still_back) = (s.m.f32(RAY_STILL.to_bits()), s.m.f32((-RAY_STILL).to_bits()));
+    let mut goes = None;
+    for &v in &direction {
+        for (p, by) in [(pred::OGT, still), (pred::OLT, still_back)] {
+            let moves = s.m.cmp(c, p, v, by);
+            goes = Some(match goes {
+                None => moves,
+                Some(g) => s.m.bin(c, Bin::Or, g, moves),
+            });
+        }
+    }
+    let goes = goes.expect("a direction has coordinates");
+    valid = s.m.bin(c, Bin::And, valid, goes);
     (valid, clamped_tmin)
 }
 
