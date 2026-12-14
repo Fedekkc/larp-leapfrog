@@ -8,6 +8,9 @@ card. Where the code came from is in [NOTICE](NOTICE).
 
 > 🇧🇷 **[Guia em português (instalar e jogar)](README.pt-BR.md)**
 
+> **Discord:** [discord.gg/CTUvmvEMRu](https://discord.gg/CTUvmvEMRu): help, news and the
+> community, in English and Portuguese. Support Clancy: [livepix.gg/ka1qux](https://livepix.gg/ka1qux).
+
 > **This repository contains no game files, code or assets.** You need your
 > own copy of the game. The project is not affiliated with or endorsed by the
 > game's developer or publisher.

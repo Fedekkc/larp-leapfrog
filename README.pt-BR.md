@@ -5,6 +5,9 @@ do jogo. Ele não vem com o jogo: você precisa ter a pasta do jogo.
 
 > 🇺🇸 [Read in English](README.md)
 
+> **Discord:** [discord.gg/CTUvmvEMRu](https://discord.gg/CTUvmvEMRu): ajuda, novidades e a
+> comunidade, em português e inglês. Apoie a Clancy: [livepix.gg/ka1qux](https://livepix.gg/ka1qux).
+
 <p align="center">
   <img src="docs/images/launcher-pt-1.png" width="49%" alt="O launcher: Início">
   <img src="docs/images/launcher-pt-2.png" width="49%" alt="O launcher: Gráficos, com os perfis">
