@@ -1,6 +1,6 @@
 # larp-leapfrog 2: what this fork changes
 
-Base: Clancy **1.8.4** (`895eea6`, tag `v1.8.4` of https://github.com/ka1qux/clancy-larp, GPL-3.0-or-later), since larp-leapfrog **2.2.0** (branch `v2-184`). 2.1.0 was built on Clancy 1.8.2 (`2586a0c`, branch `v2-182`) and 2.0.0 on Clancy 1.7.5 (`fa05f2f`); each time the fork's commits were replayed on the new base one by one, upstream's behaviour kept wherever the two met (conflicts below, under "Rebase onto 1.8.4" and "Rebase onto 1.8.2"). Any file not named here is Clancy's file, unchanged.
+Base: Clancy **1.8.4** (`895eea6`, tag `v1.8.4` of https://github.com/ka1qux/clancy-larp, GPL-3.0-or-later), since larp-leapfrog **2.2.0** (branch `v2-184`; 2.3.0 is `v2-184` plus the four leads merged on `v2-lead-int`). 2.1.0 was built on Clancy 1.8.2 (`2586a0c`, branch `v2-182`) and 2.0.0 on Clancy 1.7.5 (`fa05f2f`); each time the fork's commits were replayed on the new base one by one, upstream's behaviour kept wherever the two met (conflicts below, under "Rebase onto 1.8.4" and "Rebase onto 1.8.2"). Any file not named here is Clancy's file, unchanged.
 
 Status words used below:
 - **tested**: run in the game on the reference PC (Ryzen 7 9700X, RX 6600 8 GB, 32 GB, Windows 11, 2560x1440), on an earlier base (1.7.1 or 1.7.5).
@@ -9,7 +9,7 @@ Status words used below:
 - **no-op**: the variable is still read nowhere / does nothing; kept only so an old `clancy-fork.env` does not break.
 - **not recommended**: measured in the game, and worse than plain Clancy.
 
-Nothing of the 1.8.4 rebase (2.2.0) has been run in the game yet: the Windows CI build (`.github/workflows/build.yml`) is the only check so far. The measurements quoted for `CLANCY_FORK_COPIES_PC`, `CLANCY_FORK_HEAP_SPLIT` and the liberador were taken on the 2.1.0 build (base 1.8.2) on the user's PC.
+Nothing of 2.3.0's four leads (medicion, sesion, vram, shaders) has been run in the game: they are in the Windows CI build and its unit tests only, and docs/PLAN_PRUEBA_2.3.0.md is the one game that tests most of them. Nothing of the 1.8.4 rebase (2.2.0) has been run in the game yet: the Windows CI build (`.github/workflows/build.yml`) is the only check so far. The measurements quoted for `CLANCY_FORK_COPIES_PC`, `CLANCY_FORK_HEAP_SPLIT` and the liberador were taken on the 2.1.0 build (base 1.8.2) on the user's PC.
 
 ## Not recommended / experimental (MEDIDO, 2.1.0 on the user's PC)
 - `CLANCY_FORK_COPIES_PC` and `CLANCY_FORK_HEAP_SPLIT`: **no recomendados: en la PC del usuario (RX 6600 8 GB) la configuración con COPIES_PC+HEAP_SPLIT+LIBERADOR(HOT=0) dio 15–19 fps contra 22–23 de Clancy 1.8.2 puro en escenas comparables, desborde a RAM inicial 1159 vs 362 MB (MEDIDO).** Leave both off.
@@ -32,27 +32,38 @@ Nothing of the 1.8.4 rebase (2.2.0) has been run in the game yet: the Windows CI
 
 The launcher clears the `CLANCY_*` variables it does not set itself. Put the switches either in `bin\clancy-fork.env`, one `NAME=value` per line, or in the launcher's `extra` field.
 
-| Change | Variable(s) | Default | Status | Code |
-|---|---|---|---|---|
-| Fork variables file | `bin\clancy-fork.env` (only `CLANCY_FORK_*` and `CLANCY_AB`; never overrides a variable that is already set) | read if present | tested | `apps/clancy/src/fork_env.rs`, `main.rs` |
-| VRAM governor for 8 GB cards | `CLANCY_FORK_VRAM=1` (+ `_MARGIN_MB`, `_HYST_MB`, `_FLOOR_MB`, `_POOL_STEP_MB`, `_MAX_DROP`, `_UP_S`, `_DOWN_S`, `_LOG_S`) | off | tested on 1.7.1: does **not** get under budget | `crates/clancy-gpu/src/forkvram.rs`, `pager.rs`, `cardmem.rs`, `mips.rs`, `host.rs` |
-| VRAM freer: residency priorities by use | `CLANCY_FORK_LIBERADOR=1` (+ `_COLD_S`, `_MIN_S`, `_MARGIN_MB`, `_HYST_MB`, `_CALM_S`, `_BATCH`, `_HOT`, `_SHED`, `_LOG_S`) | off | **experimental**: solo alcanza texturas committed (74 texturas, 50 MB de ~1050 MB de exceso, MEDIDO) ([docs/FORK_LIBERADOR.md](docs/FORK_LIBERADOR.md)) | `forkfree.rs` |
-| RT index/position bounds (larp #2004) | `CLANCY_FORK_RT_BOUNDS=0` hands the decode limits nothing reaches (A/B only) | **on** (= upstream 1.8, which has the same fix, 62310c1) | upstream's | `rt.rs` |
-| BVH prebuild guard (larp #4927) | none | always on | upstream's since 1.8 (683c31f); the fork's copy is gone | `bvh.rs` |
-| Legacy barrier keeps its resources alive (larp f93a07e9) | none | always on | upstream's since 1.8.4 (df5c08d); the fork's copy is gone | `list.rs` (upstream's) |
-| Far-first texture pressure (larp #5690) | `CLANCY_FORK_PRESSURE=1`, `CLANCY_FORK_PRESSURE_MAX=1..4` (4) | off | untested (unit tests) | `cardmem.rs`, `pager.rs`, `frame.rs`, `apps/clancy/src/hooks.rs` |
-| Heap creation retry (larp #4620) | `CLANCY_FORK_HEAP_RETRY` | — | **no-op** since 2.1.0: upstream 02fa805 does it, always | `heaps.rs` (upstream's) |
-| RT structures in heaps of their own | `CLANCY_FORK_HEAP_SPLIT=1` (+ `CLANCY_FORK_HEAP_LONG_MB`) | off | **not recommended** (above, MEDIDO) | `heaps.rs` (`Kind::CardLong`), `rt.rs` |
-| Small title copies in PC memory | `CLANCY_FORK_COPIES_PC=1` (+ `_MAX_KB`, `_HYST_MB`, `_CALM_S`) | off | **not recommended** (above, MEDIDO) | `shadow.rs`, `copyheaps.rs` |
-| Shader host-table read hoisting | `CLANCY_FORK_SHADER_OPT=1` (+ `CLANCY_FORK_SHADER_STATS`, `_DUMP`, `_DEBUG`) | off (upstream DXIL) | untested in game | `crates/clancy-shader` |
-| Opt-in hand-written shader replacements (`shaders/replace-fork`, compiled into `bin\shader-replace-fork`) | `CLANCY_FORK_REPLACE=all` or `=<hash>[,<hash>…]` (+ `CLANCY_FORK_REPLACE_DIR`) | off (the layer's replacements only) | untested in game; DXIL compiled and validated by dxc in CI | `crates/clancy-gpu/src/shader_replace.rs` (`fork_merge`), `apps/clancy/build.rs`, [docs/LEAD_SHADERS.md](docs/LEAD_SHADERS.md) |
-| A/B sides and process CPU | `CLANCY_AB=…`, `CLANCY_FORK_AB_NOOP` | off | unit tests | `apps/clancy/src/ab.rs` |
-| FSR/DLSS frame generation pacing | `CLANCY_FORK_FG_PACE=1` | off | untested (does nothing with XeSS FG) | `forkfgpace.rs`, `dlssfg.rs` |
-| Swap chain at the monitor's size | `CLANCY_FORK_SWAP_NATIVE=1` | off | untested (Clancy's `screen_size=on` already does this) | `forkswap.rs`, `host.rs` |
-| Tearing with an oversized swap chain | `CLANCY_FORK_TEARING=1` | off | untested | `forkswap.rs`, `host.rs` |
-| Tiles heaps' residency priority (geometry, RT) | `CLANCY_FORK_TILES_PRIO=low\|normal\|elevated\|high` | low (upstream's) | untested (CI, unit tests) ([docs/LEAD_VRAM.md](docs/LEAD_VRAM.md)) | `heaps.rs`, `forkstream.rs` |
-| Cold streamed-texture heaps lowered over budget | `CLANCY_FORK_STREAM_COLD=1` (+ `_COLD_S`, `_MIN_S`, `_MARGIN_MB`, `_CALM_S`, `_LOG_S`) | off | untested (CI, unit tests) ([docs/LEAD_VRAM.md](docs/LEAD_VRAM.md)) | `forkstream.rs`, `texheap.rs`, `d3d12ma/shim.cpp`, `resource.rs`, `host.rs` |
-| CPU/GPU overlap (leapfrog 1) | `CLANCY_FORK_OVERLAP=1`, `CLANCY_FORK_OVERLAP_MAX=1..64` (2) | **off** | **experimental** | `forkoverlap.rs`, `fence.rs`, `queue.rs`, `host.rs` |
+| Change | Variable(s) | Default | Status | Launcher (Performance > Experimental) | Code |
+|---|---|---|---|---|---|
+| Fork variables file | `bin\clancy-fork.env` (only `CLANCY_FORK_*` and `CLANCY_AB`; never overrides a variable that is already set) | read if present | tested | file | `apps/clancy/src/fork_env.rs`, `main.rs` |
+| VRAM governor for 8 GB cards | `CLANCY_FORK_VRAM=1` (+ `_MARGIN_MB`, `_HYST_MB`, `_FLOOR_MB`, `_POOL_STEP_MB`, `_MAX_DROP`, `_UP_S`, `_DOWN_S`, `_LOG_S`) | off | tested on 1.7.1: does **not** get under budget | yes | `crates/clancy-gpu/src/forkvram.rs`, `pager.rs`, `cardmem.rs`, `mips.rs`, `host.rs` |
+| VRAM freer: residency priorities by use | `CLANCY_FORK_LIBERADOR=1` (+ `_COLD_S`, `_MIN_S`, `_MARGIN_MB`, `_HYST_MB`, `_CALM_S`, `_BATCH`, `_HOT`, `_SHED`, `_LOG_S`) | off | **experimental**: solo alcanza texturas committed (74 texturas, 50 MB de ~1050 MB de exceso, MEDIDO) ([docs/FORK_LIBERADOR.md](docs/FORK_LIBERADOR.md)) | - | `forkfree.rs` |
+| RT index/position bounds (larp #2004) | `CLANCY_FORK_RT_BOUNDS=0` hands the decode limits nothing reaches (A/B only) | **on** (= upstream 1.8, which has the same fix, 62310c1) | upstream's | - | `rt.rs` |
+| BVH prebuild guard (larp #4927) | none | always on | upstream's since 1.8 (683c31f); the fork's copy is gone | - | `bvh.rs` |
+| Legacy barrier keeps its resources alive (larp f93a07e9) | none | always on | upstream's since 1.8.4 (df5c08d); the fork's copy is gone | - | `list.rs` (upstream's) |
+| Far-first texture pressure (larp #5690) | `CLANCY_FORK_PRESSURE=1`, `CLANCY_FORK_PRESSURE_MAX=1..4` (4) | off | untested (unit tests) | yes | `cardmem.rs`, `pager.rs`, `frame.rs`, `apps/clancy/src/hooks.rs` |
+| Heap creation retry (larp #4620) | `CLANCY_FORK_HEAP_RETRY` | — | **no-op** since 2.1.0: upstream 02fa805 does it, always | - | `heaps.rs` (upstream's) |
+| RT structures in heaps of their own | `CLANCY_FORK_HEAP_SPLIT=1` (+ `CLANCY_FORK_HEAP_LONG_MB`) | off | **not recommended** (above, MEDIDO) | - | `heaps.rs` (`Kind::CardLong`), `rt.rs` |
+| Small title copies in PC memory | `CLANCY_FORK_COPIES_PC=1` (+ `_MAX_KB`, `_HYST_MB`, `_CALM_S`) | off | **not recommended** (above, MEDIDO) | - | `shadow.rs`, `copyheaps.rs` |
+| Shader host-table read hoisting | `CLANCY_FORK_SHADER_OPT=1` (+ `CLANCY_FORK_SHADER_STATS`, `_DUMP`, `_DEBUG`) | off (upstream DXIL) | untested in game | yes | `crates/clancy-shader` |
+| Opt-in hand-written shader replacements (`shaders/replace-fork`, compiled into `bin\shader-replace-fork`) | `CLANCY_FORK_REPLACE=all` or `=<hash>[,<hash>…]` (+ `CLANCY_FORK_REPLACE_DIR`) | off (the layer's replacements only) | untested in game; DXIL compiled and validated by dxc in CI | yes | `crates/clancy-gpu/src/shader_replace.rs` (`fork_merge`), `apps/clancy/build.rs`, [docs/LEAD_SHADERS.md](docs/LEAD_SHADERS.md) |
+| A/B sides and process CPU | `CLANCY_AB=…`, `CLANCY_FORK_AB_NOOP` | off | unit tests | - | `apps/clancy/src/ab.rs` |
+| FSR/DLSS frame generation pacing | `CLANCY_FORK_FG_PACE=1` | off | untested (does nothing with XeSS FG) | yes | `forkfgpace.rs`, `dlssfg.rs` |
+| Swap chain at the monitor's size | `CLANCY_FORK_SWAP_NATIVE=1` | off | untested (Clancy's `screen_size=on` already does this) | yes | `forkswap.rs`, `host.rs` |
+| Tearing with an oversized swap chain | `CLANCY_FORK_TEARING=1` | off | untested | yes | `forkswap.rs`, `host.rs` |
+| Tiles heaps' residency priority (geometry, RT) | `CLANCY_FORK_TILES_PRIO=low\|normal\|elevated\|high` | low (upstream's) | untested (CI, unit tests) ([docs/LEAD_VRAM.md](docs/LEAD_VRAM.md)) | yes | `heaps.rs`, `forkstream.rs` |
+| Cold streamed-texture heaps lowered over budget | `CLANCY_FORK_STREAM_COLD=1` (+ `_COLD_S`, `_MIN_S`, `_MARGIN_MB`, `_CALM_S`, `_LOG_S`) | off | untested (CI, unit tests) ([docs/LEAD_VRAM.md](docs/LEAD_VRAM.md)) | yes | `forkstream.rs`, `texheap.rs`, `d3d12ma/shim.cpp`, `resource.rs`, `host.rs` |
+| Long session probe: a line a minute (world ms per 1000 draws, dispatches, barriers, RT, the card's clock, temperature and power, the process's commit and handles) | `CLANCY_FORK_SESSION_PROBE=1` | off | untested (CI, unit tests) ([docs/LEAD_SESION.md](docs/LEAD_SESION.md)); changes nothing drawn | yes | `forksesion.rs`, `host.rs`, `list.rs`, `queue.rs`, `rt.rs`, `overlay/sensors.rs` |
+| Frame cap in pauses (after 5 s of frames under 500 draws) | `CLANCY_FORK_PAUSE_CAP=<fps>` (10..240; 0 off) | off | untested (CI, unit tests); **read once when the game starts** (a change takes effect at the next PLAY) | yes (0/30/45/60) | `forksesion.rs`, `host.rs` |
+| CPU/GPU overlap (leapfrog 1) | `CLANCY_FORK_OVERLAP=1`, `CLANCY_FORK_OVERLAP_MAX=1..64` (2) | **off** | **experimental** | yes | `forkoverlap.rs`, `fence.rs`, `queue.rs`, `host.rs` |
+
+Measuring (no switch; [docs/LEAD_MEDICION.md](docs/LEAD_MEDICION.md)): the cockpit's profiles Fluido / Equilibrado / Calidad and the 10-minute benchmark (`CLANCY_INPUT_SCRIPT`), the normalised indicators (`lastrun.rs`), `tools\leapfrog_analisis.py`, `tools\sesion_larga.py` and `perf\ranking.bat` in the zip: tested only by their unit tests (CI). The launcher's "Full test game" button writes the switches of [docs/PLAN_PRUEBA_2.3.0.md](docs/PLAN_PRUEBA_2.3.0.md) and puts the file of before back.
+
+## The four leads merged (2.3.0, branch `v2-lead-int`)
+`v2-184` plus, merged in this order (merge commits, no squash): `v2-lead-medicion` (27a2c02), `v2-lead-sesion` (5be1fb1), `v2-lead-vram` (db4ebf7), `v2-lead-shaders` (782ac9f). Conflicts and how they were settled (everything of each lead kept):
+- `crates/clancy-gpu/src/lib.rs` (vram after sesion): both new modules declared, `mod forksesion;` then `mod forkstream;`.
+- `.github/workflows/build.yml` (shaders after medicion): the job `windows` keeps medicion's Python test step at its end and shaders' check of `bin\shader-replace-fork`; shaders' `windows-diag` job (build with `--features clancy/diagnostics`, its own `-diag` zip and artefact) follows it.
+- Merged by git without conflict but checked: `host.rs` (sesion's two hooks, vram's one line), `resource.rs` (vram), `tools/leapfrog/package.ps1` (medicion's `tools\` folder and shaders' `bin\shader-replace-fork` + `perf\`), FORK.md (vram's and shaders' rows).
+- Added on the integration: `tools\sesion_larga.py` in the zip's `tools\`; the launcher's rows for the six new switches and the "Full test game" button (`apps/clancy-launcher/src/fork.rs`, `ui/sheets.rs`, `ui/look.rs`, `texts/fork-*.txt`); `VERSION`, the workspace, `Cargo.lock` and `LAUNCHER_VERSION` at 2.3.0.
 
 ## Rebase onto 1.8.4 (2.2.0)
 The 23 commits of `v2-182` cherry-picked in order on `v1.8.4`, plus one launcher commit and the version/docs commit. Conflicts and how they were settled (upstream first, the fork behind its flags):
@@ -98,7 +109,7 @@ Measured on the 8 GB RX 6600: card memory still sits **~660 MB over the budget**
 This is leapfrog 1's change. For a fence the title signals on its direct queue every frame, the title is shown at most `CLANCY_FORK_OVERLAP_MAX` (default 2) signals ahead of the card, and only within the frame the card is running. While a fence is taken, the copy queue waits for the other host queues. On leapfrog 1 (larp-amd) it was on by default: about 18 → 21 fps there. On Clancy 1.7.1, a session with it on ended in **device removed** (11/12, 18:30, page fault, no DRED). That is why leapfrog 2 ships it **off**, and the log says `CLANCY_FORK_OVERLAP off (experimental …)`. If you try it and the game crashes, set `CLANCY_FORK_OVERLAP_MAX=1` or turn it off.
 
 ## Version and updates
-- `VERSION`, the workspace version and the launcher's `LAUNCHER_VERSION` are `2.2.0` (2.1.0 on the 1.8.2 base, 2.0.0 on the 1.7.5 base). The update check in Clancy's launcher compares `VERSION` against the latest release by `vX.Y.Z` (`apps/clancy-launcher/src/update.rs`, `order_of`). Because 2.0.0 is above every 1.x, an upstream Clancy launcher placed in this folder will not offer Clancy 1.x over it. It would offer a future Clancy 2.x.
+- `VERSION`, the workspace version and the launcher's `LAUNCHER_VERSION` are `2.3.0` (2.2.0 before the four leads, 2.1.0 on the 1.8.2 base, 2.0.0 on the 1.7.5 base). The update check in Clancy's launcher compares `VERSION` against the latest release by `vX.Y.Z` (`apps/clancy-launcher/src/update.rs`, `order_of`). Because 2.0.0 is above every 1.x, an upstream Clancy launcher placed in this folder will not offer Clancy 1.x over it. It would offer a future Clancy 2.x.
 - Why a Clancy folder updated itself to 1.7.5: the launcher checks for updates on start (`update_check=on` by default; `ui.rs` `start_check`), shows the new version, and when the user accepts (or with `--update`), `install()` downloads `Clancy-<v>.zip`, checks its `.sha256`, and copies it over the folder. That overwrites `bin\clancy.exe`, `bin\shader-replace\` and the launcher; `data\`, `cache\`, `logs\`, `launcher.ini` and the DLLs are kept.
 - The launcher looks for the fork's releases: `paths.rs` `REPO_URL` / `RELEASE_*` point to `Fedekkc/larp-leapfrog` and `update.rs` `Release::name()` is `larp-leapfrog-<v>.zip`. Releases are tagged `vX.Y.Z`, and the zip's `VERSION` must equal the tag without `v`. The chip by the name and About show the Clancy base (`paths::CLANCY_BASE`, 1.8.4) where the fork is installed.
 - `CARGO_PKG_VERSION` also feeds the warm pipeline fingerprint (`pipeline/make.rs`), so the first run after the change retries guarded pipelines once.
