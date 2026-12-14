@@ -39,6 +39,8 @@ pub fn crash_hint(what: &str) -> &'static str {
         "hint_device_removed"
     } else if w.contains("+0x23cf683") {
         "hint_load_crash"
+    } else if w.contains("+0x2219650") {
+        "hint_series_s_native"
     } else if ["0x8007000e", "out of memory", "e_outofmemory"].iter().any(|k| w.contains(k)) {
         "hint_memory"
     } else {
@@ -249,6 +251,7 @@ mod hint_tests {
     fn crashes_get_the_hint_of_their_kind() {
         assert_eq!(crash_hint("clancy: host GPU failure: a host command list did not reset (The GPU device instance has been suspended. (0x887A0005)); device removed:"), "hint_device_removed");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x23cf683 (write 0x0: nothing mapped there)"), "hint_load_crash");
+        assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x2219650"), "hint_series_s_native");
         assert_eq!(crash_hint("allocation failed: E_OUTOFMEMORY"), "hint_memory");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image.dll+0x4da6315"), "hint_generic");
     }

@@ -31,8 +31,8 @@ Match the **`+0x...`** offset after `dll` to the table below:
 
 ### `+0x2219650` — Crashes During Boot Screens on Series S
 - **Registers:** `rdx = rdi = 0x882000`, `r8 = rsi = 0x10000`
-- **Exact Cause:** Series S mode does not support native `1920x1080` DLAA (`upscaler_mode = native`).
-- **Fix:** In the launcher pick an upscaler mode other than native (*Quality* or *Performance*), or play as Series X.
+- **Exact Cause:** The Series S profile found no room for native size (DLAA or FSR native, `upscaler_mode = native`). Since 1.9 native is allowed as Series S (it ran at 1080p and 1440p, on 8 and 16 GB cards); this crash was reported before that.
+- **Fix:** After this crash the launcher's next PLAY uses *Quality* instead of native and says so on the Graphics page. To keep native size, play as Series X.
 
 ### `+0x2237178` or `+0x2237320` — Crashes Within 1 Second (`System Init, Frame 0`)
 - **Exact Cause:** Package mount failure — `appdata0.rpf` is missing, corrupted, renamed (e.g. `appdata0 (1).rpf`), or `game_scarlett_master.exe` is in a parent folder above the `.rpf` files.

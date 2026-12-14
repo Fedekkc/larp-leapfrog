@@ -31,12 +31,19 @@ pub fn streamline_usable(s: &Settings, layer: Option<&Layer>) -> bool {
     has_streamline(layer) && s.get("frame_generation").starts_with("dlss ")
 }
 
-/// A native-size upscaler choice as Series S made quality (+0x2219650: no room at boot).
-pub fn upscaler_for_console(upscaler: &str, series_s: bool) -> String {
+/// A native-size upscaler choice as Series S made quality only after the game stopped at boot
+/// that way (`stopped`: the last crash was +0x2219650, the title finding no room for it). Since
+/// 1.9 native runs as Series S otherwise: it ran at 1080p and 1440p, on 8 and 16 GB.
+pub fn upscaler_for_console(upscaler: &str, series_s: bool, stopped: bool) -> String {
     match upscaler.strip_suffix(" native") {
-        Some(by) if series_s => format!("{by} quality"),
+        Some(by) if series_s && stopped => format!("{by} quality"),
         _ => upscaler.to_owned(),
     }
+}
+
+/// Whether the last crash was the title finding no room for native size as Series S.
+pub fn native_stopped_as_series_s(layer: Option<&Layer>) -> bool {
+    crate::services::last_crash(layer).is_some_and(|c| c.what.contains("+0x2219650"))
 }
 
 /// NVIDIA Streamline in `bin\streamline` ([`crate::deps::Set::Streamline`]).
@@ -143,7 +150,8 @@ pub fn menu_choices(s: &Settings, layer: Option<&Layer>) -> (Values, Values) {
     let rate = frame_rate(s.get("frame_rate"));
     file.push(("frame_rate", if RATE_STEPS.contains(&rate) { rate.to_string() } else { "default".into() }));
     // A DLSS choice with no DLSS here (the DLL not fetched, or another card now): the same mode by FSR.
-    let mut up = upscaler_for_console(s.get("upscaler"), s.get("console") == "series-s");
+    let series_s = s.get("console") == "series-s";
+    let mut up = upscaler_for_console(s.get("upscaler"), series_s, series_s && native_stopped_as_series_s(layer));
     if let Some(mode) = mode_of(&up, "dlss ")
         && !has_dlss(layer)
     {
@@ -1130,11 +1138,13 @@ mod tests {
 
     #[test]
     fn native_upscaling_as_series_s_is_quality() {
-        assert_eq!(upscaler_for_console("fsr native", true), "fsr quality");
-        assert_eq!(upscaler_for_console("dlss native", true), "dlss quality");
-        assert_eq!(upscaler_for_console("fsr native", false), "fsr native");
-        assert_eq!(upscaler_for_console("dlss balanced", true), "dlss balanced");
-        assert_eq!(upscaler_for_console("game taa", true), "game taa");
+        // 1.9: native as Series S, made quality only after it stopped the game at boot.
+        assert_eq!(upscaler_for_console("dlss native", true, false), "dlss native");
+        assert_eq!(upscaler_for_console("fsr native", true, true), "fsr quality");
+        assert_eq!(upscaler_for_console("dlss native", true, true), "dlss quality");
+        assert_eq!(upscaler_for_console("fsr native", false, true), "fsr native");
+        assert_eq!(upscaler_for_console("dlss balanced", true, true), "dlss balanced");
+        assert_eq!(upscaler_for_console("game taa", true, true), "game taa");
     }
 
     #[test]
