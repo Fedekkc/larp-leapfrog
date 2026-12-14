@@ -1,5 +1,5 @@
 //! The supporters shown in the side bar: a short list the project publishes
-//! (`DONORS_URL`, made every hour from the donation page's messages), read
+//! (`DONORS_URL`, made from the donation page's messages and the PIX sent straight), read
 //! once at start beside the update check and only when that check is on.
 //!
 //! The file is plain text, one supporter a line: the amount in cents, the
@@ -12,8 +12,9 @@
 /// Where the list is published.
 pub const DONORS_URL: &str = "https://raw.githubusercontent.com/ka1qux/clancy-larp/donors/donors.txt";
 
-/// At most this many supporters are shown.
-const MOST: usize = 10;
+/// At most this many supporters are read: every one of them (1.9; ten before), a bound only
+/// against a broken file.
+const MOST: usize = 500;
 /// Names longer than this many characters are cut.
 const NAME_CHARS: usize = 24;
 /// Messages longer than this many characters are cut.
@@ -114,7 +115,7 @@ mod tests {
                 Donor { name: "Beto".into(), cents: 1250, message: String::new() },
             ]
         );
-        let many: String = (1..=30).map(|n| format!("{n}00\tN{n}\tm\n")).collect();
+        let many: String = (1..=600).map(|n| format!("{n}00\tN{n}\tm\n")).collect();
         assert_eq!(parse(&many).len(), MOST);
     }
 

@@ -3,7 +3,7 @@
 Reads the messages received on the donation page through the LivePix API
 (client credentials of the project's own account, scope messages:read; the
 id and secret come from LIVEPIX_CLIENT_ID / LIVEPIX_CLIENT_SECRET), adds up
-what each name gave, and writes the first names, by amount, one a line:
+what each name gave, and writes every name, by amount, one a line:
 
     <amount in cents>\t<name>\t<latest message>
 
@@ -29,7 +29,8 @@ import urllib.request
 TOKEN_URL = "https://oauth.livepix.gg/oauth2/token"
 MESSAGES_URL = "https://api.livepix.gg/v2/messages"
 AGENT = "clancy-donors/1"
-MOST = 10
+# Every supporter is listed (a bound only against a runaway page).
+MOST = 500
 PAGE = 100
 MAX_PAGES = 500
 NAME_CHARS = 24
