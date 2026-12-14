@@ -132,9 +132,10 @@ a ajuda de linha de comando e fecha.
 - **O launcher** tem cinco páginas: **Início** (pasta do jogo, sugestão,
   status), **Gráficos** (perfis, janela, upscaler, versões do FSR e do DLSS,
   geração de quadros, texturas, distância de renderização, da grama e das
-  texturas, densidade de pedestres e de tráfego), **Controles** (entrada,
-  mouse, controles e o editor de teclas), **Jogo e mods** (as opções do F10,
-  o OptiScaler e os controles nativos de teclado e mouse, opcionais) e
+  texturas, densidade de pedestres e de tráfego, e as opções gráficas do
+  próprio jogo, que é melhor deixar no padrão), **Controles** (entrada,
+  mouse, controles e o editor de teclas), **Mods** (o OptiScaler, os
+  controles nativos de teclado e mouse, opcionais, e as pastas de mods) e
   **Suporte** (idioma, último crash com o que tentar, logs, saves, cache de
   shaders, atualizações, apoiadores e as opções avançadas).
 - **F10** no jogo abre o menu do Clancy (imagem, controles, limite de FPS,

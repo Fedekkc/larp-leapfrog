@@ -79,7 +79,7 @@ NVIDIA cards) NVIDIA for you at its first open
 |---|---|---|
 | `bin\D3D12\` | `D3D12Core.dll`, `d3d12SDKLayers.dll` (Agility SDK 1.620.2), **required** | [`Microsoft.Direct3D.D3D12` on nuget.org](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2), `build/native/bin/x64` |
 | `bin\fsr\` | AMD FidelityFX DLLs (`amd_fidelityfx_loader_dx12.dll` and the others), optional | [FidelityFX SDK, `signedbin`](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/main/Kits/FidelityFX/signedbin) |
-| `bin\dlss\` | NVIDIA DLSS 310.9.16 (`nvngx_dlss.dll`, `nvngx_dlssg.dll`), optional, NVIDIA RTX cards only | [NVIDIA/DLSS on GitHub](https://github.com/NVIDIA/DLSS/tree/v310.9.16/lib/Windows_x86_64/rel) |
+| `bin\dlss\` | NVIDIA DLSS 310.9.16 (`nvngx_dlss.dll`, `nvngx_dlssg.dll`, `nvngx_dlssd.dll`), optional, NVIDIA RTX cards only | [NVIDIA/DLSS on GitHub](https://github.com/NVIDIA/DLSS/tree/v310.9.16/lib/Windows_x86_64/rel) |
 
 Without the FSR DLLs the game's own anti-aliasing is used; without the DLSS
 DLLs a DLSS choice falls back to the same FSR mode.
@@ -230,10 +230,10 @@ variables.
 | Page | What is in it |
 |---|---|
 | **Home** | The game folder, the recommended settings for this PC (graphics card, screen, RAM and processor), Series X or S, the language of the layer's menus, button icons, skipping the intro, and a status panel that checks the layer, the Agility SDK, FSR, DLSS, the graphics card and the shader cache, with a *Get it* next to whatever is missing. *Prepare shaders* compiles ahead the shaders earlier games used. |
-| **Graphics** | Profiles (*Light*, *Balanced*, *High*, *For this PC*); window and monitor, render resolution, frame-rate cap, V-Sync, HDR10, exposure; the upscaler (FSR or DLSS, native to performance), the FSR and DLSS versions (DLSS 310.9.16, 310.5.3 or the lighter 3.7.20), sharpening, frame generation; texture detail and streaming budget; render, grass and texture distance; pedestrian and traffic density. |
-| **Controls** | Input (auto / mouse and keyboard / pad), first-person view, mouse sensitivity and inverted Y, DualSense triggers, other pads through SDL3. With the native keyboard and mouse mod on, a key editor: click a key and press the new one. |
-| **Game and mods** | The game's own F10 options in tabs, and the mods: OptiScaler for frame generation on RTX 20 and 30 cards, the optional native keyboard and mouse controls (truekeys; with it the game does not switch to a controller), and the `mods` folders with each mod's switch. |
-| **Support** | The launcher's language, the last crash with what to try, the logs and saves folders, a logs zip for a bug report, the shader cache (this version and old drivers or cards, the driver's own cache, cleaning), the GPU timeout, updates, the top supporters, and the advanced options behind a switch (diagnostics, audio, ray tracing, pipelines, processor priority, extra `CLANCY_*` variables). |
+| **Graphics** | Profiles (*Light*, *Balanced*, *High*, *For this PC*); window and monitor, render resolution, frame-rate cap, V-Sync, HDR10, exposure; the upscaler (FSR or DLSS, native to performance), the FSR and DLSS versions (DLSS 310.9.16, 310.5.3 or the lighter 3.7.20), sharpening, frame generation; texture detail and streaming budget; render, grass and texture distance; pedestrian and traffic density; and the game's own F10 options in tabs (best left at the game's values). |
+| **Controls** | Input (auto / mouse and keyboard / pad), first-person view, mouse sensitivity and inverted Y, DualSense triggers, other pads through SDL3. The game's own control options of F10. With the native keyboard and mouse mod on, a key editor: click a key and press the new one. |
+| **Mods** | OptiScaler for frame generation on RTX 20 and 30 cards, the optional native keyboard and mouse controls (truekeys; with it the game does not switch to a controller), and the `mods` folders with each mod's switch. |
+| **Support** | The launcher's language, the last crash with what to try, the logs and saves folders, a logs zip for a bug report, the shader cache (this version and old drivers or cards, the driver's own cache, cleaning), the GPU timeout, updates, the supporters, and the advanced options (diagnostics, audio, ray tracing, pipelines, processor priority, extra `CLANCY_*` variables). |
 
 <details>
 <summary>The other pages</summary>
@@ -241,8 +241,8 @@ variables.
 <p align="center">
   <img src="docs/images/launcher-en-3.png" width="49%" alt="Graphics: upscaling and card memory">
   <img src="docs/images/launcher-en-4.png" width="49%" alt="Controls">
-  <img src="docs/images/launcher-en-5.png" width="49%" alt="Game and mods">
-  <img src="docs/images/launcher-en-6.png" width="49%" alt="Support: updates and the top supporters">
+  <img src="docs/images/launcher-en-5.png" width="49%" alt="Mods">
+  <img src="docs/images/launcher-en-6.png" width="49%" alt="Support: updates and the supporters">
 </p>
 <p align="center">
   <img src="docs/images/launcher-pt-1.png" width="49%" alt="Em português: início">
@@ -341,7 +341,7 @@ a lower resolution, or with a slower processor, as more frames a second.
 ## Measuring performance
 
 `CLANCY_METRICS=<file.csv>` (the *Record frame times and memory* box on the
-Advanced tab) writes one line per frame:
+Support page, under Advanced) writes one line per frame:
 
 | Columns | What they hold |
 |---|---|
