@@ -195,7 +195,6 @@ pub struct App {
     key_wait: Option<(usize, bool)>,
     /// What the key editor's last change did.
     key_note: String,
-    /// The Support page shows the advanced options.
 }
 
 /// The Game options page's state: F10's catalogue (asked of `clancy.exe` once a language) and
