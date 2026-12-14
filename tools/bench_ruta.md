@@ -50,3 +50,9 @@ Guardar el `play.log` con nombre `AAAA-MM-DD_<build>_<cambio>.log` y la salida d
 Comparar: mediana y p10 de fps del mundo, % del tiempo con VRAM sobre el budget, pausas del pager,
 p99 entre Presents. Una diferencia de mediana menor a ~3 % entre corridas separadas es ruido
 (SUPUESTO hasta medir dos corridas iguales); para efectos chicos usar CLANCY_AB.
+
+## Frente medicion (v2-lead-medicion)
+
+El protocolo corto de 10 min con la camara girando sola (CLANCY_INPUT_SCRIPT), el boton
+"Jugar benchmark" de la cabina y el analisis comparable por escena (`tools/leapfrog_analisis.py`)
+estan en `docs/LEAD_MEDICION.md`. Esta ruta larga sigue sirviendo para medir streaming en movimiento.
