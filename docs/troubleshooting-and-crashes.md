@@ -56,6 +56,11 @@ Match the **`+0x...`** offset after `dll` to the table below:
   3. If it still happens and the card has room (the `card memory` line in `play.log` shows its use below its budget), raise *Streaming budget* a few hundred MB above the automatic value at a time.
   4. On 16 GB RAM PCs, give Windows a page file of 16 GB or more on an SSD (one report was nearly out of commit at the crash).
 
+### `+0x4da6315` — Crashes When the Game Cannot Read Its Files
+- **Exact Cause:** The title ends itself when a read of its own data fails. Either the drive the game is on stopped answering (a USB drive, a loose cable, a failing drive), or a game file is damaged. The crash report names the read (`the read that failed: <file> at <place>, <why>`), and `play.log` has it as `dstorage: request failed`.
+- **What clancy does:** A read its drive did not answer is tried again for about 6 seconds, with the file opened anew; data that does not unpack is read once more. `play.log` says when a second try was good: then the drive or the PC's memory is not reliable.
+- **Fix:** *The drive stopped answering:* check the cable or the USB port and the drive's health, or move the game to another drive. *The file is damaged:* restore that file from a complete game package; if it comes back damaged elsewhere, test the PC's memory.
+
 ### `+0x2215c35` or `+0x23cf683` — Freeze for 30 Seconds Followed by Crash
 - **Exact Cause:** The title's 30-second hang watchdog fired because the main loop stalled (usually heavy first-time shader compilation or disk I/O stall).
 - **To see what stalled:** `CLANCY_STACKS_AT_KILL=1` (launcher: *Advanced > More variables*) prints every thread's stack at the kill. **To ride out a stall:** `CLANCY_TITLE_WATCHDOG=0` tells the watchdog to quit (a real hang then no longer ends by itself).

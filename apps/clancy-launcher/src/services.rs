@@ -39,6 +39,9 @@ pub fn crash_hint(what: &str) -> &'static str {
         "hint_device_removed"
     } else if w.contains("+0x23cf683") {
         "hint_load_crash"
+    } else if w.contains("+0x4da6315") {
+        // (the report's line on the read, which `newest_in` adds)
+        if w.contains("the drive stopped answering") { "hint_drive_gone" } else { "hint_game_file" }
     } else if w.contains("+0x2219650") {
         "hint_series_s_native"
     } else if ["0x8007000e", "out of memory", "e_outofmemory"].iter().any(|k| w.contains(k)) {
@@ -55,7 +58,12 @@ fn newest_in(text: &str) -> Option<Crash> {
             && let Some((n, _)) = rest.split_once(',')
             && let Ok(when) = n.trim().parse::<i64>()
         {
-            return Some(Crash { when, what: lines.get(i + 1).map_or(String::new(), |l| l.trim().to_owned()) });
+            let mut what = lines.get(i + 1).map_or(String::new(), |l| l.trim().to_owned());
+            // Which read of the game's files failed, where the report says it (1.9.1).
+            if let Some(read) = lines[i + 1..].iter().find_map(|l| l.trim().strip_prefix("the read that failed: ")) {
+                what.push_str(&format!(" ({read})"));
+            }
+            return Some(Crash { when, what });
         }
     }
     None
@@ -253,6 +261,11 @@ mod hint_tests {
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x23cf683 (write 0x0: nothing mapped there)"), "hint_load_crash");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x2219650"), "hint_series_s_native");
         assert_eq!(crash_hint("allocation failed: E_OUTOFMEMORY"), "hint_memory");
-        assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image.dll+0x4da6315"), "hint_generic");
+        assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image.dll+0x1234567"), "hint_generic");
+        assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315"), "hint_game_file");
+        let log = "unix time 5, process 1\nclancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315\n  known cause: x\n  the read that failed: a.rpf at 64, the drive stopped answering (0x800701b1)\n  rax 0x2\n";
+        let crash = super::newest_in(log).unwrap();
+        assert!(crash.what.ends_with("+0x4da6315 (a.rpf at 64, the drive stopped answering (0x800701b1))"), "{}", crash.what);
+        assert_eq!(crash_hint(&crash.what), "hint_drive_gone");
     }
 }
