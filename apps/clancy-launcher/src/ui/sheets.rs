@@ -28,6 +28,8 @@ const SECTIONS: [(&str, Color32); 8] = [
 ];
 /// The Launcher section (the update note opens it).
 pub const SECTION_LAUNCHER: usize = 6;
+/// The Smoothness section (frame generation; the 8 GB note opens it).
+pub const SECTION_SMOOTH: usize = 1;
 
 /// How a panel comes in: fast, then slowing.
 fn ease(t: f32) -> f32 {
@@ -587,6 +589,7 @@ impl App {
                 row(ui, self.t("p_nv_heap"), &note, layer.is_some(), |ui| heap = button(ui, self.t("b_show_file"), false, 100.0, 30.0).clicked());
             }
             row(ui, self.t("t_cache"), self.t("t_cache_note"), layer.is_some(), |ui| cache = button(ui, self.t("b_clear"), false, 100.0, 30.0).clicked());
+            self.prepare_row(ui);
             self.tdr_row(ui);
             self.toggle_row(ui, "perf_panel", "perf", "perf_note", true);
             self.toggle_row(ui, "metrics", "metrics", "metrics_note", true);
@@ -747,6 +750,10 @@ impl App {
             notice(ui, self.t("native_series_s"), pal::WARN);
         } else if !up.ends_with(" native") && up != "game taa" {
             notice(ui, self.t("upscaling_note"), pal::AQUA);
+        }
+        // Clancy 1.8.4: frame generation on a card of 8 GB or less.
+        if self.fg_on_small_card() {
+            notice(ui, self.t("fg_small_card"), pal::WARN);
         }
     }
 

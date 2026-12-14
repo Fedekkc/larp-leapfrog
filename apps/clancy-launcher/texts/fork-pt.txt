@@ -1,5 +1,6 @@
 # larp-leapfrog: the fork's texts, looked up before the base file of the language (a key here
 # replaces the base one). English and Spanish complete; Portuguese partial (English for the rest).
+a_fg_small = Geração de quadros numa placa de 8 GB: pode faltar memória de vídeo
 a_fork_installed = larp-leapfrog {0} instalado nesta pasta
 adopt_banner = Esta pasta é do Clancy: bin\\clancy.exe não é o do larp-leapfrog
 adopt_banner_note = Instale o fork aqui: os arquivos do Clancy ficam no backup e dá para voltar.
