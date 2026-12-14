@@ -19,6 +19,7 @@ mod fork;
 mod glass;
 mod keymap;
 mod lastrun;
+mod medicion;
 mod mods;
 mod nativekeys;
 mod options;

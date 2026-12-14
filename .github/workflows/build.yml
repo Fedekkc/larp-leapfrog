@@ -108,6 +108,11 @@ jobs:
       - name: Tests (sin GPU)
         run: cargo test --locked --release --workspace --no-fail-fast
 
+      # [frente medicion] tools/leapfrog_analisis.py: los mismos numeros que la cabina (lastrun.rs).
+      - name: Tests de tools (Python)
+        shell: pwsh
+        run: python tools/tests_medicion/test_leapfrog_analisis.py
+
   # [frente shaders] El mismo programa con --features diagnostics (CLANCY_GPU_TIMING mide cada lista
   # por separado y nombra los programas mas lentos; docs/LEAD_SHADERS.md). Solo para UNA corrida de
   # tiempos por programa: es mas lento que el normal. Zip aparte, artefacto aparte.

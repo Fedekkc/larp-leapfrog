@@ -12,7 +12,7 @@ use super::{App, Check, Sheet, Then, Work};
 use crate::glass::{self, pal};
 use crate::paths::{self, GameExe, Kind};
 use crate::texts::fmt;
-use crate::{deps, fork, play, services, system, win_fx};
+use crate::{deps, fork, medicion, play, services, system, win_fx};
 
 /// The Settings panel's sections: their text key and colour. Two columns where it is wide.
 const SECTIONS: [(&str, Color32); 8] = [
@@ -300,6 +300,7 @@ impl App {
 
     fn sheet_perf(&mut self, ui: &mut egui::Ui) {
         self.perf_last_run(ui);
+        self.perf_medicion(ui);
         // The suggestion for this PC.
         let note = match &self.hw {
             Some(hw) => fmt(
@@ -332,6 +333,68 @@ impl App {
         self.perf_upkeep(ui);
     }
 
+    /// [medicion] The profiles for 8 GB cards (applied together, undone from their backup), the
+    /// 10-minute benchmark and where its logs go (`medicion.rs`, docs/LEAD_MEDICION.md).
+    fn perf_medicion(&mut self, ui: &mut egui::Ui) {
+        let has = self.root.layer.is_some();
+        let ini = self.root.ini();
+        let backup = medicion::backup_path(&ini);
+        let now = medicion::current(&self.s);
+        let values: Vec<String> = medicion::PROFILES.iter().map(|p| p.id.to_owned()).collect();
+        let labels: Vec<String> = medicion::PROFILES.iter().map(|p| self.t(&format!("mz_p_{}", p.id)).to_owned()).collect();
+        let mut cur = now.unwrap_or("").to_owned();
+        let (mut picked, mut undo, mut bench, mut folder) = (false, false, false, false);
+        let state = match now {
+            Some(id) => fmt(self.t("mz_now"), &[self.t(&format!("mz_p_{id}"))]),
+            None => self.t("mz_now_custom").to_owned(),
+        };
+        let note = format!("{}\n{state}", self.t(&format!("mz_note_{}", if cur.is_empty() { "custom" } else { cur.as_str() })));
+        group(ui, self.t("mz_group"), pal::LIME, |ui| {
+            look::row_under(ui, self.t("mz_profile"), &note, true, |ui| {
+                picked = look::segmented(ui, "mz-profile", &values, &labels, &mut cur);
+            });
+            let has_backup = backup.is_file();
+            row(ui, self.t("mz_undo"), self.t(if has_backup { "mz_undo_note" } else { "mz_undo_none" }), has_backup, |ui| {
+                undo = button(ui, self.t("mz_b_undo"), false, 100.0, 32.0).clicked();
+            });
+            row(ui, self.t("mz_bench"), self.t("mz_bench_note"), has, |ui| {
+                bench = button(ui, self.t("mz_b_bench"), true, 140.0, 32.0).clicked();
+            });
+            self.toggle_row(ui, "lf_bench_camera", "mz_camera", "mz_camera_note", has);
+            row(ui, self.t("mz_report"), self.t("mz_report_note"), has, |ui| {
+                folder = button(ui, self.t("mz_b_folder"), false, 100.0, 32.0).clicked();
+            });
+        });
+        if picked && Some(cur.as_str()) != now {
+            match medicion::apply(&mut self.s, &cur, &backup) {
+                Ok(changed) => {
+                    let lines: Vec<String> = changed.iter().map(|(k, a, b)| format!("{k}: {a}  ->  {b}")).collect();
+                    let name = self.t(&format!("mz_p_{cur}"));
+                    self.say(fmt(self.t("mz_applied"), &[name, &lines.join("\n"), &backup.display().to_string()]), Kind::Info);
+                }
+                Err(e) => self.say(fmt(self.t("mz_not_applied"), &[&backup.display().to_string(), &e.to_string()]), Kind::Warning),
+            }
+        }
+        if undo {
+            match medicion::undo(&mut self.s, &backup) {
+                Ok(true) => self.say(self.t("mz_undone"), Kind::Info),
+                Ok(false) => {}
+                Err(e) => self.say(fmt(self.t("mz_not_applied"), &[&backup.display().to_string(), &e.to_string()]), Kind::Warning),
+            }
+        }
+        if folder && let Some(l) = &self.root.layer {
+            let d = l.home.join("logs").join("bench");
+            let _ = std::fs::create_dir_all(&d);
+            paths::open(&d.display().to_string());
+        }
+        if bench {
+            self.bench_at = Some(std::time::Instant::now());
+            self.sheet = Sheet::None;
+            let ctx = ui.ctx().clone();
+            self.play(&ctx, 0);
+        }
+    }
+
     /// The last game, line by line, and the logs.
     fn perf_last_run(&mut self, ui: &mut egui::Ui) {
         let crash = services::last_crash(self.root.layer.as_ref());
@@ -349,10 +412,30 @@ impl App {
                 if let Some(ms) = l.gpu_ms {
                     facts.push((pal::AQUA, fmt(self.t("p_gpu"), &[&self.num(&format!("{ms:.1}"))])));
                 }
+                // [medicion] Corrected by scene: the standard fps and the run's trend.
+                if let Some(std) = l.fps_std {
+                    let trend = match (l.drop_pct, l.trend_pct_h) {
+                        (Some(d), Some(h)) => fmt(
+                            self.t(if l.drop_15 { "mz_trend_15" } else { "mz_trend_half" }),
+                            &[&self.num(&format!("{d:+.0}")), &self.num(&format!("{h:+.0}")), &self.num(&format!("{:.1}", l.fps_first.unwrap_or(0.0))), &self.num(&format!("{:.1}", l.fps_last.unwrap_or(0.0)))],
+                        ),
+                        _ => self.t("mz_trend_short").to_owned(),
+                    };
+                    let tone = if l.drop_pct.is_some_and(|d| d <= -10.0) { pal::WARN } else { pal::AQUA };
+                    facts.push((tone, fmt(self.t("mz_p_std"), &[&self.num(&format!("{std:.1}")), &trend])));
+                }
                 if let (Some(peak), Some(med), Some(b)) = (l.vram_peak_mb, l.vram_median_mb, l.vram_budget_mb) {
                     let over = l.vram_over_pct.unwrap_or(0.0);
                     let tone = if over >= 5.0 { pal::WARN } else { pal::LIME };
                     facts.push((tone, fmt(self.t("p_vram"), &[&peak.to_string(), &med.to_string(), &b.to_string(), &format!("{over:.0}")])));
+                }
+                if let Some(over) = l.over_mb {
+                    let ends = match (l.over_first, l.over_last) {
+                        (Some(a), Some(b)) => fmt(self.t("mz_over_ends"), &[&format!("{a:+.0}"), &format!("{b:+.0}")]),
+                        _ => String::new(),
+                    };
+                    let tone = if over > 0.0 { pal::WARN } else { pal::LIME };
+                    facts.push((tone, fmt(self.t("mz_p_over"), &[&format!("{over:+.0}"), &ends, &format!("{:.0}", l.shared_mb.unwrap_or(0.0))])));
                 }
                 let fg = match (l.fg_ratio, l.fsr_pictures, &l.fg_mode) {
                     (Some(r), _, m) => fmt(self.t("p_fg_xess"), &[&self.num(&format!("{r:.2}")), &l.xess_generating.to_string(), &l.xess_windows.to_string(), m.as_deref().unwrap_or("XeSS")]),

@@ -12,12 +12,25 @@
 //! - frame generation: XeSS's `P presents a second, S pictures shown` (generating where S > 1.2 P),
 //!   FSR's `AMD's swap chain showed N pictures a second`, and the mode the layer started with.
 //! - a crash of the card: `device removed`, `DEVICE_REMOVED`, `0x887A0005/6`, `host GPU failure`.
+//! - [frente medicion] the scene-normalized numbers of `tools/leapfrog_analisis.py` (the same
+//!   bins, standard mix, fit and windows, so that the cockpit and the report agree): the fps on
+//!   the standard mix of scenes ([`STD_MIX`]) and the trend of the run corrected by scene (each
+//!   world line's ms/frame against the median of its draws bin), and the card's memory over its
+//!   budget at the start and at the end.
 
 use std::path::Path;
 
 /// Draws a frame above which a frame line is of the world, not of a menu or a loading screen
 /// (`WORLD_DRAWS` of `sessionwatch.rs`, the script's `--draws`).
 pub const WORLD_DRAWS: u32 = 1000;
+
+/// Draws a frame: the bins' lower bounds (`BINS` of `tools/leapfrog_analisis.py`).
+pub const BINS: [u32; 11] = [1000, 2000, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 7000, 8000];
+/// The standard mix of scenes, % of the world's lines in each bin: the three long runs on the
+/// RX 6600 (December 2026, 2546 lines). `STD_MIX` of the script.
+pub const STD_MIX: [f64; 11] = [6.4, 13.1, 7.1, 9.4, 8.3, 7.4, 8.5, 6.9, 16.2, 10.2, 6.5];
+/// Lines a bin needs to count.
+const MIN_BIN: usize = 6;
 
 /// The most of the log read (its end): a session of hours stays far below.
 const MOST_BYTES: u64 = 64 << 20;
@@ -51,6 +64,134 @@ pub struct LastRun {
     pub removed_lines: usize,
     /// Minutes between the first and the last time stamp.
     pub minutes: f64,
+    /// [medicion] fps on the standard mix of scenes ([`STD_MIX`]): INFERRED.
+    pub fps_std: Option<f64>,
+    /// The run's trend corrected by scene, % an hour (least squares).
+    pub trend_pct_h: Option<f64>,
+    /// The end against the start, corrected by scene (%), and the windows: the first and last
+    /// 15 minutes of the world (`true`) when it lasted 40 or more, else its two halves.
+    pub drop_pct: Option<f64>,
+    pub drop_15: bool,
+    /// Raw fps in those windows (medians).
+    pub fps_first: Option<f64>,
+    pub fps_last: Option<f64>,
+    /// The card's memory over its budget in the world (MB, medians): all of it, the start, the end.
+    pub over_mb: Option<f64>,
+    pub over_first: Option<f64>,
+    pub over_last: Option<f64>,
+    /// The PC's memory shared with the card in use, median in the world (MB): the spill to RAM.
+    pub shared_mb: Option<f64>,
+}
+
+/// A world line: seconds since the log's first stamp, fps, ms a frame, draws, the card's memory
+/// over its budget and the shared in use (from the memory line after it).
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    t: f64,
+    fps: f64,
+    ms: f64,
+    draws: u32,
+    over: Option<f64>,
+    shared: Option<f64>,
+}
+
+fn bin_of(draws: u32) -> Option<usize> {
+    BINS.iter().rposition(|&lo| draws >= lo)
+}
+
+/// Slope and intercept by least squares; `None` under 3 points or with x constant.
+fn linfit(pts: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let n = pts.len() as f64;
+    if pts.len() < 3 {
+        return None;
+    }
+    let mx = pts.iter().map(|p| p.0).sum::<f64>() / n;
+    let my = pts.iter().map(|p| p.1).sum::<f64>() / n;
+    let sxx: f64 = pts.iter().map(|p| (p.0 - mx).powi(2)).sum();
+    if sxx == 0.0 {
+        return None;
+    }
+    let b = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>() / sxx;
+    Some((b, my - b * mx))
+}
+
+/// The scene-normalized numbers of the world's lines, as the script reckons them.
+fn normalized(r: &mut LastRun, w: &[Sample]) {
+    let mut ms_of: Vec<Vec<f64>> = vec![Vec::new(); BINS.len()];
+    let mut draws_of: Vec<Vec<f64>> = vec![Vec::new(); BINS.len()];
+    for s in w {
+        if let Some(k) = bin_of(s.draws) {
+            ms_of[k].push(s.ms);
+            draws_of[k].push(f64::from(s.draws));
+        }
+    }
+    let expected: Vec<Option<f64>> = ms_of.iter_mut().map(|v| if v.len() >= MIN_BIN { median(v) } else { None }).collect();
+    // ms = a + b draws over the bins' medians, each weighted by its lines (50 at most).
+    let mut pts = Vec::new();
+    let mut xs = Vec::new();
+    for k in 0..BINS.len() {
+        if let (Some(ms), Some(d)) = (expected[k], median(&mut draws_of[k])) {
+            pts.extend(std::iter::repeat_n((d, ms), ms_of[k].len().min(50)));
+            xs.push(d);
+        }
+    }
+    let fit = linfit(&pts).filter(|_| xs.len() >= 3).map(|(b, a)| {
+        let lo = xs.iter().copied().fold(f64::MAX, f64::min);
+        let hi = xs.iter().copied().fold(f64::MIN, f64::max);
+        (a, b, lo, hi)
+    });
+    let mut tot = 0.0;
+    let mut whole = true;
+    for (k, w) in STD_MIX.iter().enumerate() {
+        let ms = expected[k].or_else(|| {
+            let lo = f64::from(BINS[k]);
+            let hi = BINS.get(k + 1).map_or(lo * 1.15, |&h| f64::from(h));
+            let c = (lo + hi) / 2.0;
+            fit.filter(|f| f.2 * 0.85 <= c && c <= f.3 * 1.15).map(|f| f.0 + f.1 * c)
+        });
+        match ms {
+            Some(ms) => tot += w / 100.0 * ms,
+            None => whole = false,
+        }
+    }
+    if whole && tot > 0.0 {
+        r.fps_std = Some(1000.0 / tot);
+    }
+    // The trend: each line's expected ms (its bin's median) over its own.
+    let idx: Vec<(f64, f64)> = w.iter().filter_map(|s| Some((s.t / 60.0, expected[bin_of(s.draws)?]? / s.ms))).collect();
+    let mut over_all: Vec<f64> = w.iter().filter_map(|s| s.over).collect();
+    r.over_mb = median(&mut over_all);
+    let mut shared: Vec<f64> = w.iter().filter_map(|s| s.shared).collect();
+    r.shared_mb = median(&mut shared);
+    if idx.len() < 24 || w.is_empty() {
+        return;
+    }
+    if let Some((b, _)) = linfit(&idx) {
+        r.trend_pct_h = Some((b * 60.0 * 100.0 * 10.0).round() / 10.0);
+    }
+    let (first, last) = (w[0].t, w[w.len() - 1].t);
+    let span = last - first;
+    let (end_a, start_b) = if span >= 40.0 * 60.0 {
+        r.drop_15 = true;
+        (first + 15.0 * 60.0, last - 15.0 * 60.0)
+    } else if span >= 10.0 * 60.0 {
+        (first + span / 2.0, first + span / 2.0)
+    } else {
+        return;
+    };
+    let mut a: Vec<f64> = idx.iter().filter(|p| p.0 * 60.0 <= end_a).map(|p| p.1).collect();
+    let mut b: Vec<f64> = idx.iter().filter(|p| p.0 * 60.0 >= start_b).map(|p| p.1).collect();
+    if a.len() >= 6 && b.len() >= 6 {
+        r.drop_pct = Some(((median(&mut b).unwrap_or(1.0) / median(&mut a).unwrap_or(1.0) - 1.0) * 1000.0).round() / 10.0);
+    }
+    let pick = |early: bool, f: &dyn Fn(&Sample) -> Option<f64>| {
+        let mut v: Vec<f64> = w.iter().filter(|s| if early { s.t <= end_a } else { s.t >= start_b }).filter_map(f).collect();
+        median(&mut v)
+    };
+    r.fps_first = pick(true, &|s| Some(s.fps));
+    r.fps_last = pick(false, &|s| Some(s.fps));
+    r.over_first = pick(true, &|s| s.over);
+    r.over_last = pick(false, &|s| s.over);
 }
 
 impl LastRun {
@@ -134,6 +275,12 @@ fn memory_line(line: &str) -> Option<(u32, u32)> {
     Some((used.trim().parse().ok()?, budget.trim().parse().ok()?))
 }
 
+/// The card memory line's PC memory shared with the card in use (MB).
+fn shared_of(line: &str) -> Option<f64> {
+    let at = line.find("the PC's shared with the card in use ")? + "the PC's shared with the card in use ".len();
+    line[at..].split_once(" MB")?.0.trim().parse().ok()
+}
+
 /// XeSS's line: Presents and pictures a second.
 fn xess_line(line: &str) -> Option<(f64, f64)> {
     let at = line.find("XeSS frame generation: ")? + "XeSS frame generation: ".len();
@@ -208,21 +355,35 @@ pub fn parse(text: &str) -> LastRun {
     let (mut used, mut budget, mut over) = (Vec::new(), Vec::new(), 0usize);
     let (mut ratios, mut fsr) = (Vec::new(), Vec::new());
     let (mut first, mut last) = (None, None);
+    // [medicion] the world's lines, with the time from the first stamp (past midnight: a day on).
+    let (mut world, mut prev, mut wraps, mut now, mut last_world) = (Vec::<Sample>::new(), None::<f64>, 0.0, 0.0, false);
     for raw in text.lines() {
         let line = plain(raw);
         if let Some(t) = stamp(&line) {
+            if prev.is_some_and(|p| t + 3600.0 < p) {
+                wraps += 86_400.0;
+            }
+            prev = Some(t);
+            now = t + wraps - first.unwrap_or(t);
             first.get_or_insert(t);
             last = Some(t);
         }
         if let Some((f, g, draws)) = frame_line(&line) {
+            last_world = draws > WORLD_DRAWS;
             if draws > WORLD_DRAWS {
                 r.world_lines += 1;
                 fps.push(f);
                 gpu.push(g);
+                let ms = number_before(&line, " ms/frame (").filter(|m| *m > 0.0).unwrap_or(1000.0 / f.max(0.1));
+                world.push(Sample { t: now, fps: f, ms, draws, over: None, shared: None });
             } else {
                 r.other_lines += 1;
             }
         } else if let Some((u, b)) = memory_line(&line) {
+            if last_world && let Some(s) = world.last_mut() {
+                s.over = Some(f64::from(u) - f64::from(b));
+                s.shared = shared_of(&line);
+            }
             used.push(f64::from(u));
             budget.push(f64::from(b));
             over += usize::from(u > b);
@@ -254,6 +415,7 @@ pub fn parse(text: &str) -> LastRun {
     }
     r.fg_ratio = median(&mut ratios);
     r.fsr_pictures = median(&mut fsr);
+    normalized(&mut r, &world);
     if let (Some(a), Some(b)) = (first, last) {
         // A run past midnight: the clock went round once.
         let span = if b >= a { b - a } else { b + 86_400.0 - a };
@@ -300,6 +462,28 @@ mod tests {
         assert_eq!(r.removed_lines, 2);
         assert!(r.removed.as_deref().unwrap().contains("host GPU failure"));
         assert!((r.minutes - (18.0 * 3600.0 + 57.0 * 60.0 + 5.1 - (18.0 * 3600.0 + 47.0 * 60.0 + 6.671854)) / 60.0).abs() < 1e-6);
+    }
+
+    /// [medicion] An hour in the world over five kinds of scene, the frames 10 % slower at the
+    /// end than at the start for the same scene: the trend corrected by scene sees it.
+    #[test]
+    fn the_trend_is_corrected_by_scene() {
+        let mut log = String::new();
+        for i in 0..720u32 {
+            let t = f64::from(i) * 5.0;
+            let draws = [1500u32, 2500, 4200, 6500, 8500][(i % 5) as usize];
+            let ms = (30.0 + 0.004 * f64::from(draws)) * (1.0 + 0.1 * t / 3600.0);
+            let (h, m, s) = (10 + i * 5 / 3600, (i * 5 / 60) % 60, (i * 5) % 60);
+            log.push_str(&format!("2026-12-14T{h:02}:{m:02}:{s:02}.000000Z  INFO clancy_gpu::host: {:.1} fps, {ms:.1} ms/frame (1.0 ms preparing: copies 0.1 ms 0.1 MB; 9.0 ms on the GPU; 0.0 ms copying back 0.0 MB), {draws} draws/frame; dropped per frame: 0\n", 1000.0 / ms));
+            log.push_str(&format!("2026-12-14T{h:02}:{m:02}:{s:02}.000000Z  INFO clancy_gpu::host:   card memory, the system's count: the card's own in use {} MB of a budget of 6700 MB, the PC's shared with the card in use 900 MB of 15000 MB\n", 7400 + i / 2));
+        }
+        let r = parse(&log);
+        assert!(r.fps_std.is_some_and(|f| (15.0..25.0).contains(&f)), "{:?}", r.fps_std);
+        assert!(r.drop_15);
+        assert!(r.drop_pct.is_some_and(|d| (-9.0..-4.0).contains(&d)), "{:?}", r.drop_pct);
+        assert!(r.trend_pct_h.is_some_and(|h| (-12.0..-6.0).contains(&h)), "{:?}", r.trend_pct_h);
+        assert!(r.over_last.unwrap() > r.over_first.unwrap());
+        assert_eq!(r.shared_mb, Some(900.0));
     }
 
     #[test]

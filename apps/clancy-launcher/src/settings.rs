@@ -86,6 +86,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // [larp-leapfrog] The fork just installed over a folder of Clancy (`<version>|<backup>`),
     // said once at the next start.
     ("lf_installed", ""),
+    // [larp-leapfrog, medicion] The benchmark's camera turned by its script (on) or still (off).
+    ("lf_bench_camera", "on"),
 ];
 
 /// The keys a Reset puts back to their defaults: every choice of the pages (the game folder is

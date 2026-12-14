@@ -804,7 +804,12 @@ fn stream_budget(value: &str) -> Option<u32> {
 /// Starts the game with the choices `s`. Ok: the game's settings files that could not be
 /// written, each with why (none: all were); the game starts with those as they were.
 pub fn start(s: &Settings, layer: &Layer) -> anyhow::Result<Vec<String>> {
-    launch(s, layer, false).map(|(unwritten, _)| unwritten)
+    launch(s, layer, false, &[]).map(|(unwritten, _)| unwritten)
+}
+
+/// [larp-leapfrog, medicion] [`start`] with more variables (the benchmark's input script).
+pub fn start_with(s: &Settings, layer: &Layer, more: &[(String, String)]) -> anyhow::Result<Vec<String>> {
+    launch(s, layer, false, more).map(|(unwritten, _)| unwritten)
 }
 
 /// Starts the game only to make its shaders (`CLANCY_PRELOAD=1`): it makes every pipeline the
@@ -812,7 +817,7 @@ pub fn start(s: &Settings, layer: &Layer) -> anyhow::Result<Vec<String>> {
 /// that the next game is not held compiling them (after a driver update, say). Its output goes
 /// to `logs\prepare.log` and `logs\prepare-out.log`, the last game's logs kept.
 pub fn prepare(s: &Settings, layer: &Layer) -> anyhow::Result<std::process::Child> {
-    launch(s, layer, true).map(|(_, child)| child)
+    launch(s, layer, true, &[]).map(|(_, child)| child)
 }
 
 /// Whether earlier games left a list of pipelines for [`prepare`] to make.
@@ -827,7 +832,7 @@ pub fn native_keys_active(s: &Settings) -> bool {
     s.on("native_keys") && !game.is_empty() && crate::nativekeys::installed(Path::new(game))
 }
 
-fn launch(s: &Settings, layer: &Layer, preload: bool) -> anyhow::Result<(Vec<String>, std::process::Child)> {
+fn launch(s: &Settings, layer: &Layer, preload: bool, more: &[(String, String)]) -> anyhow::Result<(Vec<String>, std::process::Child)> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut unwritten = Vec::new();
@@ -881,6 +886,10 @@ fn launch(s: &Settings, layer: &Layer, preload: bool) -> anyhow::Result<(Vec<Str
         }
     }
     let mut env = environment(s, layer, id.is_some(), &crate::paths::stamp_now());
+    for (k, v) in more {
+        env.retain(|(n, _)| !n.eq_ignore_ascii_case(k));
+        env.push((k.clone(), v.clone()));
+    }
     if preload {
         env.retain(|(k, _)| k != "CLANCY_PRELOAD");
         env.push(("CLANCY_PRELOAD".to_owned(), "1".to_owned()));
