@@ -124,7 +124,7 @@ file is the genuine one (its digital signature and its fingerprint):
 | NVIDIA DLSS (NVIDIA RTX cards only; skipped on other cards) | NVIDIA (GitHub) | Recommended on RTX |
 
 Answer **Yes**: the download runs inside the window and it tells you when it
-is done (about 95 MB, only once). The *Get it* buttons on the **Status** panel
+is done (about 120 MB, 240 MB on an NVIDIA card, only once). The *Get it* buttons on the **Status** panel
 fetch a file again one at a time.
 
 ### Step 4 - NVIDIA cards only: raise the driver's shader heap

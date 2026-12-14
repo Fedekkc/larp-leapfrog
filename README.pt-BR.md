@@ -61,7 +61,7 @@ arquivo):
 | NVIDIA DLSS (só placas NVIDIA RTX; nas outras é pulado) | NVIDIA (GitHub) | Recomendado em RTX |
 
 Responda **Sim**: o download roda dentro da janela, que avisa quando terminar
-(uns 95 MB, uma vez só). Os botões **Baixar** do painel **Status** baixam de
+(uns 120 MB, 240 MB numa placa NVIDIA, uma vez só). Os botões **Baixar** do painel **Status** baixam de
 novo um arquivo de cada vez.
 
 ### Passo 4 - Só placas NVIDIA: aumente o espaço de shaders do driver
