@@ -1419,15 +1419,25 @@ fn skip_unbuilt() -> bool {
 /// ([`compact_prebuilt`]): built with `ALLOW_COMPACTION` when the title does not update them,
 /// and copied in the compacting mode into a range of their compacted size once the card has
 /// written it. A compacted structure is the same structure (D3D12: a compacting copy keeps
-/// what a trace finds), in less of the card's memory. `CLANCY_RT_COMPACT_PREBUILT=0` turns it
-/// off.
+/// what a trace finds), in less of the card's memory. Off on RX 9000 cards
+/// ([`compaction_asked`]); `CLANCY_RT_COMPACT_PREBUILT` 0 or 1 says it for any card.
 fn compact_prebuilt_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("CLANCY_RT_COMPACT_PREBUILT").map_or(true, |v| v.trim() != "0");
-        tracing::info!(on, "host ray tracing: prebuilt structures compacted (CLANCY_RT_COMPACT_PREBUILT)");
+        let asked = std::env::var("CLANCY_RT_COMPACT_PREBUILT").ok();
+        let rdna4 = crate::amdgen::first_card_is_rdna4();
+        let on = compaction_asked(asked.as_deref(), rdna4);
+        tracing::info!(on, rdna4, "host ray tracing: prebuilt structures compacted (CLANCY_RT_COMPACT_PREBUILT)");
         on
     })
+}
+
+/// [`compact_prebuilt_on`] for what the variable says: 0 off, anything else on; unset, on but
+/// for an RX 9000 card (RDNA 4). The title's async compute runs there (the recording threads
+/// are its own five, `subrender.rs` of the program) and a player's card stopped in these copies
+/// on that queue. Off until the copies' order behind the builds is confirmed on such a card.
+fn compaction_asked(variable: Option<&str>, rdna4: bool) -> bool {
+    variable.map_or(!rdna4, |v| v.trim() != "0")
 }
 
 /// Prebuilt structures compacted: how many, their bytes before and after.
@@ -6965,6 +6975,16 @@ mod compaction_tests {
         list.release();
         assert_eq!(Arc::strong_count(&old), 1);
         end(at);
+    }
+
+    #[test]
+    fn rx_9000_cards_compact_only_when_asked() {
+        assert!(compaction_asked(None, false));
+        assert!(!compaction_asked(None, true));
+        for rdna4 in [false, true] {
+            assert!(compaction_asked(Some("1"), rdna4));
+            assert!(!compaction_asked(Some(" 0 "), rdna4));
+        }
     }
 
     #[test]
