@@ -17,6 +17,8 @@
 mod font;
 pub mod perf;
 mod sensors;
+/// [fork] The card's figures once a minute (`crate::forksesion`).
+pub(crate) use sensors::{ForkCard, fork_card};
 mod painted;
 pub mod panels;
 

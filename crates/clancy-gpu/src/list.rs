@@ -1120,6 +1120,8 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     let _zone = clancy_tracy::zone_fine!("list: barrier");
+    // [fork] The title's barriers a frame (`CLANCY_FORK_SESSION_PROBE`; nothing while off).
+    crate::forksesion::barriers(count);
     if let Some(list) = host_list(this)
         && !barriers.is_null()
     {

@@ -15128,6 +15128,8 @@ impl Meter {
         crate::overlay::perf::second(busy, copy_mb);
         crate::hostmem::second();
         crate::sessionwatch::second(elapsed.as_secs_f64(), fps, gpu, draws);
+        // [fork] (`CLANCY_FORK_SESSION_PROBE`): the long session's probe, a line a minute.
+        crate::forksesion::second(elapsed.as_secs_f64(), frames, gpu, draws);
         crate::heapfeed::line(frames);
         copy_line(frames);
         presents_ahead_line();
