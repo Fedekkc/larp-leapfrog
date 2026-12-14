@@ -125,6 +125,8 @@ mod forkswap;
 mod forkvram;
 /// [fork] VRAM liberador: cold textures' residency priority lowered over the budget (`CLANCY_FORK_LIBERADOR=1`).
 mod forkfree;
+// [fork] Lead VRAM: tile heaps' priority and cold streamed-texture heaps (`CLANCY_FORK_TILES_PRIO`, `CLANCY_FORK_STREAM_COLD`).
+mod forkstream;
 pub mod resource;
 pub mod root;
 pub mod rootsize;

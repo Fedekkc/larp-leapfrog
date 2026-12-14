@@ -65,6 +65,7 @@ unsafe extern "C" {
     ) -> HRESULT;
     fn clancy_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
     fn clancy_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
+    fn clancy_d3d12ma_heap_of(texture: *mut c_void) -> *mut c_void;
 }
 
 /// The size of a heap of the pools' by default: 32 MB, half the allocator's
@@ -226,4 +227,18 @@ pub(crate) fn blocks() -> Option<[u64; 3]> {
         clancy_d3d12ma_bytes(allocator.0, &mut all, &mut taken);
     }
     Some([count, pooled, all])
+}
+
+/// [fork] The heap of the allocator's that `texture` is placed in (`crate::forkstream`,
+/// `CLANCY_FORK_STREAM_COLD=1`): `None` for a texture not placed by [`texture`] or with a heap of
+/// its own.
+pub(crate) fn heap_of(texture: &ID3D12Resource) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Heap> {
+    ALLOCATOR.get()?.as_ref()?;
+    // SAFETY: a live resource; the shim returns a heap with a reference for us, or null.
+    let raw = unsafe { clancy_d3d12ma_heap_of(texture.as_raw()) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: the reference the shim took is ours now.
+    Some(unsafe { windows::Win32::Graphics::Direct3D12::ID3D12Heap::from_raw(raw) })
 }
