@@ -298,6 +298,25 @@ pub fn install(bin: &Path, set: Set, progress: &Progress) -> Result<Vec<String>>
 mod older_dlss_tests {
     use super::*;
 
+    /// With `CLANCY_TEST_DLSS_FETCH` set: the newest DLSS's three files are fetched from NVIDIA and
+    /// checked, and a folder that lacks only Ray Reconstruction's gets that one alone.
+    #[test]
+    fn the_newest_dlss_is_fetched_and_a_missing_file_alone_completed() {
+        if std::env::var_os("CLANCY_TEST_DLSS_FETCH").is_none() {
+            return;
+        }
+        let bin = std::env::temp_dir().join(format!("clancy-dlss-newest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bin);
+        let progress: Progress = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let lines = install(&bin, Set::Dlss, &progress).unwrap();
+        assert_eq!(lines.iter().filter(|l| l.contains("installed")).count(), 3, "{lines:?}");
+        std::fs::remove_file(bin.join("dlss").join("nvngx_dlssd.dll")).unwrap();
+        let lines = install(&bin, Set::Dlss, &progress).unwrap();
+        assert_eq!(lines.iter().filter(|l| l.contains("installed")).count(), 1, "{lines:?}");
+        assert!(bin.join("dlss").join("nvngx_dlssd.dll").is_file());
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+
     /// With `CLANCY_TEST_DLSS_FETCH` set: each older DLSS is fetched from NVIDIA, checked, and the
     /// newest's frame generation copied beside it (downloads about 100 MB).
     #[test]
