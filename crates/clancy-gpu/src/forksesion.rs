@@ -8,7 +8,10 @@
 //!   temperature against the driver's warning point, fan and power (the graphics kernel's
 //!   `D3DKMTQueryAdapterInfo`, as the performance panel reads them: no vendor library), and the
 //!   process's commit, working set and handles. Costs: one atomic add per title barrier call, and a
-//!   few queries once a minute.
+//!   few queries once a minute. Since 2.4.0 the line also carries H1's part (`crate::forkh1`): copies of
+//!   title memory by place (card or PC) and the bytes asked of each a frame, `may_place`'s refusals,
+//!   and the graphics kernel's (VidMM's) figures of the process; the asks by place cost one atomic
+//!   swap per copy and frame while the probe is on.
 //! - `CLANCY_FORK_PAUSE_CAP=<fps>` (10 to 240; 0 or unset: off): after [`PAUSE_AFTER`] of frames with
 //!   under [`PAUSE_DRAWS`] draws (a pause menu, a load, the start menu), the title's presents are held
 //!   to that rate; the first frame with more draws lifts it. Logs of 1.8.2 show the pause menu at
@@ -36,7 +39,7 @@ static BARRIERS: AtomicU64 = AtomicU64::new(0);
 /// Presents held by the cap, and their ms, since the last probe line (and in all).
 static CAPPED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
-fn probe_on() -> bool {
+pub(crate) fn probe_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = std::env::var("CLANCY_FORK_SESSION_PROBE").is_ok_and(|v| v.trim() == "1");
@@ -287,6 +290,7 @@ pub(crate) fn second(secs: f64, frames: f64, gpu_ms: f64, draws: f64) {
         ],
     };
     let text = line(p, &figures, p.rt);
+    let frames = p.frames;
     *p = Probe {
         minutes: p.minutes,
         dispatched,
@@ -294,7 +298,10 @@ pub(crate) fn second(secs: f64, frames: f64, gpu_ms: f64, draws: f64) {
         ..Probe::default()
     };
     drop(slot);
-    tracing::info!("{text}");
+    // [fork] H1 (`crate::forkh1`, docs/H1.md): copies of title memory by place and VidMM's figures,
+    // gathered with no lock of the probe held.
+    let h1 = crate::forkh1::probe_part(frames);
+    tracing::info!("{text}; {h1}");
 }
 
 #[cfg(test)]

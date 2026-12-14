@@ -11,6 +11,8 @@ Imprime, por tramo de N minutos desde el arranque:
   3. Rechazos del streaming del título por segundo (pager).
   4. Si el log tiene "fork session probe" (CLANCY_FORK_SESSION_PROBE=1): reloj/temperatura/potencia de la
      placa, dispatches/barreras/RT por frame, estructuras RT vivas, commit y handles del proceso.
+  5. Si la sonda trae la parte H1 (2.4.0, docs/H1.md): copias del título por lugar (placa/PC), MB pedidos por
+     frame desde copias en la PC, rechazos de may_place y lo que dice VidMM (uso local, degradado, paginación).
 Solo biblioteca estándar. No toca el log.
 """
 import collections
@@ -32,6 +34,21 @@ PROBE_K = re.compile(
 )
 PROBE_C = re.compile(r"card: clock (\S+) of (\S+) MHz, memory (\S+) MHz, (\S+?)(?: C)? \(warning at [^)]*\), fan (.+?), power (\S+?)%?;")
 PROBE_P = re.compile(r"commit (\d+) MB, working set (\d+) MB, handles (\d+)")
+H1_C = re.compile(
+    r"title buffers on the card (\d+) \((\d+) MB\), in the PC (\d+) \((\d+) MB\) of them 1 MB or more (\d+) \((\d+) MB\); "
+    r"windows on the card (\d+) \((\d+) MB\), in the PC (\d+) \((\d+) MB\)"
+)
+H1_A = re.compile(r"from the PC ([\d.]+) MB \(buffers 1 MB\+ ([\d.]+), small ([\d.]+), windows ([\d.]+)\), from the card ([\d.]+) MB")
+H1_R = re.compile(r"may_place refused this minute: buffers (\d+) \((\d+) MB\), windows (\d+) \((\d+) MB\), mapped uploads (\d+)")
+H1_M = re.compile(r"left in the PC's memory for room in all (\d+)")
+H1_V = re.compile(r"vidmm: process local (\d+) MB of a budget of (\d+) \(asked (\d+)\), demoted (\d+) MB; non-local (\d+|\?)")
+H1_P = re.compile(r"adapter paging since the last line \(all processes\): filled (\d+) MB, to the card (\d+) MB, to the PC (\d+) MB")
+H1_COLS = (
+    "buf_card", "buf_card_mb", "buf_pc", "buf_pc_mb", "buf_pc_big", "buf_pc_big_mb", "win_card", "win_card_mb", "win_pc", "win_pc_mb",
+    "pc_mb_frame", "pc_big_frame", "pc_small_frame", "pc_win_frame", "card_mb_frame",
+    "ref_buf", "ref_buf_mb", "ref_win", "ref_win_mb", "ref_up",
+    "win_left_pc", "vm_local", "vm_budget", "vm_asked", "vm_demoted", "vm_nonlocal", "pg_fill", "pg_to_card", "pg_to_pc",
+)
 
 
 def ts(line):
@@ -84,6 +101,12 @@ def main():
                     (PROBE_K, ("disp", "barr", "rt_b", "rt_u", "rt_t", "rt_alive", "rt_mb")),
                     (PROBE_C, ("mhz", "max_mhz", "mem_mhz", "celsius", "fan", "power")),
                     (PROBE_P, ("commit", "ws", "handles")),
+                    (H1_C, H1_COLS[0:10]),
+                    (H1_A, H1_COLS[10:15]),
+                    (H1_R, H1_COLS[15:20]),
+                    (H1_M, H1_COLS[20:21]),
+                    (H1_V, H1_COLS[21:26]),
+                    (H1_P, H1_COLS[26:29]),
                 ):
                     mm = rx.search(line)
                     if mm:
@@ -130,11 +153,22 @@ def main():
                 vals = sorted(x for x in vals if x == x)
                 out.append(f"{vals[len(vals) // 2]:.1f}" if vals else "?")
             print(f"{k:3d} " + " ".join(out))
+    if any("buf_card" in r for rows in probe.values() for r in rows):
+        print("\n## 5. H1: copias por lugar, pedidos desde la PC, may_place, VidMM (medianas del tramo)")
+        print("min " + " ".join(H1_COLS))
+        for k in sorted(probe):
+            out = []
+            for c in H1_COLS:
+                vals = sorted(float(r[c]) for r in probe[k] if re.fullmatch(r"[\d.]+", r.get(c, "")))
+                out.append(f"{vals[len(vals) // 2]:.1f}" if vals else "?")
+            print(f"{k:3d} " + " ".join(out))
     print(
         "\nQué mirar: ms@4000 sube con el tiempo de JUEGO (no de menú) = degradación real. Si con la sonda el reloj de la\n"
         "placa baja respecto de max_mhz o la temperatura se acerca a la de aviso mientras ms@4000 sube: térmico/potencia.\n"
         "Si el reloj se mantiene y suben dispatches/barreras/rt_*: más trabajo por frame. Si nada de eso cambia y own\n"
-        "sigue sobre budget: residencia de WDDM (memoria en la RAM compartida que la placa lee por PCIe)."
+        "sigue sobre budget: residencia de WDDM (memoria en la RAM compartida que la placa lee por PCIe).\n"
+        "H1 (sección 5): se sostiene si buf_pc_big_mb/win_pc_mb y pc_mb_frame crecen con el tiempo de juego junto con\n"
+        "ms@4000; si quedan planos y crecen vm_demoted o pg_to_card, lo que se va a la PC lo decide VidMM, no may_place."
     )
 
 
