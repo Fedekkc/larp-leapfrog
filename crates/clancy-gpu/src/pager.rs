@@ -2174,13 +2174,13 @@ mod tests {
         let after = |full: &dyn Fn(u64) -> u64| {
             let mut p = Pressure::default();
             while p.level < MOST_PRESSURE {
-                p.step(Sample { refused: 1, pool_milli: 1000, card_over: false });
+                p.step(Sample { refused: 1, pool_milli: 1000, card_most: 0 });
             }
             let mut budget = most;
             for calm in 0..20_000 {
                 budget = elastic_next(budget, base, most, used, 0, calm, card, 0, target);
                 let pool_milli = used * 1000 / full(budget);
-                p.step(Sample { refused: 0, pool_milli, card_over: false });
+                p.step(Sample { refused: 0, pool_milli, card_most: 0 });
             }
             (p.level, budget)
         };
