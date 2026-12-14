@@ -2125,10 +2125,10 @@ fn publish_sim_viewport_post(pre: Option<(i32, clancy_hle::dlssfg::Camera)>) {
         read_viewport_slot(v, *base, after_idx0)
     };
 
-    if let Some(cam) = chosen {
-        if let Ok(mut guard) = SIM_LATEST_CAMERA.lock() {
-            *guard = Some(cam);
-        }
+    if let Some(cam) = chosen
+        && let Ok(mut guard) = SIM_LATEST_CAMERA.lock()
+    {
+        *guard = Some(cam);
     }
     clancy_hle::mousehook::note_tick_camera_published();
 }
