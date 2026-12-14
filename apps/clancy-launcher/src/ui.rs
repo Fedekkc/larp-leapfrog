@@ -25,7 +25,7 @@ use crate::settings::Settings;
 use crate::system::{self, Hardware, RES_SIZES};
 use crate::texts::{Lang, fmt, text};
 use crate::update::{self, Progress, Release};
-use crate::{adopt, deps, fork, lastrun, mods, optiscaler, options, play, services, vram, win_fx};
+use crate::{adopt, deps, fork, lastrun, medicion, mods, optiscaler, options, play, services, vram, win_fx};
 
 mod cockpit;
 mod look;
@@ -295,6 +295,9 @@ pub struct App {
     last: Option<lastrun::LastRun>,
     last_at: Option<std::time::SystemTime>,
     last_rx: Option<Receiver<(Option<lastrun::LastRun>, Option<std::time::SystemTime>)>>,
+    /// [medicion] The Benchmark button's press: the Play it asked for (through the dialogs
+    /// before it) is a benchmark if it starts within 5 minutes.
+    bench_at: Option<std::time::Instant>,
     /// When the frog last leapt (egui's time), for its animation.
     hop_at: f64,
     /// Saves of another install beside this one (looked for when the Saves panel opens).
@@ -356,6 +359,7 @@ impl App {
             last: None,
             last_at: None,
             last_rx: None,
+            bench_at: None,
             hop_at: f64::NEG_INFINITY,
             other_saves: None,
             zip_rx: None,
@@ -1094,7 +1098,18 @@ impl App {
         }
         self.fork_env = fork::ForkEnv::load(&layer.bin.join(fork::ENV_FILE));
         self.save_choices();
-        match play::start(&self.s, &layer) {
+        // [medicion] A benchmark before it is archived; this one labelled if it is one.
+        let logs = layer.home.join("logs");
+        let _ = medicion::archive(&logs);
+        let started = if self.bench_at.take().is_some_and(|t| t.elapsed().as_secs() < 300) {
+            match medicion::prepare(&logs, &self.s, &paths::stamp_now(), self.s.on("lf_bench_camera"), self.root.shown_version()) {
+                Ok(env) => play::start_with(&self.s, &layer, &env),
+                Err(e) => Err(e.into()),
+            }
+        } else {
+            play::start(&self.s, &layer)
+        };
+        match started {
             // Choices that did not reach the game are said, and the launcher stays to say it.
             Ok(unwritten) if !unwritten.is_empty() => {
                 self.say(fmt(self.t("m_game_not_written"), &[&unwritten.join(", ")]), Kind::Warning);
@@ -1452,6 +1467,10 @@ impl App {
             return;
         }
         let log = layer.home.join("logs").join("play.log");
+        // [medicion] A finished benchmark's log copied to logs\bench (not while a game runs).
+        if paths::game_processes_of(&layer.exe).is_empty() {
+            let _ = medicion::archive(&layer.home.join("logs"));
+        }
         let (tx, rx) = channel();
         let wake = ctx.clone();
         std::thread::spawn(move || {

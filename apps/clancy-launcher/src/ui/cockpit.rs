@@ -211,7 +211,9 @@ impl App {
                 }
                 if let Some((peak, _)) = last {
                     g.mark = Some((peak as f32 / v.budget_mb as f32).min(1.0));
-                    g.detail = format!("{}\n{}", g.detail, fmt(self.t("g_vram_peak"), &[&gb(peak)]));
+                    // [medicion] Over the budget in the last game, and which way it went.
+                    let over = self.vram_over_line();
+                    g.detail = format!("{}\n{}", g.detail, over.unwrap_or_else(|| fmt(self.t("g_vram_peak"), &[&gb(peak)])));
                 }
                 g.tip = fmt(self.t("g_vram_tip_live"), &[&v.adapter, &gb(v.dedicated_mb), &gb(v.budget_mb)]);
             }
@@ -223,13 +225,43 @@ impl App {
                     g.value = gb(peak);
                     g.unit = fmt(self.t("g_of_gb"), &[&gb(budget)]);
                     g.detail = self.t("g_vram_last").to_owned();
+                    if let Some(over) = self.vram_over_line() {
+                        g.detail = format!("{}\n{over}", g.detail);
+                    }
                 }
             }
         }
         if let Some(over) = self.last.as_ref().and_then(|l| l.vram_over_pct).filter(|p| *p >= 1.0) {
             g.tip = format!("{}\n{}", g.tip, fmt(self.t("g_vram_over"), &[&format!("{over:.0}")]));
         }
+        if let Some(l) = &self.last
+            && let Some(over) = l.over_mb
+        {
+            let ends = match (l.over_first, l.over_last) {
+                (Some(a), Some(b)) => fmt(self.t("mz_over_ends"), &[&format!("{a:+.0}"), &format!("{b:+.0}")]),
+                _ => String::new(),
+            };
+            g.tip = format!("{}\n{}", g.tip, fmt(self.t("mz_p_over"), &[&format!("{over:+.0}"), &ends, &format!("{:.0}", l.shared_mb.unwrap_or(0.0))]));
+            if over > 0.0 && g.tone == pal::LIME {
+                g.tone = pal::WARN;
+            }
+        }
         g
+    }
+
+    /// [medicion] The last game's memory over the budget for a gauge's line: its median in the
+    /// world, with a word when the end was 100 MB or more past the start.
+    fn vram_over_line(&self) -> Option<String> {
+        let l = self.last.as_ref()?;
+        let over = l.over_mb?;
+        let arrow = match (l.over_first, l.over_last) {
+            (Some(a), Some(b)) if b - a >= 100.0 => self.t("mz_g_up"),
+            (Some(a), Some(b)) if a - b >= 100.0 => self.t("mz_g_down"),
+            _ => "",
+        };
+        let gb = one(self.lang, over / 1024.0);
+        let gb = if over >= 0.0 { format!("+{gb}") } else { gb };
+        Some(fmt(self.t("mz_g_over"), &[&gb, arrow]))
     }
 
     fn gauge_fps(&self) -> Gauge {
@@ -249,12 +281,38 @@ impl App {
         let Some(last) = &self.last else { return g };
         match (last.fps_median, last.fps_p10) {
             (Some(m), Some(p)) => {
-                g.value = format!("{m:.0}");
-                g.unit = self.t("g_fps_median").to_owned();
-                g.fill = Some((m as f32 / cap).min(1.0));
+                // [medicion] The fps on the standard mix of scenes where the run had enough of
+                // them (comparable from one game to the next), else the raw median.
+                let shown = last.fps_std.unwrap_or(m);
+                g.value = format!("{shown:.0}");
+                g.unit = self.t(if last.fps_std.is_some() { "mz_g_std" } else { "g_fps_median" }).to_owned();
+                g.fill = Some((shown as f32 / cap).min(1.0));
                 g.mark = Some((p as f32 / cap).min(1.0));
                 g.detail = fmt(self.t("g_fps_worst"), &[&format!("{p:.0}")]);
                 g.tone = if (p as f32) < cap * 0.75 { pal::WARN } else { pal::AQUA };
+                if let Some(d) = last.drop_pct {
+                    let key = if d <= -3.0 {
+                        "mz_g_fell"
+                    } else if d >= 3.0 {
+                        "mz_g_rose"
+                    } else {
+                        "mz_g_steady"
+                    };
+                    g.detail = format!("{}\n{}", g.detail, fmt(self.t(key), &[&format!("{:.0}", d.abs())]));
+                    if d <= -10.0 {
+                        g.tone = pal::WARN;
+                    }
+                }
+                if last.fps_std.is_some() {
+                    g.tip = format!("{}\n{}", g.tip, fmt(self.t("mz_g_std_tip"), &[&one(self.lang, shown), &one(self.lang, m)]));
+                }
+                if let (Some(d), Some(h), Some(a), Some(b)) = (last.drop_pct, last.trend_pct_h, last.fps_first, last.fps_last) {
+                    g.tip = format!(
+                        "{}\n{}",
+                        g.tip,
+                        fmt(self.t(if last.drop_15 { "mz_trend_15" } else { "mz_trend_half" }), &[&format!("{d:+.0}"), &format!("{h:+.0}"), &one(self.lang, a), &one(self.lang, b)])
+                    );
+                }
                 if let Some(ms) = last.gpu_ms {
                     g.tip = format!("{}\n{}", g.tip, fmt(self.t("g_fps_gpu"), &[&one(self.lang, ms), &last.world_lines.to_string(), &format!("{cap:.0}")]));
                 }

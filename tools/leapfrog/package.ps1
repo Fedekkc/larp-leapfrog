@@ -45,6 +45,13 @@ $top = [IO.File]::ReadAllText((Join-Path $repo 'tools\leapfrog\README-leapfrog.t
 $readme = Join-Path $out 'README.txt'
 [IO.File]::WriteAllText($readme, ($top -replace "`r?`n", "`r`n") + [IO.File]::ReadAllText($readme))
 
+# [frente medicion] The measuring tools beside the game (docs/LEAD_MEDICION.md): py -3 tools\leapfrog_analisis.py ...
+$tools = Join-Path $out 'tools'
+New-Item -ItemType Directory -Force $tools | Out-Null
+foreach ($f in 'leapfrog_analisis.py', 'bench_resumen.py', 'bench_ruta.md') {
+    Copy-Item -LiteralPath (Join-Path $repo "tools\$f") -Destination $tools
+}
+
 # Nothing that must not ship.
 $bad = Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object {
     $_.Extension -ieq '.dll' -or $_.Name -ieq 'clancy-fork.env' -or $_.Name -ieq 'launcher.ini'
