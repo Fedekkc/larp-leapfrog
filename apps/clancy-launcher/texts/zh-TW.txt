@@ -41,7 +41,6 @@ console_note = Series S：記憶體較少，設定較低
 dlss_missing = 未找到：按「取得」，或使用 FSR 選項
 donate = 請我喝杯咖啡
 donate_tip = 透過 PIX 支持 Clancy（開啟 LivePix 頁面；PIX 需要巴西銀行帳戶）
-donors_tip = 感謝所有支持 Clancy 的人。點擊也來支持一下（LivePix 頁面）。
 drv_old = 顯示卡驅動程式已過時
 drv_old_note = 你的顯示卡驅動程式日期為 {0}（版本 {1}）。舊版驅動程式會讓本遊戲當機、紋理變黑及影格率降低：請從顯示卡製造商處安裝最新版本
 drv_state = {0}（版本 {1}）

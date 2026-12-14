@@ -41,7 +41,6 @@ console_note = Series S: weniger Speicher, niedrigere Einstellungen
 dlss_missing = fehlt: Herunterladen, oder die FSR-Optionen
 donate = Spendier mir einen Kaffee
 donate_tip = Clancy mit einer PIX-Spende unterstützen (öffnet die LivePix-Seite; PIX braucht ein brasilianisches Bankkonto)
-donors_tip = Danke an alle, die Clancy unterstützen. Klicken, um auch zu spenden (LivePix-Seite).
 drv_old = Grafiktreiber veraltet
 drv_old_note = Der Treiber Ihrer Karte ist vom {0} (Version {1}). Alte Treiber verursachen in diesem Spiel Abstürze, schwarze Texturen und niedrigere Bildraten: Installieren Sie den neuesten vom Hersteller der Karte
 drv_state = {0} (Version {1})

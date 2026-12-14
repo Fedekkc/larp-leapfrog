@@ -2,6 +2,7 @@
 # replaces the base one). English and Spanish complete; Portuguese partial (English for the rest).
 a_agility = The Agility SDK is missing
 a_driver = Old video driver
+a_fg_small = Frame generation on an 8 GB card: it can run out of video memory
 a_fork_installed = larp-leapfrog {0} installed in this folder
 a_game = Choose the game folder
 a_no_layer = clancy.exe not found
@@ -128,9 +129,12 @@ m_adopt_welcome = larp-leapfrog {0} is installed in this folder; the fork's upda
 m_back_ask = Back to Clancy?\n\nClancy's files from {0} are put back (bin\\clancy.exe, bin\\shader-replace, VERSION, Clancy.cmd...) and Clancy Launcher's updates are as they were. The fork's are kept first in backups\\leapfrog-<version>-<date>. Your saves, the cache and the DLLs are not touched.
 m_back_bad = Could not go back to Clancy: {0}
 m_back_done = Back on Clancy {0} (from {1}). The fork's files are in {2}. Open the game with Clancy Launcher.exe; to get the fork again, use "Install larp-leapfrog in this folder".
+m_choices_not_saved = The launcher's choices could not be saved to {0} ({1}), so they are lost when the launcher closes. Windows may be guarding the folder (Controlled folder access, or OneDrive), or the file is read-only. Move this folder to one such as C:\Games\larp-leapfrog, or allow larp-leapfrog Launcher in Windows Security.
+m_game_not_written = The game's settings files could not be written: {0}. The game starts with them as they were, so choices made here do not reach it. Windows may be guarding the folder (Controlled folder access, or OneDrive), or the files are read-only. Move this folder to one such as C:\Games\larp-leapfrog, or allow larp-leapfrog Launcher in Windows Security.
 m_lf_write = Could not write {0}: {1}
 m_os_done = OptiScaler {0} is installed.\n\nIn Settings > Smoothness (or in F10) set the upscaler to DLSS and frame generation to DLSS 2×. In the game, Insert opens OptiScaler's menu.
 m_os_get = OptiScaler {0} (about {1} MB) is downloaded from its own release ({3}), checked against its SHA-256, and its frame generation files go into {2}: dxgi.dll, OptiScaler.ini, libxess_fg.dll and libxell.dll, with NVIDIA Streamline if it is not there yet. OptiScaler is its authors' software under the GPL-3.0; larp-leapfrog does not ship it.\n\nInstall it?
+m_prepare_failed = The preparation ended with an error (code {0}). See logs\prepare.log, or make a logs zip in Performance.
 m_rebar = Resizable BAR is off on this PC, so the game runs, but each frame takes longer to prepare.\n\n{0}\n\nThe game starts now. This note is shown once; Performance > Parts keeps showing it.
 m_reco_first = larp-leapfrog can set the game's options for this PC ({0}):\n\n{1}\n\nApply them now? (Performance keeps the suggestion: Recommended for this PC.)
 m_reco_new = The suggested settings changed in this version. For this PC ({0}):\n\n{1}\n\nApply these? (Nothing changes unless you say yes; Performance keeps the suggestion.)

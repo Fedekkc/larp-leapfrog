@@ -438,6 +438,11 @@ impl App {
         if self.game_state() != paths::GameExe::Ok {
             out.push((self.t("a_game").to_owned(), pal::WARN, Sheet::Saves, None));
         }
+        // Clancy 1.8.4's frame generation warning on cards of 8 GB or less: opens Settings >
+        // Smoothness, where frame generation is chosen and the warning is said in full.
+        if self.fg_on_small_card() {
+            out.push((self.t("a_fg_small").to_owned(), pal::WARN, Sheet::Settings, Some(super::sheets::SECTION_SMOOTH)));
+        }
         if self.fork_env.on("CLANCY_FORK_OVERLAP") {
             out.push((self.t("a_overlap").to_owned(), pal::WARN, Sheet::Perf, None));
         }

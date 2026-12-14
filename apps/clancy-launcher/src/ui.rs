@@ -276,6 +276,9 @@ pub struct App {
     /// Windows' GPU timeout as last read (`None` inside: not set, 2 s), and the answer of the
     /// Administrator run that changes it, while it runs (on a thread of its own).
     tdr: (Option<Option<u32>>, Option<Receiver<Option<u32>>>),
+    /// Clancy 1.8.4: the game started to prepare its shaders (Performance > upkeep), while it
+    /// runs, and when it started.
+    preparing: Option<(std::process::Child, std::time::Instant)>,
     /// [larp-leapfrog] `bin\clancy-fork.env` as last read.
     fork_env: fork::ForkEnv,
     /// Whether `bin\clancy.exe` is the fork's (`None`: not known yet), and its check's answer.
@@ -377,6 +380,7 @@ impl App {
             opts: OptionsView::default(),
             running: (None, Vec::new()),
             tdr: (None, None),
+            preparing: None,
             root,
         };
         app.take_f10_changes();
@@ -1240,6 +1244,7 @@ impl App {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_prepare();
         if let Some(rx) = &self.hw_rx
             && let Ok(hw) = rx.try_recv()
         {
@@ -1399,7 +1404,7 @@ impl App {
         if !self.running.1.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
-        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() || self.fork_exe_rx.is_some() || self.last_rx.is_some() || self.tdr.1.is_some() || self.zip_rx.is_some() {
+        if self.task.is_some() || matches!(self.check, Check::Checking(_)) || self.hw_rx.is_some() || self.folder_rx.is_some() || self.fork_exe_rx.is_some() || self.last_rx.is_some() || self.tdr.1.is_some() || self.zip_rx.is_some() || self.preparing.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
@@ -1674,6 +1679,12 @@ impl App {
 }
 
 /// The window's edges and corners resize it (it has no system frame).
+/// A time taken as minutes and seconds (`3:07`), as Clancy 1.8.4's launcher says it.
+fn clock(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
 fn resize_edges(ui: &mut egui::Ui) {
     use egui::{CursorIcon, ResizeDirection as D, pos2};
     let ctx = ui.ctx().clone();

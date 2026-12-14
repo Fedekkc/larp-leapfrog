@@ -41,7 +41,6 @@ console_note = Series S: daha az bellek, daha düşük ayarlar
 dlss_missing = yok: İndir'e tıklayın ya da FSR seçeneklerini kullanın
 donate = Bana bir kahve ısmarla
 donate_tip = Clancy'yi PIX ile destekleyin (LivePix sayfasını açar; PIX için Brezilya banka hesabı gerekir)
-donors_tip = Clancy'yi destekleyen herkese teşekkürler. Siz de bağış yapmak için tıklayın (LivePix sayfası).
 drv_old = Ekran kartı sürücüsü güncel değil
 drv_old_note = Kartınızın sürücüsü {0} tarihli (sürüm {1}). Eski sürücüler bu oyunda çökmelere, siyah dokulara ve daha düşük kare hızına yol açar: kart üreticisinden en yenisini kurun
 drv_state = {0} (sürüm {1})

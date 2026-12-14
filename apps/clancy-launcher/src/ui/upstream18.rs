@@ -1,7 +1,9 @@
 //! What Clancy 1.8's launcher added, drawn the cockpit's way (larp-leapfrog 2.1): F10's options
 //! the other rows do not choose (a section of Settings), the native mods and OptiScaler (a group
 //! of Performance), Windows' GPU timeout and the shader cache's folder (Performance, upkeep), and
-//! the saves of a backup or another install brought in (Saves). The work behind them is
+//! the saves of a backup or another install brought in (Saves); from 1.8.4, Prepare shaders
+//! (Performance, upkeep) and the frame generation warning on cards of 8 GB or less (the cockpit's
+//! notes and Settings > Smoothness). The work behind them is
 //! upstream's (`options.rs`, `mods.rs`, `optiscaler.rs`, `paths::tdr_delay`, `play::saves_source`);
 //! only the drawing is the fork's.
 
@@ -18,6 +20,78 @@ use crate::texts::fmt;
 use crate::{mods, optiscaler, options, play};
 
 impl App {
+    // ---- Clancy 1.8.4 ----
+
+    /// Clancy 1.8.4's frame generation warning: frame generation set on a card of 8 GB or less,
+    /// whose own frames take video memory the card has little of (upstream: the crash reports of
+    /// 8 GB cards show the card at or past its budget). The card's size from the hardware read,
+    /// else from DXGI's adapter (`vram.rs`).
+    pub(super) fn fg_on_small_card(&self) -> bool {
+        if self.s.get("frame_generation") == "off" {
+            return false;
+        }
+        let gb = self.hw.as_ref().map(|h| h.vram_gb).filter(|&g| g > 0.0).or_else(|| self.vram.as_ref().map(|v| f64::from(v.dedicated_mb) / 1024.0).filter(|&g| g > 0.0));
+        gb.is_some_and(|g| g < 9.0)
+    }
+
+    /// Clancy 1.8.4's Tools > Prepare shaders, as a row of Performance > upkeep: the game started
+    /// only to make the pipelines earlier games listed (`play::prepare`, `CLANCY_PRELOAD=1`), with
+    /// the time it has run while it does.
+    pub(super) fn prepare_row(&mut self, ui: &mut egui::Ui) {
+        let running = self.preparing.as_ref().map(|(_, began)| super::clock(began.elapsed()));
+        let note = match &running {
+            Some(took) => fmt(self.t("m_preparing"), &[took]),
+            None => self.t("t_prepare_note").to_owned(),
+        };
+        let can = self.root.layer.is_some() && self.preparing.is_none() && self.task.is_none();
+        let mut go = false;
+        row(ui, self.t("t_prepare"), &note, can, |ui| go = button(ui, self.t("b_prepare"), false, 100.0, 30.0).clicked());
+        if go {
+            self.prepare_shaders();
+        }
+    }
+
+    /// Prepare's checks, as upstream's: a game folder, no game running, a list of pipelines.
+    fn prepare_shaders(&mut self) {
+        let Some(layer) = self.root.layer.clone() else {
+            self.say(self.t("m_no_layer"), Kind::Warning);
+            return;
+        };
+        if self.game_state() != paths::GameExe::Ok {
+            self.say(self.t("m_folder"), Kind::Warning);
+            return;
+        }
+        if !paths::game_processes_of(&layer.exe).is_empty() || paths::game_running() {
+            self.say(self.t("m_close_game"), Kind::Warning);
+            return;
+        }
+        if !play::has_pipeline_list(&self.s, &layer) {
+            self.say(self.t("m_prepare_none"), Kind::Info);
+            return;
+        }
+        self.save_choices();
+        match play::prepare(&self.s, &layer) {
+            Ok(child) => self.preparing = Some((child, std::time::Instant::now())),
+            Err(e) => self.say(fmt(self.t("m_failed"), &[&e.to_string()]), Kind::Error),
+        }
+    }
+
+    /// The preparation said when the game it started has left (from `poll`).
+    pub(super) fn poll_prepare(&mut self) {
+        if let Some((child, began)) = &mut self.preparing
+            && let Ok(Some(status)) = child.try_wait()
+        {
+            let took = super::clock(began.elapsed());
+            self.preparing = None;
+            if status.success() {
+                self.say(fmt(self.t("m_prepared"), &[&took]), Kind::Info);
+            } else {
+                let code = status.code().map_or_else(|| "?".to_owned(), |c| format!("{c:#x}"));
+                self.say(fmt(self.t("m_prepare_failed"), &[&code]), Kind::Warning);
+            }
+        }
+    }
+
     // ---- Saves ----
 
     /// Tools > Saves > Import of upstream: a folder dialog on the backups folder (a backup is the

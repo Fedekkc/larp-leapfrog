@@ -41,7 +41,6 @@ console_note = Series S: menos memória, ajustes menores
 dlss_missing = ausente: Baixar, ou as opções de FSR
 donate = Me pague um café
 donate_tip = Apoie o Clancy com um PIX (abre a página da LivePix)
-donors_tip = Obrigado a todos que apoiam o Clancy. Clique para doar também (página da LivePix).
 drv_old = Driver da placa desatualizado
 drv_old_note = O driver da sua placa é de {0} (versão {1}). Drivers antigos causam crashes, texturas pretas e menos FPS neste jogo: instale o mais novo do fabricante da placa
 drv_state = {0} (versão {1})

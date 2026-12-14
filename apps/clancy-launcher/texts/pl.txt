@@ -41,7 +41,6 @@ console_note = Series S: mniej pamięci, niższe ustawienia
 dlss_missing = brak: Pobierz lub wybierz opcje FSR
 donate = Postaw mi kawę
 donate_tip = Wesprzyj Clancy przez PIX (otwiera stronę LivePix; PIX wymaga brazylijskiego konta bankowego)
-donors_tip = Dziękujemy wszystkim, którzy wspierają Clancy. Kliknij, aby też wesprzeć (strona LivePix).
 drv_old = Nieaktualny sterownik graficzny
 drv_old_note = Sterownik Twojej karty pochodzi z {0} (wersja {1}). Stare sterowniki powodują w tej grze awarie, czarne tekstury i mniej klatek na sekundę: zainstaluj najnowszy od producenta karty
 drv_state = {0} (wersja {1})
