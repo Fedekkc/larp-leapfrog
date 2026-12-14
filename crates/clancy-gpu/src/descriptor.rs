@@ -396,9 +396,12 @@ impl Drop for Heap {
         shader_heaps_change(|heaps| heaps.retain(|&(_, _, h)| h != at));
         // Both caches are keyed by the HostHeap's address, which a later
         // Box<Heap> may reuse. Drop them before this heap's fields go.
-        if let Some(Some(host)) = self.host.get() {
-            crate::draw::forget_heap(host);
-            crate::memory::forget_heap(host);
+        if let Some(Some(host)) = self.host.take() {
+            crate::draw::forget_heap(&host);
+            crate::memory::forget_heap(&host);
+            // The host heap and what its slots show go once the submissions running have
+            // finished: one may have it bound.
+            crate::host::retire(host);
         }
     }
 }
