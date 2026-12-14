@@ -50,6 +50,8 @@ The launcher clears the `CLANCY_*` variables it does not set itself. Put the swi
 | FSR/DLSS frame generation pacing | `CLANCY_FORK_FG_PACE=1` | off | untested (does nothing with XeSS FG) | `forkfgpace.rs`, `dlssfg.rs` |
 | Swap chain at the monitor's size | `CLANCY_FORK_SWAP_NATIVE=1` | off | untested (Clancy's `screen_size=on` already does this) | `forkswap.rs`, `host.rs` |
 | Tearing with an oversized swap chain | `CLANCY_FORK_TEARING=1` | off | untested | `forkswap.rs`, `host.rs` |
+| Tiles heaps' residency priority (geometry, RT) | `CLANCY_FORK_TILES_PRIO=low\|normal\|elevated\|high` | low (upstream's) | untested (CI, unit tests) ([docs/LEAD_VRAM.md](docs/LEAD_VRAM.md)) | `heaps.rs`, `forkstream.rs` |
+| Cold streamed-texture heaps lowered over budget | `CLANCY_FORK_STREAM_COLD=1` (+ `_COLD_S`, `_MIN_S`, `_MARGIN_MB`, `_CALM_S`, `_LOG_S`) | off | untested (CI, unit tests) ([docs/LEAD_VRAM.md](docs/LEAD_VRAM.md)) | `forkstream.rs`, `texheap.rs`, `d3d12ma/shim.cpp`, `resource.rs`, `host.rs` |
 | CPU/GPU overlap (leapfrog 1) | `CLANCY_FORK_OVERLAP=1`, `CLANCY_FORK_OVERLAP_MAX=1..64` (2) | **off** | **experimental** | `forkoverlap.rs`, `fence.rs`, `queue.rs`, `host.rs` |
 
 ## Rebase onto 1.8.4 (2.2.0)
