@@ -113,12 +113,13 @@ impl App {
         self.language_row(ui);
         ui.add_space(12.0);
         self.page_tools(ui);
-        self.donors_section(ui);
-        ui.add_space(12.0);
-        // Shown in full (1.9; behind a switch before, which players did not find).
-        head(ui, self.t("tab_advanced"), true);
+        // Shown in full (1.9; behind a switch before, which players did not find), and before the
+        // supporters, whose whole list is long.
+        head(ui, self.t("tab_advanced"), false);
         banner(ui, self.t("adv_show_note"), false);
         self.page_advanced(ui);
+        ui.add_space(12.0);
+        self.donors_section(ui);
     }
 }
 
