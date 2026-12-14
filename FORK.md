@@ -45,6 +45,7 @@ The launcher clears the `CLANCY_*` variables it does not set itself. Put the swi
 | RT structures in heaps of their own | `CLANCY_FORK_HEAP_SPLIT=1` (+ `CLANCY_FORK_HEAP_LONG_MB`) | off | **not recommended** (above, MEDIDO) | `heaps.rs` (`Kind::CardLong`), `rt.rs` |
 | Small title copies in PC memory | `CLANCY_FORK_COPIES_PC=1` (+ `_MAX_KB`, `_HYST_MB`, `_CALM_S`) | off | **not recommended** (above, MEDIDO) | `shadow.rs`, `copyheaps.rs` |
 | Shader host-table read hoisting | `CLANCY_FORK_SHADER_OPT=1` (+ `CLANCY_FORK_SHADER_STATS`, `_DUMP`, `_DEBUG`) | off (upstream DXIL) | untested in game | `crates/clancy-shader` |
+| Opt-in hand-written shader replacements (`shaders/replace-fork`, compiled into `bin\shader-replace-fork`) | `CLANCY_FORK_REPLACE=all` or `=<hash>[,<hash>…]` (+ `CLANCY_FORK_REPLACE_DIR`) | off (the layer's replacements only) | untested in game; DXIL compiled and validated by dxc in CI | `crates/clancy-gpu/src/shader_replace.rs` (`fork_merge`), `apps/clancy/build.rs`, [docs/LEAD_SHADERS.md](docs/LEAD_SHADERS.md) |
 | A/B sides and process CPU | `CLANCY_AB=…`, `CLANCY_FORK_AB_NOOP` | off | unit tests | `apps/clancy/src/ab.rs` |
 | FSR/DLSS frame generation pacing | `CLANCY_FORK_FG_PACE=1` | off | untested (does nothing with XeSS FG) | `forkfgpace.rs`, `dlssfg.rs` |
 | Swap chain at the monitor's size | `CLANCY_FORK_SWAP_NATIVE=1` | off | untested (Clancy's `screen_size=on` already does this) | `forkswap.rs`, `host.rs` |
