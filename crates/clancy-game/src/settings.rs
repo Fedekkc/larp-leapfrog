@@ -91,6 +91,9 @@ pub enum Target {
     /// The title's lens flares (`clancy_hle::screenfx`): 0 left out, 1 as
     /// the title draws them.
     LensFlares,
+    /// The title's depth of field (`clancy_hle::screenfx`): 0 left out, 1 as
+    /// the title draws it.
+    DepthOfField,
     /// V-Sync (`clancy_gpu::host::set_vsync`): 0 frames go to the screen when made
     /// (tearing allowed where the system has it), 1 each waits for the screen's refresh.
     VSync,
@@ -141,7 +144,7 @@ impl Target {
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::WeatherFix => Some("off"),
-            Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
+            Target::Vignette | Target::FilmGrain | Target::LensFlares | Target::DepthOfField => Some("on"),
             Target::VSync => Some("off"),
             Target::Fov(_) => Some("the title's own"),
             Target::Crowd | Target::Traffic => Some("100%"),
@@ -177,6 +180,7 @@ impl Target {
             | Target::Vignette
             | Target::FilmGrain
             | Target::LensFlares
+            | Target::DepthOfField
             | Target::VSync
             | Target::Fov(_)
             | Target::Crowd
@@ -750,6 +754,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "depth_of_field",
+        page: Page::Picture,
+        label: "Depth of field",
+        about: "Experimental: the blur of what is out of focus, also when aiming and in scenes. Off keeps everything sharp. Not yet confirmed in game. Game build 1.0.2.1 only.",
+        target: Target::DepthOfField,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
@@ -974,9 +988,12 @@ mod picture_effect_tests {
 
     #[test]
     fn the_screen_effects_are_switches_of_the_menu_and_the_file_with_no_variable() {
-        for (key, target) in
-            [("vignette", Target::Vignette), ("film_grain", Target::FilmGrain), ("lens_flares", Target::LensFlares)]
-        {
+        for (key, target) in [
+            ("vignette", Target::Vignette),
+            ("film_grain", Target::FilmGrain),
+            ("lens_flares", Target::LensFlares),
+            ("depth_of_field", Target::DepthOfField),
+        ] {
             let s = option(key);
             assert_eq!(s.target, target);
             // F10 and settings.ini only: no variable for a look of the title's.

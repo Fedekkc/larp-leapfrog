@@ -302,6 +302,8 @@
         "setting.decoration_texture_shift.label": "Réduction textures déco",
         "setting.deepsurface_quality.about": "Qualité des surfaces profondes (neige, boue, sable déformable).",
         "setting.deepsurface_quality.label": "Surfaces profondes",
+        "setting.depth_of_field.about": "Expérimental : le flou de ce qui n'est pas au point, aussi en visant et dans les scènes. Désactivé garde tout net. Pas encore confirmé en jeu. Version 1.0.2.1 du jeu uniquement.",
+        "setting.depth_of_field.label": "Profondeur de champ",
         "setting.desired_fps.about": "Fréquence d'images conservée par le titre hors plafond ; aucun lecteur trouvé.",
         "setting.desired_fps.label": "IPS souhaités",
         "setting.directional_screen_space_shadow_quality.about": "Qualité des ombres solaires en espace écran.",
