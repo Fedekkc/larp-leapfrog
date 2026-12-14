@@ -991,6 +991,37 @@ fn gone(m: &mut BTreeMap<u64, Structure>, at: u64) -> Option<Structure> {
     old
 }
 
+/// [`put`] of a structure whose build or copy is recorded on `l`: a top level it takes the
+/// place of keeps what it held, its bottom levels and its bytes' span, until `l` has run
+/// ([`keep_until_run`]).
+fn put_on(l: &HostList, m: &mut BTreeMap<u64, Structure>, at: u64, s: Structure) {
+    if s.top
+        && let Some(old) = m.get(&at).filter(|old| old.top)
+    {
+        let holds = unless_same(&old.holds, &s.holds);
+        let span = unless_same(&old.span, &s.span);
+        if holds.is_some() || span.is_some() {
+            keep_until_run(l, (holds, span));
+        }
+    }
+    put(m, at, s);
+}
+
+/// `old`, unless it is `new` itself.
+fn unless_same<T>(old: &Option<Arc<T>>, new: &Option<Arc<T>>) -> Option<Arc<T>> {
+    old.clone().filter(|o| !new.as_ref().is_some_and(|n| Arc::ptr_eq(o, n)))
+}
+
+/// Keeps `kept`, what a top level held before a build or copy over it recorded on `l`, until
+/// `l`'s submission and every submission before it have finished. A list that names the top
+/// level after the new record is in place keeps what the new one holds; run before `l`, it
+/// still traces the bytes of before, whose instances name the bottom levels of before. Let go
+/// at the record, those could lose their memory under that list (their slab ranges another
+/// structure's, their chunks unmapped): a page fault on the card, and the device removed.
+fn keep_until_run<T: Clone + Send + 'static>(l: &HostList, kept: T) {
+    l.defer_host(move || crate::host::retire(kept.clone()));
+}
+
 /// Appends bottom-level entries and their optional holds. The table and offsets have one
 /// item per bottom level; the hold lists and ranges contain only present values.
 fn live_parts<'a, I, B, L, S, R>(
@@ -1997,27 +2028,31 @@ fn shown_built(
     span: &Option<Arc<Span>>,
     holds: &Option<Arc<Holds>>,
 ) {
-    {
+    let before = {
         let mut s = heap_slots();
-        if let Some(s) = s.as_mut()
-            && s.built.get(&dest).is_some_and(|b| b.gpu == gpu)
-        {
-            // Built in place: the slots show this buffer already, and keep what it holds now
-            // (the bottom levels of before go once the submissions running now have finished;
-            // a list that binds the slots keeps them too, `heap_structures`).
+        s.as_mut().filter(|s| s.built.get(&dest).is_some_and(|b| b.gpu == gpu)).map(|s| {
+            // Built in place: the slots show this buffer already, and keep what it holds now.
+            // What they held before stays until this build has run ([`keep_until_run`]): a
+            // list that binds the slots from now on keeps only the new bottom levels
+            // (`heap_structures`), and may run before the build.
             let shown = s.built.get_mut(&dest).into_iter().chain(
                 s.by_handle.values_mut().filter(|(t, _)| *t == dest).filter_map(|(_, now)| now.as_mut()),
             );
-            for now in shown.filter(|n| n.gpu == gpu) {
-                if let Some(old) = std::mem::replace(&mut now.holds, holds.clone()) {
-                    crate::host::retire(old);
-                }
-                if let Some(old) = std::mem::replace(&mut now.span, span.clone()) {
-                    crate::host::retire(old);
-                }
-            }
-            return;
+            shown
+                .filter(|n| n.gpu == gpu)
+                .map(|now| {
+                    let held = std::mem::replace(&mut now.holds, holds.clone());
+                    (held, std::mem::replace(&mut now.span, span.clone()))
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    if let Some(before) = before {
+        // (with the slots' lock let go: the list's own is taken here)
+        if !before.is_empty() {
+            keep_until_run(l, before);
         }
+        return;
     }
     let shown = Shown { resource: resource.clone(), gpu, span: span.clone(), holds: holds.clone() };
     l.defer_host(move || {
@@ -2598,7 +2633,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         l.keep(&resource);
         keep_span(l, &from_span);
         keep_span(l, &span);
-        put(
+        put_on(
+            l,
             m,
             dest,
             Structure {
@@ -3467,11 +3503,21 @@ fn record_jobs(
         .sum();
     let mut passes = false;
     let mut written: Vec<ID3D12Resource> = Vec::new();
+    // Our passes read title memory that the title's shaders may have written just before on
+    // this list (skinned positions, packed indices, instance descriptions), in buffers not
+    // known here: the first of them waits for every earlier write (a barrier on all
+    // resources). A barrier on our own buffers alone lets the card start the pass while those
+    // writes are still running, and the pass then reads a half-written mesh or instance.
+    let mut after_title_writes = false;
     if decoded > 0
         && let Some(out) = buffer(decoded, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing decoded inputs")
     {
-        // SAFETY: a live buffer.
-        let base = unsafe { out.GetGPUVirtualAddress() };
+        // SAFETY: an open list; a live buffer.
+        let base = unsafe {
+            l.list.ResourceBarrier(&[uav_barrier()]);
+            out.GetGPUVirtualAddress()
+        };
+        after_title_writes = true;
         let mut at = 0u64;
         if jobs.iter().any(|j| !j.decodes.is_empty()) {
             ready.decode.bind(l);
@@ -3572,8 +3618,13 @@ fn record_jobs(
             );
             l.list.SetComputeRootUnorderedAccessView(6, array_gpu);
             // The array may be written again in place: after any dispatch on this list that
-            // read it.
-            l.list.ResourceBarrier(&[uav_barrier_for(&ready.copies._pool)]);
+            // read it. The first of our passes waits for the title's writes as well.
+            if after_title_writes {
+                l.list.ResourceBarrier(&[uav_barrier_for(&ready.copies._pool)]);
+            } else {
+                l.list.ResourceBarrier(&[uav_barrier()]);
+                after_title_writes = true;
+            }
             l.list.Dispatch(job.count.div_ceil(64), 1, 1);
         }
         l.keep(&ready.counts);
@@ -3899,7 +3950,8 @@ fn record_jobs(
             }
             let (compacted, updated) =
                 if updating { (m.get(&job.dest).and_then(|s| s.compacted.clone()), slot) } else { (slot, None) };
-            put(
+            put_on(
+                l,
                 m,
                 job.dest,
                 Structure {
