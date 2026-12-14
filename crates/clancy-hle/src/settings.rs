@@ -536,6 +536,8 @@ fn display_choice(target: Target, text: &str) -> String {
         "performance" => Some("menu.choice.performance"),
         "ultra performance" => Some("menu.choice.ultra_performance"),
         "boost" => Some("menu.choice.boost"),
+        "strong" => Some("menu.choice.strong"),
+        "strongest" => Some("menu.choice.strongest"),
         "full" => Some("menu.choice.full"),
         "1 level down" => Some("menu.choice.1_level_down"),
         "2 levels down" => Some("menu.choice.2_levels_down"),
