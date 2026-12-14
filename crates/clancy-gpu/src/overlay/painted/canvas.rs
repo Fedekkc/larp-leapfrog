@@ -6,18 +6,11 @@
 
 use std::cell::RefCell;
 
-/// How much larger the figures (Bahnschrift) are drawn than the size asked.
-pub(crate) const FIGURES: f32 = 1.18;
-
 /// A premultiplied RGBA picture (bytes R, G, B, A).
 pub(crate) struct Canvas {
     pub w: u32,
     pub h: u32,
     pub px: Vec<u8>,
-    /// The face of the texts from here on.
-    pub face: Face,
-    /// The layout's scale (pixels a reference unit): figures up to 21 units are drawn larger.
-    pub k: f32,
 }
 
 /// A text's face: Verdana, or one of Windows' own: Bahnschrift semibold and a little narrow
@@ -131,8 +124,6 @@ impl Canvas {
             w,
             h,
             px: vec![0; (w * h * 4) as usize],
-            face: Face::Plain,
-            k: 1.0,
         }
     }
 
@@ -151,84 +142,6 @@ impl Canvas {
         p[1] = (f32::from(g) * a + f32::from(p[1]) * keep + 0.5) as u8;
         p[2] = (f32::from(b) * a + f32::from(p[2]) * keep + 0.5) as u8;
         p[3] = (255.0 * a + f32::from(p[3]) * keep + 0.5) as u8;
-    }
-
-    /// `text` in Segoe UI of `size` pixels and `weight` (400 normal, 600 semibold, 700 bold),
-    /// its cell's top at `y`; returns its width.
-    #[allow(clippy::too_many_arguments)]
-    pub fn text(
-        &mut self,
-        x: f32,
-        y: f32,
-        size: f32,
-        weight: i32,
-        color: [u8; 3],
-        alpha: f32,
-        align: Align,
-        text: &str,
-    ) -> f32 {
-        // (Bahnschrift's condensed figures look smaller than Verdana's labels at one size.)
-        let size = if weight >= 600 && size <= 18.0 * self.k {
-            size * FIGURES
-        } else {
-            size
-        };
-        let Some(found) = GDI.with(|g| {
-            let mut g = g.borrow_mut();
-            let g = g.get_or_insert_with(Gdi::new);
-            // (As the settings menu: figures and headings in Bahnschrift, the rest in Verdana.)
-            g.choose(if weight >= 600 {
-                Face::Names
-            } else {
-                self.face
-            });
-            g.cached(size, weight, 0.0, false, text)
-        }) else {
-            return 0.0;
-        };
-        let (w, h, mask) = (found.w, found.h, &found.mask);
-        let x0 = match align {
-            Align::Left => x,
-            Align::Right => x - w as f32,
-        }
-        .round() as i32;
-        // (Bahnschrift's letters sit higher in their cell: the same middle as Segoe UI's.)
-        let lower = if narrow_here(if weight >= 600 {
-            Face::Names
-        } else {
-            self.face
-        }) {
-            size * 0.08
-        } else {
-            0.0
-        };
-        let y0 = (y + lower).round() as i32;
-        // A dark halo first (below and to the right, and a lighter one on the other sides), so that
-        // small text reads over a bright picture and over a grey one (no backdrop).
-        let off = (size / 14.0).round().max(1.0) as i32;
-        for (dx, dy, c, a) in [
-            (off, off, [0u8, 0, 0], 0.80 * alpha),
-            (off, 0, [0u8, 0, 0], 0.55 * alpha),
-            (0, off, [0u8, 0, 0], 0.55 * alpha),
-            (-off, 0, [0u8, 0, 0], 0.30 * alpha),
-            (0, -off, [0u8, 0, 0], 0.30 * alpha),
-            (0, 0, color, alpha),
-        ] {
-            for yy in 0..h {
-                for xx in 0..w {
-                    let m = mask[(yy * w + xx) as usize];
-                    if m > 0 {
-                        self.put(
-                            x0 + xx as i32 + dx,
-                            y0 + yy as i32 + dy,
-                            c,
-                            a * f32::from(m) / 255.0,
-                        );
-                    }
-                }
-            }
-        }
-        w as f32
     }
 
     /// `text` set as `t` with its baseline at `baseline`, placed from `x` as `align` says, in
@@ -335,16 +248,6 @@ impl Canvas {
             }
         }
     }
-}
-
-/// Whether this thread's GDI draws `face` in one of Bahnschrift's.
-fn narrow_here(face: Face) -> bool {
-    face == Face::Names
-        && GDI.with(|g| {
-            g.borrow()
-                .as_ref()
-                .is_some_and(|g| g.found.get(&face) == Some(&true))
-        })
 }
 
 fn is_digit(unit: u16) -> bool {

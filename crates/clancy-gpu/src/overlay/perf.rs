@@ -9,8 +9,8 @@
 //! size and dynamic range ([`note_output`]), the upscaler and its version with frame generation, and
 //! the game's and the PC's memory; and as a hardware monitor shows them, the processor's and the
 //! card's load and clocks, the card's temperature, fan and power draw ([`crate::overlay::sensors`]). F9 (`clancy_hle`'s gameinput)
-//! goes through its sizes: small (one line painted by [`super::painted`]: the rate, the frame time
-//! and the 1 % low), medium (this panel) and off. Shown from the start with
+//! goes through its sizes: small (a small card painted by [`super::painted`]: the rate, the frame
+//! time, the 1 % low and a line of the last frames' times), medium (this panel) and off. Shown from the start with
 //! `CLANCY_PERF_OVERLAY` (`mini`, or `1` or `medium`). The settings menu, in the middle, shows
 //! beside it. The medium panel is a card painted with Windows' own fonts on a thread of its own
 //! (`painted::medium`); `CLANCY_PERF_OVERLAY_STYLE=classic` shows it as the text panel it was

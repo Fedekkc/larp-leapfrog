@@ -27,14 +27,14 @@ const BASE: f32 = 12.5;
 /// The frame time graph's height.
 const GRAPH_H: f32 = 50.0;
 
-// The palette (sRGB): greys for labels, white for values, Clancy's red for the name and the unit
-// of the rate, green, amber and red only for states.
-const WHITE: [u8; 3] = [242, 243, 246];
+// The palette (sRGB), the small panel's too: greys for labels, white for values, Clancy's red for
+// the name and the unit of the rate, green, amber and red only for states.
+pub(super) const WHITE: [u8; 3] = [242, 243, 246];
 const SOFT: [u8; 3] = [196, 200, 208];
-const LABEL: [u8; 3] = [148, 153, 162];
-const QUIET: [u8; 3] = [116, 121, 131];
-const ACCENT: [u8; 3] = [229, 57, 53];
-const GREEN: [u8; 3] = [102, 187, 106];
+pub(super) const LABEL: [u8; 3] = [148, 153, 162];
+pub(super) const QUIET: [u8; 3] = [116, 121, 131];
+pub(super) const ACCENT: [u8; 3] = [229, 57, 53];
+pub(super) const GREEN: [u8; 3] = [102, 187, 106];
 const AMBER: [u8; 3] = [255, 179, 64];
 const RED: [u8; 3] = [239, 83, 80];
 /// The graph's colour while frames come evenly.
@@ -43,9 +43,9 @@ const CALM: [u8; 3] = [112, 196, 152];
 const BAR: [u8; 3] = [206, 211, 220];
 const BAR_REST: [u8; 3] = [112, 118, 130];
 /// Tracks, hairlines and the border: white, faint.
-const LINE: [u8; 3] = [255, 255, 255];
+pub(super) const LINE: [u8; 3] = [255, 255, 255];
 
-const fn ty(face: Face, size: f32, weight: i32, tracking: f32, tabular: bool) -> Type {
+pub(super) const fn ty(face: Face, size: f32, weight: i32, tracking: f32, tabular: bool) -> Type {
     Type { face, size, weight, tracking, tabular }
 }
 
@@ -389,7 +389,8 @@ fn heat(ms: f32, median: f32) -> [u8; 3] {
     if s < 0.5 { mix(CALM, AMBER, s * 2.0) } else { mix(AMBER, RED, s * 2.0 - 1.0) }
 }
 
-fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+/// `a` and `b` mixed, `t` of the way to `b`.
+pub(super) fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t.clamp(0.0, 1.0)).round() as u8)
 }
 
@@ -504,76 +505,15 @@ impl Card<'_> {
         w
     }
 
-    /// The last frames' times as an area under a line, the newest at the right, with dashed guides
-    /// at 60 and 30 fps; on a scale whose top is well over the usual frame (2.4 times the median,
-    /// and a little over 30 fps's), so that the line runs low in the graph and a hitch stands up
-    /// from it (one past the top is cut there); coloured by [`heat`].
+    /// The last frames' times in a faint box across the card, drawn by [`plot`].
     fn graph(&mut self, times: &[f32], frames: usize) {
         let (x, y, w, h) = (self.left, self.y + 2.0, self.right - self.left, GRAPH_H);
         self.y += 2.0 + h + 4.0;
         self.rect((x, y, w, h), 5.0, LINE, 0.035);
         let k = self.k;
-        let Some(c) = self.c.as_deref_mut() else {
-            return;
-        };
-        let rect = (x * k, y * k, w * k, h * k);
-        let r = 5.0 * k;
-        let mut sorted = times.to_vec();
-        sorted.sort_by(f32::total_cmp);
-        let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
-        let top = (median * 2.4).max(1000.0 / 30.0 * 1.1);
-        let bottom = rect.1 + rect.3;
-        let plot = rect.3 - 6.0 * k;
-        let y_of = |ms: f32| bottom - (ms / top).min(1.0) * plot;
-        // The guides' dashes under the area, their figures over it (just above their lines).
-        let guides: Vec<(f32, &str)> = [(1000.0 / 60.0, "60"), (1000.0 / 30.0, "30")]
-            .into_iter()
-            .filter(|&(ms, _)| ms <= top * 0.92)
-            .map(|(ms, label)| (y_of(ms).round(), label))
-            .collect();
-        let thick = (0.8 * k).max(1.0);
-        for &(gy, _) in &guides {
-            let mut gx = rect.0 + 4.0 * k;
-            while gx < rect.0 + rect.2 - 4.0 * k {
-                let dash = (gx, gy - thick / 2.0, (3.0 * k).min(rect.0 + rect.2 - 4.0 * k - gx), thick);
-                c.round_rect(dash, 0.0, LINE, 0.16);
-                gx += 6.0 * k;
-            }
+        if let Some(c) = self.c.as_deref_mut() {
+            plot(c, (x * k, y * k, w * k, h * k), 5.0 * k, k, times, frames, 1.6, true);
         }
-        let n = times.len();
-        let labels = |c: &mut Canvas| {
-            for &(gy, label) in &guides {
-                c.write(rect.0 + 6.0 * k, gy - 2.5 * k, GUIDE.at(k), LABEL, 0.85, Align::Left, label);
-            }
-        };
-        if n < 2 {
-            labels(c);
-            return;
-        }
-        let step = rect.2 / (frames.max(n).max(2) - 1) as f32;
-        let first = rect.0 + rect.2 - (n - 1) as f32 * step;
-        let points: Vec<(f32, f32)> = times.iter().enumerate().map(|(i, &ms)| (first + i as f32 * step, y_of(ms))).collect();
-        let colours: Vec<[u8; 3]> = times.iter().map(|&ms| heat(ms, median)).collect();
-        // The area: each column from the line down, fading, inside the graph's rounded box.
-        for col in (first.floor() as i32).max(rect.0 as i32)..((rect.0 + rect.2).ceil() as i32) {
-            let cx = col as f32 + 0.5;
-            let t = ((cx - first) / step).clamp(0.0, (n - 1) as f32);
-            let i = (t.floor() as usize).min(n - 2);
-            let along = t - i as f32;
-            let ly = points[i].1 + (points[i + 1].1 - points[i].1) * along;
-            let colour = mix(colours[i], colours[i + 1], along);
-            for row in (ly.floor() as i32)..(bottom.ceil() as i32) {
-                let cy = row as f32 + 0.5;
-                let under = ((row + 1) as f32 - ly).clamp(0.0, 1.0);
-                let depth = ((cy - ly) / (bottom - ly).max(1.0)).clamp(0.0, 1.0);
-                let a = (0.32 - 0.27 * depth) * under * rounded_cover(cx, cy, rect, r);
-                c.put(col, row, colour, a);
-            }
-        }
-        // The line, each piece in the colour of the slower of its frames.
-        let pieces: Vec<[u8; 3]> = (0..n - 1).map(|i| if times[i] > times[i + 1] { colours[i] } else { colours[i + 1] }).collect();
-        c.polyline(&points, &pieces, 1.6 * k, 1.0);
-        labels(c);
     }
 
     /// A section's heading, small and spaced, with a hairline to the right edge.
@@ -726,6 +666,73 @@ impl Card<'_> {
     }
 }
 
+/// The last frames' `times` (oldest first, room for `frames`) as an area under a line `line`
+/// reference units thick, in `rect` (pixels, at a scale of `k`) with corners rounded by `r`: the
+/// newest at the right, with dashed guides at 60 and 30 fps and their figures where `guides`; on a
+/// scale whose top is well over the usual frame (2.4 times the median, and a little over 30 fps's),
+/// so that the line runs low and a hitch stands up from it (one past the top is cut there);
+/// coloured by [`heat`]. The medium panel's graph, and the small panel's line under its figures.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plot(c: &mut Canvas, rect: (f32, f32, f32, f32), r: f32, k: f32, times: &[f32], frames: usize, line: f32, guides: bool) {
+    let mut sorted = times.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+    let top = (median * 2.4).max(1000.0 / 30.0 * 1.1);
+    let bottom = rect.1 + rect.3;
+    // (Room above the top for a guide's figure; less in a low box.)
+    let plot = rect.3 - (6.0 * k).min(rect.3 * 0.12);
+    let y_of = |ms: f32| bottom - (ms / top).min(1.0) * plot;
+    // The guides' dashes under the area, their figures over it (just above their lines).
+    let guides: Vec<(f32, &str)> = [(1000.0 / 60.0, "60"), (1000.0 / 30.0, "30")]
+        .into_iter()
+        .filter(|&(ms, _)| guides && ms <= top * 0.92)
+        .map(|(ms, label)| (y_of(ms).round(), label))
+        .collect();
+    let thick = (0.8 * k).max(1.0);
+    for &(gy, _) in &guides {
+        let mut gx = rect.0 + 4.0 * k;
+        while gx < rect.0 + rect.2 - 4.0 * k {
+            let dash = (gx, gy - thick / 2.0, (3.0 * k).min(rect.0 + rect.2 - 4.0 * k - gx), thick);
+            c.round_rect(dash, 0.0, LINE, 0.16);
+            gx += 6.0 * k;
+        }
+    }
+    let n = times.len();
+    let labels = |c: &mut Canvas| {
+        for &(gy, label) in &guides {
+            c.write(rect.0 + 6.0 * k, gy - 2.5 * k, GUIDE.at(k), LABEL, 0.85, Align::Left, label);
+        }
+    };
+    if n < 2 {
+        labels(c);
+        return;
+    }
+    let step = rect.2 / (frames.max(n).max(2) - 1) as f32;
+    let first = rect.0 + rect.2 - (n - 1) as f32 * step;
+    let points: Vec<(f32, f32)> = times.iter().enumerate().map(|(i, &ms)| (first + i as f32 * step, y_of(ms))).collect();
+    let colours: Vec<[u8; 3]> = times.iter().map(|&ms| heat(ms, median)).collect();
+    // The area: each column from the line down, fading, inside the graph's rounded box.
+    for col in (first.floor() as i32).max(rect.0 as i32)..((rect.0 + rect.2).ceil() as i32) {
+        let cx = col as f32 + 0.5;
+        let t = ((cx - first) / step).clamp(0.0, (n - 1) as f32);
+        let i = (t.floor() as usize).min(n - 2);
+        let along = t - i as f32;
+        let ly = points[i].1 + (points[i + 1].1 - points[i].1) * along;
+        let colour = mix(colours[i], colours[i + 1], along);
+        for row in (ly.floor() as i32)..(bottom.ceil() as i32) {
+            let cy = row as f32 + 0.5;
+            let under = ((row + 1) as f32 - ly).clamp(0.0, 1.0);
+            let depth = ((cy - ly) / (bottom - ly).max(1.0)).clamp(0.0, 1.0);
+            let a = (0.32 - 0.27 * depth) * under * rounded_cover(cx, cy, rect, r);
+            c.put(col, row, colour, a);
+        }
+    }
+    // The line, each piece in the colour of the slower of its frames.
+    let pieces: Vec<[u8; 3]> = (0..n - 1).map(|i| if times[i] > times[i + 1] { colours[i] } else { colours[i + 1] }).collect();
+    c.polyline(&points, &pieces, line * k, 1.0);
+    labels(c);
+}
+
 /// Lays `lines` out at a scale of `k` with contents `inner` wide, painting them into `c` if
 /// given: the width they need and the card's height, in reference units.
 fn lay(lines: &[Line], k: f32, inner: f32, c: Option<&mut Canvas>) -> (f32, f32) {
@@ -760,7 +767,6 @@ pub(super) fn paint(f: &Figures, height: u32, widest: &mut f32) -> Canvas {
     *widest = inner;
     let (w, h) = (((inner + 2.0 * PAD) * k).ceil() as u32, (tall * k).ceil() as u32);
     let mut c = Canvas::new(w, h);
-    c.k = k;
     lay(&lines, k, inner, Some(&mut c));
     let card = (0.0, 0.0, w as f32, h as f32);
     let r = RADIUS * k;
@@ -855,33 +861,6 @@ mod tests {
         }
     }
 
-    /// The card over a picture like a game's (a bright sky, a dark ground), at the screen's size.
-    fn over_a_scene(w: u32, h: u32, card: &Canvas) -> Vec<[u8; 3]> {
-        let mut px: Vec<[u8; 3]> = (0..w * h)
-            .map(|i| {
-                let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
-                if y < 0.55 {
-                    let t = y / 0.55;
-                    mix([120, 170, 225], [250, 214, 170], t + 0.15 * (x * 9.0).sin())
-                } else {
-                    let t = (y - 0.55) / 0.45;
-                    mix([92, 84, 70], [28, 30, 26], t + 0.1 * (x * 23.0).sin())
-                }
-            })
-            .collect();
-        let shown = super::super::straight(&card.px);
-        let (x0, y0) = panels::place((card.w, card.h), (w, h), (14 * h).div_ceil(941));
-        for y in 0..card.h.min(h - y0) {
-            for x in 0..card.w.min(w - x0) {
-                let [r, g, b, a] = shown[(y * card.w + x) as usize];
-                let d = &mut px[((y0 + y) * w + x0 + x) as usize];
-                let blend = |o: u8, c: u8| ((u32::from(c) * u32::from(a) + u32::from(o) * (255 - u32::from(a))) / 255) as u8;
-                *d = [blend(d[0], r), blend(d[1], g), blend(d[2], b)];
-            }
-        }
-        px
-    }
-
     /// Paints the card from [`sample`] over a scene at 1920x1080 and at 2560x1440 and writes
     /// `target/perf-panel-preview.png` and `target/perf-panel-preview-1440p.png`.
     #[test]
@@ -891,7 +870,7 @@ mod tests {
         for ((w, h), name) in [((1920u32, 1080u32), "perf-panel-preview.png"), ((2560, 1440), "perf-panel-preview-1440p.png")] {
             let mut widest = 0.0;
             let card = paint(&sample(), h, &mut widest);
-            let px = over_a_scene(w, h, &card);
+            let px = super::super::over_a_scene(w, h, &card);
             let raw: Vec<u8> = px.iter().flatten().copied().collect();
             std::fs::create_dir_all(&target).expect("target folder");
             std::fs::write(target.join(name), crate::capture::png_rgb(w, h, &raw)).expect("written");

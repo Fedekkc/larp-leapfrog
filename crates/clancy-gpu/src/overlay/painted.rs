@@ -1,6 +1,6 @@
 //! The small performance panel, painted: the frame thread only records frame times ([`frame`]); a
 //! thread of its own paints the panel twice a second (GDI, Windows' own fonts) into a picture the
-//! overlay blends over the output. The drawing is the author's own, ported from his panels for
+//! overlay blends over the output: a small card like the medium one's top (`painted/small.rs`). The drawing is the author's own, ported from his panels for
 //! VIctory and Darner (`painted/*`).
 //!
 //! The medium panel is painted the same way ([`medium`], `painted/medium.rs`): the frame thread
@@ -180,7 +180,8 @@ impl Recorder {
                 title
             },
             counted: lows.is_some(),
-
+            // (For the line under the figures: copied twice a second, a few hundred bytes.)
+            times: self.minute.range(self.minute.len().saturating_sub(small::FRAMES)..).map(|f| f.1).collect(),
             height,
         }
     }
@@ -206,6 +207,9 @@ fn painter() -> Sender<Snapshot> {
 }
 
 fn paint_loop(from: Receiver<Snapshot>) {
+    // The widest the card was while it shows, with its detail hidden and shown: it does not narrow
+    // as a figure loses a digit or frame generation stops.
+    let mut widest = [0.0f32; 2];
     while let Ok(mut s) = from.recv() {
         // Only the newest.
         while let Ok(newer) = from.try_recv() {
@@ -214,8 +218,7 @@ fn paint_loop(from: Receiver<Snapshot>) {
         if RECORDER.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             continue;
         }
-        let mut canvas = small::paint(&s, s.height);
-        shade(&mut canvas.px, canvas.w, |_, _| 0.9 * super::panels::opacity());
+        let canvas = small::paint(&s, s.height, &mut widest);
         let strip = Arc::new((canvas.w, canvas.h, straight(&canvas.px)));
         // Under the record's lock, which a change of size takes: a picture made as the panel is
         // hidden is not shown after.
@@ -303,6 +306,36 @@ fn shows(strip: Strip) -> super::Painter {
     })
 }
 
+/// `card` over a picture like a game's (a bright sky, a dark ground) `w` by `h`, in its corner: the
+/// panels' previews.
+#[cfg(test)]
+fn over_a_scene(w: u32, h: u32, card: &canvas::Canvas) -> Vec<[u8; 3]> {
+    use medium::mix;
+    let mut px: Vec<[u8; 3]> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+            if y < 0.55 {
+                let t = y / 0.55;
+                mix([120, 170, 225], [250, 214, 170], t + 0.15 * (x * 9.0).sin())
+            } else {
+                let t = (y - 0.55) / 0.45;
+                mix([92, 84, 70], [28, 30, 26], t + 0.1 * (x * 23.0).sin())
+            }
+        })
+        .collect();
+    let shown = straight(&card.px);
+    let (x0, y0) = super::panels::place((card.w, card.h), (w, h), (14 * h).div_ceil(941));
+    for y in 0..card.h.min(h - y0) {
+        for x in 0..card.w.min(w - x0) {
+            let [r, g, b, a] = shown[(y * card.w + x) as usize];
+            let d = &mut px[((y0 + y) * w + x0 + x) as usize];
+            let blend = |o: u8, c: u8| ((u32::from(c) * u32::from(a) + u32::from(o) * (255 - u32::from(a))) / 255) as u8;
+            *d = [blend(d[0], r), blend(d[1], g), blend(d[2], b)];
+        }
+    }
+    px
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,12 +397,10 @@ mod tests {
                 generation: (2, false),
                 screen_fps: 120.0,
                 counted: true,
+                times: (0..small::FRAMES).map(|i| 16.7 + (i % 7) as f32 * 0.3).collect(),
                 height: h,
             };
-            let mut canvas = small::paint(&s, h);
-            shade(&mut canvas.px, canvas.w, |_, _| {
-                0.9 * super::super::panels::opacity()
-            });
+            let canvas = small::paint(&s, h, &mut [0.0; 2]);
             let shown = straight(&canvas.px);
             let mut px = vec![[70u8, 80, 90]; (w * h) as usize];
             let (x0, y0) =
