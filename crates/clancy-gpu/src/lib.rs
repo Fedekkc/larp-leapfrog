@@ -127,6 +127,8 @@ mod forkvram;
 mod forkfree;
 /// [fork] Long sessions: a probe line a minute (`CLANCY_FORK_SESSION_PROBE=1`) and a frame cap in menus (`CLANCY_FORK_PAUSE_CAP`).
 mod forksesion;
+/// [fork] H1 of the long-session lead: copies of title memory by place, VidMM figures, place limit, promotion (docs/H1.md).
+mod forkh1;
 // [fork] Lead VRAM: tile heaps' priority and cold streamed-texture heaps (`CLANCY_FORK_TILES_PRIO`, `CLANCY_FORK_STREAM_COLD`).
 mod forkstream;
 pub mod resource;

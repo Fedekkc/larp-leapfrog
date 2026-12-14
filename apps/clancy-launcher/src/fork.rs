@@ -29,6 +29,11 @@ pub const SWITCHES: &[(&str, &str)] = &[
     ("CLANCY_FORK_STREAM_COLD", "0"),
     ("CLANCY_FORK_SHADER_OPT", "0"),
     ("CLANCY_FORK_REPLACE", "0"),
+    // [2.4.0] H1 (docs/H1.md), all as upstream: the share of the budget copies may take, the
+    // promotion of windows asked every frame, the card heaps not zeroed.
+    ("CLANCY_FORK_PLACE_LIMIT", "80"),
+    ("CLANCY_FORK_PROMOTE", "0"),
+    ("CLANCY_FORK_HEAP_NOT_ZEROED", "0"),
 ];
 
 /// The one opt-in shader replacement of `shaders/replace-fork` the page's switch names

@@ -363,8 +363,29 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
     let mut heap: Option<ID3D12Heap> = None;
-    // SAFETY: plain creation.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    // [fork] `CLANCY_FORK_HEAP_NOT_ZEROED=1` (`crate::forkh1::heap_not_zeroed`, docs/H1.md): the
+    // card's heaps made without the system zeroing them. Safe by this module's rule (its head):
+    // every taker writes every byte it later reads, since a piece taken again already holds the
+    // bytes of the buffer before it; only a heap's first pieces held zeros. Where the runtime
+    // refuses the flag (older than Windows 10 2004), said once and made as before from then on.
+    static NOT_ZEROED_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let not_zeroed = kind.on_card() && crate::forkh1::heap_not_zeroed() && !NOT_ZEROED_REFUSED.load(Ordering::Relaxed);
+    let mut made = if not_zeroed {
+        let nz = D3D12_HEAP_DESC { Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED, ..desc };
+        // SAFETY: plain creation.
+        unsafe { device.CreateHeap(&nz, &mut heap) }
+    } else {
+        // SAFETY: plain creation.
+        unsafe { device.CreateHeap(&desc, &mut heap) }
+    };
+    if not_zeroed && (made.is_err() || heap.is_none()) {
+        if !NOT_ZEROED_REFUSED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(error = ?made.as_ref().err().map(|e| e.code()), "fork: a card heap not zeroed was refused; heaps are made zeroed from now on (CLANCY_FORK_HEAP_NOT_ZEROED)");
+        }
+        heap = None;
+        // SAFETY: plain creation.
+        made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    }
     let Some(heap) = made.as_ref().ok().and(heap) else {
         let error = made.err().map(|err| err.code());
         let notice = pools()[kind as usize].creation.failed(attempt, error, Instant::now);

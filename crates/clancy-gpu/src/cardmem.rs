@@ -480,9 +480,29 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// before its textures and targets are on the card: the fifth is theirs.
 /// With no figures, it may. What was allowed since the frame's look is
 /// counted with the use: a load makes many copies between two looks.
+///
+/// [fork] `CLANCY_FORK_PLACE_LIMIT` (`crate::forkh1::place_limit`, docs/H1.md) picks the bound:
+/// four fifths of the budget (`80`, upstream's, the default), the target (`target`), or none
+/// (`off`: what was allowed is still counted).
 pub(crate) fn may_place(bytes: u64) -> bool {
     let Some(f) = figures() else { return true };
-    reserve_placement(&PLACED_SINCE, f.used, f.budget / 10 * 8, bytes)
+    match crate::forkh1::limit_bytes(crate::forkh1::place_limit(), f.budget, f.target()) {
+        Some(limit) => reserve_placement(&PLACED_SINCE, f.used, limit, bytes),
+        None => {
+            PLACED_SINCE.fetch_add(bytes, Relaxed);
+            true
+        }
+    }
+}
+
+/// [fork] Whether [`may_place`] would allow `bytes` now, nothing reserved (`crate::forkh1`'s
+/// promotion, which lets a copy go for the ask that makes it again to reserve).
+pub(crate) fn would_place(bytes: u64) -> bool {
+    let Some(f) = figures() else { return true };
+    match crate::forkh1::limit_bytes(crate::forkh1::place_limit(), f.budget, f.target()) {
+        Some(limit) => f.used.saturating_add(PLACED_SINCE.load(Relaxed)).saturating_add(bytes) <= limit,
+        None => true,
+    }
 }
 
 fn reserve_placement(placed: &AtomicU64, used: u64, limit: u64, bytes: u64) -> bool {

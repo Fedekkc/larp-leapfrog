@@ -18,7 +18,7 @@ pub const CLANCY_URL: &str = "https://github.com/ka1qux/clancy-larp";
 /// version (one line). Without it the folder is not the fork's, and no update is installed.
 pub const FORK_VERSION_FILE: &str = "LEAPFROG_VERSION";
 /// The launcher's own version (shown where the folder has no [`FORK_VERSION_FILE`]).
-pub const LAUNCHER_VERSION: &str = "2.3.0";
+pub const LAUNCHER_VERSION: &str = "2.4.0";
 /// [larp-leapfrog] The Clancy release this fork is built on (the chip by the name, About).
 pub const CLANCY_BASE: &str = "1.8.4";
 pub const AGILITY_PAGE: &str = "https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2";

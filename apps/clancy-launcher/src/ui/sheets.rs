@@ -530,6 +530,12 @@ impl App {
             self.env_toggle_row(ui, "CLANCY_FORK_STREAM_COLD", "lf_stream_cold", "lf_stream_cold_note", has);
             self.env_toggle_row(ui, "CLANCY_FORK_SHADER_OPT", "lf_shader_opt", "lf_shader_opt_note", has);
             self.env_value_toggle_row(ui, "CLANCY_FORK_REPLACE", fork::REPLACE_HASH, "lf_replace", "lf_replace_note", has);
+            // [2.4.0] H1 (docs/H1.md): the copies of title memory and the card's heaps, all as upstream by default.
+            notice(ui, self.t("lf_24_warn"), pal::WARN);
+            ui.add_space(4.0);
+            self.env_choice_row(ui, "CLANCY_FORK_PLACE_LIMIT", "lf_place_limit", "lf_place_limit_note", &["80", "target", "off"], has);
+            self.env_toggle_row(ui, "CLANCY_FORK_PROMOTE", "lf_promote", "lf_promote_note", has);
+            self.env_toggle_row(ui, "CLANCY_FORK_HEAP_NOT_ZEROED", "lf_heap_nz", "lf_heap_nz_note", has);
             let test_note = match test {
                 None => self.t("lf_test_note").to_owned(),
                 Some(1) => self.t("lf_test_on1").to_owned(),
