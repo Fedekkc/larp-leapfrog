@@ -2032,7 +2032,7 @@ fn compact(m: &mut Mips) {
     if !compact_on() {
         return;
     }
-    if COMPACT_LOOKS.fetch_add(1, Relaxed) % COMPACT_EVERY != 0 {
+    if !COMPACT_LOOKS.fetch_add(1, Relaxed).is_multiple_of(COMPACT_EVERY) {
         return;
     }
     let (Some([_, pooled, all]), Some([_, taken_all])) = (crate::texheap::blocks(), crate::texheap::bytes()) else {

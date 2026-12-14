@@ -67,6 +67,8 @@ const HEAP_DEFAULT: u64 = 128 << 20;
 /// budget). Half the size lets a heap empty sooner, and the spare kept empty is
 /// half as large. Still twice [`MOST`].
 const SMALL_CARD_HEAP: u64 = 64 << 20;
+// Checked when the crate builds: twice the largest piece, and a whole number of steps.
+const _: () = assert!(SMALL_CARD_HEAP >= 2 * MOST && SMALL_CARD_HEAP.is_multiple_of(STEP));
 /// Cards under this get heaps of [`SMALL_CARD_HEAP`].
 const SMALL_CARD: u64 = 10 << 30;
 
@@ -717,7 +719,7 @@ pub(crate) fn counts() -> [u64; 5] {
 
 #[cfg(test)]
 mod size_tests {
-    use super::{HEAP_DEFAULT, MOST, SMALL_CARD_HEAP, STEP, heap_size_for};
+    use super::{HEAP_DEFAULT, SMALL_CARD_HEAP, heap_size_for};
 
     #[test]
     fn small_cards_get_smaller_buffer_heaps_that_still_hold_the_largest_buffer() {
@@ -727,8 +729,6 @@ mod size_tests {
         assert_eq!(heap_size_for(0, None), HEAP_DEFAULT);
         assert_eq!(heap_size_for(8 << 30, Some(256)), 256 << 20);
         assert_eq!(heap_size_for(16 << 30, Some(33)), HEAP_DEFAULT);
-        assert!(SMALL_CARD_HEAP >= 2 * MOST);
-        assert_eq!(SMALL_CARD_HEAP % STEP, 0);
     }
 }
 

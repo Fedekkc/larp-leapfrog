@@ -510,7 +510,7 @@ pub(crate) fn pressure_tick(frame: u64) {
         .unwrap_or((false, budget));
     let short = if grows { refused.saturating_sub(for_budget) } else { refused };
     let pool_milli = if roof == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(roof)) as u64 };
-    if frame % SUMMARY_FRAMES == 0 {
+    if frame.is_multiple_of(SUMMARY_FRAMES) {
         summary(p.level, used, budget, refused);
     }
     if let Some(level) = pressure_on().then(|| p.step(Sample { refused: short, pool_milli, card_most })).flatten() {
