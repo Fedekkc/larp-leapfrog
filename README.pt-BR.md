@@ -5,6 +5,9 @@ do jogo. Ele não vem com o jogo: você precisa ter a pasta do jogo.
 
 > 🇺🇸 [Read in English](README.md)
 
+> **Discord:** [discord.gg/CTUvmvEMRu](https://discord.gg/CTUvmvEMRu): ajuda, novidades e a
+> comunidade, em português e inglês. Apoie a Clancy: [livepix.gg/ka1qux](https://livepix.gg/ka1qux).
+
 > [!IMPORTANT]
 > **Placa NVIDIA (GeForce GTX / RTX): um passo obrigatório, uma vez só.** Na pasta
 > do Clancy, clique com o botão direito em **`nvidia-shader-heap.cmd`** >
