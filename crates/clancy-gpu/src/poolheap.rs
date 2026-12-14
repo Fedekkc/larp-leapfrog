@@ -437,6 +437,42 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
 
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment).
+/// How far the host copies of two members may overlap, in bytes (`[i][j]`): the bytes the two
+/// have in common on the console (where their ranges of one physical page meet, summed over the
+/// pages; `by_page` lists each page's members as `(member, from, to)` in it), scaled to each
+/// one's host copy (`sizes`: host bytes, title bytes), the smaller of the two. Where the console
+/// leaves part of a member's memory to it alone, what it held there is still there at its next
+/// use and the title may read it whatever its barriers say: overlapping two anywhere they share
+/// a page left coloured outlines along edges on cards that share the pool. Two with no byte in
+/// common get none.
+fn bytes_in_common<'a>(by_page: impl Iterator<Item = &'a Vec<(usize, usize, usize)>>, sizes: &[(u64, u64)]) -> Vec<Vec<u64>> {
+    let n = sizes.len();
+    let mut common = vec![vec![0u64; n]; n];
+    for there in by_page {
+        for &(i, from_i, to_i) in there {
+            for &(j, from_j, to_j) in there {
+                if i != j && from_i < to_j && from_j < to_i {
+                    common[i][j] += (to_i.min(to_j) - from_i.max(from_j)) as u64;
+                }
+            }
+        }
+    }
+    let host = |bytes: u64, k: usize| (u128::from(bytes) * u128::from(sizes[k].0) / u128::from(sizes[k].1.max(1))) as u64;
+    (0..n).map(|i| (0..n).map(|j| host(common[i][j], i).min(host(common[i][j], j))).collect()).collect()
+}
+
+/// The bytes `[from, to)` and `[at, end)` have in common.
+fn overlap(from: u64, to: u64, at: u64, end: u64) -> u64 {
+    to.min(end).saturating_sub(from.max(at))
+}
+
+/// Whether two members overlap by no more than their bytes in common ([`bytes_in_common`]);
+/// `CLANCY_ALIAS_BYTES=0`: wherever the rules let them, as before (to compare).
+fn alias_bytes() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("CLANCY_ALIAS_BYTES").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
+
 fn lay_out(
     members: &BTreeMap<usize, Member>,
     range: (usize, usize),
@@ -448,7 +484,7 @@ fn lay_out(
     // (The pages come in address order.)
     let under = |from: usize, to: usize| {
         let first = pages.partition_point(|p| p.0 < from & !(PAGE - 1));
-        pages[first..].iter().take_while(move |p| p.0 < to).map(|p| p.1)
+        pages[first..].iter().take_while(move |p| p.0 < to).copied()
     };
     struct One {
         address: usize,
@@ -456,6 +492,8 @@ fn lay_out(
         size: u64,
         alignment: u64,
         heap: usize,
+        /// Its bytes of title memory (the host copy's are `size`).
+        title: u64,
     }
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
     // SAFETY: a plain query into a structure of the size given.
@@ -469,12 +507,15 @@ fn lay_out(
     .is_ok()
         && options.ResourceHeapTier.0 >= D3D12_RESOURCE_HEAP_TIER_2.0;
     let mut ones: Vec<One> = Vec::new();
-    let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
+    // Each physical page: the members with memory in it, and the bytes of the page each has
+    // (from, to).
+    let mut by_page: HashMap<[usize; 2], Vec<(usize, usize, usize)>> = HashMap::new();
     for (&address, m) in members.range(range.0..range.1) {
         // One the title gave no pages has no memory of the pool's.
         let mut any = false;
-        for page in under(address, m.end) {
-            by_page.entry(page).or_default().push(ones.len());
+        for (at, page) in under(address, m.end) {
+            let (from, to) = (address.max(at) - at, m.end.min(at + PAGE) - at);
+            by_page.entry(page).or_default().push((ones.len(), from, to));
             any = true;
         }
         if !any {
@@ -486,7 +527,7 @@ fn lay_out(
             // SAFETY: a plain query on a live device.
             let info = unsafe { host.device.GetResourceAllocationInfo(0, &[m.desc]) };
             if info.SizeInBytes == u64::MAX || info.Alignment == 0 {
-                by_page.values_mut().for_each(|v| v.retain(|&i| i != ones.len()));
+                by_page.values_mut().for_each(|v| v.retain(|&(i, ..)| i != ones.len()));
                 continue;
             }
             // What it takes made castable, where the host says: no less
@@ -497,15 +538,22 @@ fn lay_out(
                 info.Alignment.max(castable.map_or(0, |c| c.1)).max(PAGE as u64),
             )
         };
-        ones.push(One { address, desc: m.desc, size, alignment, heap: if one_heap { 0 } else { kind(&m.desc) } });
+        ones.push(One {
+            address,
+            desc: m.desc,
+            size,
+            alignment,
+            heap: if one_heap { 0 } else { kind(&m.desc) },
+            title: (m.end - address) as u64,
+        });
     }
     // The pages each member has, and those each pair shares.
     let mut own_pages = vec![0u32; ones.len()];
     let mut common: HashMap<(usize, usize), u32> = HashMap::new();
     for there in by_page.values() {
-        for &i in there {
+        for &(i, ..) in there {
             own_pages[i] += 1;
-            for &j in there {
+            for &(j, ..) in there {
                 if i < j {
                     *common.entry((i, j)).or_default() += 1;
                 }
@@ -573,9 +621,13 @@ fn lay_out(
             min
         );
     }
+    // How far two that may overlap do ([`bytes_in_common`]): no further than the bytes they
+    // have in common on the console.
+    let sizes: Vec<(u64, u64)> = ones.iter().map(|o| (o.size, o.title)).collect();
+    let room = if alias_bytes() { bytes_in_common(by_page.values(), &sizes) } else { vec![vec![u64::MAX; ones.len()]; ones.len()] };
     // Largest first, each at the lowest offset (0, or the end of one
-    // placed) where everything placed that it would overlap shares a page
-    // with it.
+    // placed) where everything placed that it would overlap may overlap it,
+    // by no more than their room.
     let heaps_n = if one_heap { 1 } else { 3 };
     let pack = |shares: &[Vec<bool>]| {
         let mut order: Vec<usize> = (0..ones.len()).collect();
@@ -589,7 +641,9 @@ fn lay_out(
             let at = ends[one.heap]
                 .iter()
                 .map(|&end| end.next_multiple_of(one.alignment))
-                .find(|&at| there.iter().all(|&(from, to, j)| to <= at || from >= at + one.size || shares[i][j]))
+                .find(|&at| {
+                    there.iter().all(|&(from, to, j)| to <= at || from >= at + one.size || (shares[i][j] && overlap(from, to, at, at + one.size) <= room[i][j]))
+                })
                 .unwrap_or(0);
             offsets[i] = at;
             there.push((at, at + one.size, i));
@@ -892,5 +946,29 @@ mod tests {
         assert_eq!(best_spare(&spares, &want(100 << 20, 4 << 20, any)), None);
         // Another kind's flags: only its own.
         assert_eq!(best_spare(&spares, &want(100 << 20, 64 << 10, rt)), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod bytes_in_common_tests {
+    use super::{bytes_in_common, overlap};
+
+    #[test]
+    fn members_overlap_by_no_more_than_the_bytes_they_share_on_the_console() {
+        // Two pages. Page A: member 0 has all 64 KiB, member 1 its first 16 KiB. Page B: member
+        // 1 alone. Member 2 shares no byte with anyone (its own page).
+        let a = vec![(0usize, 0usize, 0x10000usize), (1, 0, 0x4000)];
+        let b = vec![(1usize, 0usize, 0x10000usize)];
+        let c = vec![(2usize, 0usize, 0x8000usize)];
+        // Host copies the size of the title's, but member 1's twice as large on the host.
+        let sizes = [(0x10000u64, 0x10000u64), (0x28000, 0x14000), (0x8000, 0x8000)];
+        let room = bytes_in_common([a, b, c].iter(), &sizes);
+        // 16 KiB in common: 16 KiB of member 0's copy, 32 KiB of member 1's; the smaller.
+        assert_eq!(room[0][1], 0x4000);
+        assert_eq!(room[1][0], 0x4000);
+        assert_eq!(room[0][2], 0);
+        assert_eq!(room[2][1], 0);
+        assert_eq!(overlap(0, 0x10000, 0xC000, 0x20000), 0x4000);
+        assert_eq!(overlap(0, 0x10000, 0x10000, 0x20000), 0);
     }
 }
