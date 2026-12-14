@@ -370,6 +370,22 @@ impl App {
         v
     }
 
+    /// A row with a switch of the fork's file whose "on" is `on_value` (not `1`): off writes `0`.
+    pub(super) fn env_value_toggle_row(&mut self, ui: &mut egui::Ui, key: &str, on_value: &str, title: &str, note: &str, enabled: bool) -> bool {
+        let cur = self.fork_env.get(key);
+        let cur = cur.trim();
+        let mut v = !(cur.is_empty() || cur == "0" || cur.eq_ignore_ascii_case("off"));
+        let mut changed = false;
+        row(ui, self.t(title), self.t(note), enabled, |ui| {
+            changed = toggle(ui, &mut v);
+        });
+        if changed {
+            self.fork_env.set(key, if v { on_value } else { "0" });
+            self.save_env();
+        }
+        v
+    }
+
     /// A row with a number of the fork's file, from `values`.
     pub(super) fn env_choice_row(&mut self, ui: &mut egui::Ui, key: &str, title: &str, note: &str, values: &[&str], enabled: bool) {
         let values: Vec<String> = values.iter().map(|v| (*v).to_owned()).collect();
