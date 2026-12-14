@@ -215,6 +215,22 @@ fn ready() -> Option<&'static Ready> {
         .as_ref()
 }
 
+/// [fork] For `crate::forksesion`'s minute line (`CLANCY_FORK_SESSION_PROBE=1`): structure builds,
+/// updates and top-level builds counted so far (a diagnostics build's report sets them back to 0 each
+/// time; the probe's differences are for release builds), and the structures alive with their bytes.
+pub(crate) fn fork_counts() -> [u64; 5] {
+    let (alive, bytes) = map_read()
+        .as_ref()
+        .map_or((0, 0), |m| (m.len() as u64, m.values().map(|s| s.size).sum::<u64>()));
+    [
+        C[C_BUILDS].load(Ordering::Relaxed),
+        C[C_UPDATES].load(Ordering::Relaxed),
+        C[C_TOPS].load(Ordering::Relaxed),
+        alive,
+        bytes,
+    ]
+}
+
 /// [`Ready`] if it is made, without making it.
 fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
