@@ -280,6 +280,55 @@ const AUTO_SMALL_MB: u64 = 2300;
 /// its textures from going coarse and sharp again with it. Not measured here against 2800.
 const AUTO_MEDIUM_MB: u64 = 3000;
 
+/// The automatic pool budget for the host adapter ([`auto_stream_budget`] with no budget asked
+/// for), from the system's figures of this moment, the adapter's dedicated memory, the card
+/// budget the launch named (`--card-budget`, 0 for none) and whether the adapter's memory is
+/// the PC's own (`uma`). 0: the title's budget stands.
+///
+/// A card is sized by its dedicated memory. An integrated GPU's dedicated memory is only the
+/// part of the PC's memory set aside for it (128 MB to a few GB), which says nothing of what
+/// it can hold (by it every integrated GPU was lowered as a 6 GB card); it is sized instead by the
+/// system's budget of the GPU's memory for this process (`Figures::system`, which a
+/// `--card-budget` does not lower). Where the driver does not say which the adapter is, or an
+/// integrated GPU has no figures, the title's budget stands. A named card budget below the
+/// memory sizes it as a card of that much, as for a card.
+///
+/// An integrated GPU whose budget is zero has no memory left, and one whose third rounds to
+/// zero (under 192 KiB) is near that: 0 would leave the title's whole pool in place, so both
+/// get the least automatic budget ([`AUTO_SMALL_MB`]). A card's zero third keeps the title's,
+/// as before.
+fn auto_stream_budget_for_adapter(
+    figures: Option<crate::cardmem::Figures>,
+    dedicated: u64,
+    named: u64,
+    uma: Option<bool>,
+    sized: bool,
+) -> u64 {
+    let Some(uma) = uma else {
+        return 0;
+    };
+    let process = figures.map_or(0, |f| f.budget);
+    let mut memory = if uma {
+        let Some(figures) = figures else {
+            return 0;
+        };
+        if figures.budget == 0 {
+            return AUTO_SMALL_MB << 20;
+        }
+        figures.system
+    } else {
+        dedicated
+    };
+    if named != 0 && named < memory {
+        memory = named;
+    }
+    let budget = auto_stream_budget(0, process, memory, sized);
+    if uma && budget == 0 && memory != 0 && memory < (10 << 30) {
+        return AUTO_SMALL_MB << 20;
+    }
+    budget
+}
+
 /// Whether the automatic budget is sized by the card ([`auto_stream_budget`]): on unless
 /// `CLANCY_STREAM_AUTO=third`.
 fn auto_sized() -> bool {
@@ -322,8 +371,9 @@ fn lowered_category(own_category: u64, asked: u64, own: u64) -> u64 {
 /// The budget the launch asked for (`clancy run --stream-budget`) takes
 /// the place of the title's, with the category budgets lowered in its
 /// ratio. Where the launch asked for none and the adapter's dedicated
-/// memory is under 10 GiB, a third of the smaller of that and the
-/// process's card budget is asked for instead ([`auto_stream_budget`]).
+/// memory is under 10 GiB (an integrated GPU's budget of the PC's memory),
+/// a budget sized by it is asked for instead
+/// ([`auto_stream_budget_for_adapter`]).
 ///
 /// The title's budgets are constants its graphics init sets by the console
 /// it sees (`xmem_set_stream_budgets`: the pool's and one for each
@@ -345,16 +395,24 @@ fn lowered_category(own_category: u64, asked: u64, own: u64) -> u64 {
 fn lower_budget() {
     let asked = ASKED.load(Relaxed) & !0xFFFF;
     let from = if asked != 0 { BUDGET_ASKED } else { BUDGET_AUTO };
-    let source = if asked != 0 { "--stream-budget" } else { "auto for this card's memory" };
-    let mut physical = crate::host::host().map_or(0, |h| h.adapter_memory());
+    let host = crate::host::host();
+    let uma = host.and_then(crate::host::Host::uma);
+    let source = if asked != 0 {
+        "--stream-budget"
+    } else if uma == Some(true) {
+        "auto for this integrated GPU's memory budget"
+    } else {
+        "auto for this card's memory"
+    };
     // A card budget the launch named (`--card-budget`) below the card's memory sizes it as a
     // card of that much (how a smaller card is played on a larger one to measure it).
-    let named = crate::cardmem::asked();
-    if named != 0 && named < physical {
-        physical = named;
-    }
-    let process = crate::cardmem::figures().map_or(0, |f| f.budget);
-    let asked = auto_stream_budget(asked, process, physical, auto_sized());
+    let asked = if asked != 0 {
+        asked
+    } else {
+        let dedicated = host.map_or(0, crate::host::Host::adapter_memory);
+        let named = crate::cardmem::asked();
+        auto_stream_budget_for_adapter(crate::cardmem::figures(), dedicated, named, uma, auto_sized())
+    };
     if asked == 0 {
         return;
     }
@@ -2188,6 +2246,84 @@ mod tests {
         assert_eq!(auto_stream_budget(0, 5 << 30, 6 << 30, true), 2300 * MIB);
         assert_eq!(auto_stream_budget(0, 7 << 30, 8 << 30, true), 3000 * MIB);
         assert_eq!(auto_stream_budget(0, 4 << 30, 8 << 30, true), 3000 * MIB);
+    }
+
+    fn sample(system: u64, budget: u64) -> Option<crate::cardmem::Figures> {
+        Some(crate::cardmem::Figures { budget, system, used: 0 })
+    }
+
+    #[test]
+    fn an_integrated_gpu_is_sized_by_its_memory_budget_not_its_dedicated_share() {
+        const MIB: u64 = 1 << 20;
+        let uma = |system, budget, sized| {
+            auto_stream_budget_for_adapter(sample(system, budget), 512 * MIB, 0, Some(true), sized)
+        };
+        // A 512 MB share sized it as a 6 GB card; 9,240 MB of budget is an 8 GB card's.
+        assert_eq!(auto_stream_budget(0, 9_240 * MIB, 512 * MIB, true), 2300 * MIB);
+        assert_eq!(uma(9_240 * MIB, 9_240 * MIB, true), 3000 * MIB);
+        assert_eq!(uma(6 << 30, 6 << 30, true), 2300 * MIB);
+        // The third: of the process's budget, rounded down to 64 KiB.
+        assert_eq!(uma(9_240 * MIB, 9_240 * MIB, false), 3_080 * MIB);
+        assert_eq!(uma(9_240 * MIB, 8_924 * MIB, false), 2_974 * MIB + 640 * 1024);
+        // At and above 10 GiB of budget the title's stands, as for a card.
+        for sized in [false, true] {
+            assert_eq!(uma(10 << 30, 10 << 30, sized), 0);
+            assert_eq!(uma(12 << 30, 6 << 30, sized), 0);
+            assert_eq!(uma(12 << 30, 1, sized), 0);
+        }
+    }
+
+    #[test]
+    fn an_integrated_gpu_with_no_memory_left_gets_the_least_automatic_budget() {
+        const MIB: u64 = 1 << 20;
+        for sized in [false, true] {
+            // A budget of zero is no memory left, whatever the gate says.
+            for system in [0, 8 << 30, 12 << 30] {
+                let asked = auto_stream_budget_for_adapter(sample(system, 0), 512 * MIB, 0, Some(true), sized);
+                assert_eq!(asked, AUTO_SMALL_MB << 20, "system = {system}, sized = {sized}");
+            }
+        }
+        // A third that rounds to zero (a budget under 192 KiB) gets it too; one of 64 KiB is
+        // kept, as the third is for a card.
+        for budget in [1, 196_607] {
+            let asked = auto_stream_budget_for_adapter(sample(8 << 30, budget), 512 * MIB, 0, Some(true), false);
+            assert_eq!(asked, AUTO_SMALL_MB << 20, "budget = {budget}");
+        }
+        let asked = auto_stream_budget_for_adapter(sample(8 << 30, 196_608), 512 * MIB, 0, Some(true), false);
+        assert_eq!(asked, 64 << 10);
+        // Sized, the budget is the integrated GPU's size, whatever the process's share.
+        let asked = auto_stream_budget_for_adapter(sample(8 << 30, 1), 512 * MIB, 0, Some(true), true);
+        assert_eq!(asked, 3000 * MIB);
+    }
+
+    #[test]
+    fn an_unknown_architecture_or_an_integrated_gpu_without_figures_keeps_the_titles_budget() {
+        for sized in [false, true] {
+            assert_eq!(auto_stream_budget_for_adapter(sample(8 << 30, 8 << 30), 8 << 30, 0, None, sized), 0);
+            assert_eq!(auto_stream_budget_for_adapter(None, 8 << 30, 0, Some(true), sized), 0);
+        }
+        // A card needs no figures to be sized; its third does.
+        assert_eq!(auto_stream_budget_for_adapter(None, 8 << 30, 0, Some(false), true), 3000 << 20);
+        assert_eq!(auto_stream_budget_for_adapter(None, 8 << 30, 0, Some(false), false), 0);
+    }
+
+    #[test]
+    fn a_card_is_sized_as_before_by_its_dedicated_memory_and_a_named_card_budget() {
+        const MIB: u64 = 1 << 20;
+        for sized in [false, true] {
+            for (dedicated, budget) in [(8u64 << 30, 9u64 << 30), (6 << 30, 5226 * MIB), (16 << 30, 4 << 30), (0, 8 << 30)] {
+                assert_eq!(
+                    auto_stream_budget_for_adapter(sample(9 << 30, budget), dedicated, 0, Some(false), sized),
+                    auto_stream_budget(0, budget, dedicated, sized),
+                    "dedicated = {dedicated}, budget = {budget}, sized = {sized}"
+                );
+            }
+            // A card's third of zero keeps the title's.
+            assert_eq!(auto_stream_budget_for_adapter(sample(9 << 30, 1), 8 << 30, 0, Some(false), false), 0);
+        }
+        // A card budget named under the memory sizes the adapter as one of that much.
+        assert_eq!(auto_stream_budget_for_adapter(sample(16 << 30, 6 << 30), 16 << 30, 6 << 30, Some(false), true), 2300 * MIB);
+        assert_eq!(auto_stream_budget_for_adapter(sample(16 << 30, 8 << 30), 512 * MIB, 8 << 30, Some(true), true), 3000 * MIB);
     }
 
     fn refused(budget: u64, budget_bytes: u64, room: u64, room_bytes: u64) -> Refused {

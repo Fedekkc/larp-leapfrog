@@ -122,6 +122,9 @@ pub(crate) struct Host {
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
     adapter: Option<IDXGIAdapter3>,
+    /// Whether the device's memory is the PC's own (an integrated GPU),
+    /// `None` where the driver does not say ([`memory_is_unified`]).
+    uma: Option<bool>,
 }
 
 // SAFETY: D3D12 devices, queues, fences and descriptor heaps are
@@ -2142,6 +2145,27 @@ pub(crate) fn barycentrics_supported(device: &ID3D12Device) -> Option<bool> {
     asked.is_ok().then_some(options.BarycentricsSupported.as_bool())
 }
 
+/// Whether the device's memory is the PC's own, shared with the processor
+/// (`D3D12_FEATURE_ARCHITECTURE1.UMA`, or the older `D3D12_FEATURE_ARCHITECTURE`'s
+/// where the driver answers only that): an integrated GPU. `None` if neither
+/// query is answered.
+fn memory_is_unified(device: &ID3D12Device) -> Option<bool> {
+    let mut arch1 = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, (&raw mut arch1).cast(), size_of_val(&arch1) as u32)
+    };
+    if asked.is_ok() {
+        return Some(arch1.UMA.as_bool());
+    }
+    let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE::default();
+    // SAFETY: as above.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, (&raw mut arch).cast(), size_of_val(&arch) as u32)
+    };
+    asked.is_ok().then_some(arch.UMA.as_bool())
+}
+
 /// Whether the device runs mesh shaders at shader model 6.6
 /// (`D3D12_OPTIONS7.MeshShaderTier` and `D3D12_FEATURE_SHADER_MODEL`), `None`
 /// if a required query fails.
@@ -2926,6 +2950,11 @@ fn create() -> windows::core::Result<Host> {
                 "shader translation: a pixel program's discard exits are made one exit (CLANCY_DEFER_DISCARDS)"
             );
         }
+        let uma = memory_is_unified(&device);
+        tracing::info!(
+            uma = ?uma,
+            "host device: memory architecture (uma: the card's memory is the PC's own, None where the driver does not say)"
+        );
         say_card(adapter.as_ref());
         tracing::info!("host device: D3D12 device made");
         Ok(Host {
@@ -2951,6 +2980,7 @@ fn create() -> windows::core::Result<Host> {
             presenter: Mutex::new(None),
             pix_queue_events: [Mutex::default(), Mutex::default()],
             adapter,
+            uma,
         })
     }
 }
@@ -16882,11 +16912,19 @@ impl Host {
     /// The host adapter's dedicated video memory in bytes (its physical
     /// size), or 0 where it cannot be asked. Unlike [`Self::video_memory`]'s
     /// budget this does not move with other processes or `--card-budget`.
+    /// On an integrated GPU ([`Self::uma`]) it is only the part of the PC's
+    /// memory set aside for the GPU, which may be as little as 128 MB.
     pub(crate) fn adapter_memory(&self) -> u64 {
         self.adapter
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
             .map_or(0, |d| d.DedicatedVideoMemory as u64)
+    }
+
+    /// Whether the host device's memory is the PC's own (an integrated
+    /// GPU); `None` where the driver does not say.
+    pub(crate) fn uma(&self) -> Option<bool> {
+        self.uma
     }
 
     /// The host adapter's name as its driver gives it (`DXGI_ADAPTER_DESC1::Description`).
