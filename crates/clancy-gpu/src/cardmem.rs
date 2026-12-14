@@ -423,15 +423,50 @@ static PRESSURE_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
 /// The pressure and the refusal counts (all, for the budget) at its last step.
 static PRESSURE: Mutex<(Pressure, [u64; 2])> = Mutex::new((Pressure::NEW, [0; 2]));
 
-/// Whether the streaming pressure may thin far textures: `CLANCY_STREAM_PRESSURE=0` keeps it at
-/// level 0 (the title's own choice of detail); the elastic budget and the summary line go on.
-fn pressure_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = !std::env::var("CLANCY_STREAM_PRESSURE").is_ok_and(|v| v.trim() == "0");
-        tracing::info!(on, "streaming pressure: far streamed textures may be thinned (CLANCY_STREAM_PRESSURE)");
+/// Cards under this are small cards ([`small_card`]).
+const SMALL_CARD: u64 = 10 << 30;
+
+/// Whether the card is a small one (under [`SMALL_CARD`] of its own memory, or a `--card-budget`
+/// under that, as the streamed memory's automatic budget takes it); `None` before the host is
+/// made, or where its memory is not known.
+pub(crate) fn small_card() -> Option<bool> {
+    let mut memory = crate::host::host_if_initialized()?.adapter_memory();
+    let named = asked();
+    if named != 0 && (memory == 0 || named < memory) {
+        memory = named;
+    }
+    (memory != 0).then_some(memory < SMALL_CARD)
+}
+
+/// A switch `name` that is on by default on a small card ([`small_card`]) and off on a larger
+/// one; `0` or `1` says it for every card. Settled once the card is known (`false` before).
+pub(crate) fn small_card_switch(name: &'static str, cell: &std::sync::OnceLock<bool>) -> bool {
+    if let Some(&on) = cell.get() {
+        return on;
+    }
+    let asked = std::env::var(name).ok().map(|v| v.trim().to_owned());
+    let on = match asked.as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        _ => match small_card() {
+            Some(small) => small,
+            None => return false,
+        },
+    };
+    *cell.get_or_init(|| {
+        tracing::info!(on, small_card = small_card(), "{name}");
         on
     })
+}
+
+/// Whether the streaming pressure may thin far textures past the card's target: on by default on
+/// a small card, where it holds the card's use down at the price of less detail in far textures
+/// (the user's choice for 8 GB cards), off on a larger one ([`small_card_switch`],
+/// `CLANCY_STREAM_PRESSURE`). Off, the level stays 0 (the title's own detail); the elastic
+/// budget and the summary line go on.
+fn pressure_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    small_card_switch("CLANCY_STREAM_PRESSURE", &ON)
 }
 
 /// Steps the pressure once for the title's frame `frame`; called as the

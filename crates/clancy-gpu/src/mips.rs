@@ -1917,14 +1917,11 @@ fn single_plane_subresources(desc: &D3D12_RESOURCE_DESC) -> Option<u32> {
     Some(u32::from(desc.MipLevels) * slices)
 }
 
-/// Whether the compaction runs: `CLANCY_TEXHEAP_COMPACT=0` turns it off.
+/// Whether the compaction runs: on by default on a small card, off on a larger one, where it
+/// gave nothing measurable (`crate::cardmem::small_card_switch`, `CLANCY_TEXHEAP_COMPACT`).
 fn compact_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = !std::env::var("CLANCY_TEXHEAP_COMPACT").is_ok_and(|v| v.trim() == "0");
-        tracing::info!(on, "placed textures: sparse texture heaps compacted (CLANCY_TEXHEAP_COMPACT)");
-        on
-    })
+    crate::cardmem::small_card_switch("CLANCY_TEXHEAP_COMPACT", &ON)
 }
 
 /// One look of the compaction (comment above), under the handles' lock.
