@@ -14917,6 +14917,7 @@ impl Meter {
     fn frame_at(&mut self, hwnd: HWND, now: std::time::Instant) {
         if let Some(before) = self.presented.replace(now) {
             self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            crate::hitch::presented(&self.intervals);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "clancy_gpu::frame", token = crate::frame::current(), "present: counted");
