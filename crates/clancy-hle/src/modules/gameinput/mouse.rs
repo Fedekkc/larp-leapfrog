@@ -2080,9 +2080,9 @@ fn default_vehicle_auto_center() -> AutoCenterMode {
         .or_else(|_| std::env::var("DARNER_VEHICLE_AUTO_CENTER"))
         .ok()
         .and_then(|v| AutoCenterMode::parse(&v))
-        // Clancy's default since 1.7.0: the camera waits 1.5 s after the mouse moves it
-        // (upstream: On).
-        .unwrap_or(AutoCenterMode::Auto)
+        // The default since 1.9: the camera goes back behind the vehicle as the game has it (1.7.0
+        // to 1.8: it waited 1.5 s after the mouse moved it, `auto`).
+        .unwrap_or(AutoCenterMode::On)
 }
 
 fn default_controls_ini_text(keyboard_driving: bool) -> String {
