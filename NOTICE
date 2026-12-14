@@ -36,8 +36,11 @@ code came from:
 - Pull requests to larp (https://github.com/larpcity/larp) not merged there,
   carried here: #3531 (idle LDS reads of the water patch culling and the plane
   shot, by BeegSchmooze, carrying vanya890's #2404 and #2410), #3828 (the XMA
-  frame cursor, by ZerefDragnee1l) and #2458 (XMA decoding on two threads,
-  CLANCY_XMA_WORKERS, by larping-clanker). GPL-3.0-or-later.
+  frame cursor, by ZerefDragnee1l), #2458 (XMA decoding on two threads,
+  CLANCY_XMA_WORKERS, by larping-clanker) and #5691 (the streamed textures'
+  heaps compacted, CLANCY_TEXHEAP_COMPACT, and the streaming pool's elastic
+  budget, by MrHumanRebel, with IdoSoIam's fix of the pressure that stayed up
+  and Gevroska's fix of a piece's last release). GPL-3.0-or-later.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix

@@ -60,22 +60,54 @@ use windows::core::{GUID, HRESULT, IUnknown, Interface};
 /// The heap size by default: 128 MB.
 const HEAP_DEFAULT: u64 = 128 << 20;
 
-/// A heap's size: `CLANCY_HEAP_MB=<MB>` (32 to 512, a multiple of 32), else
-/// [`HEAP_DEFAULT`]. A heap goes back only once every piece in it is free,
-/// so heaps hold free space where pieces of short and long life share them
-/// (a drive through the world left 1.2 GB free in 32 heaps of 128 MB);
+/// The heap size on a card with under [`SMALL_CARD`] of its own memory: the
+/// buffers a frame makes come and go a few megabytes at a time, and a heap goes
+/// back only when every piece of it is free (on a 6 GB card in a drive the
+/// card's heaps of placed buffers held 380 MB free, with the card past its
+/// budget). Half the size lets a heap empty sooner, and the spare kept empty is
+/// half as large. Still twice [`MOST`].
+const SMALL_CARD_HEAP: u64 = 64 << 20;
+/// Cards under this get heaps of [`SMALL_CARD_HEAP`].
+const SMALL_CARD: u64 = 10 << 30;
+
+/// The heaps' size for the run ([`size_heaps`]).
+static SIZE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// The heap size for a card of `dedicated` bytes of its own memory (0: unknown) and a size asked
+/// for in `CLANCY_HEAP_MB` (MB; 32 to 512, a multiple of 32, else not asked).
+fn heap_size_for(dedicated: u64, asked: Option<u64>) -> u64 {
+    match asked.filter(|mb| (32..=512).contains(mb) && mb.is_multiple_of(32)) {
+        Some(mb) => mb << 20,
+        None if dedicated != 0 && dedicated < SMALL_CARD => SMALL_CARD_HEAP,
+        None => HEAP_DEFAULT,
+    }
+}
+
+/// Settles the heaps' size once, at the first heap, by the device's card: `CLANCY_HEAP_MB=<MB>`,
+/// else [`SMALL_CARD_HEAP`] on a card under [`SMALL_CARD`], else [`HEAP_DEFAULT`]. A heap goes
+/// back only once every piece in it is free, so heaps hold free space where pieces of short and
+/// long life share them (a drive through the world left 1.2 GB free in 32 heaps of 128 MB);
 /// smaller heaps empty more often. Not below [`MOST`], the largest piece.
-fn heap_size() -> u64 {
-    static SIZE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *SIZE.get_or_init(|| {
-        let size = std::env::var("CLANCY_HEAP_MB")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|mb| (32..=512).contains(mb) && mb.is_multiple_of(32))
-            .map_or(HEAP_DEFAULT, |mb| mb << 20);
-        tracing::info!(mb = size >> 20, "placed buffers: heaps of this size");
+fn size_heaps(device: &ID3D12Device) {
+    SIZE.get_or_init(|| {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
+        // SAFETY: plain queries of the device's adapter.
+        let dedicated = unsafe {
+            CreateDXGIFactory1::<IDXGIFactory4>()
+                .and_then(|f| f.EnumAdapterByLuid::<IDXGIAdapter>(device.GetAdapterLuid()))
+                .and_then(|a| a.GetDesc())
+                .map_or(0, |d| d.DedicatedVideoMemory as u64)
+        };
+        let asked = std::env::var("CLANCY_HEAP_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let size = heap_size_for(dedicated, asked);
+        tracing::info!(mb = size >> 20, card_mb = dedicated >> 20, "placed buffers: heaps of this size");
         size
-    })
+    });
+}
+
+/// The heaps' size ([`size_heaps`], settled before the first heap is made).
+fn heap_size() -> u64 {
+    SIZE.get().copied().unwrap_or(HEAP_DEFAULT)
 }
 
 /// The largest buffer cut from a heap (larger ones are committed, as before).
@@ -241,6 +273,7 @@ fn pools() -> std::sync::MutexGuard<'static, [Pool; 5]> {
 /// ([`HeapCreation`]).
 #[track_caller]
 fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
+    size_heaps(device);
     let attempt = {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
@@ -651,6 +684,23 @@ pub(crate) fn counts() -> [u64; 5] {
         heaps,
         COUNT[3].load(Ordering::Relaxed),
     ]
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::{HEAP_DEFAULT, MOST, SMALL_CARD_HEAP, STEP, heap_size_for};
+
+    #[test]
+    fn small_cards_get_smaller_buffer_heaps_that_still_hold_the_largest_buffer() {
+        assert_eq!(heap_size_for(6 << 30, None), SMALL_CARD_HEAP);
+        assert_eq!(heap_size_for(8 << 30, None), SMALL_CARD_HEAP);
+        assert_eq!(heap_size_for(12 << 30, None), HEAP_DEFAULT);
+        assert_eq!(heap_size_for(0, None), HEAP_DEFAULT);
+        assert_eq!(heap_size_for(8 << 30, Some(256)), 256 << 20);
+        assert_eq!(heap_size_for(16 << 30, Some(33)), HEAP_DEFAULT);
+        assert!(SMALL_CARD_HEAP >= 2 * MOST);
+        assert_eq!(SMALL_CARD_HEAP % STEP, 0);
+    }
 }
 
 #[cfg(test)]
