@@ -2929,6 +2929,8 @@ pub(crate) struct ForStreamline {
     pub render: [u32; 2],
     pub vectors_size: [u32; 2],
     projection: StreamlineProjection,
+    /// `CLANCY_SLFG_CAMERA`: the title's camera in this frame and in the frame before it.
+    camera: Option<[View; 2]>,
     jitter: [f32; 2],
     vectors_scale: [f32; 2],
     reset: bool,
@@ -2936,6 +2938,34 @@ pub(crate) struct ForStreamline {
     vectors_jittered: bool,
     /// Held until a later present (the copies the tags name).
     pub keep: Box<dyn std::any::Any + Send>,
+}
+
+/// `CLANCY_SLFG_CAMERA=1`: Streamline's frame generation is told where the title's camera is and
+/// how it moved since the frame before, as NGX's is by `evaluate`; without it, a camera that
+/// stands still, all motion left to the title's vectors. What moves with the camera (a driven
+/// car's number plate) leaves a trail without it on one player's card; another saw more trails
+/// with it, in a version that also placed the picture wrongly in a window with bars. Off until
+/// players with a GeForce card have compared the two.
+fn streamline_camera_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_SLFG_CAMERA");
+        if on {
+            tracing::info!("Streamline: frame generation is given the title's camera (CLANCY_SLFG_CAMERA)");
+        }
+        on
+    })
+}
+
+/// The camera of the frame last given to Streamline, if that frame had one.
+static STREAMLINE_BEFORE: Mutex<Option<View>> = Mutex::new(None);
+
+/// This frame's camera with the one before it, which it takes the place of; and whether what
+/// was generated before says nothing of this frame: there was a camera and is none, or the
+/// other way round. The first frame's camera stands for the one before it too.
+fn camera_pair(before: &mut Option<View>, now: Option<View>) -> (Option<[View; 2]>, bool) {
+    let was = std::mem::replace(before, now);
+    (now.map(|now| [now, was.unwrap_or(now)]), was.is_some() != now.is_some())
 }
 
 struct StreamlineProjection {
@@ -3010,6 +3040,46 @@ fn streamline_projection_maps_depth_and_inverts_clip_space() {
 
 #[cfg(test)]
 #[test]
+fn a_point_of_the_world_goes_from_this_frames_clip_space_to_the_one_before() {
+    let camera = |x: f32, y: f32| Camera {
+        // Right, up and back of a camera that looks along +Y, Z up.
+        matrix: [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, -1.0, 0.0, 0.0], [x, y, 2.0, 1.0]],
+        near: 0.1,
+        far: 5000.0,
+        fov_degrees: 50.0,
+        aspect: 16.0 / 9.0,
+    };
+    let view = |x, y| View::from_camera(&camera(x, y), [0.1, 5000.0], 50f32.to_radians(), true).unwrap();
+    let mut kept = None;
+    let (first, anew) = camera_pair(&mut kept, Some(view(10.0, 20.0)));
+    assert!(anew, "no camera before the first");
+    let [now, before] = first.unwrap();
+    assert_eq!(now.to_world, before.to_world, "the first stands for the one before it");
+    let (second, anew) = camera_pair(&mut kept, Some(view(10.5, 23.0)));
+    assert!(!anew);
+    let [now, before] = second.unwrap();
+    let at = |v: &View, p: [f64; 4]| {
+        let m = mul(&v.from_world, &v.to_clip);
+        let c: [f64; 4] = std::array::from_fn(|j| (0..4).map(|i| p[i] * m[i][j]).sum());
+        c
+    };
+    let there = [12.0, 60.0, 3.0, 1.0];
+    let through = {
+        let (c, m) = (at(&now, there), now.clip_to_clip_of(&before));
+        let p: [f64; 4] = std::array::from_fn(|j| (0..4).map(|i| c[i] * m[i][j]).sum());
+        p
+    };
+    let wanted = at(&before, there);
+    for i in 0..3 {
+        assert!((through[i] / through[3] - wanted[i] / wanted[3]).abs() < 1e-6);
+    }
+    // The camera goes (a menu): what was generated before says nothing of the next.
+    assert!(matches!(camera_pair(&mut kept, None), (None, true)));
+    assert!(matches!(camera_pair(&mut kept, None), (None, false)));
+}
+
+#[cfg(test)]
+#[test]
 fn streamline_projection_rejects_invalid_inputs() {
     for planes in [[f32::NAN, 20.0], [1.0, f32::NAN], [1.0, 1.0], [0.0, 20.0], [f32::INFINITY; 2]] {
         assert!(StreamlineProjection::new(planes, 1.0, [1280, 720], true).is_none());
@@ -3021,6 +3091,15 @@ fn streamline_projection_rejects_invalid_inputs() {
 /// The inputs of the frame last submitted, taken (each frame's once), for
 /// Streamline's frame generation. Consume the frame even with generation off.
 pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
+    let frame = streamline_frame(enabled);
+    if frame.is_none() {
+        // A present without a frame of the world: the next one follows none.
+        *held(&STREAMLINE_BEFORE) = None;
+    }
+    frame
+}
+
+fn streamline_frame(enabled: bool) -> Option<ForStreamline> {
     let inputs = held(&SUBMITTED).take()?;
     if !enabled {
         return None;
@@ -3037,6 +3116,12 @@ pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
         NO_CAMERA.fetch_add(1, Relaxed);
         return None;
     };
+    let (camera, anew) = if streamline_camera_on() {
+        let now = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs));
+        camera_pair(&mut held(&STREAMLINE_BEFORE), now)
+    } else {
+        (None, false)
+    };
     TITLE_FRAMES.fetch_add(1, Relaxed);
     Some(ForStreamline {
         depth: inputs.copies.depth.clone(),
@@ -3044,9 +3129,10 @@ pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
         render: inputs.render,
         vectors_size: inputs.vectors_size,
         projection,
+        camera,
         jitter: inputs.jitter,
         vectors_scale: inputs.vectors_scale,
-        reset: inputs.reset,
+        reset: inputs.reset || anew,
         depth_inverted: inputs.depth_inverted,
         vectors_jittered: inputs.vectors_jittered,
         keep: Box::new(inputs.copies.clone()),
@@ -3054,13 +3140,13 @@ pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
 }
 
 impl ForStreamline {
-    /// Leave camera motion to the title's vectors, as in Darner. Using the
-    /// title's clip-to-clip transforms here produced ghosting on object edges.
+    /// Camera motion is left to the title's vectors, unless `CLANCY_SLFG_CAMERA` gives the
+    /// title's camera ([`streamline_camera_on`]).
     pub(crate) fn constants(&self, reset_history: bool) -> crate::slfg::abi::Constants {
         use crate::slfg::abi;
         let scale = |v: f32| if v == 0.0 { 1.0 } else { v };
         let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
-        abi::Constants {
+        let mut constants = abi::Constants {
             base: abi::BaseStructure::new(abi::CONSTANTS, 2),
             camera_view_to_clip: self.projection.to_clip,
             clip_to_camera_view: self.projection.from_clip,
@@ -3087,7 +3173,23 @@ impl ForStreamline {
             motion_vectors_dilated: abi::FALSE,
             motion_vectors_jittered: abi::boolean(self.vectors_jittered),
             min_relative_linear_depth_object_separation: 40.0,
+        };
+        if let Some([now, before]) = &self.camera {
+            let [right, up, forward, at] = now.axes();
+            constants.camera_view_to_clip = single(&now.to_clip);
+            constants.clip_to_camera_view = single(&now.from_clip);
+            constants.clip_to_prev_clip = single(&now.clip_to_clip_of(before));
+            constants.prev_clip_to_clip = single(&before.clip_to_clip_of(now));
+            constants.camera_right = right;
+            constants.camera_up = up;
+            constants.camera_fwd = forward;
+            constants.camera_pos = at;
+            constants.camera_near = now.near;
+            constants.camera_far = now.far;
+            constants.camera_fov = now.fov;
+            constants.camera_aspect_ratio = now.aspect;
         }
+        constants
     }
 }
 
