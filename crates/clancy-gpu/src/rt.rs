@@ -571,6 +571,14 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
         crate::host::note_buffer(what, &made, size);
         return Some(made);
     }
+    committed(size, state, what)
+}
+
+/// A committed device-local buffer that shaders may write, starting in `state` ([`buffer`]'s
+/// way when no heap piece is had): its memory goes back to the card when it is released.
+#[track_caller]
+fn committed(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option<ID3D12Resource> {
+    let host = host()?;
     crate::made::at(what, size);
     let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
     let desc = D3D12_RESOURCE_DESC {
@@ -1669,7 +1677,12 @@ fn structure_buffer(size: u64, what: &'static str, reserved: bool) -> Option<(ID
                 if reserved {
                     crate::sparse::whole(Class::Structures);
                 }
-                (buffer(size, STATE, what)?, None)
+                // The prebuilt structures' slabs live long and go whole when their last
+                // structure does (once compacted ones leave them, [`compact_prebuilt`]):
+                // committed, so their memory is the card's again, not a free piece in a heap
+                // that frame buffers keep.
+                let b = if !reserved && compact_prebuilt_on() { committed(size, STATE, what) } else { buffer(size, STATE, what) };
+                (b?, None)
             }
         };
         // SAFETY: a live buffer.
