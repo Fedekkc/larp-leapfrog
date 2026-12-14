@@ -94,6 +94,9 @@ pub enum Target {
     /// The title's depth of field (`clancy_hle::screenfx`): 0 left out, 1 as
     /// the title draws it.
     DepthOfField,
+    /// How far the title's clean-up of its traced reflections goes
+    /// (`clancy_hle::reflections`): 0 its own, 1 and 2 further.
+    ReflectionDenoise,
     /// V-Sync (`clancy_gpu::host::set_vsync`): 0 frames go to the screen when made
     /// (tearing allowed where the system has it), 1 each waits for the screen's refresh.
     VSync,
@@ -148,6 +151,7 @@ impl Target {
             Target::VSync => Some("off"),
             Target::Fov(_) => Some("the title's own"),
             Target::Crowd | Target::Traffic => Some("100%"),
+            Target::ReflectionDenoise => Some("the title's own"),
         }
     }
 
@@ -181,6 +185,7 @@ impl Target {
             | Target::FilmGrain
             | Target::LensFlares
             | Target::DepthOfField
+            | Target::ReflectionDenoise
             | Target::VSync
             | Target::Fov(_)
             | Target::Crowd
@@ -474,6 +479,16 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Start("title denoiser patches are applied once at startup before the title runs"),
         env: Some("CLANCY_TITLE_DENOISERS"),
+    },
+    Setting {
+        key: "reflection_denoise",
+        page: Page::Picture,
+        label: "Reflection noise removal",
+        about: "Experimental: how far the game goes to hide the noise of its ray-traced reflections, on cars most of all. Strong and strongest blend more frames and blur more: less grain, softer reflections that may trail behind what moves. Any graphics card. Game build 1.0.2.1 only.",
+        target: Target::ReflectionDenoise,
+        choices: &[c("strong", 1.0), c("strongest", 2.0)],
+        when: When::Now,
+        env: Some("CLANCY_REFLECTION_DENOISE"),
     },
     Setting {
         key: "upscaler_sharpening",
