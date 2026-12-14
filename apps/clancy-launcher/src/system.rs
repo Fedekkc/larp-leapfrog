@@ -35,6 +35,9 @@ pub struct Hardware {
     /// The card lacks what the game's pipelines need (mesh shaders, barycentrics), as
     /// `clancy.exe adapter` says (1.8.7): a GeForce GTX 10 or older, a Radeon RX 5000 or older.
     pub unsupported: bool,
+    /// Windows' HDR on the main monitor (Settings > Display > Use HDR), 1.9: the game's HDR10
+    /// output needs it. `None`: unknown.
+    pub hdr: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,6 +258,56 @@ pub struct Display {
     pub primary: bool,
 }
 
+/// Whether Windows' HDR is on for the monitor `device` shows on (`\\.\DISPLAY1`...): its
+/// advanced colour enabled, as the display configuration says. `None` where it does not say.
+pub fn windows_hdr(device: &str) -> Option<bool> {
+    use windows_sys::Win32::Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
+        QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    };
+    let (mut paths, mut modes) = (0u32, 0u32);
+    // SAFETY: two counts written by the call.
+    if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) } != 0 {
+        return None;
+    }
+    let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+    let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+    // SAFETY: arrays of the sizes the counts give; the topology is not asked for.
+    if unsafe { QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), std::ptr::null_mut()) } != 0 {
+        return None;
+    }
+    path.truncate(paths as usize);
+    for p in &path {
+        let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+        name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        name.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+        name.header.adapterId = p.sourceInfo.adapterId;
+        name.header.id = p.sourceInfo.id;
+        // SAFETY: a packet of the size its header says.
+        if unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } != 0 {
+            continue;
+        }
+        let len = name.viewGdiDeviceName.iter().position(|&c| c == 0).unwrap_or(32);
+        if !String::from_utf16_lossy(&name.viewGdiDeviceName[..len]).eq_ignore_ascii_case(device) {
+            continue;
+        }
+        let mut color = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+        color.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+        color.header.size = size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32;
+        color.header.adapterId = p.targetInfo.adapterId;
+        color.header.id = p.targetInfo.id;
+        // SAFETY: as above; the union is read as its plain bits.
+        if unsafe { DisplayConfigGetDeviceInfo(&mut color.header) } != 0 {
+            return None;
+        }
+        // Bit 0: the monitor can; bit 1: Windows has it on.
+        return Some(unsafe { color.Anonymous.value } & 2 != 0);
+    }
+    None
+}
+
 /// The monitors of the desktop, in Windows' order.
 pub fn displays() -> Vec<Display> {
     use windows_sys::Win32::Graphics::Gdi::{
@@ -346,7 +399,8 @@ pub fn hardware(layer: Option<&Layer>) -> Hardware {
     let driver = driver_of(&gpu);
     let cpu = reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").map(|n| n.trim().to_owned()).unwrap_or_default();
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
-    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported }
+    let hdr = displays().into_iter().find(|d| d.primary).and_then(|d| windows_hdr(&d.device));
+    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, hdr }
 }
 
 /// The crowd and traffic suggested for the processor of `hw` (the game's own `crowd_density`
@@ -379,9 +433,15 @@ pub fn cpu_short(name: &str) -> String {
     if words.is_empty() { "?".to_owned() } else { words.join(" ") }
 }
 
-/// The game's own options the suggestion sets for `hw` (in its `settings.ini`).
+/// The game's own options the suggestion sets for `hw` (in its `settings.ini`): the crowd and
+/// traffic by the processor and, on cards under 7 GB, the distances of the Light profile (the
+/// detail kept farther away takes the card's memory the textures need).
 pub fn recommendation_game(hw: &Hardware) -> Vec<(&'static str, String)> {
-    population_for(hw).map_or_else(Vec::new, |part| vec![("crowd_density", part.to_owned()), ("traffic_density", part.to_owned())])
+    let mut out = population_for(hw).map_or_else(Vec::new, |part| vec![("crowd_density", part.to_owned()), ("traffic_density", part.to_owned())]);
+    if hw.vram_gb > 0.0 && hw.vram_gb < 7.0 {
+        out.extend([("object_detail_distance", "0.75".to_owned()), ("grass_lod", "0.5".to_owned()), ("texture_distance_all", "0.75".to_owned())]);
+    }
+    out
 }
 
 /// The version of [`recommendation`]: a launcher that finds an older one in its settings
@@ -392,8 +452,9 @@ pub fn recommendation_game(hw: &Hardware) -> Vec<(&'static str, String)> {
 /// and more up to 1440p, where the card bound the frame (2560x1440 on an RX 7800 XT: 30 fps,
 /// the card 98 % busy), so players took the layer for slow; a part of the output below 1440p
 /// no smaller than ultra quality's, to stay sharp. 4 (1.8.5): the crowd and traffic by the
-/// processor ([`recommendation_game`]).
-pub const RECO_VERSION: &str = "4";
+/// processor ([`recommendation_game`]). 5 (1.9): the DLSS version on RTX 20 and 30 cards, HDR
+/// as Windows has it on the main monitor, the Light distances on cards under 7 GB.
+pub const RECO_VERSION: &str = "5";
 
 /// The suggestion for `hw`: resolution, upscaler, frame rate, texture detail, console,
 /// streaming budget, texture upgrades a frame and, on cards under 9 GB, frame generation.
@@ -520,7 +581,8 @@ pub fn recommendation(hw: &Hardware) -> Vec<(&'static str, String)> {
     }
     .to_owned();
     let g = hw.gpu.to_ascii_uppercase();
-    if g.contains("NVIDIA") && g.contains("RTX") {
+    let upscaler_is_dlss = g.contains("NVIDIA") && g.contains("RTX");
+    if upscaler_is_dlss {
         upscaler = upscaler.replacen("fsr ", "dlss ", 1);
     }
     let rate = if hw.hz >= 59 {
@@ -551,6 +613,16 @@ pub fn recommendation(hw: &Hardware) -> Vec<(&'static str, String)> {
     ];
     if small {
         out.push(("frame_generation", "off".to_owned()));
+    }
+    // The newest DLSS (its transformer model) costs RTX 20 and 30 cards more of the frame than
+    // on RTX 40 and 50, whose tensor cores run it faster: 3.7.20's older model there.
+    if upscaler_is_dlss {
+        let older = matches!(rtx_series(&hw.gpu), Some(2 | 3));
+        out.push(("dlss_version", if older { "3.7.20" } else { "newest" }.to_owned()));
+    }
+    // The game's HDR10 shows right only with Windows' HDR on for its monitor.
+    if let Some(on) = hw.hdr {
+        out.push(("hdr", if on { "on" } else { "off" }.to_owned()));
     }
     out
 }
@@ -719,7 +791,7 @@ mod tests {
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {
-        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false }
+        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, hdr: None }
     }
 
     #[test]
@@ -782,7 +854,20 @@ mod tests {
         let r = recommendation(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165));
         assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["2560x1440", "fsr quality", "60", "full", "series-x", "default", "20"]);
         let r = recommendation(&hw("NVIDIA GeForce RTX 4060", 8.0, 1920, 1080, 60));
-        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["1920x1080", "dlss ultra quality", "60", "1 level down", "series-s", "default", "default", "off"]);
+        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["1920x1080", "dlss ultra quality", "60", "1 level down", "series-s", "default", "default", "off", "newest"]);
+        // 1.9: DLSS 3.7.20 on RTX 20 and 30 cards, HDR as Windows has it on the main monitor.
+        let pick = |r: &[(&str, String)], k: &str| r.iter().find(|x| x.0 == k).map(|x| x.1.clone());
+        assert_eq!(pick(&recommendation(&hw("NVIDIA GeForce RTX 3070", 8.0, 1920, 1080, 60)), "dlss_version").as_deref(), Some("3.7.20"));
+        assert_eq!(pick(&recommendation(&hw("NVIDIA GeForce RTX 2060", 6.0, 1920, 1080, 60)), "dlss_version").as_deref(), Some("3.7.20"));
+        assert_eq!(pick(&recommendation(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165)), "dlss_version"), None);
+        let mut on = hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165);
+        on.hdr = Some(true);
+        assert_eq!(pick(&recommendation(&on), "hdr").as_deref(), Some("on"));
+        on.hdr = Some(false);
+        assert_eq!(pick(&recommendation(&on), "hdr").as_deref(), Some("off"));
+        // The Light distances on cards under 7 GB only.
+        assert_eq!(pick(&recommendation_game(&hw("NVIDIA GeForce RTX 2060", 6.0, 1920, 1080, 60)), "grass_lod").as_deref(), Some("0.5"));
+        assert_eq!(pick(&recommendation_game(&hw("NVIDIA GeForce RTX 4060", 8.0, 1920, 1080, 60)), "grass_lod"), None);
         // Native only up to 1080p: DLAA at 1080p on 12 GB, DLSS quality at 1440p, balanced at 4K.
         let up = |g: &str, v: f64, w: u32, h: u32| recommendation(&hw(g, v, w, h, 60))[1].1.clone();
         assert_eq!(up("NVIDIA GeForce RTX 3060", 12.0, 1920, 1080), "dlss native");

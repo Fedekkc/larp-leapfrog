@@ -124,6 +124,21 @@ struct Dialog {
     ask: Ask,
     yes: Then,
     no: Then,
+    /// Lines with a box each, shown where [`PICKS`] stands in `text` (1.9): the changes of a
+    /// suggestion or a profile, an unticked one left as it is. Empty: a plain question.
+    picks: Vec<(String, bool)>,
+}
+
+/// Where a dialog's boxes go in its text.
+const PICKS: &str = "\u{1}";
+
+/// The changes `ours` (the launcher's) then `game` (the game's own) that `keep` leaves ticked:
+/// the boxes stand in that order.
+fn picked<A, B>(ours: Vec<A>, game: Vec<B>, keep: &[bool]) -> (Vec<A>, Vec<B>) {
+    let n = ours.len();
+    let ours = ours.into_iter().enumerate().filter(|(i, _)| keep.get(*i).copied().unwrap_or(true)).map(|(_, x)| x).collect();
+    let game = game.into_iter().enumerate().filter(|(i, _)| keep.get(n + *i).copied().unwrap_or(true)).map(|(_, x)| x).collect();
+    (ours, game)
 }
 
 pub struct App {
@@ -315,7 +330,7 @@ impl App {
     }
 
     fn say_then(&mut self, text: impl Into<String>, kind: Kind, then: Then) {
-        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::Ok, yes: then, no: Then::Nothing });
+        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::Ok, yes: then, no: Then::Nothing, picks: Vec::new() });
     }
 
     /// A question: `yes` follows a Yes, nothing a No.
@@ -324,17 +339,26 @@ impl App {
     }
 
     fn ask_or(&mut self, text: impl Into<String>, kind: Kind, yes: Then, no: Then) {
-        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::YesNo, yes, no });
+        self.dialogs.push_back(Dialog { text: text.into(), kind, ask: Ask::YesNo, yes, no, picks: Vec::new() });
+    }
+
+    /// A question whose `lines` each have a box, all ticked; `yes` gets only the ticked ones
+    /// (a [`Then::Reco`] or [`Then::Profile`], its changes in the lines' order).
+    fn ask_picks(&mut self, text: impl Into<String>, lines: Vec<String>, yes: Then) {
+        let picks = lines.into_iter().map(|l| (l, true)).collect();
+        self.dialogs.push_back(Dialog { text: text.into(), kind: Kind::Question, ask: Ask::YesNo, yes, no: Then::Nothing, picks });
     }
 
     /// The first dialog waiting, over the window (which takes nothing else meanwhile); what
     /// its answer leads to once answered. Enter is Yes (OK), Escape No, as Windows' box had.
     fn show_dialog(&mut self, ctx: &egui::Context) -> Option<Then> {
-        let d = self.dialogs.front()?;
-        let (yes_label, no_label) = match d.ask {
-            Ask::Ok => (self.t("b_ok"), None),
-            Ask::YesNo => (self.t("b_yes"), Some(self.t("b_no"))),
+        let untick = self.t("reco_untick").to_owned();
+        let (yes_label, no_label) = match self.dialogs.front()?.ask {
+            Ask::Ok => (self.t("b_ok").to_owned(), None),
+            Ask::YesNo => (self.t("b_yes").to_owned(), Some(self.t("b_no").to_owned())),
         };
+        let d = self.dialogs.front_mut()?;
+        let ok_only = d.ask == Ask::Ok;
         let (mark, color) = match d.kind {
             Kind::Info => ("i", c::SUB),
             Kind::Question => ("?", c::SUB),
@@ -346,21 +370,39 @@ impl App {
         let shown = egui::Modal::new(egui::Id::unique("dialog")).frame(frame).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             let w = (ctx.content_rect().width() - 120.0).clamp(280.0, 560.0);
             ui.set_width(w);
+            let (before, after) = d.text.split_once(PICKS).unwrap_or((&d.text, ""));
             ui.horizontal_top(|ui| {
                 ui.label(RichText::new(mark).font(head_font(22.0)).color(color));
                 ui.add_space(10.0);
-                ui.add(egui::Label::new(RichText::new(&d.text).font(body()).color(c::TEXT)).wrap());
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(RichText::new(before.trim_end()).font(body()).color(c::TEXT)).wrap());
+                    if !d.picks.is_empty() {
+                        ui.add_space(8.0);
+                        // Long lists scroll: the box stays inside the window.
+                        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 300.0).max(120.0)).show(ui, |ui| {
+                            for (line, on) in &mut d.picks {
+                                ui.checkbox(on, RichText::new(line.as_str()).font(body()).color(if *on { c::TEXT } else { c::SUB }));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(&untick).font(desc()).color(c::SUB));
+                        ui.add_space(8.0);
+                    }
+                    if !after.trim().is_empty() {
+                        ui.add(egui::Label::new(RichText::new(after.trim_start()).font(body()).color(c::TEXT)).wrap());
+                    }
+                });
             });
             ui.add_space(16.0);
             // As tall as the buttons (a layout of its own would take the height left).
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), |ui| {
-                if let Some(no) = no_label
+                if let Some(no) = &no_label
                     && button(ui, no, false, 96.0, 32.0).clicked()
                 {
                     answer = Some(false);
                 }
                 ui.add_space(8.0);
-                if button(ui, yes_label, true, 96.0, 32.0).clicked() {
+                if button(ui, &yes_label, true, 96.0, 32.0).clicked() {
                     answer = Some(true);
                 }
             });
@@ -371,12 +413,29 @@ impl App {
                 answer = Some(true);
             } else if shown.should_close() && !shown.backdrop_response.clicked() {
                 // Escape (a click beside the box does not answer it).
-                answer = Some(d.ask == Ask::Ok);
+                answer = Some(ok_only);
             }
         }
         let yes = answer?;
         let d = self.dialogs.pop_front()?;
-        Some(if yes { d.yes } else { d.no })
+        if !yes {
+            return Some(d.no);
+        }
+        if d.picks.is_empty() {
+            return Some(d.yes);
+        }
+        let keep: Vec<bool> = d.picks.iter().map(|p| p.1).collect();
+        Some(match d.yes {
+            Then::Reco(ours, game) => {
+                let (ours, game) = picked(ours, game, &keep);
+                Then::Reco(ours, game)
+            }
+            Then::Profile(ours, game) => {
+                let (ours, game) = picked(ours, game, &keep);
+                Then::Profile(ours, game)
+            }
+            other => other,
+        })
     }
 
     /// What an answer leads to.
@@ -701,25 +760,41 @@ impl App {
                     "stream_budget" => self.t("budget"),
                     "frame_generation" => self.t("framegen"),
                     "texture_upgrades" => self.t("upgrades"),
+                    "dlss_version" => self.t("dlss_version"),
+                    "hdr" => self.t("hdr"),
                     _ => self.t("texture"),
                 };
-                lines.push(format!("{name}: {}  ->  {}", self.label_of(key, &now), self.label_of(key, &want)));
+                let (from, to) = if key == "hdr" {
+                    let word = |v: &str| self.t(if v == "on" { "on" } else { "off" }).to_owned();
+                    (word(&now), word(&want))
+                } else {
+                    (self.label_of(key, &now), self.label_of(key, &want))
+                };
+                lines.push(format!("{name}: {from}  ->  {to}"));
                 changes.push((key, want));
             }
         }
-        // The game's own options: the crowd and traffic by the processor.
+        // The game's own options: the crowd and traffic by the processor, the distances on
+        // small cards.
         let mut game = Vec::new();
         for (key, want) in system::recommendation_game(&hw) {
-            let now = self.game_option(key, "100%");
+            let default = if key.ends_with("_density") { "100%" } else { "1" };
+            let now = self.game_option(key, default);
             if now != want {
-                let name = if key == "crowd_density" { self.t("dens_crowd") } else { self.t("dens_traffic") };
-                lines.push(format!("{name}: {now}  ->  {want}"));
+                let name = match key {
+                    "crowd_density" => self.t("dens_crowd"),
+                    "traffic_density" => self.t("dens_traffic"),
+                    "object_detail_distance" => self.t("dist_render"),
+                    "grass_lod" => self.t("dist_grass"),
+                    _ => self.t("dist_textures"),
+                };
+                let shown = |v: &str| v.replace('.', if self.comma() { "," } else { "." });
+                lines.push(format!("{name}: {}  ->  {}", shown(&now), shown(&want)));
                 game.push((key, want));
             }
         }
-        if hw.ram_gb > 0.0 && hw.ram_gb < 15.5 {
-            lines.push(self.t("reco_ram").to_owned());
-        }
+        // A note, not a change: it goes above the boxes.
+        let ram = if hw.ram_gb > 0.0 && hw.ram_gb < 15.5 { format!("{}\n\n", self.t("reco_ram")) } else { String::new() };
         let pc = if hw.cpu.is_empty() { format!("{}, {:.0} GB", hw.gpu, hw.vram_gb) } else { format!("{}, {:.0} GB, {}", hw.gpu, hw.vram_gb, hw.cpu) };
         if changes.is_empty() && game.is_empty() {
             if !first && !again {
@@ -734,7 +809,7 @@ impl App {
         } else {
             "m_reco"
         };
-        self.ask(fmt(self.t(key), &[&pc, &lines.join("\n")]), Kind::Question, Then::Reco(changes, game));
+        self.ask_picks(fmt(self.t(key), &[&pc, &format!("{ram}{PICKS}")]), lines, Then::Reco(changes, game));
     }
 
     /// The game's own options `values` written into its `settings.ini` (live while it runs).
@@ -807,7 +882,7 @@ impl App {
             self.say(fmt(self.t("m_profile_same"), &[name]), Kind::Info);
             return;
         }
-        self.ask(fmt(self.t("m_profile"), &[name, &lines.join("\n")]), Kind::Question, Then::Profile(changes, options));
+        self.ask_picks(fmt(self.t("m_profile"), &[name, PICKS]), lines, Then::Profile(changes, options));
     }
 
     /// The label a picker shows for `value` of `key`.
