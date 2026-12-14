@@ -316,6 +316,8 @@ pub fn run(
     crate::hooks::settings(&hash, image.base());
     crate::hooks::lod_scale(&hash, image.base());
     crate::hooks::population(&hash, image.base());
+    crate::hooks::title_guards(&hash, image.base());
+    keep_display_on();
     crate::hooks::first_person(&hash, image.base());
     // The vignette switch (F10), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
@@ -1319,5 +1321,32 @@ fn zero_loops(image: &clancy_loader::LoadedImage) {
             "console instructions: the title's clzero loops done by stores of ours (CLANCY_ZERO_LOOPS)"
         ),
         Err(e) => tracing::warn!("console instructions: clzero loops not patched: {e}"),
+    }
+}
+
+/// Keeps the screen and the PC awake while the game runs: Windows counts only the keyboard and
+/// the mouse as someone being there, so a player on a controller saw the screen go dark and the
+/// PC sleep mid-game. The request belongs to the thread that makes it and ends with it, so a
+/// thread of its own makes it and stays; it ends with the process. `CLANCY_KEEP_DISPLAY_ON=0`
+/// leaves Windows' own timers alone.
+fn keep_display_on() {
+    if std::env::var("CLANCY_KEEP_DISPLAY_ON").is_ok_and(|v| matches!(v.trim(), "0" | "off")) {
+        return;
+    }
+    let made = std::thread::Builder::new().name("keep display on".into()).spawn(|| {
+        use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+        // SAFETY: flags only; the call has no pointers.
+        let before = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
+        if before == 0 {
+            tracing::warn!("display: Windows did not take the request to keep the screen on");
+            return;
+        }
+        tracing::info!("display: the screen and the PC stay awake while the game runs (CLANCY_KEEP_DISPLAY_ON=0: Windows' timers)");
+        loop {
+            std::thread::park();
+        }
+    });
+    if let Err(e) = made {
+        tracing::warn!("display: no thread to keep the screen on: {e}");
     }
 }

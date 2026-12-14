@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 27] = [
+const RUNTIME_ONLY: [&str; 39] = [
     "CLANCY_PRELOAD",
     "CLANCY_KEEP_GRAPHICS_PIPELINES",
     "CLANCY_KEEP_DRAWN_PIPELINES",
@@ -84,6 +84,25 @@ const RUNTIME_ONLY: [&str; 27] = [
     // density getters, no pipeline.
     "CLANCY_CROWD_DENSITY",
     "CLANCY_TRAFFIC_DENSITY",
+    // The title's watchdog, the frame pacing, which FSR library loads, where
+    // card memory is placed (alias sharing), the low-latency mode, the frame
+    // generation backend (Streamline or the layer's), the process's priority,
+    // its Games task and the audio lock: none reaches a pipeline's description,
+    // and the launcher's frame generation and pacing choices set some of them,
+    // so a change there threw the warm manifest away and compiled everything
+    // again.
+    "CLANCY_TITLE_WATCHDOG",
+    "CLANCY_EVEN_PACING",
+    "CLANCY_FSR_VERSION",
+    "CLANCY_ALIAS_SHARE",
+    "CLANCY_ALIAS_BYTES",
+    "CLANCY_ANTILAG2",
+    "CLANCY_FG_BACKEND",
+    "CLANCY_PRIORITY",
+    "CLANCY_MMCSS",
+    "CLANCY_AUDIO_LOCK",
+    "CLANCY_KEEP_DISPLAY_ON",
+    "CLANCY_TITLE_GUARDS",
     // The input mapping and button prompts, and the mouse and driving knobs
     // with them: the play launchers set different values of the first four
     // (mnk/pad, keys/xbox/playstation) and of the last two between them, and
