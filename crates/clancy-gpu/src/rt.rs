@@ -3794,6 +3794,12 @@ fn record_jobs(
                 flags &= !0x20;
             }
             let updating = flags & 0x20 != 0;
+            if updating && job.top {
+                // D3D12 takes no update of a top level where an instance gains or loses its
+                // structure, which the instance pass does as structures come and go.
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| tracing::info!("host ray tracing: the title updates a top level in place"));
+            }
             let compactable = flags & ALLOW_COMPACTION != 0;
             // (buffer, address, the structure's range of a slab) it is built into. One the
             // title allocated: at its destination, in its block ([`placed`]), the console's
@@ -4780,7 +4786,11 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// that address replaced by its host structure's, found in the table of (title, host) pairs
 /// sorted by title address, and with the flags byte (+55) cut to the four D3D12 instance flags
 /// (the title's `rt_instance_flags_to_d3d12` can set 0xC0 there, which is no D3D12 flag). An instance whose structure is not there gets mask 0 and no
-/// structure (it stays in its place, so instance indices do not move), and is counted.
+/// structure (it stays in its place, so instance indices do not move), and is counted. An
+/// instance whose transform holds a value that is no number, infinite or past 1e10 gets mask 0
+/// and the identity: a top level built over one sends rays into boxes that are no numbers, and
+/// cards were reported to stop for good in the passes that trace it. It keeps its structure, so
+/// that an update finds it as the build left it.
 ///
 /// Beside the table, a dword an entry (t2), the pool
 /// offset of the entry's copy or [`NONE`]; instance i's goes to dword i of the instance array
@@ -4805,6 +4815,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint4 d3 = src.Load4(at + 48u);
     // Of the flags byte only the four D3D12 instance flags: the title's can hold 0xC0.
     d3.y &= 0x0FFFFFFFu;
+    // (0x501502F9: 1e10, as the positions' pass has it)
+    if (any((d0 & 0x7FFFFFFFu) > 0x501502F9u) || any((d1 & 0x7FFFFFFFu) > 0x501502F9u)
+        || any((d2 & 0x7FFFFFFFu) > 0x501502F9u)) {
+        d0 = asuint(float4(1.0, 0.0, 0.0, 0.0));
+        d1 = asuint(float4(0.0, 1.0, 0.0, 0.0));
+        d2 = asuint(float4(0.0, 0.0, 1.0, 0.0));
+        d3.x &= 0x00FFFFFFu;
+    }
     uint2 blas = d3.zw;
     uint copy = 4294967295u;
     if (blas.x != 0u || blas.y != 0u) {
@@ -6067,9 +6085,10 @@ mod meshlet_bounds_tests {
         };
 
         let mut fence_val = 0u64;
-        let mut run_pass = |p: &Pass, input: &[u8], constants: &[u32], out_len: usize| -> Vec<u8> {
+        // The input at every SRV, and each UAV 256 bytes after the one before.
+        let mut run_pass = |p: &Pass, shape: &super::RootShape, input: &[u8], constants: &[u32], out_len: usize| -> Vec<u8> {
             let in_size = input.len().max(256) as u64;
-            let out_size = out_len.max(256) as u64;
+            let out_size = out_len.max(256 * shape.uavs as usize) as u64;
             let upload = make_buf(
                 D3D12_HEAP_TYPE_UPLOAD,
                 in_size,
@@ -6122,8 +6141,12 @@ mod meshlet_bounds_tests {
                     constants.as_ptr().cast(),
                     0,
                 );
-                list.SetComputeRootShaderResourceView(1, upload.GetGPUVirtualAddress());
-                list.SetComputeRootUnorderedAccessView(2, output.GetGPUVirtualAddress());
+                for k in 0..shape.srvs {
+                    list.SetComputeRootShaderResourceView(1 + k, upload.GetGPUVirtualAddress());
+                }
+                for k in 0..shape.uavs {
+                    list.SetComputeRootUnorderedAccessView(1 + shape.srvs + k, output.GetGPUVirtualAddress() + 256 * u64::from(k));
+                }
                 list.Dispatch(1, 1, 1);
                 list.ResourceBarrier(&[crate::host::transition(
                     &output,
@@ -6150,7 +6173,7 @@ mod meshlet_bounds_tests {
             }
         };
 
-        let run_decode = |run: &mut dyn FnMut(&Pass, &[u8], &[u32], usize) -> Vec<u8>,
+        let run_decode = |run: &mut dyn FnMut(&Pass, &super::RootShape, &[u8], &[u32], usize) -> Vec<u8>,
                           ib: &[u8],
                           ib_bytes: u32,
                           bias: u32,
@@ -6160,6 +6183,7 @@ mod meshlet_bounds_tests {
          -> Vec<u16> {
             let bytes = run(
                 &decode,
+                &DECODE_ROOT,
                 ib,
                 &[triangles, u32::from(swap), bias, vertex_count, ib_bytes],
                 12,
@@ -6297,6 +6321,7 @@ mod meshlet_bounds_tests {
         };
         let ok_pos = to_u32s(run_pass(
             &positions,
+            &POSITIONS_ROOT,
             &build_pos([1.0, 2.0, 3.0], [0.5, 0.5, 0.5]),
             &[1, 8, 0, 0],
             12,
@@ -6312,11 +6337,36 @@ mod meshlet_bounds_tests {
         ] {
             let out = to_u32s(run_pass(
                 &positions,
+                &POSITIONS_ROOT,
                 &build_pos(bad_offset, [1.0, 1.0, 1.0]),
                 &[1, 8, 0, 0],
                 12,
             ));
             assert_eq!(out, vec![0x7FC0_0000; 3], "failed to sanitize {bad_offset:?}");
+        }
+
+        // 10. INSTANCES: a transform with a value no structure can take is the identity with mask
+        // 0, its id, contribution and flags kept; any other passes through, a flattened one too.
+        let instances = pass(&host.device, "test instances", super::INSTANCES, &super::INSTANCES_ROOT).expect("INSTANCES PSO");
+        let described = |transform: [f32; 12]| -> Vec<u8> {
+            let mut b: Vec<u8> = transform.iter().flat_map(|f| f.to_le_bytes()).collect();
+            for d in [0xFF00_1234u32, 0x0300_0056, 0, 0] {
+                b.extend_from_slice(&d.to_le_bytes());
+            }
+            b
+        };
+        let good = [1.5f32, 0.0, 0.25, -4096.0, 0.0, 2.0, 0.0, 12.0, 0.0, 0.0, 0.0, 300.0];
+        let identity = [1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut cases = vec![(good, good, 0xFF00_1234u32)];
+        for (at, bad) in [(0, f32::NAN), (3, f32::INFINITY), (6, f32::NEG_INFINITY), (11, -2.0e10)] {
+            let mut t = good;
+            t[at] = bad;
+            cases.push((t, identity, 0x0000_1234));
+        }
+        for (given, wanted, word) in cases {
+            let out = to_u32s(run_pass(&instances, &super::INSTANCES_ROOT, &described(given), &[1, 0, 0, 0], 64));
+            assert_eq!(out[..12], wanted.map(f32::to_bits), "transform of {given:?}");
+            assert_eq!(out[12..], [word, 0x0300_0056, 0, 0], "fields of {given:?}");
         }
     }
 }
