@@ -8,7 +8,9 @@ what each name gave, and writes the first names, by amount, one a line:
     <amount in cents>\t<name>\t<latest message>
 
 Messages the LivePix moderation flagged are left out, and so are the names in
-tools/donors-hidden.txt (one a line, case ignored). A message with a link or
+tools/donors-hidden.txt (one a line, case ignored). Donations made by PIX straight
+to the project's account, outside the donation page, are in tools/donors-pix.txt
+(`<date>\t<amount in cents>\t<name>`, one a line) and count the same. A message with a link or
 a command in it is written empty; the launcher checks the same again.
 
     python tools/donors.py OUT.txt
@@ -118,6 +120,24 @@ def hidden_names():
         return set()
 
 
+def pix_donations():
+    """The donations in tools/donors-pix.txt, as the page's messages are (no message)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "donors-pix.txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = [l.rstrip("\n") for l in f if l.strip() and not l.startswith("#")]
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) != 3 or not parts[1].strip().isdigit():
+            print(f"donors-pix.txt: a line not read: {line!r}")
+            continue
+        out.append({"createdAt": parts[0].strip(), "amount": int(parts[1]), "username": parts[2], "message": ""})
+    return out
+
+
 def ranking(items, hidden):
     by_name = {}
     for m in items:
@@ -138,7 +158,7 @@ def ranking(items, hidden):
 
 def main():
     out = sys.argv[1]
-    top = ranking(messages(token()), hidden_names())
+    top = ranking(list(messages(token())) + pix_donations(), hidden_names())
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     lines = [f"# supporters of Clancy, by amount; updated {stamp}"]
     lines += [f"{e['cents']}\t{e['name']}\t{e['message']}" for e in top]
