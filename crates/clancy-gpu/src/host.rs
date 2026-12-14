@@ -17451,6 +17451,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
+        name(&heap, || format!("a heap of {pool:?}"));
         crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         note_buffer("unordered access, over a heap of its own", &buffer, size);
@@ -17505,6 +17506,7 @@ impl Host {
             }
         };
         crate::hostmem::heap(pool, &heap);
+        name(&heap, || format!("a heap of {pool:?}"));
         crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
         let buffer = self.uav_buffer_from(&heap, lead, size)?;
         let mut data: *mut std::ffi::c_void = std::ptr::null_mut();
@@ -17559,6 +17561,7 @@ impl Host {
         match made.as_ref().ok().and(heap) {
             Some(heap) => {
                 crate::hostmem::heap(pool, &heap);
+                name(&heap, || format!("a heap of {pool:?}"));
                 crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
                 Some(heap)
             }
@@ -17593,6 +17596,7 @@ impl Host {
         match made.as_ref().ok().and(heap) {
             Some(heap) => {
                 crate::hostmem::heap(pool, &heap);
+                name(&heap, || format!("a heap of {pool:?}"));
                 // As the shader-writable buffers placed in it would be, committed.
                 crate::residency::set_heap(&self.device, &heap, crate::residency::Priority::Elevated);
                 Some(heap)

@@ -267,10 +267,10 @@ pub fn run(
     if std::env::var_os("CLANCY_D3D12_DRED").is_none()
         && let Ok(text) = std::fs::read_to_string(&crashes)
         && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        && last_crash_was_gpu_failure(&text, now.as_secs())
+        && recent_gpu_failure(&text, now.as_secs())
     {
         clancy_gpu::dred_after_crash();
-        println!("crashes       the last run ended in a host GPU failure: device-removed data is on for this one (CLANCY_D3D12_DRED=0 turns it off)");
+        println!("crashes       a run of the last three days ended in a host GPU failure: device-removed data is on for this one (CLANCY_D3D12_DRED=0 turns it off)");
     }
     clancy_loader::log_crashes_to(crashes);
     clancy_hle::modules::kernel::report_host_aborts();
@@ -377,21 +377,25 @@ pub fn run(
 /// the title starts), else the cache's `pipelines`. A folder asked for that
 /// is inside the source tree or cannot be made is said once, and the
 /// cache's is used.
-/// Whether the last entry of `crashes.log` (`text`) is a host GPU failure of
-/// the last three days (`now` in Unix seconds). An entry starts with a line
-/// `unix time <seconds>, process <id>`; the line after it says what ended the
-/// run.
-fn last_crash_was_gpu_failure(text: &str, now: u64) -> bool {
-    let lines: Vec<&str> = text.lines().collect();
-    let Some(at) = lines.iter().rposition(|l| l.starts_with("unix time ")) else {
-        return false;
-    };
-    let when = lines[at]
-        .strip_prefix("unix time ")
-        .and_then(|rest| rest.split(',').next())
-        .and_then(|n| n.trim().parse::<u64>().ok());
-    let failure = lines.get(at + 1).is_some_and(|l| l.contains("host GPU failure"));
-    failure && when.is_some_and(|t| now.saturating_sub(t) <= 3 * 24 * 3600)
+/// Whether `crashes.log` (`text`) has a host GPU failure of the last three days (`now` in Unix
+/// seconds), whatever else ended a run since: many reports of a card that stopped came without
+/// the recorder's data, a crash of the title having been the last entry. An entry starts with a
+/// line `unix time <seconds>, process <id>`; the line after it says what ended the run.
+fn recent_gpu_failure(text: &str, now: u64) -> bool {
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some(when) = line
+            .strip_prefix("unix time ")
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|n| n.trim().parse::<u64>().ok())
+        else {
+            continue;
+        };
+        if lines.peek().is_some_and(|l| l.contains("host GPU failure")) && now.saturating_sub(when) <= 3 * 24 * 3600 {
+            return true;
+        }
+    }
+    false
 }
 
 fn pipelines_dir(cfg: &clancy_core::Config, settings: &Path) -> Result<std::path::PathBuf> {
@@ -1289,21 +1293,22 @@ mod quiet_title_watchdog_tests {
 
 #[cfg(test)]
 mod crash_log_tests {
-    use super::last_crash_was_gpu_failure;
+    use super::recent_gpu_failure;
 
     const GPU: &str = "unix time 1796682035, process 12996\nclancy: host GPU failure: host GPU device removed after 12 submissions\n\n";
     const TITLE: &str = "unix time 1796690291, process 14644\nclancy: unhandled exception 0x80000003 at clancy-image.dll+0x1330a44\n  rax 0x0\n";
 
     #[test]
-    fn only_a_recent_gpu_failure_as_the_last_entry_counts() {
+    fn a_gpu_failure_of_the_last_three_days_counts_whatever_came_after() {
         let now = 1796682035 + 3600;
-        assert!(last_crash_was_gpu_failure(GPU, now));
-        // An exception of the title after it: the last entry is not a GPU failure.
-        assert!(!last_crash_was_gpu_failure(&format!("{GPU}{TITLE}"), 1796690291 + 60));
-        // Older than three days.
-        assert!(!last_crash_was_gpu_failure(GPU, 1796682035 + 4 * 24 * 3600));
-        assert!(!last_crash_was_gpu_failure("", now));
-        assert!(!last_crash_was_gpu_failure("unix time x, process 1\nclancy: host GPU failure\n", now));
+        assert!(recent_gpu_failure(GPU, now));
+        assert!(recent_gpu_failure(&format!("{GPU}{TITLE}"), 1796690291 + 60));
+        assert!(!recent_gpu_failure(TITLE, 1796690291 + 60));
+        // Older than three days, also with a newer crash of the title.
+        assert!(!recent_gpu_failure(GPU, 1796682035 + 4 * 24 * 3600));
+        assert!(!recent_gpu_failure(&format!("{GPU}{TITLE}"), 1796682035 + 4 * 24 * 3600));
+        assert!(!recent_gpu_failure("", now));
+        assert!(!recent_gpu_failure("unix time x, process 1\nclancy: host GPU failure\n", now));
     }
 }
 

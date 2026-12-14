@@ -40,7 +40,7 @@
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DESC, D3D12_RESOURCE_STATES, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DESC, D3D12_RESOURCE_STATES, ID3D12Heap, ID3D12Resource};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter, IDXGIFactory4};
 use windows::core::{HRESULT, Interface};
 
@@ -207,7 +207,20 @@ pub(crate) fn texture(
     }
     crate::made::at("texture placed in a heap", bytes);
     // SAFETY: a reference the call gave us.
-    Some(unsafe { ID3D12Resource::from_raw(texture) })
+    let texture = unsafe { ID3D12Resource::from_raw(texture) };
+    // For a report of a page fault, whose freed heaps had no name: these were the only ones. (The
+    // allocator makes them unseen; naming one again at its next texture costs little, and only
+    // while names are on.)
+    if crate::host::names_on()
+        && let Some(at) = heap_of(&texture).filter(|&h| h != 0)
+    {
+        let at = at as usize as *mut c_void;
+        // SAFETY: the heap `texture` lies in, alive while `texture` is; borrowed for the call.
+        if let Some(heap) = unsafe { ID3D12Heap::from_raw_borrowed(&at) } {
+            crate::host::name(heap, || "a heap of placed textures".into());
+        }
+    }
+    Some(texture)
 }
 
 /// The bytes of the heaps on the card and, of them, those in pieces taken
