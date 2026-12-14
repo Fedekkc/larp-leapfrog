@@ -125,6 +125,10 @@ impl App {
             Some(layer) => rows.push(("st_layer", Dot::Good, found.clone(), layer.exe.display().to_string(), None)),
             None => rows.push(("st_layer", Dot::Bad, self.t("not_found").to_owned(), String::new(), None)),
         }
+        // A card without mesh shaders and barycentrics cannot run the game (1.8.7).
+        if let Some(hw) = self.hw.as_ref().filter(|h| h.unsupported) {
+            rows.push(("st_gpu", Dot::Bad, self.t("gpu_unsupported").to_owned(), fmt(self.t("m_gpu_unsupported"), &[&hw.gpu]), None));
+        }
         if play::has_agility(l) {
             rows.push(("st_agility", Dot::Good, found.clone(), l.map(|l| l.bin.join("D3D12").join("D3D12Core.dll").display().to_string()).unwrap_or_default(), None));
         } else {

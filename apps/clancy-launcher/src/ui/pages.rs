@@ -9,6 +9,9 @@ impl App {
     pub(super) fn page_home(&mut self, ui: &mut egui::Ui) {
         self.hero(ui);
         ui.add_space(6.0);
+        if let Some(hw) = self.hw.as_ref().filter(|h| h.unsupported) {
+            banner(ui, &fmt(self.t("m_gpu_unsupported"), &[&hw.gpu]), true);
+        }
         self.page_game(ui);
     }
 
@@ -130,44 +133,39 @@ impl App {
 }
 
 impl App {
-    /// Support's top supporters: rank, name, message, amount and a bar against the first, then
-    /// the way to support the project.
+    /// Support's top supporters: rank, name, message and amount, then the way to support the
+    /// project.
     fn donors_section(&mut self, ui: &mut egui::Ui) {
         head(ui, self.t("donors_top"), false);
-        let top = self.donors.0.first().map_or(1, |d| d.cents.max(1));
         let resp = ui.vertical(|ui| {
             if self.donors.0.is_empty() {
                 ui.label(RichText::new(self.t("donors_none")).font(desc()).color(c::SUB));
             }
             for (n, d) in self.donors.0.iter().enumerate() {
+                // A row: the medal and the name with the message, the amount held at the right
+                // edge (a column down the list).
                 let r = egui::Frame::new().inner_margin(egui::Margin::symmetric(2, 9)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let (m, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                        ui.painter().circle_filled(m.center(), 13.0, medal_colour(n));
-                        let ink = if n < 3 { Color32::from_rgb(0x1A, 0x18, 0x1B) } else { c::TEXT };
-                        paint_text(ui, m.center(), Align2::CENTER_CENTER, &(n + 1).to_string(), cond(11.0), ink);
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.label(RichText::new(&d.name).font(title_font()).color(c::TEXT));
-                            if !d.message.is_empty() {
-                                ui.label(RichText::new(format!("\u{201c}{}\u{201d}", d.message)).font(desc()).color(c::SUB));
-                            }
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    egui::Sides::new().shrink_left().spacing(20.0).show(
+                        ui,
+                        |ui| {
+                            let (m, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                            ui.painter().circle_filled(m.center(), 13.0, medal_colour(n));
+                            let ink = if n < 3 { Color32::from_rgb(0x1A, 0x18, 0x1B) } else { c::TEXT };
+                            paint_text(ui, m.center(), Align2::CENTER_CENTER, &(n + 1).to_string(), cond(11.0), ink);
+                            ui.add_space(8.0);
                             ui.vertical(|ui| {
-                                ui.set_width(130.0);
-                                ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                                    ui.label(RichText::new(donors::reais(d.cents)).font(strong()).color(if n < 3 { medal_colour(n) } else { c::TEXT }));
-                                    let (bar, _) = ui.allocate_exact_size(vec2(120.0, 4.0), Sense::hover());
-                                    ui.painter().rect_filled(bar, CornerRadius::same(2), c::FIELD);
-                                    let w = 120.0 * (d.cents as f32 / top as f32).clamp(0.04, 1.0);
-                                    ui.painter().rect_filled(Rect::from_min_size(pos2(bar.right() - w, bar.top()), vec2(w, 4.0)), CornerRadius::same(2), c::ACCENT);
-                                });
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.label(RichText::new(&d.name).font(title_font()).color(c::TEXT));
+                                if !d.message.is_empty() {
+                                    ui.add(egui::Label::new(RichText::new(format!("\u{201c}{}\u{201d}", d.message)).font(desc()).color(c::SUB)).truncate());
+                                }
                             });
-                        });
-                    });
+                        },
+                        |ui| {
+                            ui.label(RichText::new(donors::reais(d.cents)).font(strong()).color(if n < 3 { medal_colour(n) } else { c::TEXT }));
+                        },
+                    );
                 });
                 let rect = r.response.rect;
                 ui.painter().hline(rect.x_range(), rect.bottom() + 0.5, Stroke::new(1.0, c::LINE));

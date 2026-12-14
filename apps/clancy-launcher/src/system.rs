@@ -32,6 +32,9 @@ pub struct Hardware {
     /// The card has no Resizable BAR at all (an NVIDIA card before the RTX 30, 1.7.6): no BIOS
     /// setting turns it on.
     pub bar_none: bool,
+    /// The card lacks what the game's pipelines need (mesh shaders, barycentrics), as
+    /// `clancy.exe adapter` says (1.8.7): a GeForce GTX 10 or older, a Radeon RX 5000 or older.
+    pub unsupported: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -298,7 +301,7 @@ pub fn fits_output(w: u32, h: u32) -> bool {
 
 /// `clancy.exe adapter`'s card: name, memory in GB, Resizable BAR in use, the card's own BAR,
 /// and whether the card has none at all.
-type AdapterLine = (String, f64, Option<bool>, Option<bool>, bool);
+type AdapterLine = (String, f64, Option<bool>, Option<bool>, bool, bool);
 
 /// What `clancy.exe adapter` says: the card the layer runs on (`name\tMiB\t0xVVVV`).
 fn layer_adapter(layer: &Layer) -> Option<AdapterLine> {
@@ -309,7 +312,8 @@ fn layer_adapter(layer: &Layer) -> Option<AdapterLine> {
 
 /// `clancy.exe adapter`'s line (`name\tMiB\t0xVVVV[\trebar=on|off[\tbar=on|off|none|unknown]]`):
 /// the card, its memory in GB, Resizable BAR in use where the line says it (1.7.4 and later),
-/// the card's own BAR (1.7.5), and whether the card has none at all (`none`, 1.7.6: off).
+/// the card's own BAR (1.7.5), whether the card has none at all (`none`, 1.7.6: off), and
+/// whether it lacks what the game needs (`caps=missing`, 1.8.7).
 fn adapter_line(text: &str) -> Option<AdapterLine> {
     let line = text.lines().rev().find(|l| l.contains('\t'))?;
     let mut parts = line.split('\t');
@@ -323,12 +327,13 @@ fn adapter_line(text: &str) -> Option<AdapterLine> {
         "off" | "none" => Some(false),
         _ => None,
     });
-    Some((name, mib / 1024.0, rebar, bar, said == Some("none")))
+    let unsupported = rest.contains(&"caps=missing");
+    Some((name, mib / 1024.0, rebar, bar, said == Some("none"), unsupported))
 }
 
 pub fn hardware(layer: Option<&Layer>) -> Hardware {
-    let (mut gpu, mut vram_gb, rebar, bar, bar_none) =
-        layer.and_then(layer_adapter).unwrap_or_else(|| ("?".to_owned(), 0.0, None, None, false));
+    let (mut gpu, mut vram_gb, rebar, bar, bar_none, unsupported) =
+        layer.and_then(layer_adapter).unwrap_or_else(|| ("?".to_owned(), 0.0, None, None, false, false));
     if vram_gb <= 0.0
         && let Some((name, _, mem)) = adapters().into_iter().max_by_key(|a| a.2)
         && mem > 0
@@ -341,7 +346,7 @@ pub fn hardware(layer: Option<&Layer>) -> Hardware {
     let driver = driver_of(&gpu);
     let cpu = reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").map(|n| n.trim().to_owned()).unwrap_or_default();
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
-    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none }
+    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported }
 }
 
 /// The crowd and traffic suggested for the processor of `hw` (the game's own `crowd_density`
@@ -714,7 +719,7 @@ mod tests {
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {
-        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false }
+        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false }
     }
 
     #[test]
@@ -743,7 +748,7 @@ mod tests {
 
     #[test]
     fn the_adapter_line_says_resizable_bar_where_it_can() {
-        let (name, gb, rebar, bar, none) = adapter_line("D3D12 runtime: ...\nNVIDIA GeForce RTX 3060 Ti\t8192\t0x10de\trebar=off\n").unwrap();
+        let (name, gb, rebar, bar, none, _) = adapter_line("D3D12 runtime: ...\nNVIDIA GeForce RTX 3060 Ti\t8192\t0x10de\trebar=off\n").unwrap();
         assert_eq!((name.as_str(), gb, rebar, bar, none), ("NVIDIA GeForce RTX 3060 Ti", 8.0, Some(false), None, false));
         // A card with none at all: off, and said so.
         let line = adapter_line("NVIDIA GeForce RTX 2060 SUPER\t8192\t0x10de\trebar=off\tbar=none").unwrap();
@@ -755,6 +760,10 @@ mod tests {
         assert_eq!(adapter_line("X\t8192\t0x1002\trebar=off\tbar=unknown").unwrap().3, None);
         // An older clancy.exe says nothing of it.
         assert_eq!(adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002").unwrap().2, None);
+        // 1.8.7: whether the card has what the game's pipelines need.
+        assert!(adapter_line("NVIDIA GeForce GTX 1080\t8059\t0x10de\trebar=off\tbar=none\tcaps=missing").unwrap().5);
+        assert!(!adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on\tbar=on\tcaps=ok").unwrap().5);
+        assert!(!adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on").unwrap().5);
     }
 
     #[test]

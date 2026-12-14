@@ -3046,8 +3046,11 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
 /// same choice as [`create_host_device`] (and whether the card cannot have one at all,
 /// [`crate::bar::card_lacks_bar`]; on a PC with an integrated and a
 /// separate card, the high-performance one). `None`: no card makes a device the
-/// layer can use.
-pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool)> {
+/// layer can use. Last, whether the card draws what the game's translated pipelines need
+/// (`SV_Barycentrics` and mesh shaders at shader model 6.6; `None` if a query failed): a card
+/// without them (GeForce GTX 10 and older, Radeon RX 5000 and older) cannot run the game.
+#[allow(clippy::type_complexity)]
+pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, Option<bool>)> {
     // SAFETY: device creation and plain queries; the device is dropped here.
     let (device, desc) = unsafe { select_host_adapter() }.ok()?;
     let desc = match desc {
@@ -3080,7 +3083,12 @@ pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool)> {
     // that cannot have one is small without asking Vulkan.
     let lacks = crate::bar::card_lacks_bar(desc.VendorId, desc.DeviceId);
     let bar = if lacks { Some(false) } else { crate::bar::large_bar(desc.VendorId, desc.DeviceId) };
-    Some((String::from_utf16_lossy(&desc.Description[..end]), desc.DedicatedVideoMemory as u64, desc.VendorId, maps, bar, lacks))
+    let draws = match (barycentrics_supported(&device), mesh_shaders_supported(&device)) {
+        (Some(b), Some(m)) => Some(b && m),
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        _ => None,
+    };
+    Some((String::from_utf16_lossy(&desc.Description[..end]), desc.DedicatedVideoMemory as u64, desc.VendorId, maps, bar, lacks, draws))
 }
 
 /// [`create_host_device`]'s choice: the device and, where the enumeration

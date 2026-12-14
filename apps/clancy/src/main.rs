@@ -579,7 +579,7 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::Unzip { archive, dir, members } => fetch::unzip(&archive, &dir, &members),
         Command::Adapter => match clancy_hle::host_adapter() {
-            Some((name, bytes, vendor, maps, bar, lacks)) => {
+            Some((name, bytes, vendor, maps, bar, lacks, draws)) => {
                 // rebar: the layer maps the card's memory (Resizable BAR in use); bar: the card's
                 // own BAR is large (on in the BIOS), known or not; none: the card has no
                 // Resizable BAR at all (no BIOS setting gives it one).
@@ -589,7 +589,13 @@ fn main() -> Result<()> {
                     Some(false) => "off",
                     None => "unknown",
                 };
-                println!("{name}\t{}\t{vendor:#06x}\trebar={}\tbar={bar}", bytes >> 20, if maps { "on" } else { "off" });
+                // caps: the card has what the game's pipelines need (mesh shaders, barycentrics).
+                let caps = match draws {
+                    Some(true) => "ok",
+                    Some(false) => "missing",
+                    None => "unknown",
+                };
+                println!("{name}\t{}\t{vendor:#06x}\trebar={}\tbar={bar}\tcaps={caps}", bytes >> 20, if maps { "on" } else { "off" });
                 Ok(())
             }
             None => anyhow::bail!("no graphics card makes a device the layer can use"),

@@ -983,6 +983,13 @@ impl App {
     /// Yes goes on from the next check.
     fn play(&mut self, ctx: &egui::Context, from: u8) {
         let Some(layer) = self.root.layer.clone() else { return };
+        // A card without what the game's pipelines need: said plainly, rather than the game
+        // closing at once with no word.
+        if from == 0 && self.hw.as_ref().is_some_and(|h| h.unsupported) {
+            let gpu = self.hw.as_ref().map_or_else(String::new, |h| h.gpu.clone());
+            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu]), Kind::Error);
+            return;
+        }
         if from == 0 {
             match self.game_state() {
                 GameExe::Ok => {}
