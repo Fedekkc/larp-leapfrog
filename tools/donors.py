@@ -8,7 +8,8 @@ what each name gave, and writes every name, by amount, one a line:
     <amount in cents>\t<name>\t<latest message>
 
 Messages the LivePix moderation flagged are left out, and so are the names in
-tools/donors-hidden.txt (one a line, case ignored). Donations made by PIX straight
+tools/donors-hidden.txt (one a line, case ignored). The words in
+tools/donors-masked.txt are shown as their first letter and asterisks. Donations made by PIX straight
 to the project's account, outside the donation page, are in tools/donors-pix.txt
 (`<date>\t<amount in cents>\t<name>`, one a line) and count the same. A message with a link or
 a command in it is written empty; the launcher checks the same again.
@@ -101,12 +102,29 @@ def risky(word):
     return bool(LINKY.search(word)) or any(t in COMMANDS or t.startswith("invoke") for t in tokens)
 
 
+def masked_words():
+    """The words of tools/donors-masked.txt (one a line, `#` comments)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "donors-masked.txt")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+    except FileNotFoundError:
+        return []
+
+
+def mask(text):
+    """`text` with each word of donors-masked.txt as its first letter and asterisks."""
+    for word in masked_words():
+        text = re.sub(rf"\b{re.escape(word)}\b", lambda m: m.group()[0] + "*" * (len(m.group()) - 1), text, flags=re.IGNORECASE)
+    return text
+
+
 def clean_name(name):
-    return cut(" ".join(w for w in plain(name).split() if not LINKY.search(w)), NAME_CHARS)
+    return cut(" ".join(w for w in plain(mask(name)).split() if not LINKY.search(w)), NAME_CHARS)
 
 
 def clean_message(message):
-    message = plain(message)
+    message = plain(mask(message or ""))
     if any(risky(w) for w in message.split()):
         return ""
     return cut(message, MESSAGE_CHARS)
