@@ -2,8 +2,13 @@
 //! thread of its own paints the panel twice a second (GDI, Windows' own fonts) into a picture the
 //! overlay blends over the output. The drawing is the author's own, ported from his panels for
 //! VIctory and Darner (`painted/*`).
+//!
+//! The medium panel is painted the same way ([`medium`], `painted/medium.rs`): the frame thread
+//! takes its figures four times a second (`perf`) and hands them to a thread of the card's own,
+//! which paints the card and shows it.
 
 mod canvas;
+mod medium;
 mod paint;
 mod small;
 
@@ -82,16 +87,71 @@ pub(super) fn frame(presents: u64) {
     let _ = r.to_paint.send(snapshot);
 }
 
-/// F9 or the menu changed the panel's size to `size`: the record goes with the panel.
+/// F9 or the menu changed the panel's size to `size`: the record goes with the panel, and the
+/// card's painter with the medium one.
 pub(super) fn sized(size: super::perf::Size) {
-    // Under the record's lock, with the painting thread's showing the picture: what it paints for
-    // the size left is not shown after this.
+    // Under the record's and the card's locks, with the painting threads' showing their pictures:
+    // what they paint for the size left is not shown after this.
     let mut held = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut card = MEDIUM.lock().unwrap_or_else(|e| e.into_inner());
     if size != super::perf::Size::Small {
         *held = None;
     }
+    if size != super::perf::Size::Medium {
+        *card = None;
+    }
     if size == super::perf::Size::Off {
         super::hide_corner();
+    }
+}
+
+/// The medium panel's painter while the card shows: its number (one more for each painter
+/// started) and the way figures reach it. Taken off when the panel changes size: its thread ends.
+static MEDIUM: Mutex<Option<(u64, Sender<super::perf::Figures>)>> = Mutex::new(None);
+
+/// The medium panel's figures of the moment, for its card: painted on the card's thread (started
+/// at the first). Called on the frame thread under the sampler's lock.
+pub(super) fn medium(figures: super::perf::Figures) {
+    static STARTED: AtomicU64 = AtomicU64::new(0);
+    let mut held = MEDIUM.lock().unwrap_or_else(|e| e.into_inner());
+    if super::perf::size() != super::perf::Size::Medium {
+        return;
+    }
+    let (_, to) = held.get_or_insert_with(|| {
+        let number = STARTED.fetch_add(1, Ordering::Relaxed) + 1;
+        let (to, from) = std::sync::mpsc::channel::<super::perf::Figures>();
+        let _ = std::thread::Builder::new()
+            .name("clancy-perf-card".into())
+            .spawn(move || card_loop(number, from));
+        (number, to)
+    });
+    let _ = to.send(figures);
+}
+
+/// The card's thread: paints the newest figures it was given and shows the card while its painter
+/// is still the medium panel's.
+fn card_loop(number: u64, from: Receiver<super::perf::Figures>) {
+    // The widest the card was while it shows: it does not narrow as a row comes and goes.
+    let mut widest = 0.0f32;
+    let ours = || {
+        MEDIUM.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.0 == number)
+    };
+    while let Ok(mut f) = from.recv() {
+        // Only the newest.
+        while let Ok(newer) = from.try_recv() {
+            f = newer;
+        }
+        if !ours() {
+            continue;
+        }
+        let canvas = medium::paint(&f, output().1, &mut widest);
+        let strip = Arc::new((canvas.w, canvas.h, straight(&canvas.px)));
+        // Under the card's lock, which a change of size takes: a card made as the panel is hidden
+        // is not shown after.
+        let held = MEDIUM.lock().unwrap_or_else(|e| e.into_inner());
+        if held.as_ref().is_some_and(|m| m.0 == number) && super::perf::size() == super::perf::Size::Medium {
+            super::show_painted_in_corner(shows(strip));
+        }
     }
 }
 
@@ -155,7 +215,7 @@ fn paint_loop(from: Receiver<Snapshot>) {
             continue;
         }
         let mut canvas = small::paint(&s, s.height);
-        shade(&mut canvas.px, canvas.w, |_| 0.9 * super::panels::opacity());
+        shade(&mut canvas.px, canvas.w, |_, _| 0.9 * super::panels::opacity());
         let strip = Arc::new((canvas.w, canvas.h, straight(&canvas.px)));
         // Under the record's lock, which a change of size takes: a picture made as the panel is
         // hidden is not shown after.
@@ -166,33 +226,55 @@ fn paint_loop(from: Receiver<Snapshot>) {
     }
 }
 
-/// The background's colour gradient under a premultiplied picture `w` wide, `strength(row)` (0 to
-/// 1) at each row.
-fn shade(px: &mut [u8], w: u32, strength: impl Fn(usize) -> f32) {
+/// The background's colour gradient under a premultiplied picture `w` wide, `strength(x, y)` (0 to
+/// 1) at each pixel.
+fn shade(px: &mut [u8], w: u32, strength: impl Fn(usize, usize) -> f32) {
     // The colour chosen in the menu, at the picture's corners (top left, top right, bottom left,
     // bottom right).
     let colour = super::panels::background();
     let rows = px.len() / (w as usize * 4).max(1);
+    // The colour along the top and the bottom edges, once for each column.
+    let edges: Vec<([f32; 3], [f32; 3])> = (0..w as usize)
+        .map(|x| {
+            let fx = x as f32 / w.max(2).saturating_sub(1) as f32;
+            (
+                std::array::from_fn(|i| colour[0][i] + (colour[1][i] - colour[0][i]) * fx),
+                std::array::from_fn(|i| colour[2][i] + (colour[3][i] - colour[2][i]) * fx),
+            )
+        })
+        .collect();
     for (y, row) in px.chunks_exact_mut((w * 4) as usize).enumerate() {
-        let s = strength(y).clamp(0.0, 1.0);
-        if s <= 0.0 {
-            continue;
-        }
         let fy = y as f32 / rows.max(2).saturating_sub(1) as f32;
         for (x, p) in row.chunks_exact_mut(4).enumerate() {
-            let fx = x as f32 / w.max(2).saturating_sub(1) as f32;
+            let s = strength(x, y).clamp(0.0, 1.0);
+            if s <= 0.0 {
+                continue;
+            }
             let a = f32::from(p[3]) / 255.0;
             let under = s * (1.0 - a);
+            let (top, bottom) = &edges[x];
             for i in 0..3 {
-                let top = colour[0][i] + (colour[1][i] - colour[0][i]) * fx;
-                let bottom = colour[2][i] + (colour[3][i] - colour[2][i]) * fx;
-                let at = top + (bottom - top) * fy;
-                p[i] = (f32::from(p[i]) + under * at).round().min(255.0) as u8;
+                let at = top[i] + (bottom[i] - top[i]) * fy;
+                // (Rounded by adding a half: `round` is a call where the processor has no
+                // instruction for it, at every pixel of the panel.)
+                p[i] = (f32::from(p[i]) + under * at + 0.5).min(255.0) as u8;
             }
-            p[3] = ((a + under) * 255.0).round() as u8;
+            p[3] = ((a + under) * 255.0 + 0.5).min(255.0) as u8;
         }
     }
 }
+
+/// 2^32 / a, rounded up, for each alpha `a` (0 for none): a division by `a` of a number under
+/// 2^16 is a multiplication by it and a shift, and gives the same.
+const RECIPROCALS: [u64; 256] = {
+    let mut t = [0u64; 256];
+    let mut a = 1;
+    while a < 256 {
+        t[a] = (1u64 << 32).div_ceil(a as u64);
+        a += 1;
+    }
+    t
+};
 
 /// Premultiplied RGBA bytes as straight-alpha pixels.
 fn straight(px: &[u8]) -> Vec<[u8; 4]> {
@@ -202,8 +284,9 @@ fn straight(px: &[u8]) -> Vec<[u8; 4]> {
             if a == 0 {
                 [0, 0, 0, 0]
             } else {
-                let un =
-                    |c: u8| ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
+                // (c * 255 + a / 2) / a, without three divisions at each of the panel's pixels.
+                let by = RECIPROCALS[usize::from(a)];
+                let un = |c: u8| (((u64::from(c) * 255 + u64::from(a) / 2) * by) >> 32).min(255) as u8;
                 [un(p[0]), un(p[1]), un(p[2]), a]
             }
         })
@@ -234,6 +317,17 @@ mod tests {
             last_paint: -1e9,
             last_frame: None,
             to_paint,
+        }
+    }
+
+    /// Straight alpha by the reciprocals is what the division gives, for every colour and alpha.
+    #[test]
+    fn straight_alpha_is_the_division() {
+        for a in 1..=255u8 {
+            for c in 0..=a {
+                let wanted = ((u32::from(c) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
+                assert_eq!(straight(&[c, c, c, a])[0], [wanted, wanted, wanted, a], "{c} {a}");
+            }
         }
     }
 
@@ -273,7 +367,7 @@ mod tests {
                 height: h,
             };
             let mut canvas = small::paint(&s, h);
-            shade(&mut canvas.px, canvas.w, |_| {
+            shade(&mut canvas.px, canvas.w, |_, _| {
                 0.9 * super::super::panels::opacity()
             });
             let shown = straight(&canvas.px);
