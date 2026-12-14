@@ -385,18 +385,24 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     };
     crate::made::at("heap of placed buffers", size);
     crate::hostmem::heap_of_pieces(kind.place(), size);
-    crate::residency::set_heap(
-        device,
-        &heap,
-        // [fork] With the liberador's hot switch (`crate::forkfree::hot`), the tiles heaps too:
-        // reserved buffers' tiles (ray tracing's structures, positions' pool) are read every
-        // frame, and LOW made them the system's first pick to move off the card.
-        if matches!(kind, Kind::Card | Kind::CardLong) || (kind == Kind::CardTiles && crate::forkfree::hot()) {
-            crate::residency::Priority::Critical
-        } else {
-            crate::residency::Priority::Low
-        },
-    );
+    // [fork] With the liberador's hot switch (`crate::forkfree::hot`), the tiles heaps too:
+    // reserved buffers' tiles (ray tracing's structures, positions' pool, streamed geometry) are
+    // read every frame, and LOW made them the system's first pick to move off the card. Without
+    // it, `CLANCY_FORK_TILES_PRIO` (`crate::forkstream::tiles_priority`; `None`: the system's
+    // NORMAL, no call); upstream's LOW by default.
+    let priority = if matches!(kind, Kind::Card | Kind::CardLong) || (kind == Kind::CardTiles && crate::forkfree::hot()) {
+        Some(crate::residency::Priority::Critical)
+    } else if kind == Kind::CardTiles {
+        crate::forkstream::tiles_priority()
+    } else {
+        Some(crate::residency::Priority::Low)
+    };
+    if let Some(priority) = priority {
+        crate::residency::set_heap(device, &heap, priority);
+    }
+    if kind == Kind::CardTiles {
+        crate::forkstream::tiles_heap_made(size);
+    }
     if kind == Kind::CardTiles && crate::forkfree::hot() {
         crate::forkfree::hot_heap_raised();
     }
@@ -474,6 +480,9 @@ fn release(kind: usize, released: Option<Heap>) {
         crate::hostmem::heap_of_pieces_gone(place, h.size);
         if kind == Kind::CardLong as usize {
             FORK_LONG_RELEASED.fetch_add(1, Ordering::Relaxed);
+        }
+        if kind == Kind::CardTiles as usize {
+            crate::forkstream::tiles_heap_gone(h.size);
         }
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         drop(h);
