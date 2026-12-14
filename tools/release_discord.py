@@ -16,7 +16,9 @@ import sys
 import urllib.request
 
 # An embed's text, kept under Discord's 4096 with room for the link that follows a cut.
-MOST = 3000
+# (Discord takes 6000 characters in all of a message's embeds: the two languages, their links
+# and the downloads.)
+MOST = 2500
 RED = 0xE53935
 GREEN = 0x2E7D32
 
