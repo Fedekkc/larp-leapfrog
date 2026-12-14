@@ -859,6 +859,23 @@ struct Structure {
     updated: Option<(Arc<PostBuild>, u32)>,
     /// GPU VAs of DXR 1.2 OMM arrays attached per geometry (empty if none linked).
     omm_arrays: Vec<u64>,
+    /// Those arrays (`None`: none linked). The structure names them by their addresses, and a ray
+    /// that meets it reads them: they live as long as its memory ([`Holds`]).
+    omms: Option<Arc<Omms>>,
+}
+
+/// The opacity micromap arrays a bottom level was built with.
+struct Omms(#[allow(dead_code)] Vec<ID3D12Resource>);
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Omms {}
+// SAFETY: as above.
+unsafe impl Sync for Omms {}
+
+impl Omms {
+    fn of(links: &[Option<crate::rt_omm_bake::OmmLink>]) -> Option<Arc<Omms>> {
+        let arrays: Vec<ID3D12Resource> = links.iter().flatten().map(|l| l.array.clone()).collect();
+        (!arrays.is_empty()).then(|| Arc::new(Omms(arrays)))
+    }
 }
 
 impl Structure {
@@ -956,10 +973,10 @@ fn map_read() -> std::sync::RwLockReadGuard<'static, Option<BTreeMap<u64, Struct
 /// table again only after one.
 static BOTTOMS: AtomicU64 = AtomicU64::new(1);
 
-/// What the instance pass reads of a bottom level, with the chunks of its span (what a top
-/// level built over it holds of its memory); `None` for a top level.
+/// What the instance pass reads of a bottom level, with the chunks of its span and its micromap
+/// arrays (what a top level built over it holds of its memory); `None` for a top level.
 #[allow(clippy::type_complexity)]
-fn bottom(s: &Structure) -> Option<(u64, usize, usize, Option<(u64, u32, u32)>)> {
+fn bottom(s: &Structure) -> Option<(u64, usize, usize, Option<(u64, u32, u32)>, usize)> {
     use windows::core::Interface;
     (!s.top).then(|| {
         (
@@ -967,6 +984,7 @@ fn bottom(s: &Structure) -> Option<(u64, usize, usize, Option<(u64, u32, u32)>)>
             s.resource.as_raw() as usize,
             s.range.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize),
             s.span.as_ref().map(|p| p.chunks()),
+            s.omms.as_ref().map_or(0, |o| Arc::as_ptr(o) as usize),
         )
     })
 }
@@ -1098,7 +1116,7 @@ static LIVE: Mutex<Option<(u64, Arc<Live>)>> = Mutex::new(None);
 /// since, else made here (the map is locked for the reading of its entries only).
 fn live() -> Arc<Live> {
     let mut kept = LIVE.lock().unwrap_or_else(|e| e.into_inner());
-    let (at, table, offsets, mut buffers, leases, spans, ranges) = {
+    let (at, table, offsets, mut buffers, leases, spans, ranges, omms) = {
         let m = map_read();
         let at = BOTTOMS.load(Ordering::Relaxed);
         if let Some((made_at, live)) = kept.as_ref()
@@ -1127,7 +1145,8 @@ fn live() -> Arc<Live> {
                 )
             });
         let (table, offsets, buffers, leases, spans, ranges) = live_parts(items, count);
-        (at, table, offsets, buffers, leases, spans, ranges)
+        let omms = m.iter().flat_map(|m| m.values()).filter(|s| !s.top).filter_map(|s| s.omms.clone()).collect();
+        (at, table, offsets, buffers, leases, spans, ranges, omms)
     };
     // (in the order of the title addresses: the map's)
     buffers.sort_unstable_by_key(|r| r.as_raw() as usize);
@@ -1136,7 +1155,7 @@ fn live() -> Arc<Live> {
         table,
         offsets,
         ranges: Arc::new(ranges),
-        holds: Arc::new(Holds { buffers, leases, spans }),
+        holds: Arc::new(Holds { buffers, leases, spans, omms }),
     });
     TABLES.fetch_add(1, Ordering::Relaxed);
     *kept = Some((at, live.clone()));
@@ -1145,8 +1164,8 @@ fn live() -> Arc<Live> {
 
 /// What a top level holds of the bottom levels alive when it was built ([`Live`]): the buffers
 /// they lie in, each once (the arena's [`Block`], the [`Slab`]s), the prebuilt ones'
-/// ranges ([`Lease`]) and the spans of the others' bytes in a reserved block ([`Span`]), so
-/// that no buffer a top level's instances may name is released, no slab range is another
+/// ranges ([`Lease`]), the spans of the others' bytes in a reserved block ([`Span`]) and their
+/// opacity micromap arrays ([`Omms`]), so that no buffer a top level's instances may name is released, no slab range is another
 /// structure's, and no chunk of a bottom level's memory is unmapped, while the top level stands
 /// or a list that built or used it is not reset (a top-level build may read its bottom levels).
 /// (A range of the arena is the title's to hand out again, by its own order.)
@@ -1157,6 +1176,8 @@ struct Holds {
     leases: Vec<Arc<Lease>>,
     #[allow(dead_code)]
     spans: Vec<Arc<Span>>,
+    #[allow(dead_code)]
+    omms: Vec<Arc<Omms>>,
 }
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Holds {}
@@ -1197,7 +1218,8 @@ fn end_at(at: u64) {
 /// diagnostics' records of it. Dropped here, with no lock of this module held: its buffer, and
 /// its range of a [`Slab`], live on while a top level or a list holds them.
 fn ended(at: u64, gone: Option<Structure>) {
-    // The heap slots that show it keep it until the title writes them again.
+    // The heap slots that show it keep it until the title writes them again. (Its micromap arrays
+    // are the top levels' that were built over it, [`Holds`].)
     if let Some(old) = heap_slots().as_mut().and_then(|s| s.built.remove(&at)) {
         crate::host::retire(old);
     }
@@ -1414,6 +1436,7 @@ fn compact_prebuilt(l: &crate::host::HostList) {
             compacted: None,
             updated: None,
             omm_arrays: old.omm_arrays,
+            omms: old.omms,
         };
         put(m, at, s);
     }
@@ -2552,6 +2575,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         let (from_gpu, top, holds) = (from.gpu, from.top, from.holds.clone());
         let (build_flags, geom_sig) = (from.build_flags, from.geom_sig);
         let omm_arrays = from.omm_arrays.clone();
+        let omms = from.omms.clone();
         // A compacted structure takes updates as its source did (D3D12 keeps in it what an
         // update needs while ALLOW_UPDATE is set, and an update's output needs its input's
         // bytes: the title updates it in place, in the range of the compacted size) and is not
@@ -2654,6 +2678,7 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 compacted,
                 updated,
                 omm_arrays,
+                omms,
             },
         );
         if !top {
@@ -3873,6 +3898,8 @@ fn record_jobs(
                     prepared.note_aborted();
                 }
             }
+            // (what the structure names from here on, whatever links are made or let go later)
+            let omms = chosen_omm.as_ref().and_then(|_| Omms::of(&omm_links));
             let desc_ptr = if let Some((pin, _, _, _)) = chosen_omm {
                 for link in omm_links.iter().flatten() {
                     l.keep(&link.array);
@@ -3977,6 +4004,7 @@ fn record_jobs(
                     compacted,
                     updated,
                     omm_arrays,
+                    omms,
                 },
             );
             descs.push((

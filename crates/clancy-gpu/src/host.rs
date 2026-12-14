@@ -930,7 +930,11 @@ fn notes_on() -> bool {
 /// and one as the host destroys it ([`Gone`]), to name the objects whose
 /// memory a fault report's address lay in: the report lists every range
 /// that ever held the address, with the times it was bound and unbound.
+///
+/// Also gives the buffer `what` as its name, where names are on: a maker that knows more names it
+/// again.
 pub(crate) fn note_buffer(what: &'static str, buffer: &ID3D12Resource, size: u64) {
+    name(buffer, || what.to_owned());
     if size < (1 << 20) || !notes_on() {
         return;
     }
@@ -11618,9 +11622,11 @@ impl Host {
                 ] {
                     let mut names = Vec::new();
                     let mut node = head;
-                    while let Some(n) = node.as_ref()
-                        && names.len() < 8
-                    {
+                    while let Some(n) = node.as_ref() {
+                        if names.len() == 24 {
+                            names.push("and more".to_owned());
+                            break;
+                        }
                         let name = if n.ObjectNameW.is_null() {
                             "unnamed".to_owned()
                         } else {
