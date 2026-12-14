@@ -414,6 +414,51 @@ impl Card {
     }
 }
 
+/// [fork] The card's own figures read once, for `crate::forksesion`'s minute line
+/// (`CLANCY_FORK_SESSION_PROBE=1`): the same graphics-kernel queries as the panel's, on an
+/// adapter of its own opened at the first call and kept (the panel's thread keeps its own).
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct ForkCard {
+    /// The first engine's clock and its top clock, MHz.
+    pub mhz: Option<f32>,
+    pub max_mhz: Option<f32>,
+    /// The memory clock, MHz.
+    pub vram_mhz: Option<f32>,
+    /// Degrees Celsius, and the driver's warning point.
+    pub celsius: Option<f32>,
+    pub warning_celsius: Option<f32>,
+    pub fan_rpm: Option<u32>,
+    /// Power draw, percent of the limit.
+    pub power: Option<f32>,
+}
+
+/// [fork] See [`ForkCard`]. `None` where the adapter cannot be opened (no host yet, or a system
+/// without the queries); the figures the driver leaves at 0 are `None`.
+pub(crate) fn fork_card() -> Option<ForkCard> {
+    static CARD: Mutex<Option<Option<Card>>> = Mutex::new(None);
+    let mut slot = CARD.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none() {
+        let luid = crate::host::host_if_initialized().and_then(|h| h.adapter_luid())?;
+        *slot = Some(Card::open(luid));
+    }
+    let card = slot.as_ref()?.as_ref()?;
+    let mut reading = Reading::default();
+    card.read(&mut reading);
+    let mut node = windows_sys::Wdk::Graphics::Direct3D::D3DKMT_NODE_PERFDATA::default();
+    let max_mhz = (card.query(windows_sys::Wdk::Graphics::Direct3D::KMTQAITYPE_NODEPERFDATA, &mut node)
+        && node.MaxFrequency > 0)
+        .then(|| node.MaxFrequency as f32 / 1e6);
+    Some(ForkCard {
+        mhz: reading.gpu_mhz,
+        max_mhz,
+        vram_mhz: reading.vram_mhz,
+        celsius: reading.gpu_celsius,
+        warning_celsius: (card.warning > 0).then(|| card.warning as f32 / 10.0),
+        fan_rpm: reading.fan_rpm,
+        power: reading.power,
+    })
+}
+
 impl Drop for Card {
     fn drop(&mut self) {
         use windows_sys::Wdk::Graphics::Direct3D::{D3DKMT_CLOSEADAPTER, D3DKMTCloseAdapter};

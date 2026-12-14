@@ -1214,6 +1214,8 @@ extern "system" fn present(
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);
     // [fork] (`CLANCY_FORK_OVERLAP`): the title's frames are its presents.
     crate::forkoverlap::presented();
+    // [fork] (`CLANCY_FORK_PAUSE_CAP`): the title's frames held to a rate in a long stretch with next to no draws.
+    crate::forksesion::presented();
     #[cfg(feature = "diagnostics")]
     crate::copystat::present_begins();
     #[cfg(feature = "diagnostics")]
