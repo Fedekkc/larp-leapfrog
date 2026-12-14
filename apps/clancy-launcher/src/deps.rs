@@ -43,9 +43,12 @@ pub const DLSS_OLDER: [(&str, &str); 2] = [
     ("3.7.20", "0D5560F8C09E23BCA5FF6922E41FE70FEFBEE2ED9D0D613EA3F12EF971D2D81B"),
 ];
 const DLSS_BASE: &str = "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/";
-const DLSS_FILES: [(&str, &str); 2] = [
+/// Upscaling, frame generation and Ray Reconstruction (1.9: Ray Reconstruction too, which the
+/// F10 switch had no file for).
+const DLSS_FILES: [(&str, &str); 3] = [
     ("nvngx_dlss.dll", "D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E"),
     ("nvngx_dlssg.dll", "8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7"),
+    ("nvngx_dlssd.dll", "B49435AE346F227FEAFE7BBE937D88277EA0EE7323975EC06488F377FDB46CEE"),
 ];
 
 const XESS_URL: &str = "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip";
@@ -257,10 +260,12 @@ pub fn install(bin: &Path, set: Set, progress: &Progress) -> Result<Vec<String>>
                 }
                 done.push(format!("DLSS {version}: nvngx_dlss.dll installed (signed, SHA-256 checked)"));
             }
-            // Frame generation from the newest, beside it.
-            let fg = bin.join("dlss").join("nvngx_dlssg.dll");
-            if fg.is_file() {
-                std::fs::copy(&fg, dir.join("nvngx_dlssg.dll")).with_context(|| format!("copying {} into {}", fg.display(), dir.display()))?;
+            // Frame generation and Ray Reconstruction from the newest, beside it.
+            for name in ["nvngx_dlssg.dll", "nvngx_dlssd.dll"] {
+                let from = bin.join("dlss").join(name);
+                if from.is_file() {
+                    std::fs::copy(&from, dir.join(name)).with_context(|| format!("copying {} into {}", from.display(), dir.display()))?;
+                }
             }
         }
         Set::Fsr | Set::Dlss => {

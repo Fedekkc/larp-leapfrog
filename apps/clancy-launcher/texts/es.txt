@@ -54,6 +54,7 @@ dist_render_note = Hasta dónde los objetos conservan el detalle. 1 es el de la 
 dist_textures = Distancia de texturas
 dist_textures_note = Hasta dónde las texturas conservan el detalle; más alto pide más memoria de la tarjeta (en tarjetas de 8 GB, déjalo en 1 o menos)
 dlss_missing = no está: usa Descargar, o las opciones de FSR
+dlss_no_rr = falta el archivo de Ray Reconstruction: Descargar
 dlss_version = Versión de DLSS
 dlss_version_note = La más nueva tiene el modelo transformer (preset M). La 3.7.20 es el modelo antiguo (CNN): más ligera en RTX 20 y 30, algo menos nítida en movimiento. Una versión anterior se descarga de NVIDIA al elegirla; se aplica al abrir el juego
 donate = Invítame a un café

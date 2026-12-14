@@ -146,8 +146,11 @@ impl App {
             rows.push(("st_fsr", Dot::Warn, self.t("fsr_missing").to_owned(), String::new(), Some(deps::Set::Fsr)));
         }
         if self.has_nvidia {
-            if play::has_dlss(l) {
+            if play::has_dlss_all(l) {
                 rows.push(("st_dlss", Dot::Good, found.clone(), l.map(|l| l.bin.join("dlss").display().to_string()).unwrap_or_default(), None));
+            } else if play::has_dlss(l) {
+                // A folder from before 1.9: upscaling here, Ray Reconstruction not.
+                rows.push(("st_dlss", Dot::Warn, self.t("dlss_no_rr").to_owned(), String::new(), Some(deps::Set::Dlss)));
             } else {
                 rows.push(("st_dlss", Dot::Warn, self.t("dlss_missing").to_owned(), String::new(), Some(deps::Set::Dlss)));
             }

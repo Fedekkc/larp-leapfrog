@@ -619,7 +619,7 @@ impl App {
         if !play::has_fsr(layer) {
             sets.push(deps::Set::Fsr);
         }
-        if self.has_nvidia && !play::has_dlss(layer) {
+        if self.has_nvidia && !play::has_dlss_all(layer) {
             sets.push(deps::Set::Dlss);
         }
         self.ask(self.t("m_deps_first"), Kind::Question, Then::Deps(sets));

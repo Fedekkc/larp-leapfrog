@@ -25,6 +25,13 @@ pub fn has_dlss(layer: Option<&Layer>) -> bool {
     layer.is_some_and(|l| l.bin.join("dlss").join("nvngx_dlss.dll").is_file())
 }
 
+/// Whether every DLSS file is here, Ray Reconstruction's too (fetched with the others since
+/// 1.9): a folder from before shows DLSS as incomplete on the Game page, whose button fetches
+/// what is not there. The upscaler itself needs only [`has_dlss`].
+pub fn has_dlss_all(layer: Option<&Layer>) -> bool {
+    layer.is_some_and(|l| ["nvngx_dlss.dll", "nvngx_dlssd.dll"].iter().all(|n| l.bin.join("dlss").join(n).is_file()))
+}
+
 /// Whether the Streamline backend can be picked: its files here, and DLSS's frame generation
 /// asked for (Streamline makes DLSS's frames, no one else's).
 pub fn streamline_usable(s: &Settings, layer: Option<&Layer>) -> bool {

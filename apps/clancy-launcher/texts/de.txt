@@ -54,6 +54,7 @@ dist_render_note = Wie weit Objekte ihre Details behalten. 1 ist die der Konsole
 dist_textures = Texturweite
 dist_textures_note = Wie weit Texturen ihre Details behalten; höher braucht mehr Grafikspeicher (bei 8-GB-Karten bei 1 oder darunter lassen)
 dlss_missing = fehlt: Herunterladen, oder die FSR-Optionen
+dlss_no_rr = Ray-Reconstruction-Datei fehlt: Herunterladen
 dlss_version = DLSS-Version
 dlss_version_note = Die neueste hat das Transformer-Modell (Preset M). 3.7.20 ist das ältere CNN-Modell: leichter auf RTX 20 und 30, in Bewegung etwas weicher. Eine ältere Version wird beim Auswählen von NVIDIA geladen; gilt ab dem nächsten Start
 donate = Spendier mir einen Kaffee

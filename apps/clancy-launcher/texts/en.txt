@@ -54,6 +54,7 @@ dist_render_note = How far objects keep their detail. 1 is the console's; higher
 dist_textures = Texture distance
 dist_textures_note = How far textures keep their detail; higher needs more card memory (keep it at 1 or lower on 8 GB cards)
 dlss_missing = not there: Get it, or the FSR choices
+dlss_no_rr = no Ray Reconstruction file: Get it
 dlss_version = DLSS version
 dlss_version_note = The newest has the transformer model (preset M). 3.7.20 is the older convolutional model: lighter on RTX 20 and 30 cards, a little softer in motion. An older one is fetched from NVIDIA when picked; takes effect at the next start
 donate = Buy me a coffee

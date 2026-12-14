@@ -54,6 +54,7 @@ dist_render_note = Nesnelerin ayrıntısını ne kadar uzağa kadar koruduğu. 1
 dist_textures = Doku mesafesi
 dist_textures_note = Dokuların ayrıntısını ne kadar uzağa kadar koruduğu; yüksek değer daha çok kart belleği ister (8 GB kartlarda 1 veya altında bırakın)
 dlss_missing = yok: İndir'e tıklayın ya da FSR seçeneklerini kullanın
+dlss_no_rr = Ray Reconstruction dosyası yok: İndir
 dlss_version = DLSS sürümü
 dlss_version_note = En yenisi transformer modelidir (preset M). 3.7.20 eski CNN modelidir: RTX 20 ve 30 kartlarda daha hafif, harekette biraz daha yumuşak. Eski bir sürüm seçildiğinde NVIDIA’dan indirilir; bir sonraki açılışta geçerli olur
 donate = Bana bir kahve ısmarla

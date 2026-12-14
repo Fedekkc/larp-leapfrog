@@ -54,6 +54,7 @@ dist_render_note = 物体保持细节的距离。1 为主机默认；调高会�
 dist_textures = 纹理距离
 dist_textures_note = 纹理保持细节的距离；调高需要更多显存（8 GB 显卡请保持 1 或更低）
 dlss_missing = 未找到：点击“获取”，或使用 FSR 选项
+dlss_no_rr = 缺少 Ray Reconstruction 文件：点击“获取”
 dlss_version = DLSS 版本
 dlss_version_note = 最新版使用 Transformer 模型（预设 M）。3.7.20 是旧的 CNN 模型：在 RTX 20 和 30 上更轻，运动时稍软。选择旧版本时会从 NVIDIA 下载；下次启动时生效
 donate = 请我喝杯咖啡

@@ -54,6 +54,7 @@ dist_render_note = Jak daleko obiekty zachowują szczegóły. 1 to wartość kon
 dist_textures = Odległość tekstur
 dist_textures_note = Jak daleko tekstury zachowują szczegóły; wyżej wymaga więcej pamięci karty (na kartach 8 GB zostaw 1 lub mniej)
 dlss_missing = brak: Pobierz lub wybierz opcje FSR
+dlss_no_rr = brak pliku Ray Reconstruction: Pobierz
 dlss_version = Wersja DLSS
 dlss_version_note = Najnowsza ma model transformer (preset M). 3.7.20 to starszy model CNN: lżejszy na RTX 20 i 30, nieco mniej ostry w ruchu. Starsza wersja jest pobierana od NVIDIA po wybraniu; działa od następnego uruchomienia
 donate = Postaw mi kawę
