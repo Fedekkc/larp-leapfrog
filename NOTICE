@@ -41,6 +41,14 @@ code came from:
   heaps compacted, CLANCY_TEXHEAP_COMPACT, and the streaming pool's elastic
   budget, by MrHumanRebel, with IdoSoIam's fix of the pressure that stayed up
   and Gevroska's fix of a piece's last release). GPL-3.0-or-later.
+- Changes from larp's main (https://github.com/larpcity/larp, v1.4-rc.1),
+  carried here: #6282 (an integrated GPU's pool budget by its memory budget,
+  by ExzoTikStyle), #6164 (the sun shadow tile count replacement, by
+  lysergia25), #6475 (no replacement shader keeps a function out of line, by
+  Yahia Kemari), and #6611, #6458, #6453 and #6457 (DLSS preset K on RTX 20
+  and 30 cards, the world's load pipelines kept by commit headroom, draws
+  counted per list, mip handles' textures made ahead of the drain, by
+  Dr.Jumbled). GPL-3.0-or-later.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
