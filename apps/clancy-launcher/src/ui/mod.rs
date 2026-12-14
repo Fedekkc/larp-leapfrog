@@ -195,8 +195,6 @@ pub struct App {
     key_wait: Option<(usize, bool)>,
     /// What the key editor's last change did.
     key_note: String,
-    /// The Game and mods page's tab: 0 the game's options, 1 the mods.
-    game_tab: usize,
     /// The Support page shows the advanced options.
     advanced_open: bool,
 }
@@ -271,7 +269,6 @@ impl App {
             old_offered: false,
             key_wait: None,
             key_note: String::new(),
-            game_tab: 0,
             advanced_open: false,
             root,
         };
@@ -1539,7 +1536,7 @@ impl eframe::App for App {
         });
         self.s.set("last_tab", PAGES[self.page].0);
         // The mods folders read again when the Mods page is next shown.
-        if PAGES[self.page].0 != "game_mods" || self.game_tab != 1 {
+        if PAGES[self.page].0 != "game_mods" {
             self.mods_view = None;
         }
         if enter && self.root.layer.is_some() {

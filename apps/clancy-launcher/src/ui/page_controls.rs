@@ -8,7 +8,7 @@ impl App {
         let native = play::native_keys_active(&self.s);
         self.picker_card(ui, "input", "input", if native { "input_native" } else { "input_note" }, !native);
         self.toggle_card(ui, "first_person", "first_person", "first_person_note", true);
-        // The native controls' keys, while that mod (Game and mods > Mods) is on.
+        // The native controls' keys, while that mod (Mods) is on.
         if native {
             head(ui, self.t("grp_keys"), false);
             ui.add(egui::Label::new(RichText::new(self.t("keys_note")).font(desc()).color(c::SUB)).wrap());
@@ -37,6 +37,7 @@ impl App {
             banner(ui, &format!("… {p}"), false);
         }
         banner(ui, self.t("pad_note"), false);
+        self.game_options(ui, true);
     }
 
 

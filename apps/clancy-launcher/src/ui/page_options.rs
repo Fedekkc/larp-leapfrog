@@ -75,62 +75,86 @@ impl App {
         }
     }
 
-    pub(super) fn page_options(&mut self, ui: &mut egui::Ui) {
+    /// The game's own options (F10's) at the end of a page (1.9: they were a page of their own):
+    /// on Graphics every tab of F10 but its Controls, by F10's tabs; on Controls (`controls`)
+    /// that tab's options alone.
+    pub(super) fn game_options(&mut self, ui: &mut egui::Ui, controls: bool) {
         let (cat, files) = match self.options_ready(ui) {
             Ok(ready) => ready,
             Err(Some(key)) => {
-                banner(ui, self.t(key), true);
+                if !controls {
+                    head(ui, self.t("grp_game_options"), false);
+                    banner(ui, self.t(key), true);
+                }
                 return;
             }
-            Err(None) => {
-                ui.label(RichText::new("…").font(body()).color(c::SUB));
-                return;
-            }
+            Err(None) => return,
         };
         let not_written = self.t("opt_not_written");
-        let o = &mut self.opts;
-        o.tab = o.tab.min(cat.tabs.len().saturating_sub(1));
+        let is_controls = |t: &options::Tab| t.id == "look.tab.controls";
+        let mine: Vec<usize> = (0..cat.tabs.len()).filter(|&n| is_controls(&cat.tabs[n]) == controls).collect();
+        let Some(&first_tab) = mine.first() else { return };
+        let managed = options::managed(&self.s);
+        let shows = |o: &options::Opt| !managed.contains(&o.key.as_str()) && !options::DISTANCES.contains(&o.key.as_str()) && !options::POPULATION.contains(&o.key.as_str());
+        // Controls: one tab, no buttons; a tab with nothing left to show is not offered.
+        let mine: Vec<usize> = mine.into_iter().filter(|&n| cat.tabs[n].sections.iter().any(|s| s.opts.iter().any(&shows))).collect();
+        if mine.is_empty() {
+            return;
+        }
+        let at = if controls {
+            mine[0]
+        } else if mine.contains(&self.opts.tab) {
+            self.opts.tab
+        } else {
+            mine.first().copied().unwrap_or(first_tab)
+        };
+        head(ui, self.t(if controls { "grp_game_controls" } else { "grp_game_options" }), false);
         banner(ui, self.t("opt_intro"), false);
+        if !controls {
+            self.opts.tab = at;
+        }
         // F10's tabs, as buttons that wrap.
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            for (n, tab) in cat.tabs.iter().enumerate() {
-                let sel = self.opts.tab == n;
-                let b = egui::Button::new(RichText::new(&tab.name).font(strong()).color(if sel { c::WHITE } else { c::SUB }))
-                    .fill(if sel { c::ACCENT } else { c::FIELD })
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::same(8))
-                    .min_size(vec2(0.0, 30.0));
-                if ui.add(b).clicked() {
-                    self.opts.tab = n;
+        if !controls {
+            ui.horizontal_wrapped(|ui| {
+                for &n in &mine {
+                    let tab = &cat.tabs[n];
+                    let sel = self.opts.tab == n;
+                    let b = egui::Button::new(RichText::new(&tab.name).font(strong()).color(if sel { c::WHITE } else { c::SUB }))
+                        .fill(if sel { c::ACCENT } else { c::FIELD })
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(8))
+                        .min_size(vec2(0.0, 30.0));
+                    if ui.add(b).clicked() {
+                        self.opts.tab = n;
+                    }
                 }
-            }
-        });
+            });
+        }
         ui.add_space(6.0);
-        let tab = &cat.tabs[self.opts.tab];
+        let tab = &cat.tabs[if controls { at } else { self.opts.tab }];
         if tab.untested() {
             banner(ui, self.t("opt_untested"), true);
         }
         if let Some(e) = &self.opts.error {
             banner(ui, e, true);
         }
-        let managed = options::managed(&self.s);
-        let mut first = true;
         let mut shown: Vec<&options::Opt> = Vec::new();
         for section in &tab.sections {
-            let opts: Vec<&options::Opt> = section.opts.iter().filter(|o| !managed.contains(&o.key.as_str()) && !options::DISTANCES.contains(&o.key.as_str()) && !options::POPULATION.contains(&o.key.as_str())).collect();
+            let opts: Vec<&options::Opt> = section.opts.iter().filter(|o| shows(o)).collect();
             if opts.is_empty() {
                 continue;
             }
-            head(ui, &section.title, first);
-            first = false;
+            // F10's sections as smaller titles under the page's own heading.
+            ui.add_space(6.0);
+            ui.label(RichText::new(section.title.to_uppercase()).font(desc()).color(c::SUB));
+            ui.add_space(2.0);
             for opt in opts {
                 self.option_row(ui, &files, opt, None, None);
                 shown.push(opt);
             }
         }
         if shown.is_empty() {
-            banner(ui, self.t("opt_all_elsewhere"), false);
             return;
         }
         ui.add_space(8.0);

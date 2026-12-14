@@ -1,6 +1,6 @@
 //! The five pages the side bar shows, made of the older pages' parts: Home (the game folder,
 //! the suggestion, updates and the status), Graphics (the window and the picture), Controls,
-//! Game and mods (F10's options and the mods, in two tabs) and Support (logs, saves, the cache,
+//! Mods (since 1.9; F10's own options are at the end of Graphics and Controls) and Support (logs, saves, the cache,
 //! the GPU timeout, the launcher, and the advanced options behind a switch).
 
 use super::*;
@@ -100,18 +100,12 @@ impl App {
         ui.add_space(12.0);
         self.page_quality(ui);
         self.distances(ui);
+        self.game_options(ui, false);
     }
 
+    /// Mods (1.9: the game's options moved to Graphics and Controls).
     pub(super) fn page_game_mods(&mut self, ui: &mut egui::Ui) {
-        let tabs = [self.t("tab_options"), self.t("tab_mods")];
-        if let Some(n) = text_tabs(ui, &tabs, self.game_tab) {
-            self.game_tab = n;
-        }
-        if self.game_tab == 0 {
-            self.page_options(ui);
-        } else {
-            self.page_mods(ui);
-        }
+        self.page_mods(ui);
     }
 
     pub(super) fn page_support(&mut self, ui: &mut egui::Ui) {

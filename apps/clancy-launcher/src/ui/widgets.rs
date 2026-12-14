@@ -25,33 +25,6 @@ pub(super) fn head(ui: &mut egui::Ui, s: &str, first: bool) {
     ui.add_space(2.0);
 }
 
-/// Tabs as words, the chosen one in the text's colour over an accent line, a hairline under
-/// them all; the tab clicked, if one was.
-pub(super) fn text_tabs(ui: &mut egui::Ui, tabs: &[&str], current: usize) -> Option<usize> {
-    let mut clicked = None;
-    let top = ui.cursor().top();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 26.0;
-        for (n, label) in tabs.iter().enumerate() {
-            let sel = n == current;
-            let galley = ui.fonts_mut(|f| f.layout_no_wrap((*label).to_owned(), strong(), c::TEXT));
-            let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x, 34.0), Sense::click());
-            let color = if sel || resp.hovered() { c::TEXT } else { c::SUB };
-            paint_text(ui, pos2(r.left(), r.top() + 6.0), Align2::LEFT_TOP, label, strong(), color);
-            if sel {
-                ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), r.bottom() - 2.5), vec2(r.width(), 2.5)), CornerRadius::same(1), c::ACCENT);
-            }
-            if resp.clicked() {
-                clicked = Some(n);
-            }
-        }
-    });
-    let width = ui.available_width();
-    ui.painter().hline(ui.min_rect().left()..=ui.min_rect().left() + width, top + 34.5, Stroke::new(1.0, c::LINE));
-    ui.add_space(12.0);
-    clicked
-}
-
 /// A page's title and what it is for, at its top.
 pub(super) fn page_title(ui: &mut egui::Ui, title: &str, sub: &str) {
     ui.label(RichText::new(title).font(FontId::new(pt(22.0), FontFamily::Name("cond".into()))).color(c::TEXT));
