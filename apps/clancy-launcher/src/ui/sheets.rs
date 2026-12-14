@@ -506,6 +506,8 @@ impl App {
             (true, None) => (pal::SUB, self.t("lf_exe_wait")),
         };
         let (mut show, mut reset) = (false, false);
+        let test = layer.as_ref().and_then(|l| fork::test_stretch(&l.bin));
+        let (mut test_go, mut test_next, mut test_end) = (false, false, false);
         group(ui, self.t("p_experimental"), pal::WARN, |ui| {
             text_row(ui, self.t("lf_intro"), pal::SUB);
             status_row(ui, dot, self.t("lf_exe"), state, "", None, 150.0);
@@ -519,6 +521,29 @@ impl App {
             self.env_toggle_row(ui, "CLANCY_FORK_FG_PACE", "lf_fg_pace", "lf_fg_pace_note", has);
             self.env_toggle_row(ui, "CLANCY_FORK_SWAP_NATIVE", "lf_swap_native", "lf_swap_native_note", has);
             self.env_toggle_row(ui, "CLANCY_FORK_TEARING", "lf_tearing", "lf_tearing_note", has);
+            // [2.3.0] The four leads' switches (FORK.md), all off by default.
+            notice(ui, self.t("lf_23_warn"), pal::WARN);
+            ui.add_space(4.0);
+            self.env_toggle_row(ui, "CLANCY_FORK_SESSION_PROBE", "lf_probe", "lf_probe_note", has);
+            self.env_choice_row(ui, "CLANCY_FORK_PAUSE_CAP", "lf_pause_cap", "lf_pause_cap_note", &["0", "30", "45", "60"], has);
+            self.env_choice_row(ui, "CLANCY_FORK_TILES_PRIO", "lf_tiles_prio", "lf_tiles_prio_note", &["low", "normal", "elevated", "high"], has);
+            self.env_toggle_row(ui, "CLANCY_FORK_STREAM_COLD", "lf_stream_cold", "lf_stream_cold_note", has);
+            self.env_toggle_row(ui, "CLANCY_FORK_SHADER_OPT", "lf_shader_opt", "lf_shader_opt_note", has);
+            self.env_value_toggle_row(ui, "CLANCY_FORK_REPLACE", fork::REPLACE_HASH, "lf_replace", "lf_replace_note", has);
+            let test_note = match test {
+                None => self.t("lf_test_note").to_owned(),
+                Some(1) => self.t("lf_test_on1").to_owned(),
+                Some(_) => self.t("lf_test_on2").to_owned(),
+            };
+            row(ui, self.t("lf_test"), &test_note, has, |ui| match test {
+                None => test_go = button(ui, self.t("b_lf_test"), true, 140.0, 30.0).clicked(),
+                Some(n) => {
+                    test_end = button(ui, self.t("b_lf_test_end"), false, 100.0, 30.0).clicked();
+                    if n == 1 {
+                        test_next = button(ui, self.t("b_lf_test2"), true, 100.0, 30.0).clicked();
+                    }
+                }
+            });
             if let Some(l) = &layer {
                 let path = l.bin.join(fork::ENV_FILE);
                 let note = if self.fork_env.exists { path.display().to_string() } else { self.t("lf_file_none").to_owned() };
@@ -540,6 +565,39 @@ impl App {
                 self.fork_env.set(k, v);
             }
             self.save_env();
+        }
+        // [2.3.0] The test game (docs/PLAN_PRUEBA_2.3.0.md): its switches only take effect at the game's start.
+        if (test_go || test_next || test_end) && paths::game_running() {
+            self.say(self.t("m_close_game"), Kind::Warning);
+            return;
+        }
+        let backup = l.bin.join(fork::TEST_BACKUP).display().to_string();
+        // The stretch that ended: its play.log kept (the next game writes over it).
+        if (test_next || test_end) && let Some(n) = test {
+            let logs = l.home.join("logs");
+            let _ = std::fs::copy(logs.join("play.log"), logs.join(format!("prueba-2.3.0-tramo{n}.log")));
+        }
+        if test_go || test_next {
+            let tramo = if test_next { 2 } else { 1 };
+            match fork::test_apply(&l.bin, tramo, self.s.get("extra")) {
+                Ok(extra) => {
+                    self.s.set("extra", extra);
+                    self.fork_env = fork::ForkEnv::load(&l.bin.join(fork::ENV_FILE));
+                    self.say(fmt(self.t("m_lf_test_on"), &[&tramo.to_string(), &backup]), Kind::Info);
+                }
+                Err(e) => self.say(fmt(self.t("m_lf_write"), &[&backup, &e.to_string()]), Kind::Warning),
+            }
+        }
+        if test_end {
+            match fork::test_end(&l.bin) {
+                Ok(Some(extra)) => {
+                    self.s.set("extra", extra);
+                    self.fork_env = fork::ForkEnv::load(&l.bin.join(fork::ENV_FILE));
+                    self.say(self.t("m_lf_test_off"), Kind::Info);
+                }
+                Ok(None) => {}
+                Err(e) => self.say(fmt(self.t("m_lf_write"), &[&backup, &e.to_string()]), Kind::Warning),
+            }
         }
     }
 

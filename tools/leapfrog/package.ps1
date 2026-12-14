@@ -61,7 +61,7 @@ $readme = Join-Path $out 'README.txt'
 # [frente medicion] The measuring tools beside the game (docs/LEAD_MEDICION.md): py -3 tools\leapfrog_analisis.py ...
 $tools = Join-Path $out 'tools'
 New-Item -ItemType Directory -Force $tools | Out-Null
-foreach ($f in 'leapfrog_analisis.py', 'bench_resumen.py', 'bench_ruta.md') {
+foreach ($f in 'leapfrog_analisis.py', 'bench_resumen.py', 'bench_ruta.md', 'leapfrog\sesion_larga.py') {
     Copy-Item -LiteralPath (Join-Path $repo "tools\$f") -Destination $tools
 }
 
