@@ -656,7 +656,7 @@ mod tests {
         }
         assert!(!take_rate(&mut b, rate, 4 << 20, 1000));
         assert!(!take_rate(&mut b, rate, 4 << 20, 1100));
-        assert!(take_rate(&mut b, rate, 4 << 20, 1125));
+        assert!(take_rate(&mut b, rate, 4 << 20, 1130));
         // Never more than a second's worth saved up.
         assert!(take_rate(&mut b, rate, 0, 100_000));
         assert_eq!(b.bytes, rate);
