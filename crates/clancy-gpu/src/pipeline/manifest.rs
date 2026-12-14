@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 42] = [
+const RUNTIME_ONLY: [&str; 43] = [
     "CLANCY_PRELOAD",
     "CLANCY_KEEP_GRAPHICS_PIPELINES",
     "CLANCY_KEEP_DRAWN_PIPELINES",
@@ -123,6 +123,7 @@ const RUNTIME_ONLY: [&str; 42] = [
     "CLANCY_HITCH_MS",
     // Whether sparse texture heaps are compacted (`crate::mips`): no pipeline changes.
     "CLANCY_TEXHEAP_COMPACT",
+    "CLANCY_STREAM_PRESSURE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
