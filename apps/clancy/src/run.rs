@@ -518,6 +518,16 @@ fn apply_denoiser_patches(hash: &str, base: usize) {
     if mode == 0 {
         return;
     }
+    // The game's denoisers are only to be turned off for DLSS Ray Reconstruction, which needs an
+    // NVIDIA RTX card; on any other card nothing takes their place, and the ray-traced lighting,
+    // shadows and reflections flicker as raw noise (indoors most, where they are most of the light).
+    if let Some(vendor) = clancy_gpu::amdgen::first_card_vendor()
+        && vendor != 0x10de
+    {
+        println!("dlss           title RT denoisers: kept on (turning them off is for DLSS Ray Reconstruction, NVIDIA cards)");
+        tracing::warn!(mode, vendor = format_args!("{vendor:#x}"), "dlss: title_denoisers asks the game's RT denoisers off, but this card is not NVIDIA's (no DLSS Ray Reconstruction takes their place); they are kept on");
+        return;
+    }
     let Some(build) = clancy_game::identify(hash) else {
         tracing::warn!(mode, "dlss: title_denoisers requested, but this build has no denoiser patches");
         return;
