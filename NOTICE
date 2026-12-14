@@ -38,10 +38,6 @@ code came from:
   shot, by BeegSchmooze, carrying vanya890's #2404 and #2410), #3828 (the XMA
   frame cursor, by ZerefDragnee1l) and #2458 (XMA decoding on two threads,
   CLANCY_XMA_WORKERS, by larping-clanker). GPL-3.0-or-later.
-- VODKA (https://github.com/skuza-oss/vodka), by skuza, GPL-3.0-or-later: the
-  background CPU-speed opt-out (EcoQoS), the streamed textures' heaps kept
-  apart by size (CLANCY_TEXHEAP_SIZED) and the idle spare card heap released
-  (CLANCY_SPARE_TRIM).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
