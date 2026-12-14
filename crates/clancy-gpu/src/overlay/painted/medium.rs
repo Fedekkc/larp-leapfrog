@@ -698,9 +698,15 @@ pub(super) fn plot(c: &mut Canvas, rect: (f32, f32, f32, f32), r: f32, k: f32, t
         }
     }
     let n = times.len();
+    // Around 30 fps the two lines are too near for a figure between them: 60's goes under its
+    // line, or out where the box has no room for it there.
+    let near = guides.len() == 2 && guides[0].0 - guides[1].0 < 11.0 * k;
     let labels = |c: &mut Canvas| {
-        for &(gy, label) in &guides {
-            c.write(rect.0 + 6.0 * k, gy - 2.5 * k, GUIDE.at(k), LABEL, 0.85, Align::Left, label);
+        for (i, &(gy, label)) in guides.iter().enumerate() {
+            let baseline = if near && i == 0 { gy + 8.5 * k } else { gy - 2.5 * k };
+            if baseline < bottom {
+                c.write(rect.0 + 6.0 * k, baseline, GUIDE.at(k), LABEL, 0.85, Align::Left, label);
+            }
         }
     };
     if n < 2 {
