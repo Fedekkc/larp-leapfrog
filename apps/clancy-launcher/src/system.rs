@@ -468,12 +468,87 @@ pub fn cpu_short(name: &str) -> String {
     if words.is_empty() { "?".to_owned() } else { words.join(" ") }
 }
 
+/// How much a graphics card can draw, from its name (1.9): the suggestion went by the card's
+/// memory alone, and an RTX 3060 of 12 GB was given native 1080p like a strong card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tier {
+    /// A processor's own graphics, a GTX 16, an RX 6400 / 6500: the least.
+    Low,
+    /// An RTX 2060, 3050, 3060, 4050, 4060, 5050, an RX 6600, 7600, an Arc A or B.
+    Entry,
+    /// An RTX 2070 / 2080, 3060 Ti, 3070, 4060 Ti, 5060, an RX 6700, 6750, 6800, 7700, 9060.
+    Mid,
+    /// An RTX 3080 / 3090, 4070 and up, 5070 and up, an RX 6800 XT and up, 7800, 7900, 9070.
+    High,
+}
+
+/// The [`Tier`] of a card named `gpu`; a laptop's card one lower (its power is capped). An
+/// unknown name: [`Tier::Mid`].
+pub fn gpu_tier(gpu: &str) -> Tier {
+    let g = gpu.to_ascii_uppercase();
+    let number = |after: &str| -> Option<u32> {
+        g.split(after).skip(1).find_map(|rest| {
+            let digits: String = rest.trim_start().chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().ok()
+        })
+    };
+    let ti = g.contains(" TI") || g.contains("-TI");
+    let xt = g.contains(" XT") || g.contains(" XTX");
+    let tier = if let Some(n) = number("RTX") {
+        match (n / 1000, n % 1000) {
+            (2, m) if m < 70 => Tier::Entry,
+            (2, _) => Tier::Mid,
+            (3, m) if m <= 50 => Tier::Entry,
+            (3, 60) if !ti => Tier::Entry,
+            (3, m) if m < 80 => Tier::Mid,
+            (4 | 5, m) if m <= 50 => Tier::Entry,
+            (4, 60) if !ti => Tier::Entry,
+            (4 | 5, m) if m < 70 => Tier::Mid,
+            (2..=9, _) => Tier::High,
+            _ => Tier::Mid,
+        }
+    } else if g.contains("GTX") {
+        Tier::Low
+    } else if let Some(n) = number("RX") {
+        match n {
+            ..=6500 => Tier::Low,
+            6600..=6699 => Tier::Entry,
+            6700..=6799 => Tier::Mid,
+            6800 if !xt => Tier::Mid,
+            6800..=6999 => Tier::High,
+            7600..=7699 => Tier::Entry,
+            7700..=7799 => Tier::Mid,
+            7800..=7999 => Tier::High,
+            9060..=9069 => Tier::Mid,
+            9070..=9099 => Tier::High,
+            _ => Tier::Mid,
+        }
+    } else if g.contains("ARC") {
+        Tier::Entry
+    } else if g.contains("INTEL") || (g.contains("RADEON") && (g.contains("GRAPHICS") || g.contains("780M") || g.contains("890M"))) {
+        // A processor's own graphics (Intel UHD / Iris / Arc-less, Radeon 680M / 780M).
+        Tier::Low
+    } else {
+        Tier::Mid
+    };
+    if g.contains("LAPTOP") || g.contains("MOBILE") || g.contains(" MAX-Q") {
+        match tier {
+            Tier::High => Tier::Mid,
+            Tier::Mid => Tier::Entry,
+            _ => Tier::Low,
+        }
+    } else {
+        tier
+    }
+}
+
 /// The game's own options the suggestion sets for `hw` (in its `settings.ini`): the crowd and
-/// traffic by the processor and, on cards under 7 GB, the distances of the Light profile (the
-/// detail kept farther away takes the card's memory the textures need).
+/// traffic by the processor and, on cards under 7 GB or of the two lowest [`Tier`]s (1.9), the
+/// distances of the Light profile (the detail kept farther away takes the card's memory the
+/// textures need, and its drawing the card's time).
 pub fn recommendation_game(hw: &Hardware) -> Vec<(&'static str, String)> {
     let mut out = population_for(hw).map_or_else(Vec::new, |part| vec![("crowd_density", part.to_owned()), ("traffic_density", part.to_owned())]);
-    if hw.vram_gb > 0.0 && hw.vram_gb < 7.0 {
+    if (hw.vram_gb > 0.0 && hw.vram_gb < 7.0) || gpu_tier(&hw.gpu) <= Tier::Entry {
         out.extend([("object_detail_distance", "0.75".to_owned()), ("grass_lod", "0.5".to_owned()), ("texture_distance_all", "0.75".to_owned())]);
     }
     out
@@ -488,8 +563,11 @@ pub fn recommendation_game(hw: &Hardware) -> Vec<(&'static str, String)> {
 /// the card 98 % busy), so players took the layer for slow; a part of the output below 1440p
 /// no smaller than ultra quality's, to stay sharp. 4 (1.8.5): the crowd and traffic by the
 /// processor ([`recommendation_game`]). 5 (1.9): the DLSS version on RTX 20 and 30 cards, HDR
-/// as Windows has it on the main monitor, the Light distances on cards under 7 GB.
-pub const RECO_VERSION: &str = "5";
+/// as Windows has it on the main monitor, the Light distances on cards under 7 GB. 6 (1.9):
+/// by the card's [`Tier`] as well as its memory, and more sparing: native size never
+/// suggested, a smaller part of the output on the weaker cards, 30 FPS but on the strongest,
+/// the Light distances on the two lowest tiers, more texture upgrades only on the strongest.
+pub const RECO_VERSION: &str = "6";
 
 /// The suggestion for `hw`: resolution, upscaler, frame rate, texture detail, console,
 /// streaming budget, texture upgrades a frame and, on cards under 9 GB, frame generation.
@@ -599,34 +677,39 @@ pub fn recommendation(hw: &Hardware) -> Vec<(&'static str, String)> {
     // `monitor` (the screen's own size) has its height in the screen, not in its text.
     let h: u32 = if res == "monitor" { hw.screen_h } else { res.split_once('x').and_then(|(_, h)| h.parse().ok()).unwrap_or(1080) };
     let v = hw.vram_gb;
-    // Native size (DLAA, FSR's anti-aliasing alone) only up to 1080p, where it is cheap and a
-    // part of it would be blurred (quality at 1080p draws 720 lines, at 720p 480); from 1440p
-    // up a part, the larger the output the smaller, never under about 720 lines drawn.
-    let mut upscaler = match (h, v) {
-        (..=720, v) if v >= 7.0 => "fsr native",
+    // 1.9: by the card's tier, the part of the output drawn, never the native size (DLAA,
+    // FSR's anti-aliasing alone: players took the layer for slow). From players' reports of
+    // 1.8: the suggestion asked too much of the weaker cards, which went by their memory alone.
+    let tier = gpu_tier(&hw.gpu);
+    let mut upscaler = match (h, tier) {
+        (..=720, Tier::Low) => "fsr quality",
         (..=720, _) => "fsr ultra quality",
-        (..=1080, v) if v >= 11.0 => "fsr native",
-        (..=1080, v) if v >= 7.0 => "fsr ultra quality",
-        (..=1080, _) => "fsr quality",
-        (..=1440, v) if v >= 11.0 => "fsr quality",
-        (..=1440, v) if v >= 7.0 => "fsr balanced",
-        (..=1440, _) => "fsr performance",
-        (_, v) if v >= 11.0 => "fsr balanced",
-        _ => "fsr performance",
+        (..=1080, Tier::Low) => "fsr performance",
+        (..=1080, Tier::Entry) => "fsr balanced",
+        (..=1080, Tier::Mid) => "fsr quality",
+        (..=1080, Tier::High) => "fsr ultra quality",
+        (..=1440, Tier::Low | Tier::Entry) => "fsr performance",
+        (..=1440, Tier::Mid) => "fsr balanced",
+        (..=1440, Tier::High) => "fsr quality",
+        (_, Tier::Low | Tier::Entry) => "fsr ultra performance",
+        (_, Tier::Mid) => "fsr performance",
+        (_, Tier::High) => "fsr balanced",
     }
     .to_owned();
+    // Less memory than the tier's usual: a step smaller still (a part of a 6 GB card's memory
+    // the larger targets would take).
+    if v > 0.0 && v < 7.0 && upscaler == "fsr quality" {
+        upscaler = "fsr balanced".to_owned();
+    }
     let g = hw.gpu.to_ascii_uppercase();
     let upscaler_is_dlss = g.contains("NVIDIA") && g.contains("RTX");
     if upscaler_is_dlss {
         upscaler = upscaler.replacen("fsr ", "dlss ", 1);
     }
-    let rate = if hw.hz >= 59 {
-        "60"
-    } else if hw.hz >= 40 {
-        "40"
-    } else {
-        "30"
-    };
+    // 30 FPS, which the game holds evenly on most cards (it draws 26 to 40 in the city on
+    // them; a cap it cannot reach leaves the frames uneven); 60 only on the strongest tier with a
+    // screen of 60 Hz or more.
+    let rate = if tier == Tier::High && hw.hz >= 59 { "60" } else { "30" };
     let small = v > 0.0 && v < 9.0;
     let texture = if v > 0.0 && v < 7.0 {
         "2 levels down"
@@ -636,7 +719,7 @@ pub fn recommendation(hw: &Hardware) -> Vec<(&'static str, String)> {
         "full"
     };
     let console = if small { "series-s" } else { "series-x" };
-    let upgrades = if v >= 11.5 { "20" } else { "default" };
+    let upgrades = if v >= 11.5 && tier == Tier::High { "20" } else { "default" };
     let mut out = vec![
         ("resolution", res),
         ("upscaler", upscaler),
@@ -801,7 +884,8 @@ mod tests {
         assert_eq!(cpu_short("13th Gen Intel(R) Core(TM) i5-13600KF"), "13th Gen Intel Core i5-13600KF");
         assert_eq!(cpu_short("AMD Ryzen 5 5600 6-Core Processor             "), "AMD Ryzen 5 5600");
         assert_eq!(cpu_short("Intel(R) Xeon(R) CPU E5-2670 v3 @ 2.30GHz"), "Intel Xeon E5-2670 v3");
-        assert_eq!(recommendation_game(&with("AMD Ryzen 5 5600 6-Core Processor", 12)).len(), 2);
+        // An RX 6600 is of the entry tier: the Light distances too (1.9).
+        assert_eq!(recommendation_game(&with("AMD Ryzen 5 5600 6-Core Processor", 12)).len(), 5);
     }
 
     #[test]
@@ -901,11 +985,41 @@ mod tests {
     }
 
     #[test]
+    fn cards_are_ranked_by_name() {
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 3060"), Tier::Entry);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 3060 Ti"), Tier::Mid);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 4060"), Tier::Entry);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 4060 Ti"), Tier::Mid);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 4070 SUPER"), Tier::High);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 4070 Laptop GPU"), Tier::Mid);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 2060"), Tier::Entry);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 2080 Ti"), Tier::Mid);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 3080"), Tier::High);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 5060"), Tier::Mid);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 5050"), Tier::Entry);
+        assert_eq!(gpu_tier("NVIDIA GeForce RTX 5090"), Tier::High);
+        assert_eq!(gpu_tier("NVIDIA GeForce GTX 1660 SUPER"), Tier::Low);
+        assert_eq!(gpu_tier("AMD Radeon RX 6600"), Tier::Entry);
+        assert_eq!(gpu_tier("AMD Radeon RX 6750 XT"), Tier::Mid);
+        assert_eq!(gpu_tier("AMD Radeon RX 6800"), Tier::Mid);
+        assert_eq!(gpu_tier("AMD Radeon RX 6800 XT"), Tier::High);
+        assert_eq!(gpu_tier("AMD Radeon RX 7600"), Tier::Entry);
+        assert_eq!(gpu_tier("AMD Radeon RX 7800 XT"), Tier::High);
+        assert_eq!(gpu_tier("AMD Radeon RX 9060 XT"), Tier::Mid);
+        assert_eq!(gpu_tier("AMD Radeon RX 9070 XT"), Tier::High);
+        assert_eq!(gpu_tier("AMD Radeon RX 6500 XT"), Tier::Low);
+        assert_eq!(gpu_tier("AMD Radeon 780M Graphics"), Tier::Low);
+        assert_eq!(gpu_tier("Intel(R) Arc(TM) B580 Graphics"), Tier::Entry);
+        assert_eq!(gpu_tier("Intel(R) UHD Graphics 770"), Tier::Low);
+        assert_eq!(gpu_tier("Some Card"), Tier::Mid);
+    }
+
+    #[test]
     fn the_suggestion_follows_the_card_and_the_screen() {
         let r = recommendation(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165));
         assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["2560x1440", "fsr quality", "60", "full", "series-x", "default", "20"]);
         let r = recommendation(&hw("NVIDIA GeForce RTX 4060", 8.0, 1920, 1080, 60));
-        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["1920x1080", "dlss ultra quality", "60", "1 level down", "series-s", "default", "default", "off", "newest"]);
+        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["1920x1080", "dlss balanced", "30", "1 level down", "series-s", "default", "default", "off", "newest"]);
         // 1.9: DLSS 3.7.20 on RTX 20 and 30 cards, HDR as Windows has it on the main monitor.
         let pick = |r: &[(&str, String)], k: &str| r.iter().find(|x| x.0 == k).map(|x| x.1.clone());
         assert_eq!(pick(&recommendation(&hw("NVIDIA GeForce RTX 3070", 8.0, 1920, 1080, 60)), "dlss_version").as_deref(), Some("3.7.20"));
@@ -916,28 +1030,36 @@ mod tests {
         assert_eq!(pick(&recommendation(&on), "hdr").as_deref(), Some("on"));
         on.hdr = Some(false);
         assert_eq!(pick(&recommendation(&on), "hdr").as_deref(), Some("off"));
-        // The Light distances on cards under 7 GB only.
+        // The Light distances on cards under 7 GB and on the two lowest tiers.
         assert_eq!(pick(&recommendation_game(&hw("NVIDIA GeForce RTX 2060", 6.0, 1920, 1080, 60)), "grass_lod").as_deref(), Some("0.5"));
-        assert_eq!(pick(&recommendation_game(&hw("NVIDIA GeForce RTX 4060", 8.0, 1920, 1080, 60)), "grass_lod"), None);
-        // Native only up to 1080p: DLAA at 1080p on 12 GB, DLSS quality at 1440p, balanced at 4K.
+        assert_eq!(pick(&recommendation_game(&hw("NVIDIA GeForce RTX 3060", 12.0, 1920, 1080, 60)), "grass_lod").as_deref(), Some("0.5"));
+        assert_eq!(pick(&recommendation_game(&hw("NVIDIA GeForce RTX 4070", 12.0, 1920, 1080, 60)), "grass_lod"), None);
+        // Never the native size; the part drawn by the card's tier.
         let up = |g: &str, v: f64, w: u32, h: u32| recommendation(&hw(g, v, w, h, 60))[1].1.clone();
-        assert_eq!(up("NVIDIA GeForce RTX 3060", 12.0, 1920, 1080), "dlss native");
+        assert_eq!(up("NVIDIA GeForce RTX 3060", 12.0, 1920, 1080), "dlss balanced");
+        assert_eq!(up("NVIDIA GeForce RTX 3070", 8.0, 1920, 1080), "dlss quality");
         assert_eq!(up("NVIDIA GeForce RTX 4070 SUPER", 12.0, 2560, 1440), "dlss quality");
+        assert_eq!(up("NVIDIA GeForce RTX 4060", 8.0, 2560, 1440), "dlss performance");
         assert_eq!(up("NVIDIA GeForce RTX 4090", 24.0, 3840, 2160), "dlss balanced");
-        assert_eq!(up("AMD Radeon RX 6600", 8.0, 1280, 720), "fsr native");
+        assert_eq!(up("AMD Radeon RX 6600", 8.0, 1280, 720), "fsr ultra quality");
+        assert_eq!(up("NVIDIA GeForce GTX 1660", 6.0, 1920, 1080), "fsr performance");
+        // 30 FPS but on the strongest tier with a 60 Hz screen or more.
+        let rate = |g: &str, v: f64, hz: u32| recommendation(&hw(g, v, 1920, 1080, hz))[2].1.clone();
+        assert_eq!(rate("NVIDIA GeForce RTX 3060", 12.0, 144), "30");
+        assert_eq!(rate("NVIDIA GeForce RTX 4080", 16.0, 144), "60");
+        assert_eq!(rate("NVIDIA GeForce RTX 4080", 16.0, 50), "30");
         // A 2560x1600 screen gets its own size, and the upscaler of a 1600-line output.
         let r = recommendation(&hw("NVIDIA GeForce RTX 4080", 16.0, 2560, 1600, 60));
         assert_eq!((r[0].1.as_str(), r[1].1.as_str()), ("monitor", "dlss balanced"));
         // 1366x768 is in no list: its own size (1.7.2), a 768-line output.
         let r = recommendation(&hw("Intel Arc", 6.0, 1366, 768, 50));
-        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["monitor", "fsr quality", "40", "2 levels down", "series-s", "default", "default", "off"]);
-        // 2560x1600 (16:10): in no list, the monitor's own size (1.7.2), a 1600-line output.
+        assert_eq!(r.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["monitor", "fsr balanced", "30", "2 levels down", "series-s", "default", "default", "off"]);
+        // 2560x1600 (16:10) with an unknown card of 12 GB: the middle tier, Series X, the card's
+        // own texture detail, the title's texture upgrades, frame generation left as chosen.
         let r = recommendation(&hw("AMD", 12.0, 2560, 1600, 60));
         assert_eq!(r[0].1, "monitor");
-        assert_eq!(r[1].1, "fsr balanced");
-        // 12 GB: Series X, the card's own texture detail, more texture upgrades, frame
-        // generation left as chosen.
-        assert_eq!(r.iter().map(|x| x.1.as_str()).skip(3).collect::<Vec<_>>(), ["full", "series-x", "default", "20"]);
+        assert_eq!(r[1].1, "fsr performance");
+        assert_eq!(r.iter().map(|x| x.1.as_str()).skip(3).collect::<Vec<_>>(), ["full", "series-x", "default", "default"]);
     }
 
     #[test]
