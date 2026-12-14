@@ -466,11 +466,14 @@ fn overlap(from: u64, to: u64, at: u64, end: u64) -> u64 {
     to.min(end).saturating_sub(from.max(at))
 }
 
-/// Whether two members overlap by no more than their bytes in common ([`bytes_in_common`]);
-/// `CLANCY_ALIAS_BYTES=0`: wherever the rules let them, as before (to compare).
+/// Whether two members overlap by no more than their bytes in common ([`bytes_in_common`]):
+/// `CLANCY_ALIAS_BYTES=1`. Off by default: on an 8 GB card's limits (`--card-budget 7178`, Series
+/// S, 1.8.7) the shared pool came to 1,928 MB against 1,287 MB overlapping wherever the rules let
+/// them (2,314 MB unshared), and the card's use to 7.8 GB against 7.1 GB, past its target; for
+/// the coloured outlines along edges where memory is to spare.
 fn alias_bytes() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("CLANCY_ALIAS_BYTES").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+    *ON.get_or_init(|| std::env::var("CLANCY_ALIAS_BYTES").is_ok_and(|v| matches!(v.trim(), "1" | "on")))
 }
 
 fn lay_out(
