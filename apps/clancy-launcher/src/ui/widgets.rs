@@ -167,7 +167,7 @@ pub(super) fn step_slider(ui: &mut egui::Ui, values: &[String], labels: &[String
 pub(super) fn picker(ui: &mut egui::Ui, id: &str, values: &[String], labels: &[String], current: &mut String, width: f32) -> bool {
     // Two or three short choices: a segmented control, every choice in sight.
     if (2..=3).contains(&labels.len()) && labels.iter().all(|l| l.chars().count() <= 16) {
-        return segmented(ui, values, labels, current);
+        return segmented(ui, id, values, labels, current);
     }
     let index = values.iter().position(|v| v == current).unwrap_or(0);
     let shown = labels.get(index).cloned().unwrap_or_default();
@@ -185,7 +185,9 @@ pub(super) fn picker(ui: &mut egui::Ui, id: &str, values: &[String], labels: &[S
 }
 
 /// Choices side by side in one pill, the chosen one in the accent; true when it changed.
-pub(super) fn segmented(ui: &mut egui::Ui, values: &[String], labels: &[String], current: &mut String) -> bool {
+/// `id` is the row's own on its page: the rows of a page share a scope, and of two controls with
+/// the same id a click on one is a click on both.
+fn segmented(ui: &mut egui::Ui, id: &str, values: &[String], labels: &[String], current: &mut String) -> bool {
     let font = strong();
     let widths: Vec<f32> = labels.iter().map(|l| ui.fonts_mut(|f| f.layout_no_wrap(l.clone(), font.clone(), c::TEXT).size().x) + 26.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 8.0;
@@ -195,7 +197,7 @@ pub(super) fn segmented(ui: &mut egui::Ui, values: &[String], labels: &[String],
     let mut changed = false;
     for (i, (label, w)) in labels.iter().zip(&widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, rect.top() + 4.0), vec2(*w, 28.0));
-        let resp = ui.interact(r, ui.scope_id().with(("seg", label, i)), Sense::click());
+        let resp = ui.interact(r, ui.scope_id().with(("seg", id, i)), Sense::click());
         let sel = values.get(i) == Some(current);
         if sel {
             ui.painter().rect_filled(r, CornerRadius::same(7), c::ACCENT);
@@ -272,4 +274,52 @@ pub(super) fn banner(ui: &mut egui::Ui, s: &str, warn: bool) {
         paint_text(ui, pos2(left + 24.0, outer.center().y), Align2::CENTER_CENTER, if warn { "\u{E7BA}" } else { "\u{E946}" }, icon(11.0), if warn { c::WARN } else { c::SUB });
     });
     ui.add_space(6.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A click on one row's choice is that row's alone, though the other rows of the page have
+    /// the same choices.
+    #[test]
+    fn a_click_on_one_rows_choice_leaves_the_others() {
+        let values = ["default", "off", "on"].map(str::to_owned);
+        let keys = ["vignette", "film_grain", "lens_flares"];
+        let ctx = egui::Context::default();
+        super::super::theme::fonts(&ctx, false);
+        let mut at = Vec::new();
+        let frame = |events: Vec<egui::Event>, now: &mut [String; 3], at: &mut Vec<Rect>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            at.clear();
+            let mut out = ctx.run_ui(input, |ui| {
+                for (key, now) in keys.iter().zip(now.iter_mut()) {
+                    card(ui, key, "", true, |ui| {
+                        picker(ui, key, &values, &values, now, 250.0);
+                        at.push(ui.min_rect());
+                    });
+                }
+            });
+            // No window to draw it in.
+            out.textures_delta.clear();
+        };
+        let mut after = Vec::new();
+        for row in 0..keys.len() {
+            let mut now = keys.map(|_| "default".to_owned());
+            frame(Vec::new(), &mut now, &mut at);
+            frame(Vec::new(), &mut now, &mut at);
+            // The middle of the row's control: its second choice, "off".
+            let there = at[row].center();
+            let button = |pressed| egui::Event::PointerButton { pos: there, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(vec![egui::Event::PointerMoved(there)], &mut now, &mut at);
+            frame(vec![button(true)], &mut now, &mut at);
+            frame(vec![button(false)], &mut now, &mut at);
+            after.push(now.join(" "));
+        }
+        assert_eq!(after, ["off default default", "default off default", "default default off"]);
+    }
 }
