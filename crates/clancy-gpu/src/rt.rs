@@ -930,9 +930,15 @@ impl Structure {
     }
 
     /// The size to compact it to by the layer's own copy ([`compact_prebuilt`]): a prebuilt
-    /// structure's, when that is at most 90% of its range and no such copy of it is under way.
+    /// structure's, when that is at most 90% of its range, no such copy of it is under way and
+    /// the submission that built it has finished. The title orders nothing between that build
+    /// and a copy it does not know of: with the size alone to go by, the copy could run on the
+    /// other queue while the build's list still ran, and read a structure not yet whole.
     fn compaction_size(&self) -> Option<u64> {
         if self.top || !self.compactable || self.lease.is_none() || self.compacting.strong_count() > 0 {
+            return None;
+        }
+        if !self.compacted.as_ref().is_some_and(|c| c.0.ran.load(Ordering::Acquire)) {
             return None;
         }
         self.compacted_size().filter(|&n| n * 10 <= self.size * 9)
@@ -952,6 +958,19 @@ impl Structure {
 struct PostBuild {
     resource: ID3D12Resource,
     data: *mut u8,
+    /// A submission of the list that makes the builds has finished ([`BuildsRan`]). A size can be
+    /// read before that: the card writes each as its build ends, with the list still running.
+    ran: std::sync::atomic::AtomicBool,
+}
+
+/// Dropped when the submission with the builds of a [`PostBuild`] has finished
+/// ([`crate::host::retire`]).
+struct BuildsRan(Arc<PostBuild>);
+
+impl Drop for BuildsRan {
+    fn drop(&mut self) {
+        self.0.ran.store(true, Ordering::Release);
+    }
 }
 
 // SAFETY: D3D12 objects are free-threaded; `data` is a persistent mapping only read.
@@ -3829,6 +3848,7 @@ fn record_jobs(
                     s.lease.clone(),
                     s.build_flags,
                     s.geom_sig,
+                    s.compacting.strong_count() > 0,
                 )
             });
             let mut job_prepared_omm: Option<crate::rt_omm_bake::PreparedBake> = None;
@@ -3938,10 +3958,12 @@ fn record_jobs(
             // structure the same bytes; an update is in place there. A rehydrate's (a prebuilt
             // structure, [`Lease`]): into the mapped one's range where that is one and large
             // enough (the console's rehydrate is in place too, at the same address), else into
-            // a new range, and the mapped one's goes back when the new one replaces it.
+            // a new range, and the mapped one's goes back when the new one replaces it. A range
+            // a compaction's copy may still read ([`Compaction`]) is not built into: the copy may
+            // run on the other queue.
             let placed = match &job.block {
                 Some(block) => Some((block.clone(), job.dest, None)),
-                None => match mapped.filter(|s| s.0 == job.top && s.2 >= info.ResultDataMaxSizeInBytes && s.5.is_some()) {
+                None => match mapped.filter(|s| s.0 == job.top && s.2 >= info.ResultDataMaxSizeInBytes && s.5.is_some() && !s.8) {
                     Some(s) => {
                         C[C_IN_PLACE].fetch_add(1, Ordering::Relaxed);
                         Some((s.3, s.4, s.5))
@@ -4244,6 +4266,9 @@ fn record_jobs(
         shown_built(l, *dest, resource, *gpu, span, holds);
     }
     give_sizes(l, post.as_ref(), &jobs, &descs);
+    if let Some(post) = post {
+        l.defer_host(move || crate::host::retire(BuildsRan(post.clone())));
+    }
     if let Some(scratch) = &scratch {
         l.keep(scratch);
     }
@@ -4267,7 +4292,7 @@ fn post_build(qwords: u64) -> Option<Arc<PostBuild>> {
     crate::host::name(&resource, || "host ray tracing: compacted sizes".into());
     // SAFETY: the mapping of a buffer of that many bytes.
     unsafe { std::ptr::write_bytes(data, 0, qwords as usize * 8) };
-    Some(Arc::new(PostBuild { resource, data }))
+    Some(Arc::new(PostBuild { resource, data, ran: std::sync::atomic::AtomicBool::new(false) }))
 }
 
 /// After the builds of [`record_jobs`] on `l` (their post-build information
@@ -6842,11 +6867,18 @@ mod compaction_tests {
         ONE.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Records a prebuilt structure at `at`, in `lease`, whose compacted size was written.
+    /// Records a prebuilt structure at `at`, in `lease`, whose compacted size was written and
+    /// whose build's submission has finished.
     fn record(at: u64, lease: &Arc<Lease>) {
+        record_built(at, lease, true);
+    }
+
+    /// [`record`], the build's submission finished or (`ran` false) still running.
+    fn record_built(at: u64, lease: &Arc<Lease>, ran: bool) -> Arc<PostBuild> {
         let post = post_build(1).unwrap();
         // SAFETY: the mapping of a buffer of one qword.
         unsafe { std::ptr::write_volatile(post.data.cast::<u64>(), COMPACTED) };
+        post.ran.store(ran, Ordering::Release);
         let s = Structure {
             resource: lease.resource.clone(),
             gpu: lease.gpu,
@@ -6861,13 +6893,14 @@ mod compaction_tests {
             range: None,
             ranges: None,
             compactable: true,
-            compacted: Some((post, 0)),
+            compacted: Some((post.clone(), 0)),
             updated: None,
             compacting: std::sync::Weak::new(),
             omm_arrays: Vec::new(),
             omms: None,
         };
         put(map().get_or_insert_with(BTreeMap::new), at, s);
+        post
     }
 
     fn lease() -> Arc<Lease> {
@@ -6931,6 +6964,30 @@ mod compaction_tests {
         assert!(Arc::strong_count(&old) > 1);
         list.release();
         assert_eq!(Arc::strong_count(&old), 1);
+        end(at);
+    }
+
+    #[test]
+    fn a_size_read_while_its_build_still_runs_starts_no_compaction() {
+        let _one = alone();
+        let Some(host) = host() else {
+            eprintln!("skipped: no host GPU here");
+            return;
+        };
+        let at = 0x5000_0000_4000;
+        let old = lease();
+        let post = record_built(at, &old, false);
+        // The size is there (the title's own copies may use it), the build's list still runs.
+        assert_eq!(map_read().as_ref().and_then(|m| m.get(&at)).and_then(Structure::compacted_size), Some(COMPACTED));
+        assert_eq!(wanted(at), None);
+        // Its list, as a build's call leaves it: nothing at the close, the mark once it has run.
+        let list = host.new_list().unwrap();
+        list.defer_host(move || crate::host::retire(BuildsRan(post.clone())));
+        list.close();
+        assert_eq!(wanted(at), None);
+        host.execute(&[&list]);
+        assert_eq!(wanted(at), Some(COMPACTED));
+        list.release();
         end(at);
     }
 
