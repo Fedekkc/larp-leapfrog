@@ -302,6 +302,23 @@ fn budget_from(from: u8) -> &'static str {
     }
 }
 
+/// A category budget under this stays the title's own when the pool's is lowered (1.9).
+const SMALL_CATEGORY: u64 = 64 << 20;
+
+/// The budget of a category whose title's own is `own_category`, with the pool's lowered from
+/// `own` to `asked`: in the same ratio, a multiple of 64 KiB, but a small one (under
+/// [`SMALL_CATEGORY`]) stays the title's. The small ones (16, 8, 16 and 1 MB as Series X)
+/// save little lowered, and on 8 GB cards the title crashed in its script interpreter reading a
+/// page of a running script that was not there (+0x3de62ca, +0x3de5030), after many streamed
+/// loads were refused: what the small categories hold is not known, and the title may not
+/// take a refusal there.
+fn lowered_category(own_category: u64, asked: u64, own: u64) -> u64 {
+    if own_category < SMALL_CATEGORY || own == 0 {
+        return own_category;
+    }
+    ((u128::from(own_category) * u128::from(asked) / u128::from(own)) as u64) & !0xFFFF
+}
+
 /// The budget the launch asked for (`clancy run --stream-budget`) takes
 /// the place of the title's, with the category budgets lowered in its
 /// ratio. Where the launch asked for none and the adapter's dedicated
@@ -361,7 +378,7 @@ fn lower_budget() {
         // them before a hand-out.
         unsafe {
             c[0] = at.read_volatile();
-            c[1] = ((u128::from(c[0]) * u128::from(asked) / u128::from(own)) as u64) & !0xFFFF;
+            c[1] = lowered_category(c[0], asked, own);
             at.write_volatile(c[1]);
         }
     }
@@ -1888,6 +1905,19 @@ fn loan_past_room() -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_small_category_keeps_the_titles_budget() {
+        let mb = |n: u64| n << 20;
+        // Series X's 3977 MB pool lowered to 3000: the large categories in its ratio.
+        assert_eq!(super::lowered_category(mb(1029), mb(3000), mb(3977)), 0x3083_0000);
+        assert_eq!(super::lowered_category(mb(100), mb(3000), mb(3977)) >> 20, 75);
+        // The small ones stay.
+        for small in [16, 8, 1, 0] {
+            assert_eq!(super::lowered_category(mb(small), mb(3000), mb(3977)), mb(small));
+        }
+    }
+
     use super::*;
     use std::time::{Duration, Instant};
 
