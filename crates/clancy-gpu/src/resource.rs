@@ -1366,6 +1366,9 @@ pub(crate) struct HostTexture {
     /// [fork] A committed, read-only title texture whose priority the liberador may lower
     /// (not a target, depth or UAV texture; not placed in the alias pool's heap).
     fork_candidate: bool,
+    /// [fork] The allocator heap it is placed in, as `crate::forkstream` tracks it (looked up at
+    /// its first use with `CLANCY_FORK_STREAM_COLD=1`; `None` inside: not such a texture).
+    fork_heap: std::sync::OnceLock<Option<std::sync::Arc<crate::forkstream::HeapRec>>>,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -2142,6 +2145,7 @@ impl HostTexture {
             fork_used: std::sync::atomic::AtomicU64::new(0),
             fork_prio: std::sync::atomic::AtomicU8::new(0),
             fork_candidate: false,
+            fork_heap: std::sync::OnceLock::new(),
         }
     }
 
@@ -2170,6 +2174,14 @@ impl HostTexture {
     /// [fork] Whether the liberador may lower its priority.
     pub(crate) fn fork_candidate(&self) -> bool {
         self.fork_candidate
+    }
+
+    /// [fork] Its allocator heap's record (`crate::forkstream`), looked up once by `find`.
+    pub(crate) fn fork_heap(
+        &self,
+        find: impl FnOnce(&windows::Win32::Graphics::Direct3D12::ID3D12Resource) -> Option<std::sync::Arc<crate::forkstream::HeapRec>>,
+    ) -> Option<&std::sync::Arc<crate::forkstream::HeapRec>> {
+        self.fork_heap.get_or_init(|| find(&self.texture)).as_ref()
     }
 
     /// [fork] The bytes the host gives it.

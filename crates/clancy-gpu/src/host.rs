@@ -12122,6 +12122,8 @@ impl HostList {
     pub(crate) fn uses(&self, resource: crate::object::This, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) -> bool {
         // [fork] The liberador's note of the use (`CLANCY_FORK_LIBERADOR=1`; nothing while off).
         crate::forkfree::used(copy);
+        // [fork] Cold streamed-texture heaps (`CLANCY_FORK_STREAM_COLD=1`; nothing while off).
+        crate::forkstream::used(copy);
         let legal = legal_for(copy.flags(), wanted);
         if copy.rest().is_some() {
             self.own_use(copy, wanted);
