@@ -265,6 +265,26 @@ fn make_ready() -> Option<Ready> {
     })
 }
 
+/// `CLANCY_RT_NO_HITS=1`: the rays of the title's passes meet nothing, every instance of every
+/// top level masked out. Reflections, bounced light and traced shadows go wrong or away; the
+/// structures are built and the passes run as ever. To tell whether a card that stops in the
+/// passes that trace stops in the tracing, and for a player to get past a place where it does.
+fn no_hits() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_RT_NO_HITS");
+        if on {
+            tracing::warn!("host ray tracing: rays meet nothing (CLANCY_RT_NO_HITS): a test, the picture is wrong with it");
+        }
+        on
+    })
+}
+
+/// [`INSTANCES`], with its `NO_HITS` defined or not.
+fn instances_source(no_hits: bool) -> String {
+    format!("{}{INSTANCES}", if no_hits { "#define NO_HITS 1\n" } else { "" })
+}
+
 /// The pool (in unordered access for good: it is written on some lists and read on others,
 /// on both queues, and no list knows at its recording what state another left it in; a buffer
 /// is promoted to it from the common state at its first use in a list) and its passes. The
@@ -274,7 +294,7 @@ fn make_ready() -> Option<Ready> {
 fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
     let triangles = pass(device, "triangle positions", TRIANGLES, &TRIANGLES_ROOT)?;
     let copy = pass(device, "copies of positions", COPY, &COPY_ROOT)?;
-    let instances = pass(device, "instances with their copies", INSTANCES, &INSTANCES_ROOT)?;
+    let instances = pass(device, "instances with their copies", &instances_source(no_hits()), &INSTANCES_ROOT)?;
     const WHAT: &str = "ray tracing positions' pool";
     let sparse = Sparse::new(size, POOL_CHUNK, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Class::Positions);
     let pool = match &sparse {
@@ -4815,10 +4835,13 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// sorted by title address, and with the flags byte (+55) cut to the four D3D12 instance flags
 /// (the title's `rt_instance_flags_to_d3d12` can set 0xC0 there, which is no D3D12 flag). An instance whose structure is not there gets mask 0 and no
 /// structure (it stays in its place, so instance indices do not move), and is counted. An
-/// instance whose transform holds a value that is no number, infinite or past 1e10 gets mask 0
-/// and the identity: a top level built over one sends rays into boxes that are no numbers, and
-/// cards were reported to stop for good in the passes that trace it. It keeps its structure, so
-/// that an update finds it as the build left it.
+/// instance whose transform holds a value that is no number, infinite or past 1e10, or that
+/// flattens it to nothing (a ray goes into an instance by the transform's inverse, and that one
+/// has none), gets mask 0 and the identity: a top level built over one sends rays into boxes
+/// that are no numbers, and cards were reported to stop for good in the passes that trace it. It
+/// keeps its structure, so that an update finds it as the build left it.
+///
+/// With `NO_HITS` defined ([`no_hits`]) every instance gets mask 0.
 ///
 /// Beside the table, a dword an entry (t2), the pool
 /// offset of the entry's copy or [`NONE`]; instance i's goes to dword i of the instance array
@@ -4844,13 +4867,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Of the flags byte only the four D3D12 instance flags: the title's can hold 0xC0.
     d3.y &= 0x0FFFFFFFu;
     // (0x501502F9: 1e10, as the positions' pass has it)
-    if (any((d0 & 0x7FFFFFFFu) > 0x501502F9u) || any((d1 & 0x7FFFFFFFu) > 0x501502F9u)
-        || any((d2 & 0x7FFFFFFFu) > 0x501502F9u)) {
+    bool bad = any((d0 & 0x7FFFFFFFu) > 0x501502F9u) || any((d1 & 0x7FFFFFFFu) > 0x501502F9u)
+        || any((d2 & 0x7FFFFFFFu) > 0x501502F9u);
+    if (!bad) bad = abs(dot(asfloat(d0.xyz), cross(asfloat(d1.xyz), asfloat(d2.xyz)))) < 1e-20;
+    if (bad) {
         d0 = asuint(float4(1.0, 0.0, 0.0, 0.0));
         d1 = asuint(float4(0.0, 1.0, 0.0, 0.0));
         d2 = asuint(float4(0.0, 0.0, 1.0, 0.0));
         d3.x &= 0x00FFFFFFu;
     }
+#ifdef NO_HITS
+    d3.x &= 0x00FFFFFFu;
+#endif
     uint2 blas = d3.zw;
     uint copy = 4294967295u;
     if (blas.x != 0u || blas.y != 0u) {
@@ -6383,7 +6411,7 @@ mod meshlet_bounds_tests {
             }
             b
         };
-        let good = [1.5f32, 0.0, 0.25, -4096.0, 0.0, 2.0, 0.0, 12.0, 0.0, 0.0, 0.0, 300.0];
+        let good = [1.5f32, 0.0, 0.25, -4096.0, 0.0, 2.0, 0.0, 12.0, 0.0, 0.0, 0.5, 300.0];
         let identity = [1.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let mut cases = vec![(good, good, 0xFF00_1234u32)];
         for (at, bad) in [(0, f32::NAN), (3, f32::INFINITY), (6, f32::NEG_INFINITY), (11, -2.0e10)] {
@@ -6391,11 +6419,21 @@ mod meshlet_bounds_tests {
             t[at] = bad;
             cases.push((t, identity, 0x0000_1234));
         }
+        // Flattened to nothing along an axis, and shrunk to a point; a thin one passes.
+        let scaled = |x: f32, y: f32, z: f32| [x, 0.0, 0.0, 5.0, 0.0, y, 0.0, 6.0, 0.0, 0.0, z, 7.0];
+        cases.push((scaled(1.0, 0.0, 1.0), identity, 0x0000_1234));
+        cases.push((scaled(0.0, 0.0, 0.0), identity, 0x0000_1234));
+        cases.push((scaled(1.0, 1e-5, -1.0), scaled(1.0, 1e-5, -1.0), 0xFF00_1234));
         for (given, wanted, word) in cases {
             let out = to_u32s(run_pass(&instances, &super::INSTANCES_ROOT, &described(given), &[1, 0, 0, 0], 64));
             assert_eq!(out[..12], wanted.map(f32::to_bits), "transform of {given:?}");
             assert_eq!(out[12..], [word, 0x0300_0056, 0, 0], "fields of {given:?}");
         }
+        // 11. With rays that meet nothing, the mask alone goes.
+        let masked = pass(&host.device, "test instances", &super::instances_source(true), &super::INSTANCES_ROOT).expect("INSTANCES PSO");
+        let out = to_u32s(run_pass(&masked, &super::INSTANCES_ROOT, &described(good), &[1, 0, 0, 0], 64));
+        assert_eq!(out[..12], good.map(f32::to_bits));
+        assert_eq!(out[12..], [0x0000_1234, 0x0300_0056, 0, 0]);
     }
 }
 
