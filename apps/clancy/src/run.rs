@@ -216,7 +216,8 @@ pub fn run(
     }
     // Reserve a virtual-only cushion below 4 GiB before the host D3D12 device
     // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor
-    // heap reservation always fits.
+    // heap reservation always fits. A run with --execute took it already, at
+    // its start (main.rs); this keeps it for any other path here.
     clancy_hle::modules::xmem::reserve_low4g_cushion();
     // Release DualSense adaptive triggers and stop pad rumble if `run` returns
     // normally or unwinds after startup.

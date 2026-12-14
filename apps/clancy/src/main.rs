@@ -546,6 +546,16 @@ fn main() -> Result<()> {
             // A proxy or mod reads the process' name once, in its
             // `DllMain`, so `CLANCY_HOST_NAME` (see `host_name::apply`) has to
             // be in place by then, or a patch gated on that name stays off.
+            // The cushion below 4 GiB for the game's 32-bit memory, before anything else is
+            // mapped into the process: the driver library the profile is read with, mods and
+            // the libraries they pull in, the game's own. Each takes address space where the
+            // system puts it, often low; on a warm start (the driver's and the system's
+            // caches mapped too) what is left below 4 GiB later may not hold the game's
+            // 32-bit pools, and a 32-bit allocation refused stops the game at its first
+            // frame, out of memory.
+            if execute {
+                clancy_hle::modules::xmem::reserve_low4g_cushion();
+            }
             #[cfg(windows)]
             let own = nvprofile::own_path();
             let host = execute.then(host_name::apply);
