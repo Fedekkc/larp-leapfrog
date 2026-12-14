@@ -1,6 +1,8 @@
 # Every 15 minutes: the supporters list the launcher shows (donors.txt on the
 # `donors` branch), from the donation page's messages (tools/donors.py).
 # Needs the repository secrets LIVEPIX_CLIENT_ID and LIVEPIX_CLIENT_SECRET.
+# GitHub may hold back or skip a scheduled run; Actions > donors > Run workflow
+# makes the list at once.
 name: donors
 
 on:
