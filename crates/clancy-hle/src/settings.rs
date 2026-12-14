@@ -408,7 +408,6 @@ fn env_with(
         Target::DlssRr | Target::NvapiCvv | Target::HdrOutput | Target::Vignette | Target::FilmGrain | Target::LensFlares | Target::DepthOfField | Target::VSync => {
             switch_value(&text)
         }
-        Target::ReflectionDenoise => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         Target::TitleDenoisers => match text.trim().to_ascii_lowercase().as_str() {
             "on" | "1" | "true" | "yes" => Some(0.0),
             "reflections" => Some(1.0),
@@ -500,7 +499,6 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FilmGrain => crate::screenfx::set(crate::screenfx::Effect::FilmGrain, value == Some(0.0)),
         Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
         Target::DepthOfField => crate::screenfx::set(crate::screenfx::Effect::DepthOfField, value == Some(0.0)),
-        Target::ReflectionDenoise => crate::reflections::set(value.unwrap_or(0.0) as u8),
         Target::VSync => clancy_gpu::set_vsync(value == Some(1.0)),
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::Crowd => crate::population::set_crowd(value.map_or(1.0, |v| v as f32)),
@@ -536,8 +534,6 @@ fn display_choice(target: Target, text: &str) -> String {
         "performance" => Some("menu.choice.performance"),
         "ultra performance" => Some("menu.choice.ultra_performance"),
         "boost" => Some("menu.choice.boost"),
-        "strong" => Some("menu.choice.strong"),
-        "strongest" => Some("menu.choice.strongest"),
         "full" => Some("menu.choice.full"),
         "1 level down" => Some("menu.choice.1_level_down"),
         "2 levels down" => Some("menu.choice.2_levels_down"),
@@ -579,7 +575,6 @@ fn ours_status(target: Target) -> String {
         | Target::FilmGrain
         | Target::LensFlares
         | Target::DepthOfField
-        | Target::ReflectionDenoise
         | Target::HdrOutput
         | Target::HdrPaperWhite
         | Target::HdrPeakNits
@@ -1171,7 +1166,6 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FilmGrain
             | Target::LensFlares
             | Target::DepthOfField
-            | Target::ReflectionDenoise
             | Target::HdrOutput
             | Target::HdrPaperWhite
             | Target::HdrPeakNits
@@ -1238,7 +1232,6 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FilmGrain
             | Target::LensFlares
             | Target::DepthOfField
-            | Target::ReflectionDenoise
             | Target::HdrOutput
             | Target::HdrPaperWhite
             | Target::HdrPeakNits

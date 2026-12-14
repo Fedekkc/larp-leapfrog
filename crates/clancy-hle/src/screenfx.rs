@@ -200,8 +200,6 @@ unsafe fn restore_vignettes(table: *mut u8, were: &[Dropped; 4]) {
 unsafe extern "C" fn building(regs: *mut Regs) {
     let off = Effect::ALL.map(is_off);
     let base = BASE.load(Ordering::Acquire);
-    // SAFETY: the image of the build `install` checked.
-    unsafe { crate::reflections::frame(base) };
     let values = (base + VALUES) as *mut f32;
     let stub = RETURN_STUB.load(Ordering::Acquire);
     if off == [false; Effect::ALL.len()] || stub == 0 {
