@@ -35,6 +35,7 @@ mod hitch;
 mod sparse;
 pub mod cardmem;
 mod hostmem;
+mod lowram;
 mod poolheap;
 mod ownedslab;
 mod copyheaps;

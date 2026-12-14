@@ -779,13 +779,16 @@ fn keep_graphics_pipelines() -> bool {
     KEEP_GRAPHICS_PIPELINES.get().copied().unwrap_or(false) || all_kept()
 }
 
-struct SystemCommit {
+/// Windows' system commit: what the processes have committed and what it
+/// may reach (the PC's memory and the page file), in bytes. Also asked by
+/// the low-RAM mode (`crate::lowram`).
+pub(crate) struct SystemCommit {
     used: u64,
     limit: u64,
 }
 
 impl SystemCommit {
-    fn sample() -> Option<Self> {
+    pub(crate) fn sample() -> Option<Self> {
         use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
         let size = size_of::<PERFORMANCE_INFORMATION>() as u32;
         let mut info = PERFORMANCE_INFORMATION {
@@ -802,7 +805,7 @@ impl SystemCommit {
         })
     }
 
-    fn headroom(&self) -> u64 {
+    pub(crate) fn headroom(&self) -> u64 {
         self.limit.saturating_sub(self.used)
     }
 
@@ -2656,7 +2659,8 @@ fn worker_count() -> (usize, usize) {
 }
 
 /// Installed physical RAM in GiB (rounded down), or `None` if unavailable.
-fn total_ram_gib() -> Option<u64> {
+/// Also read by the low-RAM mode (`crate::lowram`).
+pub(crate) fn total_ram_gib() -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut mem = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,

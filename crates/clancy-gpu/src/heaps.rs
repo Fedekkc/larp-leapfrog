@@ -446,12 +446,21 @@ fn quiet_spares_go() -> bool {
 /// card it is memory the textures want). The count and the choice are made
 /// under the pools' lock, so an allocation racing it either takes a piece
 /// first (and the count is 0) or finds the heap gone and makes another.
+///
+/// With the low-RAM mode on (`crate::lowram`) the kinds in the PC's memory
+/// (upload, read-back, shared) are swept too, and their quiet spare goes
+/// whatever the card's use: what it holds is committed memory of the PC's,
+/// up to a heap of each kind. Off, they are not swept, as before.
 pub(crate) fn let_go_quiet_spares() {
     if !quiet_spares_go() {
         return;
     }
     let tight = crate::cardmem::figures().is_some_and(|f| f.used >= f.target());
-    for kind in [Kind::Card as usize, Kind::CardTiles as usize] {
+    let low_ram = crate::lowram::on();
+    for kind in [Kind::Card, Kind::CardTiles, Kind::Upload, Kind::ReadBack, Kind::Shared] {
+        let Some(goes) = spare_may_go(kind, tight, low_ram) else { continue };
+        let on_card = kind.place() == crate::hostmem::Place::Card;
+        let kind = kind as usize;
         let gone = {
             let mut pools = pools();
             let mut pick = None;
@@ -463,17 +472,37 @@ pub(crate) fn let_go_quiet_spares() {
                     }
                 }
             }
-            pick.filter(|_| tight).and_then(|i| pools[kind].heaps[i].take())
+            pick.filter(|_| goes).and_then(|i| pools[kind].heaps[i].take())
         };
         if gone.is_some() {
             let n = QUIET_SPARES_GONE.fetch_add(1, Ordering::Relaxed) + 1;
-            tracing::debug!(kind, gone = n, "placed buffers: a quiet spare card heap let go (CLANCY_SPARE_TRIM)");
+            if on_card {
+                tracing::debug!(kind, gone = n, "placed buffers: a quiet spare card heap let go (CLANCY_SPARE_TRIM)");
+            } else {
+                tracing::debug!(
+                    kind,
+                    gone = n,
+                    "placed buffers: a quiet spare heap in the PC's memory let go (CLANCY_SPARE_TRIM, CLANCY_LOW_RAM)"
+                );
+            }
         }
         release(kind, gone);
     }
 }
 
-/// Card heaps [`let_go_quiet_spares`] let go.
+/// Whether the quiet spare of `kind` may go at a sweep: a card kind's while
+/// the card's use is at the layer's target or past it (`card_tight`); a
+/// kind's in the PC's memory with the low-RAM mode on, whatever the card's
+/// use. `None`: the kind is not swept (its quiet count stays as it is).
+fn spare_may_go(kind: Kind, card_tight: bool, low_ram: bool) -> Option<bool> {
+    match kind {
+        Kind::Card | Kind::CardTiles => Some(card_tight),
+        Kind::Upload | Kind::ReadBack | Kind::Shared => low_ram.then_some(true),
+    }
+}
+
+/// Heaps [`let_go_quiet_spares`] let go (the card's, and with the low-RAM
+/// mode those in the PC's memory).
 static QUIET_SPARES_GONE: AtomicU64 = AtomicU64::new(0);
 
 /// The piece a placed buffer lies in, given back when the host destroys the
@@ -705,7 +734,7 @@ mod size_tests {
 
 #[cfg(test)]
 mod spare_tests {
-    use super::{QUIET_SWEEPS, after_sweep};
+    use super::{Kind, QUIET_SWEEPS, after_sweep, spare_may_go};
 
     #[test]
     fn a_heap_counts_quiet_only_while_it_stays_empty() {
@@ -717,6 +746,29 @@ mod spare_tests {
         assert_eq!(after_sweep(n, true), QUIET_SWEEPS);
         assert_eq!(after_sweep(n, false), 0);
         assert_eq!(after_sweep(u8::MAX, true), u8::MAX);
+    }
+
+    #[test]
+    fn without_the_low_ram_mode_only_the_card_kinds_are_swept_as_before() {
+        for card_tight in [false, true] {
+            assert_eq!(spare_may_go(Kind::Card, card_tight, false), Some(card_tight));
+            assert_eq!(spare_may_go(Kind::CardTiles, card_tight, false), Some(card_tight));
+            for kind in [Kind::Upload, Kind::ReadBack, Kind::Shared] {
+                assert_eq!(spare_may_go(kind, card_tight, false), None);
+            }
+        }
+    }
+
+    #[test]
+    fn with_the_low_ram_mode_the_pc_kinds_spares_go_whatever_the_card() {
+        for card_tight in [false, true] {
+            for kind in [Kind::Upload, Kind::ReadBack, Kind::Shared] {
+                assert_eq!(spare_may_go(kind, card_tight, true), Some(true));
+            }
+            // The card kinds still wait for the card's use.
+            assert_eq!(spare_may_go(Kind::Card, card_tight, true), Some(card_tight));
+            assert_eq!(spare_may_go(Kind::CardTiles, card_tight, true), Some(card_tight));
+        }
     }
 }
 

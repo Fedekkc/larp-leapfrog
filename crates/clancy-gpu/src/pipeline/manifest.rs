@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 43] = [
+const RUNTIME_ONLY: [&str; 44] = [
     "CLANCY_PRELOAD",
     "CLANCY_KEEP_GRAPHICS_PIPELINES",
     "CLANCY_KEEP_DRAWN_PIPELINES",
@@ -124,6 +124,9 @@ const RUNTIME_ONLY: [&str; 43] = [
     // Whether sparse texture heaps are compacted (`crate::mips`): no pipeline changes.
     "CLANCY_TEXHEAP_COMPACT",
     "CLANCY_STREAM_PRESSURE",
+    // How long idle host copies and spare heaps are kept on a PC with little
+    // memory (`crate::lowram`): what is kept, not how a pipeline is made.
+    "CLANCY_LOW_RAM",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
@@ -729,7 +732,7 @@ mod tests {
             "CLANCY_KEEP_WORLD_LOAD", "CLANCY_QUAD_PREWARM", "CLANCY_QUAD_VARIANT_WAIT", "CLANCY_PIPELINE_BLOBS_MEMORY_MB",
             "CLANCY_PIPELINE_WAIT_MS", "CLANCY_PIPELINE_HOLD_PRIORITY", "CLANCY_WORKER_STACK_MB", "CLANCY_LOG",
             "CLANCY_LOG_FILE", "CLANCY_CARD_TIMES", "CLANCY_INPUT_SCRIPT", "CLANCY_WARM_MANIFEST",
-            "CLANCY_SUBRENDER_WORKERS", "clancy_log", "PATH", "CLANCYX",
+            "CLANCY_SUBRENDER_WORKERS", "CLANCY_LOW_RAM", "clancy_log", "PATH", "CLANCYX",
             "CLANCY_SHADER_REPLACE", "VKD3D_CONFIG", "CLANCY_PRELOADX", "Clancy_Pipeline_Blobs",
         ];
         let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));

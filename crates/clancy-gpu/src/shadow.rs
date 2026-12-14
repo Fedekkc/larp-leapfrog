@@ -1763,12 +1763,23 @@ pub(crate) fn let_go_idle() {
         // it goes after the shortest wait, whatever the PC's memory says.
         let vram_tight = crate::cardmem::figures().is_some_and(|f| f.used + f.reserve() >= f.target());
         let vram_idle_ms = if vram_tight { idle_ms.min(2_000) } else { idle_ms };
+        // A copy with a side in the PC's memory (all but those mapped in the
+        // card's: a copy in the card's memory has its staging there) goes
+        // sooner with the low-RAM mode on (`crate::lowram`); off, this is
+        // `idle_ms`.
+        let pc_idle_ms = crate::lowram::idle_ms(idle_ms);
         let idle: Vec<(u64, u64)> = map
             .iter()
             .filter(|(_, s)| {
                 // A window of memory the GPU owns holds its bytes alone:
                 // kept.
-                let limit_ms = if s.mapped || s.card.is_some() { vram_idle_ms } else { idle_ms };
+                let limit_ms = if s.mapped {
+                    vram_idle_ms
+                } else if s.card.is_some() {
+                    vram_idle_ms.min(pc_idle_ms)
+                } else {
+                    pc_idle_ms
+                };
                 !s.owned
                     && Arc::strong_count(s) == 1
                     && crate::host::long_ago(s.used.load(Ordering::Relaxed), limit_ms, IDLE_FRAMES)

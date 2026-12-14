@@ -880,6 +880,8 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
+    // The commit headroom, with the low-RAM mode on, before what it shortens.
+    crate::lowram::look();
     crate::shadow::let_go_idle();
     crate::heaps::let_go_quiet_spares();
     let finished = finished();
@@ -2084,6 +2086,9 @@ pub(crate) fn host() -> Option<&'static Host> {
 
     HOST.get_or_init(|| match create() {
         Ok(host) => {
+            // Said once at the start: whether the layer keeps less on a PC
+            // with little memory (`crate::lowram`).
+            crate::lowram::on();
             // Shader capabilities first: a card refused for them is not
             // told that `CLANCY_ALLOW_NO_RT` bypasses the ray-tracing check.
             let verdict =
