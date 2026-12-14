@@ -589,7 +589,7 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::Unzip { archive, dir, members } => fetch::unzip(&archive, &dir, &members),
         Command::Adapter => match clancy_hle::host_adapter() {
-            Some((name, bytes, vendor, maps, bar, lacks, draws)) => {
+            Some((name, bytes, vendor, maps, bar, lacks, draws, omm)) => {
                 // rebar: the layer maps the card's memory (Resizable BAR in use); bar: the card's
                 // own BAR is large (on in the BIOS), known or not; none: the card has no
                 // Resizable BAR at all (no BIOS setting gives it one).
@@ -605,7 +605,9 @@ fn main() -> Result<()> {
                     Some(false) => "missing",
                     None => "unknown",
                 };
-                println!("{name}\t{}\t{vendor:#06x}\trebar={}\tbar={bar}\tcaps={caps}", bytes >> 20, if maps { "on" } else { "off" });
+                // omm: the layer uses opacity micromaps on this card by itself.
+                let (rebar, omm) = (if maps { "on" } else { "off" }, if omm { "on" } else { "off" });
+                println!("{name}\t{}\t{vendor:#06x}\trebar={rebar}\tbar={bar}\tcaps={caps}\tomm={omm}", bytes >> 20);
                 Ok(())
             }
             None => anyhow::bail!("no graphics card makes a device the layer can use"),

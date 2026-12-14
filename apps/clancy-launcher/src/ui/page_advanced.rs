@@ -12,7 +12,16 @@ impl App {
         head(ui, self.t("grp_weather"), false);
         self.toggle_card(ui, "weather_fix", "weather", "weather_note", true);
         head(ui, self.t("grp_rt"), false);
-        self.toggle_card(ui, "rt_omm", "rt_omm", "rt_omm_note", true);
+        // A card the layer uses no micromaps on: the switch grey and off, saying why; what was
+        // chosen stays saved. Not told without the Agility SDK, whose runtime reports the tier.
+        if self.hw.as_ref().is_some_and(|h| h.omm == Some(false)) && play::has_agility(self.root.layer.as_ref()) {
+            let (on, off) = (self.t("on"), self.t("off"));
+            card(ui, self.t("rt_omm"), self.t("rt_omm_no"), false, |ui| {
+                toggle(ui, &mut false, on, off);
+            });
+        } else {
+            self.toggle_card(ui, "rt_omm", "rt_omm", "rt_omm_note", true);
+        }
         head(ui, self.t("grp_pipelines"), false);
         self.toggle_card(ui, "pipelines_all", "all_pipes", "all_pipes_note", true);
         self.picker_card(ui, "pipeline_wait", "wait", "wait_note", true);

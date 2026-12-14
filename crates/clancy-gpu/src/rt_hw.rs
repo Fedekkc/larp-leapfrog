@@ -69,6 +69,13 @@ pub(crate) fn omm_by_default(vendor: u32, device: u32) -> bool {
     !(vendor == 0x10de && device < 0x2600)
 }
 
+/// Whether opacity micromaps are used on `device`, the card `vendor`:`id`, with nothing asked:
+/// ray tracing tier 1.2 and a card they are on by default on. The launcher greys its switch out
+/// where they are not (1.9).
+pub(crate) fn omm_on(device: &ID3D12Device, vendor: u32, id: u32) -> bool {
+    tier_1_2_supported(device) && omm_by_default(vendor, id)
+}
+
 /// The PCI ids of `device`'s adapter.
 fn adapter_ids(device: &ID3D12Device) -> Option<(u32, u32)> {
     // SAFETY: plain queries of the device's adapter.

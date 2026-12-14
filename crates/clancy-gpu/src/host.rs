@@ -3084,9 +3084,10 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
 /// separate card, the high-performance one). `None`: no card makes a device the
 /// layer can use. Last, whether the card draws what the game's translated pipelines need
 /// (`SV_Barycentrics` and mesh shaders at shader model 6.6; `None` if a query failed): a card
-/// without them (GeForce GTX 10 and older, Radeon RX 5000 and older) cannot run the game.
+/// without them (GeForce GTX 10 and older, Radeon RX 5000 and older) cannot run the game. And
+/// whether the layer uses opacity micromaps on it by itself ([`crate::rt_hw::omm_on`]).
 #[allow(clippy::type_complexity)]
-pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, Option<bool>)> {
+pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, Option<bool>, bool)> {
     // SAFETY: device creation and plain queries; the device is dropped here.
     let (device, desc) = unsafe { select_host_adapter() }.ok()?;
     let desc = match desc {
@@ -3124,7 +3125,8 @@ pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, Opt
         (Some(false), _) | (_, Some(false)) => Some(false),
         _ => None,
     };
-    Some((String::from_utf16_lossy(&desc.Description[..end]), desc.DedicatedVideoMemory as u64, desc.VendorId, maps, bar, lacks, draws))
+    let omm = crate::rt_hw::omm_on(&device, desc.VendorId, desc.DeviceId);
+    Some((String::from_utf16_lossy(&desc.Description[..end]), desc.DedicatedVideoMemory as u64, desc.VendorId, maps, bar, lacks, draws, omm))
 }
 
 /// [`create_host_device`]'s choice: the device and, where the enumeration

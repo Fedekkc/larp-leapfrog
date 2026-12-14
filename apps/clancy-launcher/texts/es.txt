@@ -245,7 +245,7 @@ m_profile_same = El perfil {0} ya es el configurado.
 m_rebar = Resizable BAR está desactivado en este PC: el juego funciona, pero cada fotograma tarda más en prepararse.\n\n{0}\n\nEl juego se inicia ahora. Este aviso se muestra una sola vez; el Estado de la página Inicio lo sigue mostrando.
 m_reco = Para este PC ({0}):\n\n{1}\n\n¿Aplicar estos ajustes? (Un punto de partida según la memoria de la tarjeta y la pantalla; puedes cambiar lo que quieras después.)
 m_reco_first = Clancy puede configurar sus opciones para este PC ({0}):\n\n{1}\n\n¿Aplicarlas ahora? (La página Inicio conserva la sugerencia: Ajustes recomendados.)
-m_reco_new = Los ajustes sugeridos cambiaron en esta versión (la versión de DLSS en las RTX 20 y 30, el HDR según lo tenga Windows en el monitor, distancias menores en tarjetas de menos de 7 GB). Para este PC ({0}):\n\n{1}\n\n¿Aplicar los marcados? (Nada cambia si no aceptas; Inicio guarda la sugerencia.)
+m_reco_new = Los ajustes sugeridos cambiaron en esta versión (ahora según la potencia de la tarjeta gráfica, exigiendo menos a los PC más débiles). Para este PC ({0}):\n\n{1}\n\n¿Aplicar los marcados? (Nada cambia si no aceptas; Inicio guarda la sugerencia.)
 m_reco_same = Tus ajustes ya coinciden con la sugerencia para este PC ({0}).
 m_reset = ¿Restablecer todas las opciones a sus valores por defecto? Se conservan la carpeta del juego y el idioma.
 m_running = El juego ya se está ejecutando. ¿Iniciar otro?
@@ -360,6 +360,7 @@ reco_wait = Analizando este PC...
 resolution = Resolución de render
 resolution_note = Por defecto: la del propio juego
 rt_omm = Opacity micromaps
+rt_omm_no = Esta tarjeta gráfica no puede usarlos: necesitan DirectX ray tracing 1.2 con hardware propio (GeForce RTX 40 o 50, con un controlador reciente). El juego funciona igual sin ellos.
 rt_omm_note = Activado por defecto en las tarjetas compatibles (DirectX ray tracing 1.2: GeForce RTX 40 o 50 con un controlador reciente); en otras tarjetas no hace nada. Desactivado por defecto en la RTX 30, que no tiene hardware para ello (CLANCY_RT_OMM=1 en Más variables lo activa allí). Hojas, vallas y rejas tienen partes transparentes; sin micromaps, la tarjeta se detiene en cada rayo que las cruza para probar la textura. Con ellos, un mapa hecho una vez por objeto ya dice qué partes son sólidas y cuáles transparentes, y la tarjeta lo resuelve en su hardware de trazado de rayos: menos trabajo en las sombras y reflejos con trazado de rayos en escenas con mucha vegetación. El primer inicio vuelve a crear los pipelines de trazado de rayos. Se lee al iniciar.
 save_backup = Copia de seguridad de las partidas antes de jugar
 save_backup_note = Copia tus partidas guardadas en la carpeta backups antes de cada inicio y conserva las cinco últimas (unos pocos MB). Soporte > Partidas abre la carpeta data; las copias están a su lado

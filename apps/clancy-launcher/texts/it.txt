@@ -245,7 +245,7 @@ m_profile_same = Il profilo {0} è già quello impostato.
 m_rebar = Resizable BAR è disattivato su questo PC: il gioco funziona, ma ogni frame richiede più tempo per essere preparato.\n\n{0}\n\nIl gioco si avvia ora. Questo avviso compare una sola volta; lo Stato della pagina Home continua a mostrarlo.
 m_reco = Per questo PC ({0}):\n\n{1}\n\nApplicare queste impostazioni? (Un punto di partenza in base alla memoria della scheda e allo schermo; puoi cambiare qualsiasi cosa dopo.)
 m_reco_first = Clancy può configurare le sue opzioni per questo PC ({0}):\n\n{1}\n\nApplicarle ora? (La pagina Home conserva il suggerimento: Impostazioni consigliate.)
-m_reco_new = Le impostazioni consigliate sono cambiate in questa versione (la versione di DLSS sulle RTX 20 e 30, l’HDR come lo ha Windows sul monitor, distanze più corte sulle schede sotto i 7 GB). Per questo PC ({0}):\n\n{1}\n\nApplicare quelle spuntate? (Nulla cambia se non accetti; la Home conserva il consiglio.)
+m_reco_new = Le impostazioni consigliate sono cambiate in questa versione (ora in base alla potenza della scheda video, meno esigenti sui PC più deboli). Per questo PC ({0}):\n\n{1}\n\nApplicare quelle spuntate? (Nulla cambia se non accetti; la Home conserva il consiglio.)
 m_reco_same = Le tue impostazioni corrispondono già al suggerimento per questo PC ({0}).
 m_reset = Riportare tutte le opzioni ai valori predefiniti? La cartella del gioco e la lingua restano.
 m_running = Il gioco è già in esecuzione. Avviarne un altro?
@@ -360,6 +360,7 @@ reco_wait = Analisi di questo PC...
 resolution = Risoluzione di rendering
 resolution_note = Predefinita: quella del gioco
 rt_omm = Opacity micromaps
+rt_omm_no = Questa scheda video non può usarle: serve DirectX ray tracing 1.2 con l’hardware dedicato (GeForce RTX 40 o 50, con un driver recente). Il gioco funziona allo stesso modo senza.
 rt_omm_note = Attivo per impostazione predefinita sulle schede che lo supportano (DirectX ray tracing 1.2: GeForce RTX 40 o 50 con un driver recente); sulle altre schede non fa nulla. Disattivato per impostazione predefinita sulla RTX 30, che non ha hardware per questo (CLANCY_RT_OMM=1 in Altre variabili lo attiva lì). Foglie, recinzioni e grate hanno parti trasparenti; senza micromaps la scheda si ferma su ogni raggio che le attraversa per verificare la texture. Con le micromaps, una mappa fatta una volta per oggetto dice già quali parti sono piene e quali trasparenti, e la scheda lo risolve nel suo hardware di ray tracing: meno lavoro per ombre e riflessi in ray tracing nelle scene con molta vegetazione. Il primo avvio ricrea le pipeline di ray tracing. Letto all'avvio.
 save_backup = Backup dei salvataggi prima di giocare
 save_backup_note = Copia i tuoi salvataggi nella cartella backups prima di ogni avvio e conserva gli ultimi cinque (pochi MB). Supporto > Salvataggi apre la cartella data; i backup sono lì accanto

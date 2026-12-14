@@ -246,7 +246,7 @@ m_profile_same = The {0} profile is what is set already.
 m_rebar = Resizable BAR is off on this PC, so the game runs, but each frame takes longer to prepare.\n\n{0}\n\nThe game starts now. This note is shown once; the Status on Home shows it.
 m_reco = For this PC ({0}):\n\n{1}\n\nApply these? (A starting point by the card's memory and the screen; change anything afterwards.)
 m_reco_first = Clancy can set its options for this PC ({0}):\n\n{1}\n\nApply them now? (Home keeps the suggestion: Recommended settings.)
-m_reco_new = The suggested settings changed in this version (the DLSS version on RTX 20 and 30 cards, HDR as Windows has it on the monitor, shorter distances on cards under 7 GB). For this PC ({0}):\n\n{1}\n\nApply the ticked ones? (Nothing changes unless you say yes; Home keeps the suggestion.)
+m_reco_new = The suggested settings changed in this version (by how strong the graphics card is, asking less of weaker PCs). For this PC ({0}):\n\n{1}\n\nApply the ticked ones? (Nothing changes unless you say yes; Home keeps the suggestion.)
 m_reco_same = Your settings already match the suggestion for this PC ({0}).
 m_reset = Put every option back to its default? The game folder and the language are kept.
 m_running = The game is already running. Start another?
@@ -361,6 +361,7 @@ reco_wait = Reading this PC...
 resolution = Render resolution
 resolution_note = Default: the game's own
 rt_omm = Opacity micromaps
+rt_omm_no = This graphics card cannot use them: they need DirectX ray tracing 1.2 with the hardware for it (GeForce RTX 40 or 50, with a recent driver). The game runs the same without them.
 rt_omm_note = On by default on cards that support it (DirectX ray tracing 1.2: GeForce RTX 40 or 50 with a recent driver); on other cards it does nothing. Off by default on the RTX 30, which has no hardware for them (CLANCY_RT_OMM=1 in More variables turns them on there). Leaves, fences and grilles have see-through parts; without micromaps the card stops on each ray that crosses them to test the texture. With them, a map made once per object already says which parts are solid and which are see-through, so the card settles it in its ray tracing hardware: less work in the ray-traced shadows and reflections of scenes with a lot of vegetation. The first start makes the ray tracing pipelines again. Read at the start.
 save_backup = Back up saves before playing
 save_backup_note = Copies your saves into the backups folder before each start and keeps the last five (a few MB). Support > Saves opens the data folder; backups are beside it

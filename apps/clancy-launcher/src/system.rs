@@ -35,6 +35,9 @@ pub struct Hardware {
     /// The card lacks what the game's pipelines need (mesh shaders, barycentrics), as
     /// `clancy.exe adapter` says (1.8.7): a GeForce GTX 10 or older, a Radeon RX 5000 or older.
     pub unsupported: bool,
+    /// The layer uses opacity micromaps on this card (1.9), as `clancy.exe adapter` says: ray
+    /// tracing tier 1.2 and micromap hardware. `None`: it did not say.
+    pub omm: Option<bool>,
     /// The name the layer read (through a `dxgi.dll` beside it, OptiScaler's) is no card Windows
     /// lists: `gpu` is then Windows' own name for the card (1.9). OptiScaler can make an AMD or
     /// Intel card pass for an NVIDIA RTX 4090, and the suggestion went by that.
@@ -357,8 +360,8 @@ pub fn fits_output(w: u32, h: u32) -> bool {
 }
 
 /// `clancy.exe adapter`'s card: name, memory in GB, Resizable BAR in use, the card's own BAR,
-/// and whether the card has none at all.
-type AdapterLine = (String, f64, Option<bool>, Option<bool>, bool, bool);
+/// whether the card has none at all, whether it cannot run the game, and opacity micromaps.
+type AdapterLine = (String, f64, Option<bool>, Option<bool>, bool, bool, Option<bool>);
 
 /// What `clancy.exe adapter` says: the card the layer runs on (`name\tMiB\t0xVVVV`).
 fn layer_adapter(layer: &Layer) -> Option<AdapterLine> {
@@ -370,7 +373,8 @@ fn layer_adapter(layer: &Layer) -> Option<AdapterLine> {
 /// `clancy.exe adapter`'s line (`name\tMiB\t0xVVVV[\trebar=on|off[\tbar=on|off|none|unknown]]`):
 /// the card, its memory in GB, Resizable BAR in use where the line says it (1.7.4 and later),
 /// the card's own BAR (1.7.5), whether the card has none at all (`none`, 1.7.6: off), and
-/// whether it lacks what the game needs (`caps=missing`, 1.8.7).
+/// whether it lacks what the game needs (`caps=missing`, 1.8.7) and whether the layer uses
+/// opacity micromaps on it (`omm=on|off`, 1.9).
 fn adapter_line(text: &str) -> Option<AdapterLine> {
     let line = text.lines().rev().find(|l| l.contains('\t'))?;
     let mut parts = line.split('\t');
@@ -385,12 +389,13 @@ fn adapter_line(text: &str) -> Option<AdapterLine> {
         _ => None,
     });
     let unsupported = rest.contains(&"caps=missing");
-    Some((name, mib / 1024.0, rebar, bar, said == Some("none"), unsupported))
+    let omm = rest.iter().find_map(|p| p.strip_prefix("omm=")).map(|v| v == "on");
+    Some((name, mib / 1024.0, rebar, bar, said == Some("none"), unsupported, omm))
 }
 
 pub fn hardware(layer: Option<&Layer>) -> Hardware {
-    let (mut gpu, mut vram_gb, rebar, bar, bar_none, unsupported) =
-        layer.and_then(layer_adapter).unwrap_or_else(|| ("?".to_owned(), 0.0, None, None, false, false));
+    let (mut gpu, mut vram_gb, rebar, bar, bar_none, unsupported, omm) =
+        layer.and_then(layer_adapter).unwrap_or_else(|| ("?".to_owned(), 0.0, None, None, false, false, None));
     let listed = adapters();
     if vram_gb <= 0.0
         && let Some((name, _, mem)) = listed.iter().max_by_key(|a| a.2).cloned()
@@ -406,7 +411,7 @@ pub fn hardware(layer: Option<&Layer>) -> Hardware {
     let cpu = reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").map(|n| n.trim().to_owned()).unwrap_or_default();
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
     let hdr = displays().into_iter().find(|d| d.primary).and_then(|d| windows_hdr(&d.device));
-    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, spoofed, hdr }
+    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, omm, spoofed, hdr }
 }
 
 /// The maker a card's name says: NVIDIA, AMD or Intel; `None` for another.
@@ -910,7 +915,7 @@ mod tests {
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {
-        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, spoofed: None, hdr: None }
+        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, omm: None, spoofed: None, hdr: None }
     }
 
     #[test]
@@ -939,7 +944,7 @@ mod tests {
 
     #[test]
     fn the_adapter_line_says_resizable_bar_where_it_can() {
-        let (name, gb, rebar, bar, none, _) = adapter_line("D3D12 runtime: ...\nNVIDIA GeForce RTX 3060 Ti\t8192\t0x10de\trebar=off\n").unwrap();
+        let (name, gb, rebar, bar, none, _, _) = adapter_line("D3D12 runtime: ...\nNVIDIA GeForce RTX 3060 Ti\t8192\t0x10de\trebar=off\n").unwrap();
         assert_eq!((name.as_str(), gb, rebar, bar, none), ("NVIDIA GeForce RTX 3060 Ti", 8.0, Some(false), None, false));
         // A card with none at all: off, and said so.
         let line = adapter_line("NVIDIA GeForce RTX 2060 SUPER\t8192\t0x10de\trebar=off\tbar=none").unwrap();
@@ -955,6 +960,9 @@ mod tests {
         assert!(adapter_line("NVIDIA GeForce GTX 1080\t8059\t0x10de\trebar=off\tbar=none\tcaps=missing").unwrap().5);
         assert!(!adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on\tbar=on\tcaps=ok").unwrap().5);
         assert!(!adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on").unwrap().5);
+        assert_eq!(adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on\tbar=on\tcaps=ok\tomm=off").unwrap().6, Some(false));
+        assert_eq!(adapter_line("NVIDIA GeForce RTX 4070\t12282\t0x10de\trebar=on\tbar=on\tcaps=ok\tomm=on").unwrap().6, Some(true));
+        assert_eq!(adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on").unwrap().6, None);
     }
 
     #[test]

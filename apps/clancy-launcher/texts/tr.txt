@@ -245,7 +245,7 @@ m_profile_same = {0} profili zaten ayarlı.
 m_rebar = Bu bilgisayarda Resizable BAR kapalı: oyun çalışır, ama her karenin hazırlanması daha uzun sürer.\n\n{0}\n\nOyun şimdi başlıyor. Bu not yalnızca bir kez gösterilir; Ana sayfadaki Durum bunu göstermeye devam eder.
 m_reco = Bu bilgisayar için ({0}):\n\n{1}\n\nBunlar uygulansın mı? (Kart belleğine ve ekrana göre bir başlangıç noktası; sonra istediğinizi değiştirin.)
 m_reco_first = Clancy seçeneklerini bu bilgisayara göre ayarlayabilir ({0}):\n\n{1}\n\nŞimdi uygulansın mı? (Ana sayfa öneriyi saklar: Önerilen ayarlar.)
-m_reco_new = Önerilen ayarlar bu sürümde değişti (RTX 20 ve 30 kartlarda DLSS sürümü, monitörde Windows’ta açık olduğu gibi HDR, 7 GB altı kartlarda daha kısa mesafeler). Bu PC için ({0}):\n\n{1}\n\nİşaretli olanlar uygulansın mı? (Onaylamazsanız hiçbir şey değişmez; öneri Ana sayfada kalır.)
+m_reco_new = Önerilen ayarlar bu sürümde değişti (artık ekran kartının gücüne göre, zayıf bilgisayarlar için daha hafif). Bu PC için ({0}):\n\n{1}\n\nİşaretli olanlar uygulansın mı? (Onaylamazsanız hiçbir şey değişmez; öneri Ana sayfada kalır.)
 m_reco_same = Ayarlarınız bu bilgisayar için önerilenle zaten aynı ({0}).
 m_reset = Tüm seçenekler varsayılana döndürülsün mü? Oyun klasörü ve dil korunur.
 m_running = Oyun zaten çalışıyor. Bir tane daha başlatılsın mı?
@@ -360,6 +360,7 @@ reco_wait = Bu bilgisayar okunuyor...
 resolution = İşleme çözünürlüğü
 resolution_note = Varsayılan: oyunun kendisi
 rt_omm = Opacity micromaps
+rt_omm_no = Bu ekran kartı bunları kullanamaz: donanım destekli DirectX ray tracing 1.2 gerekir (güncel sürücülü GeForce RTX 40 veya 50). Oyun onlarsız da aynı şekilde çalışır.
 rt_omm_note = Destekleyen kartlarda varsayılan olarak açık (DirectX ray tracing 1.2: güncel sürücülü GeForce RTX 40 veya 50); diğer kartlarda hiçbir şey yapmaz. Bunun için donanımı olmayan RTX 30'da varsayılan olarak kapalı (Diğer değişkenler'de CLANCY_RT_OMM=1 orada açar). Yaprakların, çitlerin ve ızgaraların saydam kısımları vardır; micromaps olmadan kart, dokuyu denemek için bunlardan geçen her ışında durur. Onlarla, her nesne için bir kez yapılan bir harita hangi kısımların dolu, hangilerinin saydam olduğunu zaten söyler ve kart bunu ışın izleme donanımında çözer: bitki örtüsü yoğun sahnelerde ışın izlemeli gölge ve yansımalarda daha az iş. İlk başlatmada ışın izleme pipeline'ları yeniden oluşturulur. Başlangıçta okunur.
 save_backup = Oynamadan önce kayıtları yedekle
 save_backup_note = Her başlatmadan önce kayıtlarınızı backups klasörüne kopyalar ve son beşini saklar (birkaç MB). Destek > Kayıtlar data klasörünü açar; yedekler onun yanındadır

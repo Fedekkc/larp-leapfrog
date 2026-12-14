@@ -245,7 +245,7 @@ m_profile_same = Das Profil {0} ist bereits eingestellt.
 m_rebar = Resizable BAR ist auf diesem PC aus: Das Spiel läuft, aber die Vorbereitung jedes Bildes dauert länger.\n\n{0}\n\nDas Spiel startet jetzt. Dieser Hinweis erscheint nur einmal; der Status auf der Seite Start zeigt es weiter an.
 m_reco = Für diesen PC ({0}):\n\n{1}\n\nÜbernehmen? (Ein Ausgangspunkt nach Grafikspeicher und Bildschirm; danach können Sie alles ändern.)
 m_reco_first = Clancy kann seine Optionen für diesen PC einstellen ({0}):\n\n{1}\n\nJetzt übernehmen? (Die Seite Start behält den Vorschlag: Empfohlene Einstellungen.)
-m_reco_new = Die empfohlenen Einstellungen haben sich in dieser Version geändert (die DLSS-Version auf RTX-20- und -30-Karten, HDR so, wie Windows es auf dem Monitor eingeschaltet hat, kürzere Distanzen auf Karten unter 7 GB). Für diesen PC ({0}):\n\n{1}\n\nDie angehakten übernehmen? (Ohne Ja ändert sich nichts; die Startseite behält die Empfehlung.)
+m_reco_new = Die empfohlenen Einstellungen haben sich in dieser Version geändert (jetzt nach der Stärke der Grafikkarte, schonender für schwächere PCs). Für diesen PC ({0}):\n\n{1}\n\nDie angehakten übernehmen? (Ohne Ja ändert sich nichts; die Startseite behält die Empfehlung.)
 m_reco_same = Ihre Einstellungen entsprechen bereits dem Vorschlag für diesen PC ({0}).
 m_reset = Alle Optionen auf den Standard zurücksetzen? Spielordner und Sprache bleiben erhalten.
 m_running = Das Spiel läuft bereits. Ein weiteres starten?
@@ -360,6 +360,7 @@ reco_wait = Dieser PC wird ausgelesen...
 resolution = Renderauflösung
 resolution_note = Standard: die des Spiels
 rt_omm = Opacity Micromaps
+rt_omm_no = Diese Grafikkarte kann sie nicht nutzen: Sie brauchen DirectX-Raytracing 1.2 mit eigener Hardware dafür (GeForce RTX 40 oder 50 mit aktuellem Treiber). Das Spiel läuft ohne sie genauso.
 rt_omm_note = Standardmäßig an auf Karten, die es unterstützen (DirectX Raytracing 1.2: GeForce RTX 40 oder 50 mit aktuellem Treiber); auf anderen Karten bewirkt es nichts. Auf der RTX 30, die keine Hardware dafür hat, standardmäßig aus (CLANCY_RT_OMM=1 unter Weitere Variablen schaltet sie dort ein). Blätter, Zäune und Gitter haben durchsichtige Stellen; ohne Micromaps hält die Karte bei jedem Strahl, der sie trifft, an, um die Textur zu prüfen. Mit ihnen sagt eine einmal pro Objekt erstellte Karte schon, welche Teile fest und welche durchsichtig sind, und die Karte klärt das in ihrer Raytracing-Hardware: weniger Arbeit bei Raytracing-Schatten und -Spiegelungen in Szenen mit viel Vegetation. Der erste Start erstellt die Raytracing-Pipelines neu. Wird beim Start gelesen.
 save_backup = Spielstände vor dem Spielen sichern
 save_backup_note = Kopiert Ihre Spielstände vor jedem Start in den Ordner backups und behält die letzten fünf (wenige MB). Hilfe > Spielstände öffnet den Datenordner; die Sicherungen liegen daneben
