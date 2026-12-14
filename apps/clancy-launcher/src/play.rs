@@ -1265,6 +1265,8 @@ mod tests {
     fn priority_and_the_games_task_are_asked_for_only_when_turned_on() {
         let d = scratch("priority");
         let mut s = Settings::default();
+        s.set("priority", "off");
+        s.set("mmcss", "off");
         let e = environment(&s, &layer_in(&d, false, false), true, "20260101-000000");
         assert!(!e.iter().any(|(n, _)| n == "CLANCY_PRIORITY" || n == "CLANCY_MMCSS"));
         s.set("priority", "on");
