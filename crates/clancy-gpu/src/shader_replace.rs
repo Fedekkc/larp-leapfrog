@@ -209,9 +209,98 @@ pub(crate) fn identity() -> [u8; 32] {
         Some(Ok(_)) => {
             hash.update(b"read");
             hash.update(READ_IDENTITY.get().map_or(&[0u8; 32][..], |id| &id[..]));
+            // [fork] the opt-in replacements taken (`CLANCY_FORK_REPLACE`), when any.
+            if let Some(id) = FORK_IDENTITY.get() {
+                hash.update(b"fork");
+                hash.update(id);
+            }
         }
     }
     *hash.finalize().as_bytes()
+}
+
+/// [fork] What the fork's opt-in replacements this run took are: the switch's value and the
+/// fork folder's files ([`fork_merge`]). Unset when none was asked for.
+static FORK_IDENTITY: OnceLock<[u8; 32]> = OnceLock::new();
+
+/// [fork] Which of larp-leapfrog's opt-in replacements (`shaders/replace-fork`, compiled into
+/// `shader-replace-fork` beside the layer's own folder) to use: `CLANCY_FORK_REPLACE` =
+/// `all` (or `1`) for every one there, else a list of 16-hex-digit hashes separated by commas,
+/// spaces or `+`; unset, empty, `0` or `off`: none (the layer's replacements only, as upstream).
+#[derive(Debug, PartialEq)]
+enum ForkWanted {
+    None,
+    All,
+    These(Vec<String>),
+}
+
+fn fork_wanted(value: Option<&str>) -> ForkWanted {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty() && !off_value(v)) else {
+        return ForkWanted::None;
+    };
+    if value.eq_ignore_ascii_case("all") || value == "1" {
+        return ForkWanted::All;
+    }
+    let hashes: Vec<String> = value
+        .split(|c: char| c == ',' || c == '+' || c == ';' || c.is_whitespace())
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect();
+    if hashes.is_empty() { ForkWanted::None } else { ForkWanted::These(hashes) }
+}
+
+/// [fork] The fork's folder: `CLANCY_FORK_REPLACE_DIR` when set, else `shader-replace-fork`
+/// beside the layer's folder `dir` (`bin\shader-replace-fork` in the zip,
+/// `target\shader-replace-fork` in the build tree).
+fn fork_folder(dir: &Path) -> PathBuf {
+    if let Some(named) = std::env::var_os("CLANCY_FORK_REPLACE_DIR").as_deref().and_then(named_folder) {
+        return named;
+    }
+    dir.parent().unwrap_or(Path::new(".")).join("shader-replace-fork")
+}
+
+/// [fork] Puts the opt-in replacements `CLANCY_FORK_REPLACE` names over the layer's own
+/// (`files`, read from `dir`): read and checked as the layer's folder is ([`read`]: the
+/// heap variants, `.views`, `.interface`), each still checked against the translation's
+/// interface at its first use ([`apply`]). Nothing when the switch is off.
+fn fork_merge(dir: &Path, files: &mut HashMap<(String, &'static str), File>) {
+    let wanted = fork_wanted(std::env::var("CLANCY_FORK_REPLACE").ok().as_deref());
+    if wanted == ForkWanted::None {
+        return;
+    }
+    let fork = fork_folder(dir);
+    let mut id = blake3::Hasher::new();
+    id.update(format!("{wanted:?}").as_bytes());
+    id.update(&folder_identity(&fork));
+    let _ = FORK_IDENTITY.set(*id.finalize().as_bytes());
+    let found = match read(&fork) {
+        Ok(found) => found,
+        Err(why) => {
+            tracing::warn!("fork: CLANCY_FORK_REPLACE: {why}; only the layer's replacements are used");
+            return;
+        }
+    };
+    let mut taken = Vec::new();
+    for ((hash, stage), file) in found {
+        let take = match &wanted {
+            ForkWanted::All => true,
+            ForkWanted::These(list) => list.iter().any(|h| *h == hash),
+            ForkWanted::None => false,
+        };
+        if take {
+            taken.push(format!("{hash}.{stage}{}", if files.contains_key(&(hash.clone(), stage)) { " (over the layer's)" } else { "" }));
+            files.insert((hash, stage), file);
+        }
+    }
+    taken.sort();
+    if let ForkWanted::These(list) = &wanted {
+        for h in list {
+            if !taken.iter().any(|t| t.starts_with(h.as_str())) {
+                tracing::warn!(hash = %h, folder = %fork.display(), "fork: CLANCY_FORK_REPLACE names a program with no usable file there");
+            }
+        }
+    }
+    tracing::info!(folder = %fork.display(), "fork: CLANCY_FORK_REPLACE: {} opt-in replacement(s) taken: {}", taken.len(), taken.join(", "));
 }
 
 /// The folder's path and its files and those of its variant folders
@@ -332,7 +421,10 @@ pub fn open() -> Result<(), String> {
             folder().and_then(|dir| {
                 // Before the files load: an edit while reading changes this, so it fails closed.
                 let _ = READ_IDENTITY.set(folder_identity(&dir));
-                read(&dir).map(compact)
+                read(&dir).map(|mut files| {
+                    fork_merge(&dir, &mut files);
+                    compact(files)
+                })
             })
         })
         .as_ref()
@@ -1359,6 +1451,23 @@ mod env_tests {
     use super::{named_folder, off_value};
     use std::ffi::OsStr;
     use std::path::PathBuf;
+
+    #[test]
+    fn fork_replace_switch_reads_all_lists_and_off() {
+        use super::{ForkWanted, fork_wanted};
+        assert_eq!(fork_wanted(None), ForkWanted::None);
+        assert_eq!(fork_wanted(Some(" 0 ")), ForkWanted::None);
+        assert_eq!(fork_wanted(Some("off")), ForkWanted::None);
+        assert_eq!(fork_wanted(Some("ALL")), ForkWanted::All);
+        assert_eq!(fork_wanted(Some("1")), ForkWanted::All);
+        assert_eq!(
+            fork_wanted(Some("48426BAE580A080C, 39f0e9aeb156a61c+nothex")),
+            ForkWanted::These(vec!["48426bae580a080c".into(), "39f0e9aeb156a61c".into()])
+        );
+        assert_eq!(fork_wanted(Some("xyz")), ForkWanted::None);
+        let dir = std::path::Path::new("C:/g/bin/shader-replace");
+        assert_eq!(super::fork_folder(dir), std::path::Path::new("C:/g/bin/shader-replace-fork"));
+    }
 
     #[test]
     fn the_off_values_are_read_whatever_their_case_and_spaces() {

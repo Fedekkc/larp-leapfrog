@@ -37,6 +37,19 @@ if ($LauncherName -ne 'Clancy Launcher.exe') {
     [IO.File]::WriteAllText((Join-Path $out 'Clancy.cmd'), $cmd)
 }
 
+# [fork, frente shaders] The opt-in replacements (shaders\replace-fork, compiled by build.rs into
+# target\shader-replace-fork) beside the layer's own: used only for the hashes CLANCY_FORK_REPLACE names.
+$forkReplace = Join-Path $repo 'target\shader-replace-fork'
+if (Test-Path -LiteralPath $forkReplace) {
+    Copy-Item -LiteralPath $forkReplace -Destination (Join-Path $out 'bin\shader-replace-fork') -Recurse
+}
+# The per-program card time tools (docs\LEAD_SHADERS.md): ranking script and how to run it.
+$perfTools = Join-Path $repo 'tools\leapfrog\shaders'
+if (Test-Path -LiteralPath $perfTools) {
+    New-Item -ItemType Directory -Force (Join-Path $out 'perf') | Out-Null
+    Copy-Item -Path (Join-Path $perfTools '*') -Destination (Join-Path $out 'perf') -Recurse
+}
+
 # The fork's marker: the launcher updates only a folder that has it, from a zip whose marker is the release's.
 [IO.File]::WriteAllText((Join-Path $out 'LEAPFROG_VERSION'), "$version`r`n")
 
