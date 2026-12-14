@@ -242,7 +242,7 @@ variables.
   <img src="docs/images/launcher-en-3.png" width="49%" alt="Graphics: upscaling and card memory">
   <img src="docs/images/launcher-en-4.png" width="49%" alt="Controls">
   <img src="docs/images/launcher-en-5.png" width="49%" alt="Mods">
-  <img src="docs/images/launcher-en-6.png" width="49%" alt="Support: updates and the supporters">
+  <img src="docs/images/launcher-en-6.png" width="49%" alt="Support: updates and the advanced options">
 </p>
 <p align="center">
   <img src="docs/images/launcher-pt-1.png" width="49%" alt="Em português: início">
