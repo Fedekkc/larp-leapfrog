@@ -1,6 +1,7 @@
 // 48426bae580a080c, compute: CSGenerateHairIB. larp-leapfrog 2 (fork, Fase 3), from larp-amd 4.6.1's fork file. GPL-3.0-or-later.
-// Not in shaders/replace (every file there is always used): opt-in, compiled and put beside the layer's own
-// replacements by _clancy\fase3_48426.bat (dxc with apps/clancy/build.rs's flags, both view-heap layouts).
+// Not in shaders/replace (every file there is always used): opt-in. apps/clancy/build.rs compiles it into
+// target/shader-replace-fork (bin\shader-replace-fork in the zip, both view-heap layouts) and the layer uses
+// it only with CLANCY_FORK_REPLACE=48426bae580a080c (or =all); docs/LEAD_SHADERS.md.
 // Checked against this translator: the 1.7.1 and 1.7.5 translations of the program (IR dumped offline with
 // crates/clancy-shader/examples/fork_shader_stats.rs, CLANCY_FORK_SHADER_DUMP=1) are the same operations as
 // larp's this file was written from; interface: 12 user-data dwords (4, 5, 6, 7, 11), raw SRVs t252, t253 space1.

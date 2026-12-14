@@ -66,6 +66,22 @@ jobs:
           $short = "${{ github.sha }}".Substring(0, 8)
           ./tools/leapfrog/package.ps1 -Dist dist -Name "larp-leapfrog-$v-$short"
 
+      # [frente shaders] Los reemplazos opt-in (shaders/replace-fork) compilados y validados por dxc.
+      - name: Reemplazos del fork (shader-replace-fork)
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem dist -Directory | Select-Object -First 1
+          $fork = Join-Path $dir.FullName 'bin\shader-replace-fork'
+          $src = @(Get-ChildItem shaders\replace-fork -Filter '*.hlsl' -File)
+          foreach ($s in $src) {
+            $name = $s.Name -replace '\.hlsl$', '.dxil'
+            foreach ($sub in '', 'heap-2097152') {
+              $f = Join-Path (Join-Path $fork $sub) $name
+              if (-not (Test-Path -LiteralPath $f)) { throw "falta $f" }
+              '{0,8}  {1}' -f (Get-Item $f).Length, $f
+            }
+          }
+
       # El contenido del zip en el log (se puede revisar sin bajar el artefacto).
       - name: Contenido del zip
         shell: pwsh
@@ -96,3 +112,47 @@ jobs:
       - name: Tests de tools (Python)
         shell: pwsh
         run: python tools/tests_medicion/test_leapfrog_analisis.py
+
+  # [frente shaders] El mismo programa con --features diagnostics (CLANCY_GPU_TIMING mide cada lista
+  # por separado y nombra los programas mas lentos; docs/LEAD_SHADERS.md). Solo para UNA corrida de
+  # tiempos por programa: es mas lento que el normal. Zip aparte, artefacto aparte.
+  windows-diag:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain de rust-toolchain.toml
+        shell: pwsh
+        run: |
+          $tc = Get-Content rust-toolchain.toml -Raw
+          $channel = [regex]::Match($tc, 'channel\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $channel) { throw 'rust-toolchain.toml sin channel' }
+          rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
+          rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-diag
+
+      - name: Build (diagnostics)
+        run: cargo build --locked --release -p clancy -p clancy-launcher --features clancy/diagnostics
+
+      - name: Zip de diagnostico
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          $short = "${{ github.sha }}".Substring(0, 8)
+          ./tools/leapfrog/package.ps1 -Dist dist -Name "larp-leapfrog-$v-$short-diag"
+          Get-ChildItem dist -File | ForEach-Object { '{0,12}  {1}' -f $_.Length, $_.Name }
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: larp-leapfrog-diag-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30

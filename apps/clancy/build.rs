@@ -178,10 +178,15 @@ fn compile(
     profile: &str,
     heap_size: Option<u32>,
     opt_flag: &str,
+    include: Option<&Path>,
 ) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let mut command = Command::new(dxc);
     command.args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", opt_flag, "-Qstrip_reflect", "-Qstrip_debug"]);
+    if let Some(dir) = include {
+        // [fork] shaders/replace-fork includes shaders/replace's headers.
+        command.arg("-I").arg(dir);
+    }
     if let Some(size) = heap_size {
         // No -validator-version pin: dxc 1.8 (the current Windows SDK) rejects
         // 1.9, and the DXIL it emits is what every existing replacement uses.
@@ -215,8 +220,26 @@ fn parallel_jobs() -> usize {
 fn replacements() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let shaders = repo.join("shaders");
-    let sources = shaders.join("replace");
-    let out = repo.join("target").join("shader-replace");
+    replacement_set(&shaders, &shaders.join("replace"), &repo.join("target").join("shader-replace"), None);
+    // [fork] larp-leapfrog's opt-in replacements (`shaders/replace-fork`, docs/LEAD_SHADERS.md):
+    // compiled and validated by the same dxc into `target/shader-replace-fork`, which the
+    // layer reads only for the hashes `CLANCY_FORK_REPLACE` names (`clancy-gpu`
+    // `shader_replace.rs`). Its sources include `shaders/replace`'s headers.
+    let fork = shaders.join("replace-fork");
+    if fork.is_dir() {
+        replacement_set(
+            &shaders,
+            &fork,
+            &repo.join("target").join("shader-replace-fork"),
+            Some(&shaders.join("replace")),
+        );
+    }
+}
+
+/// Compiles one folder of replacement sources (`sources`) into `out`.
+fn replacement_set(shaders: &Path, sources: &Path, out: &Path, include_dir: Option<&Path>) {
+    let sources = sources.to_path_buf();
+    let out = out.to_path_buf();
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
@@ -239,7 +262,7 @@ fn replacements() {
     for path in &files {
         if path.is_dir() {
             panic!(
-                "{}: subdirectories under shaders/replace are not compiled; move its files up",
+                "{}: subdirectories under a replacement folder are not compiled; move its files up",
                 path.display()
             );
         }
@@ -247,7 +270,7 @@ fn replacements() {
     files.sort();
     std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
     let mut include = None;
-    shader_inputs(&shaders, &mut include);
+    shader_inputs(shaders, &mut include);
     // The compiler is an input like an include: an output older than the
     // compiler is rebuilt, so a dxc update does not keep stale DXIL.
     if compiler.is_file() {
@@ -328,7 +351,7 @@ fn replacements() {
                         let Some(&(from, ref to, profile, heap_size, opt_flag)) = jobs.get(index) else {
                             break;
                         };
-                        if let Err(e) = compile(&compiler, from, to, profile, heap_size, opt_flag) {
+                        if let Err(e) = compile(&compiler, from, to, profile, heap_size, opt_flag, include_dir) {
                             compile_failed.lock().unwrap().push((index, e));
                         }
                     }
