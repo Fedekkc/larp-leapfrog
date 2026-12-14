@@ -1,0 +1,127 @@
+== Clancy-1.8.2  (c182.log, 164.1 min de log, 53.7 min en el mundo)
+   config: texturas 1 nivel(es) abajo; build v1.8.2; gpu AMD Radeon RX 6600 (8 GB); fg XeSS 2x; upscaler FSR 1280x720 -> 2560x1440; stream_budget 2800 MB
+   fps estandar (mezcla estandar de escenas; = cabina) 18.5
+   fps normalizado (mezcla comun de estas corridas) 18.5
+   fps a 4000 draws/frame (ajuste lineal)           19.2
+   fps a 6000 draws/frame (ajuste lineal)           17.3
+   ms/frame extra por cada 1000 draws               2.84 ms
+   fps reales en el mundo, mediana                  19.5
+   fps p10 (el peor 10 %)                           15.5
+   ms/frame mediana                                 51.3 ms
+   espera a la GPU por frame, mediana               12.9 ms
+   tarjeta ocupada, mediana                         100 %
+   draws/frame mediana (carga de la escena)         4165
+   entre Presents p99, mediana                      66.9 ms
+   VRAM propia en uso, mediana                      7544 MB
+   budget de VRAM, mediana                          6690 MB
+   VRAM sobre el budget, mediana                    854 MB
+   tiempo con VRAM sobre el budget                  100 %
+   desborde a RAM (compartida), mediana             919 MB
+   memoria privada del proceso, max                 10726 MB
+   imagenes/s mostradas con FG, mediana             38.8
+   imagenes por Present (FG)                        2.00
+   pausas del pager                                 3
+   rechazos del pager, miles/min (relativo)         5119.9
+   tendencia corregida por escena, % por hora       -11.7 %/h
+   final vs inicio, corregido por escena            -22.1 %
+   ventanas de inicio/final                         15 min
+   fps crudos al inicio                             23.1
+   fps crudos al final                              17.2
+   VRAM sobre budget al inicio, mediana             738 MB
+   VRAM sobre budget al final, mediana              1035 MB
+== leapfrog-2.1.0_lib-conservador  (lf210_libcons.log, 80.0 min de log, 37.4 min en el mundo)
+   config: fork_env CLANCY_FORK_HEAP_SPLIT=1 CLANCY_FORK_COPIES_PC=1 CLANCY_FORK_LIBERADOR=1; texturas 1 nivel(es) abajo; build v2.1.0; gpu AMD Radeon RX 6600 (8 GB); fg XeSS 2x; upscaler FSR 1280x720 -> 2560x1440; stream_budget 2800 MB
+   fps estandar (mezcla estandar de escenas; = cabina) 15.4
+   fps normalizado (mezcla comun de estas corridas) 15.4
+   fps a 4000 draws/frame (ajuste lineal)           16.2
+   fps a 6000 draws/frame (ajuste lineal)           14.4
+   ms/frame extra por cada 1000 draws               3.76 ms
+   fps reales en el mundo, mediana                  15.4
+   fps p10 (el peor 10 %)                           13.1
+   ms/frame mediana                                 65.0 ms
+   espera a la GPU por frame, mediana               10.6 ms
+   tarjeta ocupada, mediana                         95 %
+   draws/frame mediana (carga de la escena)         5102
+   entre Presents p99, mediana                      98.8 ms
+   VRAM propia en uso, mediana                      7615 MB
+   budget de VRAM, mediana                          6727 MB
+   VRAM sobre el budget, mediana                    889 MB
+   tiempo con VRAM sobre el budget                  100 %
+   desborde a RAM (compartida), mediana             1281 MB
+   memoria privada del proceso, max                 11138 MB
+   imagenes/s mostradas con FG, mediana             30.5
+   imagenes por Present (FG)                        2.00
+   pausas del pager                                 1
+   rechazos del pager, miles/min (relativo)         15040.8
+   tendencia corregida por escena, % por hora       -12.4 %/h
+   final vs inicio, corregido por escena            -7.6 %
+   ventanas de inicio/final                         15 min
+   fps crudos al inicio                             17.8
+   fps crudos al final                              14.4
+   VRAM sobre budget al inicio, mediana             838 MB
+   VRAM sobre budget al final, mediana              1022 MB
+== leapfrog-2.0.0_sin-liberador  (lf200_sinlib.log, 141.3 min de log, 121.1 min en el mundo)
+   config: fork_env CLANCY_FORK_HEAP_RETRY=1 CLANCY_FORK_HEAP_SPLIT=1 CLANCY_FORK_COPIES_PC=1; texturas 1 nivel(es) abajo; build v2.0.0; gpu AMD Radeon RX 6600 (8 GB); fg XeSS 2x; upscaler FSR 1280x720 -> 2560x1440; stream_budget 2800 MB
+   fps estandar (mezcla estandar de escenas; = cabina) 16.6
+   fps normalizado (mezcla comun de estas corridas) 16.6
+   fps a 4000 draws/frame (ajuste lineal)           17.5
+   fps a 6000 draws/frame (ajuste lineal)           15.9
+   ms/frame extra por cada 1000 draws               2.90 ms
+   fps reales en el mundo, mediana                  16.2
+   fps p10 (el peor 10 %)                           14.1
+   ms/frame mediana                                 61.7 ms
+   espera a la GPU por frame, mediana               17.1 ms
+   tarjeta ocupada, mediana                         100 %
+   draws/frame mediana (carga de la escena)         5174
+   entre Presents p99, mediana                      79.1 ms
+   VRAM propia en uso, mediana                      7836 MB
+   budget de VRAM, mediana                          6743 MB
+   VRAM sobre el budget, mediana                    1098 MB
+   tiempo con VRAM sobre el budget                  100 %
+   desborde a RAM (compartida), mediana             1297 MB
+   memoria privada del proceso, max                 11860 MB
+   imagenes/s mostradas con FG, mediana             32.2
+   imagenes por Present (FG)                        2.00
+   pausas del pager                                 4
+   rechazos del pager, miles/min (relativo)         14446.0
+   tendencia corregida por escena, % por hora       -0.8 %/h
+   final vs inicio, corregido por escena            -4.5 %
+   ventanas de inicio/final                         15 min
+   fps crudos al inicio                             18.1
+   fps crudos al final                              15.8
+   VRAM sobre budget al inicio, mediana             968 MB
+   VRAM sobre budget al final, mediana              1086 MB
+== Clancy-1.8.4_corta  (c184.log, 3.9 min de log, 2.2 min en el mundo)
+   config: texturas 2 nivel(es) abajo; build v1.8.4; gpu AMD Radeon RX 6600 (8 GB); fg XeSS 2x; upscaler FSR 1280x720 -> 2560x1440; stream_budget 2500 MB
+   fps estandar (mezcla estandar de escenas; = cabina) -
+   fps normalizado (mezcla comun de estas corridas) -
+   fps a 4000 draws/frame (ajuste lineal)           -
+   fps a 6000 draws/frame (ajuste lineal)           -
+   ms/frame extra por cada 1000 draws               -
+   fps reales en el mundo, mediana                  20.0
+   fps p10 (el peor 10 %)                           19.2
+   ms/frame mediana                                 50.0 ms
+   espera a la GPU por frame, mediana               6.9 ms
+   tarjeta ocupada, mediana                         99 %
+   draws/frame mediana (carga de la escena)         6284
+   entre Presents p99, mediana                      74.7 ms
+   VRAM propia en uso, mediana                      6754 MB
+   budget de VRAM, mediana                          6098 MB
+   VRAM sobre el budget, mediana                    661 MB
+   tiempo con VRAM sobre el budget                  100 %
+   desborde a RAM (compartida), mediana             952 MB
+   memoria privada del proceso, max                 7057 MB
+   imagenes/s mostradas con FG, mediana             39.8
+   imagenes por Present (FG)                        2.00
+   pausas del pager                                 2
+   rechazos del pager, miles/min (relativo)         124750.0
+   tendencia corregida por escena, % por hora       -
+   final vs inicio, corregido por escena            -
+   ventanas de inicio/final                         -
+   fps crudos al inicio                             -
+   fps crudos al final                              -
+   VRAM sobre budget al inicio, mediana             -
+   VRAM sobre budget al final, mediana              -
+mezcla de referencia (bins de draws/frame comunes): 1k-2k 6%, 2k-3k 13%, 3k-3.5k 7%, 3.5k-4k 9%, 4k-4.5k 8%, 4.5k-5k 7%, 5k-5.5k 9%, 5.5k-6k 7%, 6k-7k 16%, 7k-8k 10%, 8k-+ 6%
+json: /tmp/ej.json
+html: /mnt/user-data/outputs/analisis_ejemplo.html
