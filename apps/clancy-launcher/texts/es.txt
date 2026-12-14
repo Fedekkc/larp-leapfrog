@@ -296,6 +296,7 @@ off = Desactivado
 on = Activado
 opt_all_elsewhere = Todas las opciones de esta pestaña están en otra página del launcher.
 opt_intro = Las opciones del menú sobre el juego (F10) que las otras páginas no tienen. Cada cambio se guarda al momento en los archivos que usa F10: se ve en F10, y lo que cambies en F10 se ve aquí.
+opt_keep_default = Recomendado: deja todas estas opciones con los valores del propio juego. Cambiarlas puede causar problemas gráficos (parpadeos, sombras, reflejos o agua ausentes o incorrectos, cierres). Si algo se ve mal, usa “Predeterminados de esta pestaña” abajo.
 opt_next_start = Se aplica la próxima vez que se inicie el juego.
 opt_no_game = Elige primero la carpeta del juego en la página Inicio: estas opciones se guardan con los datos del juego.
 opt_no_layer = No se encontró clancy.exe.

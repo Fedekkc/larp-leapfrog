@@ -296,6 +296,7 @@ off = Wył.
 on = Wł.
 opt_all_elsewhere = Wszystkie opcje tej karty są na innej stronie launchera.
 opt_intro = Opcje menu nad grą (F10), których nie ma na innych stronach. Każda zmiana jest od razu zapisywana w plikach używanych przez F10: widać ją w F10, a to, co zmienisz w F10, widać tutaj.
+opt_keep_default = Zalecane: zostaw wszystkie te opcje na wartościach gry. Ich zmiana może powodować problemy z grafiką (migotanie, brakujące lub błędne cienie, odbicia lub woda, zamknięcia gry). Jeśli coś wygląda źle, użyj „Domyślne tej karty” poniżej.
 opt_next_start = Działa od następnego uruchomienia.
 opt_no_game = Najpierw wybierz folder gry na stronie Start: te opcje są zapisywane razem z danymi gry.
 opt_no_layer = Nie znaleziono clancy.exe.

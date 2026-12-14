@@ -297,6 +297,7 @@ off = Off
 on = On
 opt_all_elsewhere = Every option of this tab is on another page of the launcher.
 opt_intro = The options of the menu over the game (F10) that the other pages do not have. A change is saved at once in the files F10 uses, so F10 shows it, and a change made in F10 shows here.
+opt_keep_default = Recommended: leave all of these at the game's own values. Changing them can cause graphics problems (flicker, missing or wrong shadows, reflections or water, crashes). If something looks wrong, use “Defaults for this tab” below.
 opt_next_start = Takes effect at the next start.
 opt_no_game = Choose the game folder on Home first: these options are kept with the game's data.
 opt_no_layer = clancy.exe was not found.

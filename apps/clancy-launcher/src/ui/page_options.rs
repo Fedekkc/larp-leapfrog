@@ -111,6 +111,9 @@ impl App {
         head(ui, self.t(if controls { "grp_game_controls" } else { "grp_game_options" }), false);
         banner(ui, self.t("opt_intro"), false);
         if !controls {
+            // The game's own graphics options are tuned by it for the console; a change can show
+            // wrong pictures on the PC.
+            banner(ui, self.t("opt_keep_default"), true);
             self.opts.tab = at;
         }
         // F10's tabs, as buttons that wrap.

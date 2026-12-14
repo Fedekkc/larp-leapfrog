@@ -296,6 +296,7 @@ off = Kapalı
 on = Açık
 opt_all_elsewhere = Bu sekmenin tüm seçenekleri başlatıcının başka bir sayfasında.
 opt_intro = Oyunun üstündeki menünün (F10) diğer sayfalarda olmayan seçenekleri. Her değişiklik F10'un kullandığı dosyalara hemen kaydedilir: F10'da görünür, F10'da değiştirdiğiniz de burada görünür.
+opt_keep_default = Önerilen: Bu seçeneklerin hepsini oyunun kendi değerlerinde bırakın. Değiştirmek grafik sorunlarına yol açabilir (titreme, eksik veya hatalı gölgeler, yansımalar ya da su, çökmeler). Bir şey yanlış görünürse aşağıdaki “Bu sekmeyi varsayılana al” düğmesini kullanın.
 opt_next_start = Bir sonraki açılışta geçerli olur.
 opt_no_game = Önce Ana sayfada oyun klasörünü seçin: bu seçenekler oyunun verileriyle birlikte saklanır.
 opt_no_layer = clancy.exe bulunamadı.
