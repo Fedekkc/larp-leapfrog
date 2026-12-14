@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub const REPO_URL: &str = "https://github.com/ka1qux/clancy-larp";
 /// Where a player can support the project (a PIX donation page, LivePix).
 pub const DONATE_URL: &str = "https://livepix.gg/ka1qux";
+/// Clancy's Discord server (1.9): a permanent invite.
+pub const DISCORD_URL: &str = "https://discord.gg/CTUvmvEMRu";
 /// The same donation as a PIX "copy and paste" code (a random key; any amount), for a bank app.
 pub const PIX_CODE: &str = "00020101021126580014br.gov.bcb.pix0136a608181f-dd05-4d02-aa97-12161256f2175204000053039865802BR5920KAIQUE C DE OLIVEIRA6009SAO PAULO62070503***6304FE77";
 pub const RELEASE_LATEST: &str = "https://github.com/ka1qux/clancy-larp/releases/latest";

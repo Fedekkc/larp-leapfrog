@@ -126,6 +126,12 @@ impl App {
             None => rows.push(("st_layer", Dot::Bad, self.t("not_found").to_owned(), String::new(), None)),
         }
         // A card without mesh shaders and barycentrics cannot run the game (1.8.7).
+        // OptiScaler made the card pass for another (1.9): Windows' own name is used.
+        if let Some(hw) = self.hw.as_ref()
+            && let Some(said) = &hw.spoofed
+        {
+            rows.push(("st_gpu", Dot::Warn, self.t("gpu_spoofed").to_owned(), fmt(self.t("m_gpu_spoofed"), &[said, &hw.gpu]), None));
+        }
         if let Some(hw) = self.hw.as_ref().filter(|h| h.unsupported) {
             rows.push(("st_gpu", Dot::Bad, self.t("gpu_unsupported").to_owned(), fmt(self.t("m_gpu_unsupported"), &[&hw.gpu]), None));
         }

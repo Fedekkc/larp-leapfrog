@@ -86,8 +86,28 @@ impl App {
             paint_text(ui, pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, self.t(key), font, if sel || resp.hovered() { c::TEXT } else { c::NAV_TEXT });
         }
         let below = top + (ROW + 4.0) * PAGES.len() as f32 + 12.0;
-        // At the bottom: Support Clancy (an outlined button), the supporters running above it.
-        let card = Rect::from_min_size(pos2(rect.left() + 14.0, rect.bottom() - 18.0 - 40.0), vec2(rect.width() - 26.0, 40.0));
+        // At the bottom: the Discord server, Support Clancy above it (outlined buttons), the
+        // supporters running above them.
+        let discord = Rect::from_min_size(pos2(rect.left() + 14.0, rect.bottom() - 18.0 - 40.0), vec2(rect.width() - 26.0, 40.0));
+        let card = discord.translate(vec2(0.0, -48.0));
+        if discord.top() >= below {
+            let resp = ui.interact(discord, ui.scope_id().with("discord"), Sense::click());
+            let p = ui.painter();
+            if resp.hovered() {
+                p.rect_filled(discord, CornerRadius::same(9), c::NAV_HOVER);
+            }
+            // Discord's own blue.
+            let blue = Color32::from_rgb(0x58, 0x65, 0xF2);
+            p.rect_stroke(discord, CornerRadius::same(9), Stroke::new(1.0, if resp.hovered() { blue } else { c::FIELD_LINE }), StrokeKind::Inside);
+            let label = "Discord";
+            let lw = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), strong(), c::TEXT).size().x);
+            let x = discord.center().x - (20.0 + lw) / 2.0;
+            paint_text(ui, pos2(x + 7.0, discord.center().y), Align2::CENTER_CENTER, "\u{E8F2}", icon(12.0), blue);
+            paint_text(ui, pos2(x + 20.0, discord.center().y), Align2::LEFT_CENTER, label, strong(), c::TEXT);
+            if resp.on_hover_text(self.t("discord_tip")).clicked() {
+                paths::open(paths::DISCORD_URL);
+            }
+        }
         // Above it the top supporters, three rows in sight running upward through all of them
         // (still under the pointer): a medal, the name, the amount.
         let shown = self.donors.0.len().min(3);

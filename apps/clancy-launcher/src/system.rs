@@ -35,6 +35,10 @@ pub struct Hardware {
     /// The card lacks what the game's pipelines need (mesh shaders, barycentrics), as
     /// `clancy.exe adapter` says (1.8.7): a GeForce GTX 10 or older, a Radeon RX 5000 or older.
     pub unsupported: bool,
+    /// The name the layer read (through a `dxgi.dll` beside it, OptiScaler's) is no card Windows
+    /// lists: `gpu` is then Windows' own name for the card (1.9). OptiScaler can make an AMD or
+    /// Intel card pass for an NVIDIA RTX 4090, and the suggestion went by that.
+    pub spoofed: Option<String>,
     /// Windows' HDR on the main monitor (Settings > Display > Use HDR), 1.9: the game's HDR10
     /// output needs it. `None`: unknown.
     pub hdr: Option<bool>,
@@ -387,20 +391,51 @@ fn adapter_line(text: &str) -> Option<AdapterLine> {
 pub fn hardware(layer: Option<&Layer>) -> Hardware {
     let (mut gpu, mut vram_gb, rebar, bar, bar_none, unsupported) =
         layer.and_then(layer_adapter).unwrap_or_else(|| ("?".to_owned(), 0.0, None, None, false, false));
+    let listed = adapters();
     if vram_gb <= 0.0
-        && let Some((name, _, mem)) = adapters().into_iter().max_by_key(|a| a.2)
+        && let Some((name, _, mem)) = listed.iter().max_by_key(|a| a.2).cloned()
         && mem > 0
     {
         gpu = name;
         vram_gb = mem as f64 / f64::from(1u32 << 30);
     }
+    let spoofed = real_card(&gpu, &listed).map(|real| std::mem::replace(&mut gpu, real));
     let (w, h, hz) = screen();
     let (ram, _) = memory();
     let driver = driver_of(&gpu);
     let cpu = reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").map(|n| n.trim().to_owned()).unwrap_or_default();
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
     let hdr = displays().into_iter().find(|d| d.primary).and_then(|d| windows_hdr(&d.device));
-    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, hdr }
+    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, spoofed, hdr }
+}
+
+/// The maker a card's name says: NVIDIA, AMD or Intel; `None` for another.
+fn maker(name: &str) -> Option<&'static str> {
+    let n = name.to_ascii_uppercase();
+    if n.contains("NVIDIA") || n.contains("GEFORCE") || n.contains("QUADRO") {
+        Some("NVIDIA")
+    } else if n.contains("AMD") || n.contains("RADEON") {
+        Some("AMD")
+    } else if n.contains("INTEL") || n.contains(" ARC") {
+        Some("Intel")
+    } else {
+        None
+    }
+}
+
+/// Windows' own name for the card when the layer's `name` is no card the registry lists and
+/// its maker is not among them (a name another program put in place: OptiScaler's spoofing);
+/// the listed card with the most memory, Microsoft's software adapter aside.
+fn real_card(name: &str, listed: &[(String, String, u64)]) -> Option<String> {
+    let cards: Vec<&(String, String, u64)> = listed.iter().filter(|(n, _, _)| !n.to_ascii_uppercase().contains("MICROSOFT BASIC")).collect();
+    if cards.is_empty() || cards.iter().any(|(n, _, _)| n.trim().eq_ignore_ascii_case(name.trim())) {
+        return None;
+    }
+    let said = maker(name)?;
+    if cards.iter().any(|(n, _, _)| maker(n) == Some(said)) {
+        return None;
+    }
+    cards.iter().max_by_key(|c| c.2).map(|c| c.0.trim().to_owned())
 }
 
 /// The crowd and traffic suggested for the processor of `hw` (the game's own `crowd_density`
@@ -791,7 +826,7 @@ mod tests {
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {
-        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, hdr: None }
+        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, spoofed: None, hdr: None }
     }
 
     #[test]
@@ -836,6 +871,22 @@ mod tests {
         assert!(adapter_line("NVIDIA GeForce GTX 1080\t8059\t0x10de\trebar=off\tbar=none\tcaps=missing").unwrap().5);
         assert!(!adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on\tbar=on\tcaps=ok").unwrap().5);
         assert!(!adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on").unwrap().5);
+    }
+
+    #[test]
+    fn a_card_name_no_card_of_windows_has_is_replaced_by_windows_own() {
+        let card = |n: &str, mem: u64| (n.to_owned(), String::new(), mem << 30);
+        let amd = [card("AMD Radeon RX 7600", 8), card("Microsoft Basic Render Driver", 0)];
+        // OptiScaler's spoofing: an RTX 4090 on a PC with only an AMD card.
+        assert_eq!(real_card("NVIDIA GeForce RTX 4090", &amd).as_deref(), Some("AMD Radeon RX 7600"));
+        // The real name, or one of a maker Windows lists: kept.
+        assert_eq!(real_card("AMD Radeon RX 7600", &amd), None);
+        assert_eq!(real_card("AMD Radeon RX 7600 XT", &amd), None);
+        let both = [card("AMD Radeon(TM) Graphics", 1), card("NVIDIA GeForce RTX 4060 Laptop GPU", 8)];
+        assert_eq!(real_card("NVIDIA GeForce RTX 4060 Laptop GPU", &both), None);
+        // Nothing listed, or a name of no known maker: kept.
+        assert_eq!(real_card("NVIDIA GeForce RTX 4090", &[]), None);
+        assert_eq!(real_card("Some card", &amd), None);
     }
 
     #[test]
