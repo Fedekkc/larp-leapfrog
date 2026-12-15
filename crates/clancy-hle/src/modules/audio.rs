@@ -1295,8 +1295,8 @@ fn voice_log(xma: &Xma) {
 
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from. The thread runs at
-/// `CLANCY_XMA_PRIORITY=<-2..2>` (not given: highest; above normal with
-/// `CLANCY_RECORD_PRIORITY=0`). The GPU's
+/// `CLANCY_XMA_PRIORITY=<-2..2>` (not given: highest; above normal where
+/// the recording threads are not raised, `CLANCY_RECORD_PRIORITY`). The GPU's
 /// helper and submission threads run above normal too
 /// (`CLANCY_HELPER_PRIORITY=1`), and on a CPU of 8 cores their ten-odd
 /// threads starved the decoder: a voice's output ring ran dry under a
@@ -1411,19 +1411,10 @@ fn wake_decoder_impl(slot_index: Option<usize>) {
             .ok()
             .and_then(|v| v.trim().parse::<i32>().ok())
             // With the title's recording threads raised to highest
-            // (`CLANCY_RECORD_PRIORITY`, clancy-gpu; on unless `0`/`off`)
-            // the decoder goes there too, so it never waits behind them
-            // (#1970).
-            .map_or(
-                if std::env::var("CLANCY_RECORD_PRIORITY")
-                    .is_ok_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("off"))
-                {
-                    1
-                } else {
-                    2
-                },
-                |p| p.clamp(-2, 2),
-            );
+            // (`CLANCY_RECORD_PRIORITY`, `clancy_gpu::record_priority`; off
+            // by default on a small processor) the decoder goes there too,
+            // so it never waits behind them.
+            .map_or(if clancy_gpu::record_priority() { 2 } else { 1 }, |p| p.clamp(-2, 2));
         // CLANCY_XMA_WORKERS=2 splits the voices over two threads (even and odd slots); one
         // until measured.
         let wanted = std::env::var("CLANCY_XMA_WORKERS")
