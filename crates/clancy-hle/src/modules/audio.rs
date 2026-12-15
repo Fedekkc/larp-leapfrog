@@ -1425,6 +1425,7 @@ fn wake_decoder_impl(slot_index: Option<usize>) {
             let res = std::thread::Builder::new()
                 .name(format!("clancy XMA decoder {worker_id}"))
                 .spawn(move || {
+                    flush_denormals_on_this_thread();
                     #[cfg(windows)]
                     if priority != 0 {
                         use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
@@ -1575,6 +1576,92 @@ mod xma_worker_tests {
             covered.sort_unstable();
             assert_eq!(covered, (0..17).collect::<Vec<_>>());
         }
+    }
+}
+
+/// MXCSR's flush-to-zero (results) and denormals-are-zero (inputs) bits.
+const FTZ_DAZ: u32 = 0x8000 | 0x0040;
+
+/// `CLANCY_AUDIO_FTZ`: on unless an off word (`0`, `off`, `false`, `no`).
+fn parse_audio_ftz(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn audio_ftz() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_audio_ftz(std::env::var("CLANCY_AUDIO_FTZ").ok().as_deref());
+        tracing::info!(
+            on,
+            "audio: our decoder threads flush denormal floats to zero (CLANCY_AUDIO_FTZ; the title's threads are left as they are)"
+        );
+        on
+    })
+}
+
+/// Called first thing on an audio thread of ours (the XMA decoders here, the
+/// Opus decoders of `super::apu`), never on a title thread: sets FTZ and DAZ
+/// for this thread unless `CLANCY_AUDIO_FTZ` is off. A decaying tail (a
+/// filter's or a resampler's state going toward zero) reaches denormal floats,
+/// which the processor computes in microcode at many times the cost, so the
+/// threads' load grew over a session with nothing more to hear. Flushed, such
+/// a value is 0: some 1e-38 of full scale, far under what 24 bits can carry.
+pub(crate) fn flush_denormals_on_this_thread() {
+    if audio_ftz() {
+        set_mxcsr(mxcsr() | FTZ_DAZ);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn mxcsr() -> u32 {
+    let mut value = 0u32;
+    // SAFETY: stores this thread's MXCSR into a local.
+    unsafe { std::arch::asm!("stmxcsr [{}]", in(reg) std::ptr::addr_of_mut!(value), options(nostack, preserves_flags)) };
+    value
+}
+
+#[cfg(target_arch = "x86_64")]
+fn set_mxcsr(value: u32) {
+    // SAFETY: loads this thread's MXCSR from a local; only the FTZ and DAZ
+    // bits are changed by the callers, no exception is unmasked.
+    unsafe { std::arch::asm!("ldmxcsr [{}]", in(reg) std::ptr::addr_of!(value), options(nostack, preserves_flags, readonly)) };
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn mxcsr() -> u32 {
+    0
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn set_mxcsr(_value: u32) {}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod ftz_tests {
+    use super::{FTZ_DAZ, flush_denormals_on_this_thread, mxcsr, parse_audio_ftz};
+
+    #[test]
+    fn the_switch_is_on_unless_an_off_word() {
+        assert!(parse_audio_ftz(None));
+        assert!(parse_audio_ftz(Some("1")));
+        assert!(!parse_audio_ftz(Some(" Off ")));
+        assert!(!parse_audio_ftz(Some("0")));
+    }
+
+    /// Only the thread that asks flushes: a denormal stays one elsewhere.
+    #[test]
+    fn denormals_are_flushed_on_the_asking_thread_only() {
+        let tiny = f32::from_bits(1);
+        let before = mxcsr();
+        let (bits, product) = std::thread::spawn(move || {
+            flush_denormals_on_this_thread();
+            (mxcsr(), std::hint::black_box(tiny) * std::hint::black_box(1.0f32))
+        })
+        .join()
+        .unwrap();
+        assert_eq!(bits & FTZ_DAZ, FTZ_DAZ);
+        assert_eq!(product, 0.0);
+        assert_eq!(mxcsr(), before);
+        assert_eq!((std::hint::black_box(tiny) * std::hint::black_box(1.0f32)).to_bits(), 1);
     }
 }
 

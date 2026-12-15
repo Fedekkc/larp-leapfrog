@@ -253,6 +253,7 @@ fn decoders() -> &'static [Sender<Job>] {
                     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
                     // SAFETY: this thread's own pseudo handle.
                     unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+                    super::audio::flush_denormals_on_this_thread();
                     for job in receive {
                         finish(job);
                     }
@@ -1026,6 +1027,25 @@ mod tests {
     /// queue drained in part, resets, and NaNs, infinities, subnormals and signed zeros.
     #[test]
     fn the_pitch_1_span_converts_as_the_frame_by_frame_loop() {
+        pitch_1_span_converts_as_the_frame_by_frame_loop();
+    }
+
+    /// As on a decoder thread of ours, which flushes denormals to zero
+    /// (`super::super::audio::flush_denormals_on_this_thread`): both ways
+    /// still agree bit for bit, a subnormal input coming out of each as zero.
+    #[test]
+    fn the_pitch_1_span_converts_as_the_frame_by_frame_loop_with_denormals_flushed() {
+        std::thread::spawn(|| {
+            super::super::audio::flush_denormals_on_this_thread();
+            let tiny = std::hint::black_box(f32::from_bits(1));
+            assert_eq!(tiny + (tiny - tiny) * 0.0, 0.0, "denormals are flushed on this thread");
+            pitch_1_span_converts_as_the_frame_by_frame_loop();
+        })
+        .join()
+        .unwrap();
+    }
+
+    fn pitch_1_span_converts_as_the_frame_by_frame_loop() {
         let values = [
             0.0,
             -0.0,
