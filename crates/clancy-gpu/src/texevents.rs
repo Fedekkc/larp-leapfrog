@@ -432,8 +432,13 @@ pub(crate) struct Hosted {
     /// The title's description it is made from ([`Shape`]'s).
     title: [u32; 14],
     /// The texture and its bytes on the card, once made; `None` inside:
-    /// the host had no memory for it.
+    /// the host had no memory for it. Left unset by a make that found no
+    /// allocator for placed textures (`crate::texheap::allocator_ready`),
+    /// which the next need tries again.
     made: OnceLock<Option<(ID3D12Resource, u64)>>,
+    /// Held over a make for [`Hosted::made`]: one at a time, and a need
+    /// that comes meanwhile waits for that make.
+    making: Mutex<()>,
     /// What a make ahead of the first need gave ([`Hosted::make_ahead`]),
     /// which [`Hosted::texture`] takes from here; `None` inside: the host
     /// had no memory for it then, or the texture was needed first.
@@ -554,6 +559,7 @@ impl Hosted {
             desc,
             title: shape.desc,
             made: OnceLock::new(),
+            making: Mutex::new(()),
             ahead: OnceLock::new(),
             kind,
             ready: AtomicBool::new(false),
@@ -587,6 +593,7 @@ impl Hosted {
             desc: self.desc,
             title: self.title,
             made,
+            making: Mutex::new(()),
             ahead: OnceLock::new(),
             kind: self.kind,
             ready: AtomicBool::new(false),
@@ -658,26 +665,39 @@ impl Hosted {
     /// The texture, made now if none needed it before (`by`: who asks; one
     /// that asks while another makes it waits for that one's, a make
     /// ahead in the air too). `None`: the host had no memory for it, and
-    /// has none at any later ask.
+    /// has none at any later ask; or there was no allocator for placed
+    /// textures at this ask (one failed to be made and rests,
+    /// `crate::texheap`), and a later ask tries again.
     pub(crate) fn texture(&self, by: Maker) -> Option<&ID3D12Resource> {
-        self.made
-            .get_or_init(|| {
-                let (made, ahead) = ahead_or_now(&self.ahead, || {
-                    let _zone = clancy_tracy::zone!("texture events: a host texture for the placement");
-                    self.make_texture()
-                });
-                let Some((texture, bytes)) = made else {
-                    NOT_MADE.fetch_add(1, Relaxed);
-                    return None;
-                };
-                // Counted before the cell has it, so a reader that finds it
-                // finds it counted.
-                self.count_made(bytes, if ahead { Maker::Ahead } else { by });
-                self.heap.store(crate::texheap::heap_of(&texture).unwrap_or(0), Relaxed);
-                Some((texture, bytes))
-            })
-            .as_ref()
-            .map(|(texture, _)| texture)
+        if let Some(made) = self.made.get() {
+            return made.as_ref().map(|(texture, _)| texture);
+        }
+        let _making = self.making.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(made) = self.made.get() {
+            return made.as_ref().map(|(texture, _)| texture);
+        }
+        // Asked before and after: the allocator may be made by this make,
+        // or by another thread's while it runs.
+        let allocator_before = crate::texheap::allocator_ready();
+        let (made, ahead) = ahead_or_now(&self.ahead, || {
+            let _zone = clancy_tracy::zone!("texture events: a host texture for the placement");
+            self.make_texture()
+        });
+        let Some((texture, bytes)) = made else {
+            // A refusal is the texture's answer (and counted) only if the
+            // allocator was there all along; else the miss is for want of
+            // it, said by `crate::texheap`.
+            if allocator_before && crate::texheap::allocator_ready() {
+                NOT_MADE.fetch_add(1, Relaxed);
+                let _ = self.made.set(None);
+            }
+            return None;
+        };
+        // Counted before the cell has it, so a reader that finds it
+        // finds it counted.
+        self.count_made(bytes, if ahead { Maker::Ahead } else { by });
+        self.heap.store(crate::texheap::heap_of(&texture).unwrap_or(0), Relaxed);
+        self.made.get_or_init(|| Some((texture, bytes))).as_ref().map(|(texture, _)| texture)
     }
 
     /// Makes its texture ahead of the first that needs it, on the mip
