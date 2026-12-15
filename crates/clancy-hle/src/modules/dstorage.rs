@@ -693,12 +693,35 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
 /// more read speed.
 const SMALL_WORKERS: usize = 4;
 
+/// On a small processor with [`ROOMY_RAM_GIB`] or more, the small cap
+/// ([`SMALL_WORKERS`]) does not take the workers under this (nor under
+/// [`memory_cap`]'s): the small cap is there to leave the title's threads the
+/// processor, not to hold back reads on a PC with the memory for more of
+/// them at a time (the workers run below normal priority).
+const ROOMY_SMALL_WORKERS: usize = 6;
+
+/// Installed memory from which a small processor keeps
+/// [`ROOMY_SMALL_WORKERS`]: a 24 GB PC, which `total_ram_gib` reports as 23
+/// (rounded down).
+const ROOMY_RAM_GIB: u64 = 23;
+
 /// Unset `CLANCY_DSTORAGE_WORKERS`'s workers for `parallelism` processors the
 /// process may run on: one for each, up to [`memory_cap`], and to
-/// [`SMALL_WORKERS`] on a small processor.
+/// [`SMALL_WORKERS`] on a small processor, but there never under
+/// [`ROOMY_SMALL_WORKERS`] (or [`memory_cap`]'s, where less) with
+/// [`ROOMY_RAM_GIB`] or more.
 fn dstorage_workers_for(ram_gib: Option<u64>, parallelism: usize) -> usize {
-    let workers = parallelism.max(1).min(memory_cap(ram_gib));
-    if clancy_core::processors::is_small(parallelism) { workers.min(SMALL_WORKERS) } else { workers }
+    let cap = memory_cap(ram_gib);
+    let workers = parallelism.max(1).min(cap);
+    if !clancy_core::processors::is_small(parallelism) {
+        return workers;
+    }
+    let small = if ram_gib.is_some_and(|gb| gb >= ROOMY_RAM_GIB) {
+        SMALL_WORKERS.max(cap.min(ROOMY_SMALL_WORKERS))
+    } else {
+        SMALL_WORKERS
+    };
+    workers.min(small)
 }
 
 /// The scheduler, with its workers started on first use; `None` if not
@@ -2095,15 +2118,39 @@ mod queue_tests {
     }
 
     #[test]
-    fn dstorage_workers_are_four_at_most_on_a_small_processor() {
-        assert_eq!(dstorage_workers_for(Some(31), 12), 4);
-        assert_eq!(dstorage_workers_for(Some(64), 12), 4);
+    fn dstorage_workers_are_four_at_most_on_a_small_processor_with_little_memory() {
+        assert_eq!(dstorage_workers_for(Some(15), 12), 4);
+        assert_eq!(dstorage_workers_for(Some(16), 12), 4);
+        assert_eq!(dstorage_workers_for(Some(22), 12), 4);
         assert_eq!(dstorage_workers_for(None, 12), 4);
-        assert_eq!(dstorage_workers_for(Some(31), 8), 4);
-        assert_eq!(dstorage_workers_for(Some(31), 3), 3);
+        assert_eq!(dstorage_workers_for(Some(15), 8), 4);
+        assert_eq!(dstorage_workers_for(Some(15), 3), 3);
         // Past 12, as many as the memory lets.
         assert_eq!(dstorage_workers_for(Some(31), 13), 12);
         assert_eq!(dstorage_workers_for(Some(31), 20), 12);
+    }
+
+    #[test]
+    fn a_small_processor_with_24_gb_or_more_keeps_six_workers() {
+        // 24 GB (reported 23), 32, 64, 128: min(memory cap, 6), never under it.
+        assert_eq!(dstorage_workers_for(Some(23), 12), 6);
+        assert_eq!(dstorage_workers_for(Some(24), 12), 6);
+        assert_eq!(dstorage_workers_for(Some(31), 12), 6);
+        assert_eq!(dstorage_workers_for(Some(64), 12), 6);
+        assert_eq!(dstorage_workers_for(Some(128), 12), 6);
+        assert_eq!(dstorage_workers_for(Some(31), 8), 6);
+        // Still no more than one a processor.
+        assert_eq!(dstorage_workers_for(Some(31), 6), 6);
+        assert_eq!(dstorage_workers_for(Some(31), 4), 4);
+        assert_eq!(dstorage_workers_for(Some(31), 3), 3);
+        // Never past what the memory itself allows (6 at 23-24 GiB).
+        for gb in [23, 24, 31, 64, 128] {
+            for p in 1..=12 {
+                let n = dstorage_workers_for(Some(gb), p);
+                assert!(n <= memory_cap(Some(gb)) && n <= p, "{gb} GiB, {p} processors: {n}");
+                assert!(n >= p.min(memory_cap(Some(gb))).min(ROOMY_SMALL_WORKERS), "{gb} GiB, {p} processors: {n}");
+            }
+        }
     }
 
     #[test]
