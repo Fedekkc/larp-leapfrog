@@ -856,6 +856,8 @@ fn work(scheduler: &'static Scheduler) {
             clancy_gpu::mips::landed(into, result.is_ok());
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
+        // Every build: counted with its time from its Submit, for the minute's line.
+        clancy_gpu::cardmem::storage_request_done(job.queued.elapsed(), result.is_ok());
         // Release the file handle before taking the scheduler lock and before
         // `Lanes::finish` publishes status completion.
         job.request.release_file();

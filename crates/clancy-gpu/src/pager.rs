@@ -1641,6 +1641,37 @@ pub(crate) fn pressure_sample() -> Option<([u64; 2], u64, u64)> {
     Some(([REFUSED_TOTAL.load(Relaxed), REFUSED_FOR_BUDGET.load(Relaxed)], used, budget))
 }
 
+/// The streamed pool for the minute's line (`crate::cardmem::stream_minute`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PoolMinute {
+    /// The title's pool use and budget, bytes.
+    pub(crate) used: u64,
+    pub(crate) budget: u64,
+    /// Where the budget came from ([`budget_from`]).
+    pub(crate) from: &'static str,
+    /// The elastic budget's least and most, bytes; 0 where it is not elastic.
+    pub(crate) base: u64,
+    pub(crate) most: u64,
+    /// Hand-outs refused since the start (all reasons).
+    pub(crate) refused: u64,
+}
+
+/// [`PoolMinute`] now; `None` before the arena is open.
+pub(crate) fn pool_minute() -> Option<PoolMinute> {
+    if ARENA[1].load(Relaxed) == 0 {
+        return None;
+    }
+    let (used, budget) = title_use();
+    Some(PoolMinute {
+        used,
+        budget,
+        from: budget_from(BUDGET_FROM.load(Relaxed)),
+        base: ELASTIC_BASE.load(Relaxed),
+        most: ELASTIC_MOST.load(Relaxed),
+        refused: REFUSED_TOTAL.load(Relaxed),
+    })
+}
+
 /// Hand-outs refused for the title's budget since the start (of
 /// [`REFUSED_TOTAL`]).
 static REFUSED_FOR_BUDGET: AtomicU64 = AtomicU64::new(0);

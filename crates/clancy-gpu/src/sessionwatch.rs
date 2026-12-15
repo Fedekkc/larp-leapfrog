@@ -218,10 +218,13 @@ fn all(from: Option<&[Figure]>, to: &[Figure]) -> String {
 impl Watch {
     /// Takes a second's sample; `figures` reads the account and is called
     /// only when a line or a break's start needs it.
+    /// `stream` gives the minute's streaming figures, read once a minute line
+    /// is written and put at its end (empty: none).
     pub(crate) fn feed(
         &mut self,
         s: Sample,
         figures: &mut dyn FnMut() -> Vec<Figure>,
+        stream: &mut dyn FnMut() -> String,
     ) -> Vec<Line> {
         let mut lines = Vec::new();
         self.now += s.secs;
@@ -241,7 +244,7 @@ impl Watch {
             }
         }
         if self.now - self.written >= EVERY {
-            self.minute_line(figures, &mut lines);
+            self.minute_line(figures, stream, &mut lines);
         }
         lines
     }
@@ -291,7 +294,12 @@ impl Watch {
         self.recent.push(s);
     }
 
-    fn minute_line(&mut self, figures: &mut dyn FnMut() -> Vec<Figure>, lines: &mut Vec<Line>) {
+    fn minute_line(
+        &mut self,
+        figures: &mut dyn FnMut() -> Vec<Figure>,
+        stream: &mut dyn FnMut() -> String,
+        lines: &mut Vec<Line>,
+    ) {
         self.written = self.now;
         self.minutes += 1;
         let now = figures();
@@ -312,11 +320,13 @@ impl Watch {
                 b.gpu_ms()
             )
         });
+        let stream = stream();
         lines.push(Line::Info(format!(
             "session watch (CLANCY_SESSION_WATCH=0 for none): minute {}: {world}{best}; MB and counts now, with the change since \
-             the last line: {}",
+             the last line: {}{}",
             self.minutes,
             all(self.last.as_deref(), &now),
+            if stream.is_empty() { String::new() } else { format!("; {stream}") },
         )));
         if m.n >= MINUTE_LEAST {
             let best = *self.best.get_or_insert(m);
@@ -444,6 +454,7 @@ pub(crate) fn second(secs: f64, fps: f64, gpu_ms: f64, draws: f64) {
                 draws,
             },
             &mut figures,
+            &mut crate::cardmem::stream_minute,
         )
     };
     for line in lines {
@@ -471,14 +482,18 @@ mod tests {
     fn run(w: &mut Watch, n: u32, sample: Sample, mb: (u64, u64), reads: &mut u32) -> Vec<Line> {
         let mut lines = Vec::new();
         for _ in 0..n {
-            lines.extend(w.feed(sample, &mut || {
-                *reads += 1;
-                vec![
-                    Figure::bytes("the card's own in use", mb.0 << 20),
-                    Figure::bytes("streamed textures", mb.1 << 20),
-                    Figure::count("heaps of placed buffers held", 3),
-                ]
-            }));
+            lines.extend(w.feed(
+                sample,
+                &mut || {
+                    *reads += 1;
+                    vec![
+                        Figure::bytes("the card's own in use", mb.0 << 20),
+                        Figure::bytes("streamed textures", mb.1 << 20),
+                        Figure::count("heaps of placed buffers held", 3),
+                    ]
+                },
+                &mut || "streaming: pool 2999 of 3000 MB".to_owned(),
+            ));
         }
         lines
     }
@@ -512,6 +527,9 @@ mod tests {
             l.contains("the card's own in use 6000, streamed textures 3000"),
             "{l}"
         );
+        // The streaming figures end the same line.
+        assert!(l.ends_with("; streaming: pool 2999 of 3000 MB"), "{l}");
+        assert!(!l.contains('\n'), "{l}");
         // The next minute says the change.
         let lines = run(&mut w, 60, s(58.0, 2.5, 5000.0), (6400, 3350), &mut reads);
         let [Line::Info(l)] = &lines[..] else {
