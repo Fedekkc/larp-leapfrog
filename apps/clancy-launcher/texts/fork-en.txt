@@ -193,16 +193,16 @@ mz_g_steady = steady during the game (±{0} %)
 mz_g_up = , rising
 mz_group = Measuring and profiles
 mz_not_applied = The backup {0} could not be written: {1}. Nothing was changed.
-mz_note_calidad = 1440p with FSR balanced, XeSS 2×, textures 1 level down, 2800 MB pool. Prediction (INFERRED): ~15-17 real fps, card memory as far or further over the budget as now.
-mz_note_custom = Fluid, Balanced or Quality: they change together the console, resolution, upscaler, frame generation, textures, streaming pool, OMM, ultra and CLANCY_COPY_SLAB; nothing else. A backup is kept before the first.
-mz_note_equilibrado = 1440p with FSR performance, XeSS 2×, textures 2 levels down, 2500 MB pool. Prediction (INFERRED): ~18-21 real fps, ~300-500 MB less card memory than before.
-mz_note_fluido = 1080p out with FSR quality (still 1280×720 inside), XeSS 2×, textures 2 down, 2500 MB pool, CLANCY_COPY_SLAB=0. Prediction (INFERRED): ~21-24 real fps, ~500-900 MB less card memory; a softer picture on a 1440p monitor.
+mz_note_calidad = Leaves your output resolution as it is. FSR balanced, XeSS 2×, textures 1 level down, automatic streaming pool. Prediction (INFERRED, at 1440p): ~15-17 real fps, card memory as far or further over the budget as now.
+mz_note_custom = Fluid, Balanced or Quality: they change together the console, upscaler, frame generation, textures, streaming pool (to the automatic one), OMM, ultra and CLANCY_COPY_SLAB; only Fluid also changes the output resolution (to 1080p). A backup is kept before the first.
+mz_note_equilibrado = Leaves your output resolution as it is. FSR performance, XeSS 2×, textures 2 levels down, automatic streaming pool (3000 MB and elastic on 8 GB since Clancy 1.9.0). Prediction (INFERRED, at 1440p): ~18-21 real fps, ~300-500 MB less card memory than before.
+mz_note_fluido = CHANGES THE OUTPUT RESOLUTION to 1920×1080 (still 1280×720 inside), FSR quality, XeSS 2×, textures 2 down, automatic streaming pool, CLANCY_COPY_SLAB=0. Prediction (INFERRED): ~21-24 real fps, ~500-900 MB less card memory; a softer picture on a 1440p monitor. Undo puts your resolution back.
 mz_now = Now: {0}
 mz_now_custom = Now: custom (no profile)
 mz_over_ends =  (at the start {0}, at the end {1})
 mz_p_calidad = Quality
 mz_p_equilibrado = Balanced
-mz_p_fluido = Fluid
+mz_p_fluido = Fluid (output to 1080p)
 mz_p_over = Card memory over the budget in the world: {0} MB median{1}; PC memory shared with the card (spill) {2} MB
 mz_p_std = Corrected by scene: {0} standard fps (standard mix of draws/frame, INFERRED); {1}
 mz_profile = Profile for 8 GB cards

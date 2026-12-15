@@ -23,22 +23,31 @@ use crate::settings::Settings;
 pub const KEYS: &[&str] = &["console", "resolution", "upscaler", "frame_generation", "texture_detail", "stream_budget", "rt_omm", "quality_ultra"];
 pub const SLAB: &str = "CLANCY_COPY_SLAB";
 
-/// A profile: its id (the texts' `mz_p_<id>`), its values of [`KEYS`] in that order, and
-/// `CLANCY_COPY_SLAB` in `extra` (`Some`: set to it; `None`: taken out).
+/// A profile: its id (the texts' `mz_p_<id>`), its values of [`KEYS`] in that order ("" leaves
+/// the player's value as it is), and `CLANCY_COPY_SLAB` in `extra` (`Some`: set to it; `None`:
+/// taken out).
 pub struct Profile {
     pub id: &'static str,
     pub values: [&'static str; 8],
     pub slab: Option<&'static str>,
 }
 
+/// [2.5.0] The streaming pool is the automatic one ("default") in every profile: on Clancy 1.9.0
+/// an 8 GB card's is 3000 MB (`crates/clancy-gpu/src/pager.rs` `AUTO_MEDIUM_MB`, measured upstream
+/// against 2500, which refused tens of millions of hand-outs and gave worse 99th percentile
+/// frames) and only the automatic one is elastic (`lower_budget`: `ELASTIC_BASE` is set for
+/// `BUDGET_AUTO` alone). 2.3.0 / 2.4.0 wrote 2500 and 2800 here.
+///
+/// The output resolution: only Fluido changes it (to 1920x1080, said in its name, its note and the
+/// list of changes shown when it is applied); Equilibrado and Calidad leave the player's.
 pub const PROFILES: [Profile; 3] = [
-    // Fluido: 1080p out (1280x720 inside, as now), XeSS 2x on fewer pixels, textures 2 down, a
-    // smaller pool, and the copies of the title's buffers each in its own allocation.
-    Profile { id: "fluido", values: ["series-s", "1920x1080", "fsr quality", "xess 2x", "2 levels down", "2500", "on", "off"], slab: Some("0") },
-    // Equilibrado: as now (1440p, FSR performance, XeSS 2x) with textures 2 down and 2500 MB.
-    Profile { id: "equilibrado", values: ["series-s", "2560x1440", "fsr performance", "xess 2x", "2 levels down", "2500", "on", "off"], slab: None },
-    // Calidad: 1440p with FSR balanced (1485x835 inside), textures 1 down, 2800 MB.
-    Profile { id: "calidad", values: ["series-s", "2560x1440", "fsr balanced", "xess 2x", "1 level down", "2800", "on", "off"], slab: None },
+    // Fluido: 1080p OUT (1280x720 inside, as now), XeSS 2x on fewer pixels, textures 2 down, the
+    // automatic pool, and the copies of the title's buffers each in its own allocation.
+    Profile { id: "fluido", values: ["series-s", "1920x1080", "fsr quality", "xess 2x", "2 levels down", "default", "on", "off"], slab: Some("0") },
+    // Equilibrado: the player's output resolution, FSR performance, XeSS 2x, textures 2 down.
+    Profile { id: "equilibrado", values: ["series-s", "", "fsr performance", "xess 2x", "2 levels down", "default", "on", "off"], slab: None },
+    // Calidad: the player's output resolution, FSR balanced, textures 1 down.
+    Profile { id: "calidad", values: ["series-s", "", "fsr balanced", "xess 2x", "1 level down", "default", "on", "off"], slab: None },
 ];
 
 pub fn profile(id: &str) -> Option<&'static Profile> {
@@ -69,7 +78,7 @@ pub fn extra_set(extra: &str, name: &str, value: Option<&str>) -> String {
 pub fn current(s: &Settings) -> Option<&'static str> {
     PROFILES
         .iter()
-        .find(|p| KEYS.iter().zip(p.values.iter()).all(|(k, v)| s.get(k) == *v) && extra_get(s.get("extra"), SLAB).as_deref() == p.slab)
+        .find(|p| KEYS.iter().zip(p.values.iter()).all(|(k, v)| v.is_empty() || s.get(k) == *v) && extra_get(s.get("extra"), SLAB).as_deref() == p.slab)
         .map(|p| p.id)
 }
 
@@ -92,7 +101,7 @@ pub fn apply(s: &mut Settings, id: &str, backup: &Path) -> std::io::Result<Vec<(
     }
     let mut changed = Vec::new();
     for (k, v) in KEYS.iter().zip(p.values.iter()) {
-        if s.get(k) != *v {
+        if !v.is_empty() && s.get(k) != *v {
             changed.push((*k, s.get(k).to_owned(), (*v).to_owned()));
             s.set(k, *v);
         }
@@ -255,10 +264,28 @@ mod tests {
         apply(&mut s, "calidad", &backup).unwrap();
         assert_eq!(current(&s), Some("calidad"));
         assert_eq!(s.get("extra"), "CLANCY_D3D12_DRED=1");
+        assert_eq!(s.get("resolution"), "1920x1080", "Calidad leaves the output resolution as it is");
         assert!(undo(&mut s, &backup).unwrap());
         assert_eq!(s, before);
         assert!(!backup.exists());
         assert!(!undo(&mut s, &backup).unwrap());
+    }
+
+    #[test]
+    fn no_profile_names_a_stream_budget_and_only_fluido_the_resolution() {
+        let at = |k: &str| KEYS.iter().position(|x| *x == k).unwrap();
+        for p in &PROFILES {
+            assert_eq!(p.values[at("stream_budget")], "default", "{}: the automatic (elastic) pool", p.id);
+            assert_eq!(p.values[at("resolution")].is_empty(), p.id != "fluido", "{}", p.id);
+        }
+        let mut s = Settings::default();
+        s.set("resolution", "3840x2160");
+        s.set("stream_budget", "2500");
+        let d = scratch("keep-res");
+        apply(&mut s, "equilibrado", &backup_path(&d.join("launcher.ini"))).unwrap();
+        assert_eq!(s.get("resolution"), "3840x2160");
+        assert_eq!(s.get("stream_budget"), "default");
+        assert_eq!(current(&s), Some("equilibrado"));
     }
 
     #[test]

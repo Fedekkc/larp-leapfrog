@@ -243,16 +243,16 @@ mz_g_steady = estable en la partida (±{0} %)
 mz_g_up = , en aumento
 mz_group = Medición y perfiles
 mz_not_applied = No se pudo escribir el respaldo {0}: {1}. No se cambió nada.
-mz_note_calidad = 1440p con FSR equilibrado, XeSS 2×, texturas 1 nivel abajo, pool 2800 MB. Predicción (INFERIDO): ~15-17 fps reales, VRAM igual o más sobre el budget que ahora.
-mz_note_custom = Fluido, Equilibrado o Calidad: cambian juntos consola, resolución, escalador, generación de frames, texturas, pool de streaming, OMM, ultra y CLANCY_COPY_SLAB; nada más. Antes del primero se guarda un respaldo.
-mz_note_equilibrado = 1440p con FSR rendimiento, XeSS 2×, texturas 2 niveles abajo, pool 2500 MB. Predicción (INFERIDO): ~18-21 fps reales, ~300-500 MB menos de VRAM que la config anterior.
-mz_note_fluido = Salida 1080p con FSR calidad (adentro sigue en 1280×720), XeSS 2×, texturas 2 abajo, pool 2500 MB, CLANCY_COPY_SLAB=0. Predicción (INFERIDO): ~21-24 fps reales, ~500-900 MB menos de VRAM; imagen más blanda en un monitor 1440p.
+mz_note_calidad = No toca tu resolución de salida. FSR equilibrado, XeSS 2×, texturas 1 nivel abajo, pool de streaming automático. Predicción (INFERIDO, medida en 1440p): ~15-17 fps reales, VRAM igual o más sobre el budget que ahora.
+mz_note_custom = Fluido, Equilibrado o Calidad: cambian juntos consola, escalador, generación de frames, texturas, pool de streaming (al automático), OMM, ultra y CLANCY_COPY_SLAB; solo Fluido cambia además la resolución de salida (a 1080p). Antes del primero se guarda un respaldo.
+mz_note_equilibrado = No toca tu resolución de salida. FSR rendimiento, XeSS 2×, texturas 2 niveles abajo, pool de streaming automático (3000 MB y elástico en 8 GB desde Clancy 1.9.0). Predicción (INFERIDO, medida en 1440p): ~18-21 fps reales, ~300-500 MB menos de VRAM que la config anterior.
+mz_note_fluido = CAMBIA LA RESOLUCIÓN DE SALIDA a 1920×1080 (adentro sigue en 1280×720), FSR calidad, XeSS 2×, texturas 2 abajo, pool de streaming automático, CLANCY_COPY_SLAB=0. Predicción (INFERIDO): ~21-24 fps reales, ~500-900 MB menos de VRAM; imagen más blanda en un monitor 1440p. «Deshacer» vuelve a tu resolución.
 mz_now = Ahora: {0}
 mz_now_custom = Ahora: personalizado (ningún perfil)
 mz_over_ends =  (al inicio {0}, al final {1})
 mz_p_calidad = Calidad
 mz_p_equilibrado = Equilibrado
-mz_p_fluido = Fluido
+mz_p_fluido = Fluido (cambia la salida a 1080p)
 mz_p_over = VRAM sobre el budget en el mundo: {0} MB de mediana{1}; RAM compartida con la placa (desborde) {2} MB
 mz_p_std = Corregido por escena: {0} fps estándar (mezcla estándar de draws/frame, INFERIDO); {1}
 mz_profile = Perfil para placas de 8 GB
