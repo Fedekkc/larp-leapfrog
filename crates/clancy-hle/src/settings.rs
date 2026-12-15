@@ -23,6 +23,7 @@ mod extra;
 mod file;
 mod look;
 mod menu;
+mod script;
 mod share;
 
 use std::path::{Path, PathBuf};
@@ -909,6 +910,7 @@ pub fn load(path: PathBuf) {
         live: false,
         applied: false,
     });
+    script::start();
     clancy_gpu::on_alt_enter(alt_enter_switched);
     #[cfg(windows)]
     {
