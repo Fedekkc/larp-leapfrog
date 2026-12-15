@@ -4987,6 +4987,211 @@ struct CardPlan {
     inflight_landed: u32,
 }
 
+/// A copy of [`Host::mips_send`]'s, between textures by their index in its table: an upload
+/// into one, or a copy from one into another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MipStep {
+    Upload(usize),
+    Copy { from: usize, into: usize },
+}
+
+/// A transition of [`mip_waves`]: the texture's index, its state before and after.
+type MipMove = (usize, D3D12_RESOURCE_STATES, D3D12_RESOURCE_STATES);
+
+/// `steps` in order, in waves: `wave(transitions, steps)` for each, the transitions to make
+/// before the wave's copies and the indices of its steps. `states` (the textures' states,
+/// taken as they are) ends as the steps leave them.
+///
+/// The copies of a batch were recorded each behind a barrier call of its own wherever a
+/// texture had to change state: thousands of small calls on a streaming burst, each a stall
+/// on the card. A wave runs on while no texture of its steps is needed in a state other than
+/// the one an earlier step of the wave used it in; its transitions go first, in one call. A
+/// transition moved to the front of its wave passes only copies that do not touch its
+/// texture, and a texture written and then read (copy destination, then source) or the other
+/// way round starts a new wave, so every copy sees what it saw before, and the copies keep
+/// their order. A step that copies a texture into itself is as it was: both transitions, the
+/// texture left a destination.
+fn mip_waves(states: &mut [D3D12_RESOURCE_STATES], steps: &[MipStep], mut wave: impl FnMut(&[MipMove], &[usize])) {
+    // Per texture: the wave it was last used in (0: none yet), and as what.
+    let mut used: Vec<(u32, D3D12_RESOURCE_STATES)> = states.iter().map(|&s| (0, s)).collect();
+    let mut number = 1u32;
+    let mut moves: Vec<MipMove> = Vec::new();
+    let mut members: Vec<usize> = Vec::new();
+    for (k, &step) in steps.iter().enumerate() {
+        let (wants, n) = match step {
+            MipStep::Upload(i) => ([(i, D3D12_RESOURCE_STATE_COPY_DEST); 2], 1),
+            MipStep::Copy { from, into } => {
+                ([(from, D3D12_RESOURCE_STATE_COPY_SOURCE), (into, D3D12_RESOURCE_STATE_COPY_DEST)], 2)
+            }
+        };
+        let wants = &wants[..n];
+        if wants.iter().any(|&(i, state)| used[i].0 == number && used[i].1 != state) {
+            wave(&moves, &members);
+            moves.clear();
+            members.clear();
+            number += 1;
+        }
+        for &(i, state) in wants {
+            if states[i] != state {
+                moves.push((i, states[i], state));
+                states[i] = state;
+            }
+            used[i] = (number, state);
+        }
+        members.push(k);
+    }
+    if !members.is_empty() {
+        wave(&moves, &members);
+    }
+}
+
+#[cfg(test)]
+mod mip_waves_tests {
+    use super::{MipMove, MipStep, mip_waves};
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE,
+        D3D12_RESOURCE_STATES,
+    };
+
+    const SRV: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+    const DST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_DEST;
+    const SRC: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_COPY_SOURCE;
+
+    fn waves(states: &mut [D3D12_RESOURCE_STATES], steps: &[MipStep]) -> Vec<(Vec<MipMove>, Vec<usize>)> {
+        let mut out = Vec::new();
+        mip_waves(states, steps, |moves, members| out.push((moves.to_vec(), members.to_vec())));
+        out
+    }
+
+    /// The transitions and copies as recorded one step at a time, each behind the transitions
+    /// it needs (how the batch was recorded before): the order every wave must keep.
+    fn one_at_a_time(states: &mut [D3D12_RESOURCE_STATES], steps: &[MipStep]) -> Vec<(Option<MipMove>, Option<usize>)> {
+        let mut out = Vec::new();
+        for (k, &step) in steps.iter().enumerate() {
+            let wants: Vec<(usize, D3D12_RESOURCE_STATES)> = match step {
+                MipStep::Upload(i) => vec![(i, DST)],
+                MipStep::Copy { from, into } => vec![(from, SRC), (into, DST)],
+            };
+            for (i, state) in wants {
+                if states[i] != state {
+                    out.push((Some((i, states[i], state)), None));
+                    states[i] = state;
+                }
+            }
+            out.push((None, Some(k)));
+        }
+        out
+    }
+
+    #[test]
+    fn independent_copies_share_one_barrier_call() {
+        let mut states = [SRV, DST, SRV, DST, SRV];
+        let steps = [MipStep::Copy { from: 0, into: 1 }, MipStep::Copy { from: 2, into: 3 }, MipStep::Upload(4)];
+        let w = waves(&mut states, &steps);
+        assert_eq!(w, [(vec![(0, SRV, SRC), (2, SRV, SRC), (4, SRV, DST)], vec![0, 1, 2])]);
+        assert_eq!(states, [SRC, DST, SRC, DST, DST]);
+    }
+
+    #[test]
+    fn a_texture_written_then_read_starts_a_new_wave() {
+        // Uploaded into 0, then 0 copied into 1: 0's transition to source waits for the upload.
+        let mut states = [DST, DST];
+        let w = waves(&mut states, &[MipStep::Upload(0), MipStep::Copy { from: 0, into: 1 }]);
+        assert_eq!(w, [(vec![], vec![0]), (vec![(0, DST, SRC)], vec![1])]);
+        // Read, then written again.
+        let mut states = [SRV, DST];
+        let w = waves(&mut states, &[MipStep::Copy { from: 0, into: 1 }, MipStep::Upload(0)]);
+        assert_eq!(w, [(vec![(0, SRV, SRC)], vec![0]), (vec![(0, SRC, DST)], vec![1])]);
+        assert_eq!(states, [DST, DST]);
+    }
+
+    #[test]
+    fn uses_in_the_same_state_stay_in_one_wave() {
+        let mut states = [SRV, DST, DST];
+        let steps = [
+            MipStep::Copy { from: 0, into: 1 },
+            MipStep::Copy { from: 0, into: 2 },
+            MipStep::Upload(1),
+            MipStep::Upload(1),
+        ];
+        assert_eq!(waves(&mut states, &steps), [(vec![(0, SRV, SRC)], vec![0, 1, 2, 3])]);
+    }
+
+    #[test]
+    fn a_copy_into_itself_keeps_both_transitions() {
+        let mut states = [SRV, DST];
+        let steps = [MipStep::Upload(1), MipStep::Copy { from: 0, into: 0 }, MipStep::Copy { from: 0, into: 1 }];
+        let w = waves(&mut states, &steps);
+        assert_eq!(w, [(vec![(0, SRV, SRC), (0, SRC, DST)], vec![0, 1]), (vec![(0, DST, SRC)], vec![2])]);
+        assert_eq!(states, [SRC, DST]);
+    }
+
+    #[test]
+    fn no_steps_no_waves() {
+        let mut states = [SRV];
+        assert!(waves(&mut states, &[]).is_empty());
+        assert_eq!(states, [SRV]);
+    }
+
+    #[test]
+    fn every_copy_sees_its_textures_in_the_states_it_had_before() {
+        // A mixed batch over few textures, many dependencies: replay the waves and the
+        // one-at-a-time order, tracking states, and compare what each copy sees and the end.
+        let mut seed = 0x2545_f491u32;
+        let mut next = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % n) as usize
+        };
+        for _ in 0..200 {
+            let start: Vec<D3D12_RESOURCE_STATES> = (0..5).map(|_| [SRV, DST, SRC][next(3)]).collect();
+            let steps: Vec<MipStep> = (0..12)
+                .map(|_| if next(3) == 0 { MipStep::Upload(next(5)) } else { MipStep::Copy { from: next(5), into: next(5) } })
+                .collect();
+            let (mut a, mut b) = (start.clone(), start.clone());
+            let w = waves(&mut a, &steps);
+            let old = one_at_a_time(&mut b, &steps);
+            assert_eq!(a, b);
+            // Replays: the states each step's copies are recorded with, and the copies' order.
+            let mut seen_new = Vec::new();
+            let mut st = start.clone();
+            for (moves, members) in &w {
+                for &(i, before, after) in moves {
+                    assert_eq!(st[i], before);
+                    st[i] = after;
+                }
+                for &m in members {
+                    seen_new.push((m, st.clone()));
+                }
+            }
+            let mut seen_old = Vec::new();
+            let mut st = start.clone();
+            for (mv, k) in &old {
+                if let Some((i, before, after)) = *mv {
+                    assert_eq!(st[i], before);
+                    st[i] = after;
+                }
+                if let Some(k) = *k {
+                    seen_old.push((k, st.clone()));
+                }
+            }
+            assert_eq!(seen_new.len(), seen_old.len());
+            for ((k1, s1), (k2, s2)) in seen_new.iter().zip(&seen_old) {
+                assert_eq!(k1, k2);
+                // The textures the step touches are where they were for it before.
+                let touched: Vec<usize> = match steps[*k1] {
+                    MipStep::Upload(i) => vec![i],
+                    MipStep::Copy { from, into } => vec![from, into],
+                };
+                for i in touched {
+                    assert_eq!(s1[i], s2[i], "step {k1} texture {i}");
+                }
+            }
+        }
+    }
+}
+
 /// What made a copy or fill step (`Step::Copy`, `Step::Fill`), for the
 /// steps' counts (`crate::safecopy::steps_line`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -9007,64 +9212,83 @@ impl Host {
         let mut at = At::new();
         let mut shows = Vec::new();
         let mut buffers = Vec::new();
+        // The ops' copies as steps between the textures in `seen` (and the op of each), worked
+        // out ahead so their barriers can be grouped ([`mip_waves`]).
+        let mut steps: Vec<(MipStep, usize)> = Vec::new();
+        for (k, op) in ops.iter().enumerate() {
+            match op {
+                Op::Upload { into, buffer, .. } => {
+                    buffers.push(buffer.clone());
+                    let Some(i) = find(&mut seen, &mut at, into) else { continue };
+                    steps.push((MipStep::Upload(i), k));
+                }
+                Op::Copy { from, into, .. } => {
+                    let (Some(f), Some(i)) = (find(&mut seen, &mut at, from), find(&mut seen, &mut at, into)) else {
+                        continue;
+                    };
+                    steps.push((MipStep::Copy { from: f, into: i }, k));
+                }
+                Op::Shows { handle, hosted } => {
+                    let _ = find(&mut seen, &mut at, hosted);
+                    shows.push((*handle, hosted.clone()));
+                }
+            }
+        }
         // SAFETY: the list's last submission finished; live textures and
         // upload buffers (retired below, held until then), footprints and
         // subresources inside them.
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
                 let mut barriers = Vec::new();
-                for op in &ops {
-                    match op {
-                        Op::Upload { into, buffer, copies } => {
-                            buffers.push(buffer.clone());
-                            let Some(i) = find(&mut seen, &mut at, into) else { continue };
-                            move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
-                            if !barriers.is_empty() {
-                                list.ResourceBarrier(&std::mem::take(&mut barriers));
+                let mut states: Vec<D3D12_RESOURCE_STATES> = seen.iter().map(|s| s.state).collect();
+                let only: Vec<MipStep> = steps.iter().map(|s| s.0).collect();
+                mip_waves(&mut states, &only, |moves, members| {
+                    if !moves.is_empty() {
+                        barriers.clear();
+                        barriers.extend(moves.iter().map(|&(i, before, after)| transition(&seen[i].texture, before, after)));
+                        list.ResourceBarrier(&barriers);
+                    }
+                    for &m in members {
+                        match (steps[m].0, &ops[steps[m].1]) {
+                            (MipStep::Upload(i), Op::Upload { buffer, copies, .. }) => {
+                                for &(subresource, footprint) in copies {
+                                    let to = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(&seen[i].texture),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: subresource },
+                                    };
+                                    let from = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(buffer),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
+                                    };
+                                    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                                }
                             }
-                            for &(subresource, footprint) in copies {
-                                let to = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(&seen[i].texture),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: subresource },
-                                };
-                                let from = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(buffer),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
-                                };
-                                list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                            (MipStep::Copy { from: f, into: i }, Op::Copy { subresources, .. }) => {
+                                for &(source, destination) in subresources {
+                                    let to = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(&seen[i].texture),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: destination },
+                                    };
+                                    let from = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(&seen[f].texture),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: source },
+                                    };
+                                    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                                }
                             }
-                        }
-                        Op::Copy { from, into, subresources } => {
-                            let (Some(f), Some(i)) = (find(&mut seen, &mut at, from), find(&mut seen, &mut at, into)) else {
-                                continue;
-                            };
-                            move_to(&mut seen, f, D3D12_RESOURCE_STATE_COPY_SOURCE, &mut barriers);
-                            move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
-                            if !barriers.is_empty() {
-                                list.ResourceBarrier(&std::mem::take(&mut barriers));
-                            }
-                            for &(source, destination) in subresources {
-                                let to = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(&seen[i].texture),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: destination },
-                                };
-                                let from = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(&seen[f].texture),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: source },
-                                };
-                                list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
-                            }
-                        }
-                        Op::Shows { handle, hosted } => {
-                            let _ = find(&mut seen, &mut at, hosted);
-                            shows.push((*handle, hosted.clone()));
+                            // (each step was made from its op, above)
+                            _ => unreachable!("a mip step and its op disagree"),
                         }
                     }
+                });
+                for (s, state) in seen.iter_mut().zip(states) {
+                    s.state = state;
                 }
+                barriers.clear();
                 for i in 0..seen.len() {
                     let rest = seen[i].hosted.rest();
                     move_to(&mut seen, i, rest, &mut barriers);
