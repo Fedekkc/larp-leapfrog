@@ -686,6 +686,29 @@ pub(super) fn set_heap(mb: u32) -> bool {
 mod tests {
     use super::*;
 
+    /// `clancy run` sets each start option's variable from the menu's file, so
+    /// one in the warm manifest's identity throws the manifest away at the
+    /// next start whenever the option changes in the menu. Every option's
+    /// variable keeps it but those named here, which a title pipeline's
+    /// description may follow: an option added later must be placed here or
+    /// in the manifest's runtime list when it is added.
+    #[test]
+    fn every_start_variable_is_placed_for_the_warm_manifest() {
+        const IN_THE_IDENTITY: [&str; 2] = ["CLANCY_HDR", "CLANCY_MFG_UNLOCKER"];
+        let vars: Vec<&str> =
+            STARTS.iter().filter_map(|o| o.first).filter(|f| f.starts_with("CLANCY_")).collect();
+        for named in ["CLANCY_PANEL_COLOR", "CLANCY_DISPLAY_MODE"].iter().chain(&IN_THE_IDENTITY) {
+            assert!(vars.contains(named), "{named} is no start option's variable: {vars:?}");
+        }
+        for var in vars {
+            assert_eq!(
+                clancy_gpu::pipeline::keeps_warm_manifest(var),
+                !IN_THE_IDENTITY.contains(&var),
+                "{var}: placed otherwise for the warm manifest than listed here"
+            );
+        }
+    }
+
     /// An empty or blank variable chooses nothing, as its readers take it:
     /// the menu's choice is used at the start and the row is not shown as
     /// fixed by the environment.

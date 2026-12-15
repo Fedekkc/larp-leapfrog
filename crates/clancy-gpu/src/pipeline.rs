@@ -1038,6 +1038,13 @@ pub(crate) mod host;
 mod known;
 mod make;
 mod manifest;
+
+/// Whether a start with the variable `name` set otherwise keeps the warm
+/// manifest of the starts before it: true for one that reaches no title
+/// pipeline's description (the settings menu's test of its start options).
+pub fn keeps_warm_manifest(name: &str) -> bool {
+    !manifest::affects_blobs(std::ffi::OsStr::new(name))
+}
 pub(crate) mod samplers;
 
 /// Has the blobs' writer append to the lists of the title's creations
