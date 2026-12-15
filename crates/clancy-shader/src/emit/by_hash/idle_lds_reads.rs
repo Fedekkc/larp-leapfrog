@@ -52,6 +52,7 @@
     0xd2b169b82f67ec5b, // CS_RayPrePass_Alpha
     0xdd411d22d78b3625, // CS_GenerateRayBins
     0xdf3cf10a274e26ca, // CS_Emit_Static_Cylinder
+    0x06cf47dbd76827cd, // CS_Emit_Static_Sphere: idle lanes keep float bits as the read's address
     0xe24dff38794241ab, // CS_AmbientMapSkyClassified16
     0xeae3498e6553afa8, // CS_CalcRasterClassificationListCounts
     0xe798cc38df9dabc0, // CS_LightMapPropagate
