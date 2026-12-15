@@ -6,6 +6,8 @@
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`out`]: console lines that never panic when they cannot be written.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
+//! * [`processors`]: the processors the process may run on, and whether
+//!   they make a small processor.
 
 pub mod config;
 pub mod i18n;
@@ -13,6 +15,7 @@ pub mod logging;
 pub mod out;
 pub mod pad;
 pub mod policy;
+pub mod processors;
 pub mod runinfo;
 pub mod switch;
 

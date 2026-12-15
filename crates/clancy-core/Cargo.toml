@@ -12,6 +12,7 @@ anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 [features]
 # Lets `CLANCY_LOG` enable debug and trace output.
