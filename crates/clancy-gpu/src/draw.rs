@@ -2050,16 +2050,26 @@ impl Picks {
 }
 
 /// What the buffer view in slot `index` of `heap` reads, its host slot and copy made if they
-/// were not: whether there is such a view, and what the pass keeps of it.
+/// were not: whether there is such a view, and what the pass keeps of it. None for a slot the
+/// title freed that waits to go back to its pool (`HostHeap::buffer_slot_freeing`): it keeps
+/// what it read for the lists in flight that pick it, so the pass keeps its entry as it is, and
+/// the slot is named again when the hold ends.
 fn look_at(
     heap: &crate::descriptor::Heap,
     host: &crate::descriptor::host::HostHeap,
     index: u32,
-) -> (bool, Option<Picked>) {
+) -> Option<(bool, Option<Picked>)> {
+    if host.buffer_slot_held(index) {
+        return None;
+    }
     let handle = heap.handle(index);
     let view = handle.and_then(|handle| {
         crate::descriptor::host::HostHeap::looking_at(index, || host.mirror(index, handle, true))
     });
+    // (Freed and held since the check above: the making left it as it was.)
+    if view.is_none() && host.buffer_slot_held(index) {
+        return None;
+    }
     let now = match (&view, handle) {
         // The copy the slot shows (`buffer_copy`), not the one
         // the view's range alone would find.
@@ -2075,7 +2085,7 @@ fn look_at(
         }),
         _ => None,
     };
-    (view.is_some(), now)
+    Some((view.is_some(), now))
 }
 
 /// `CLANCY_HEAP_AHEAD`: the looks of [`State::heap_buffers`] made ahead of it by a thread of their
@@ -2141,8 +2151,9 @@ pub(crate) mod ahead {
             let from = picks.pending.len().saturating_sub(AT_ONCE);
             let slots = picks.pending.split_off(from);
             for &index in &slots {
-                let (_, now) = super::look_at(heap, host, index);
-                picks.update(index, now);
+                if let Some((_, now)) = super::look_at(heap, host, index) {
+                    picks.update(index, now);
+                }
             }
             LOOKED.fetch_add(slots.len() as u64, Ordering::Relaxed);
             more |= !picks.pending.is_empty();
@@ -4504,7 +4515,9 @@ impl State {
             #[cfg(feature = "diagnostics")]
             let swept = (n >= named)
                 .then(|| (host.buffer_changed(index), crate::descriptor::stage::seq(), crate::descriptor::ended_count()));
-            let (found, now) = look_at(heap, host, index);
+            let Some((found, now)) = look_at(heap, host, index) else {
+                continue;
+            };
             // Every 64 views while the device lives (a cheap query).
             if found
                 && alive
