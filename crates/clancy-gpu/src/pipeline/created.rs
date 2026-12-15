@@ -886,9 +886,20 @@ pub(crate) fn quads() -> HashSet<String> {
 /// The most drawn pipelines kept resident (`make::drawn_before`): each holds
 /// its driver code in memory for the run (some 150 to 200 KB of the host's and
 /// 70 KB of the card's each, measured on an RX 7800 XT), so a list that grows
-/// over many sessions would grow the memory with it. `CLANCY_DRAWN_CAP`
-/// changes it (0: no cap).
+/// over many sessions would grow the memory with it: 6,000 of them hold some
+/// 1 GB of the host's and 400 MB of the card's. That is the cap on a PC with
+/// less memory than [`UNCAPPED_FROM_GIB`]; on one with as much there is none,
+/// as there a pipeline dropped from the list was made again at its first draw
+/// (a hitch mid-drive) to save memory the PC has to spare. The commit guard
+/// still stops keeping them when Windows' commit headroom runs low
+/// (`make::refresh_drawn_commit_guard`). `CLANCY_DRAWN_CAP` changes it (0: no
+/// cap).
 const DRAWN_CAP: usize = 6000;
+
+/// The installed memory, in whole GiB as `super::total_ram_gib` reports it
+/// (rounded down: a PC sold with 24 GB reports 23), from which the drawn list
+/// is kept whole by default.
+const UNCAPPED_FROM_GIB: u64 = 23;
 
 /// The keys of the graphics pipelines draws of earlier runs asked for: the
 /// last [`DRAWN_CAP`] of the list, the ones first drawn most recently (the
@@ -897,7 +908,7 @@ pub(crate) fn drawn() -> HashSet<String> {
     super::blobs::dir()
         .and_then(|dir| std::fs::read(dir.join(DRAWN_FILE)).ok())
         .map_or_else(HashSet::new, |bytes| {
-            let cap = drawn_cap(std::env::var("CLANCY_DRAWN_CAP").ok().as_deref());
+            let cap = drawn_cap(std::env::var("CLANCY_DRAWN_CAP").ok().as_deref(), super::total_ram_gib());
             let latest = latest_drawn(&bytes, cap);
             if latest.len() < drawn_index(&bytes).0.len() {
                 tracing::info!(
@@ -910,11 +921,14 @@ pub(crate) fn drawn() -> HashSet<String> {
         })
 }
 
-/// `CLANCY_DRAWN_CAP`: unset or not a number [`DRAWN_CAP`]; 0 no cap.
-fn drawn_cap(value: Option<&str>) -> usize {
+/// `CLANCY_DRAWN_CAP`: 0 no cap, a number that cap; unset or not a number,
+/// no cap with `ram_gib` of [`UNCAPPED_FROM_GIB`] or more and [`DRAWN_CAP`]
+/// with less or unknown.
+fn drawn_cap(value: Option<&str>, ram_gib: Option<u64>) -> usize {
     match value.map(str::trim).and_then(|v| v.parse::<usize>().ok()) {
         Some(0) => usize::MAX,
         Some(n) => n,
+        None if ram_gib.is_some_and(|gib| gib >= UNCAPPED_FROM_GIB) => usize::MAX,
         None => DRAWN_CAP,
     }
 }
@@ -1425,10 +1439,24 @@ mod tests {
         assert!(latest_drawn(b"", 10).is_empty());
         // A torn last key is not one of them.
         assert_eq!(latest_drawn(b"aaa\nbb", 10), HashSet::from(["aaa".to_owned()]));
-        assert_eq!(drawn_cap(None), DRAWN_CAP);
-        assert_eq!(drawn_cap(Some(" 300 ")), 300);
-        assert_eq!(drawn_cap(Some("0")), usize::MAX);
-        assert_eq!(drawn_cap(Some("lots")), DRAWN_CAP);
+    }
+
+    #[test]
+    fn the_drawn_cap_is_lifted_from_24_gb_unless_asked() {
+        // Unknown memory, or less than a 24 GB PC reports: capped.
+        assert_eq!(drawn_cap(None, None), DRAWN_CAP);
+        assert_eq!(drawn_cap(None, Some(15)), DRAWN_CAP);
+        assert_eq!(drawn_cap(None, Some(22)), DRAWN_CAP);
+        // A 24 GB PC reports 23; 32 GB reports 31.
+        assert_eq!(drawn_cap(None, Some(23)), usize::MAX);
+        assert_eq!(drawn_cap(None, Some(31)), usize::MAX);
+        assert_eq!(drawn_cap(Some("lots"), Some(15)), DRAWN_CAP);
+        assert_eq!(drawn_cap(Some("lots"), Some(64)), usize::MAX);
+        // The variable wins either way.
+        assert_eq!(drawn_cap(Some(" 300 "), Some(64)), 300);
+        assert_eq!(drawn_cap(Some("6000"), Some(31)), 6000);
+        assert_eq!(drawn_cap(Some("0"), Some(8)), usize::MAX);
+        assert_eq!(drawn_cap(Some("0"), None), usize::MAX);
     }
 
     #[test]
