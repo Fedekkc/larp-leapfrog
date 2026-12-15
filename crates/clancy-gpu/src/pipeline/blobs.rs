@@ -261,6 +261,31 @@ fn blobs_switch(value: Option<&str>) -> bool {
 /// 818 compute pipelines of one run were refused the blobs an earlier run
 /// of another interface key had written under their names, and compiled
 /// for 5 s each at the load.
+/// The bytes at `at`, `len` of them; none for a null pointer, a length of
+/// 0, or one over `isize::MAX` (more than a slice can hold). The blob's
+/// pointer and size come from the driver unchecked: a null pointer with a
+/// nonzero size made a slice that is undefined behaviour and faults where
+/// it is read.
+///
+/// # Safety
+/// Where those checks pass, `at` points at `len` initialized bytes that
+/// stay readable and unmoved for `'a`.
+unsafe fn checked_bytes<'a>(at: *const u8, len: usize) -> &'a [u8] {
+    if at.is_null() || len == 0 || len > isize::MAX as usize {
+        return &[];
+    }
+    // SAFETY: as the caller guarantees, the checks above passed.
+    unsafe { std::slice::from_raw_parts(at, len) }
+}
+
+/// A blob's bytes while it is borrowed ([`checked_bytes`]): empty, which
+/// callers take as no blob, when its pointer or size cannot be a slice.
+fn blob_bytes(blob: &windows::Win32::Graphics::Direct3D::ID3DBlob) -> &[u8] {
+    // SAFETY: a live blob keeps its buffer readable and in place while it is
+    // alive (what `ID3DBlob` promises); the borrow ties the bytes to it.
+    unsafe { checked_bytes(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) }
+}
+
 fn vkd3d_host() -> Option<&'static str> {
     static HOST: OnceLock<Option<String>> = OnceLock::new();
     HOST.get_or_init(|| {
@@ -273,9 +298,7 @@ fn vkd3d_host() -> Option<&'static str> {
         };
         // SAFETY: a live pipeline; the header is copied out before the blob is let go.
         let header = unsafe { pso.GetCachedBlob() }.ok().and_then(|blob| {
-            // SAFETY: the blob's own bytes, alive until it is released.
-            let bytes =
-                unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()) };
+            let bytes = blob_bytes(&blob);
             // Version, vendor, device (12 bytes), a checksum of the
             // contents (4), then build, interface key and UUID (32).
             (bytes.len() >= 48).then(|| [&bytes[..12], &bytes[16..48]].concat())
@@ -1060,13 +1083,8 @@ fn pipeline_in<T>(
 fn cached_blob(pso: &ID3D12PipelineState) -> windows::core::Result<Arc<[u8]>> {
     // SAFETY: a live pipeline; the blob is copied out before it is released.
     let blob = unsafe { pso.GetCachedBlob()? };
-    let size = unsafe { blob.GetBufferSize() };
-    if size == 0 {
-        return Ok(Arc::from([]));
-    }
-    // SAFETY: the nonempty blob owns these bytes until it is released.
-    let bytes = unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), size) };
-    Ok(Arc::from(bytes))
+    // (empty: nothing is kept, as for a blob of no bytes)
+    Ok(Arc::from(blob_bytes(&blob)))
 }
 
 /// What the writer is given.

@@ -606,3 +606,18 @@ fn a_pipeline_refused_from_its_blob_for_memory_is_made_without_it() {
     assert_eq!(asked.into_inner(), [true, false]);
     await_persistence(&store, BLOB_B);
 }
+
+#[test]
+fn blob_bytes_that_cannot_be_a_slice_are_none() {
+    let bytes = b"a cached pipeline";
+    // SAFETY: every case but the last is refused before the pointer is
+    // read; the last reads `bytes`, which has that many.
+    unsafe {
+        assert!(checked_bytes(std::ptr::null(), 0).is_empty());
+        assert!(checked_bytes(std::ptr::null(), 4096).is_empty());
+        assert!(checked_bytes(bytes.as_ptr(), 0).is_empty());
+        assert!(checked_bytes(bytes.as_ptr(), isize::MAX as usize + 1).is_empty());
+        assert!(checked_bytes(bytes.as_ptr(), usize::MAX).is_empty());
+        assert_eq!(checked_bytes(bytes.as_ptr(), bytes.len()), bytes);
+    }
+}
