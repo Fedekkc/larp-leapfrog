@@ -8,7 +8,7 @@ Use the global `--lang <TAG>` option to choose the display language for a comman
 
 | Command | Description |
 |---|---|
-| `clancy.exe run "<game_exe>" --execute [--console series-x\|series-s] [--stream-budget <MB>] [--card-budget <MB>]` | Runs the title (normally invoked via `series-s.cmd` / `series-x.cmd`). `--stream-budget` caps memory for streamed textures and geometry. `--card-budget` caps the GPU memory budget used by the layer at the lower of the requested and system budgets. Each accepts 1 to 1,048,576 MiB and overrides its saved setting. |
+| `clancy.exe run "<game_exe>" --execute [--console series-x\|series-s] [--stream-budget <MB>] [--card-budget <MB>]` | Runs the title (normally invoked via `series-s.cmd` / `series-x.cmd`). `--stream-budget` sets the budget for streamed textures and geometry: the pool starts there and, like the automatic budget, grows while refused with the card under its target, up to the title's own budget (3977 MB as Series S, 6236 MB as Series X); one at or above the title's own changes nothing. `--card-budget` caps the GPU memory budget used by the layer at the lower of the requested and system budgets. Each accepts 1 to 1,048,576 MiB and overrides its saved setting. |
 | `clancy.exe nv-profile` | Shows the current NVIDIA driver shader heap (`0x001ABC0F`) setting for `clancy.exe` (no Admin needed). |
 | `clancy.exe nv-profile --mb 2048` *(or `1024`)* | Creates/updates the `"Clancy (shader heap)"` NVIDIA driver profile (run from **Administrator** PowerShell/CMD). |
 | `clancy.exe nv-profile --remove` | Removes the `"Clancy (shader heap)"` NVIDIA profile (requires Administrator). |

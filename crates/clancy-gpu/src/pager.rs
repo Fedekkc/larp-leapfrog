@@ -395,7 +395,9 @@ fn lowered_category(own_category: u64, asked: u64, own: u64) -> u64 {
 /// that call's arguments, and no hand-out comes before it. A budget is a
 /// multiple of 64 KiB, as the title counts its use (a small page is
 /// refused where the use equals the budget). Only lower: one at or above
-/// the title's leaves the title's.
+/// the title's leaves the title's, which is the most the pool takes, and says
+/// so once ([`above_own_line`]). Either kind of lowered budget, asked for or
+/// automatic, is elastic from there ([`set_elastic`]).
 fn lower_budget() {
     let asked = ASKED.load(Relaxed) & !0xFFFF;
     let from = if asked != 0 { BUDGET_ASKED } else { BUDGET_AUTO };
@@ -424,12 +426,7 @@ fn lower_budget() {
     // SAFETY: the title's pool budget, eight bytes in its mapped image.
     let own = unsafe { (t.budget as *const u64).read_volatile() };
     if own == 0 || asked >= own {
-        tracing::warn!(
-            asked_mb = asked >> 20,
-            title_mb = own >> 20,
-            "streamed memory: the budget asked for ({}) is not below the title's, which stays",
-            source
-        );
+        tracing::warn!(asked_mb = asked >> 20, title_mb = own >> 20, "{}", above_own_line(asked, own, source));
         return;
     }
     let mut categories = [[0u64; 2]; CATEGORIES];
@@ -449,12 +446,7 @@ fn lower_budget() {
     OWN.store(own, Relaxed);
     LOWERED.store(asked, Relaxed);
     BUDGET_FROM.store(from, Relaxed);
-    if from == BUDGET_AUTO {
-        let arena = (ARENA[1].load(Relaxed) as u64) & !0xFFFF;
-        ELASTIC_MOST.store(own.min(arena).max(asked), Relaxed);
-        ELASTIC_BASE.store(asked, Relaxed);
-        ELASTIC_NOW.store(asked, Relaxed);
-    }
+    set_elastic(asked, own, (ARENA[1].load(Relaxed) as u64) & !0xFFFF);
     let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
     tracing::info!(
         "streamed memory: the title's pool budget lowered from {} MB to {} MB ({}), its category budgets from {} MB to {} MB",
@@ -464,6 +456,30 @@ fn lower_budget() {
         mb(0),
         mb(1)
     );
+}
+
+/// The line said once where the budget `asked` for (bytes, from `source`) is
+/// not under the title's `own`: nothing is lowered, and nothing raises the pool
+/// past the title's own budget either, which the title's pager is held to. On a
+/// 12 GB card a budget asked for above the title's 6236 MB changed nothing: the
+/// pool used about 3.4 GB of it.
+fn above_own_line(asked: u64, own: u64, source: &str) -> String {
+    format!(
+        "streamed memory: the budget asked for ({source}, {} MB) is not below the title's own pool budget of {} MB, \
+         which stays: the pool never takes more than the title's own budget, so a raise above it is ignored",
+        asked >> 20,
+        own >> 20
+    )
+}
+
+/// The elastic budget of a pool budget lowered to `lowered` from the title's
+/// `own`, in an arena of `arena` bytes: it starts at the lowered one and may
+/// rise to the title's own within the arena ("The elastic budget"), whether
+/// the lowered one was asked for at launch or set for the card.
+fn set_elastic(lowered: u64, own: u64, arena: u64) {
+    ELASTIC_MOST.store(own.min(arena).max(lowered), Relaxed);
+    ELASTIC_BASE.store(lowered, Relaxed);
+    ELASTIC_NOW.store(lowered, Relaxed);
 }
 
 /// The arena `[base, base + len)` was reserved (in place of
@@ -1646,8 +1662,11 @@ static REFUSED_FOR_BUDGET: AtomicU64 = AtomicU64::new(0);
 // toward the lowered one, never under what the pool holds then: a budget
 // lowered under the pool's use had the title retry tens of thousands of
 // times a frame and shed slowly (`crate::cardmem` module comment), one at its
-// use refuses only what is new, as at any budget. Only for the budget set
-// automatically for this card: one the launch asked for stands.
+// use refuses only what is new, as at any budget. A budget the launch asked
+// for (`--stream-budget`) is elastic as the automatic one, to the same bounds:
+// it is where the pool starts and the least it comes back to, not a cap. Past
+// the title's own budget nothing rises: the title's pager is held to it, and
+// a refusal at it is said once ([`elastic_step`]).
 //
 // The card's use counts the free space in the texture heaps (`crate::texheap`),
 // which the pool's next textures are placed in before any heap is made: on a
@@ -1665,6 +1684,8 @@ static ELASTIC_MOST: AtomicU64 = AtomicU64::new(0);
 /// raises. Out of the pause the title's budget rests at it ([`rest_budget`]), so a
 /// loan's repayment never takes back the elastic rise. Written under the title's lock.
 static ELASTIC_NOW: AtomicU64 = AtomicU64::new(0);
+/// Whether a refusal at the elastic budget's most was said ([`elastic_step`]).
+static ELASTIC_TOP_SAID: AtomicBool = AtomicBool::new(false);
 /// Refusals for the budget at the last step, and frames since one.
 static ELASTIC_SEEN: AtomicU64 = AtomicU64::new(0);
 static ELASTIC_CALM_FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -1746,8 +1767,18 @@ fn elastic_step(total: u64, card: u64, room: u64, target: u64) -> Option<u64> {
         ELASTIC_CALM_FRAMES.fetch_add(1, Relaxed) + 1
     };
     let now = ELASTIC_NOW.load(Relaxed).max(base);
+    let most = ELASTIC_MOST.load(Relaxed);
     let (used, _) = title_use();
-    let next = elastic_next(now, base, ELASTIC_MOST.load(Relaxed), used, refused, calm, card, room, target);
+    if refused > 0 && now >= most && !ELASTIC_TOP_SAID.swap(true, Relaxed) {
+        tracing::info!(
+            refused,
+            used_mb = used >> 20,
+            "streamed memory: the pool is refused at the title's own budget of {} MB, which the elastic budget does \
+             not rise past (a budget asked for above it is ignored)",
+            most >> 20
+        );
+    }
+    let next = elastic_next(now, base, most, used, refused, calm, card, room, target);
     if next == now {
         return None;
     }
@@ -2704,6 +2735,7 @@ mod tests {
         ELASTIC_NOW.store(0, Relaxed);
         ELASTIC_SEEN.store(0, Relaxed);
         ELASTIC_CALM_FRAMES.store(0, Relaxed);
+        ELASTIC_TOP_SAID.store(false, Relaxed);
         unarm_lend();
         crate::cardmem::set_room(Some(4096 * MIB));
         serial
@@ -2777,6 +2809,38 @@ mod tests {
         assert_eq!(elastic_step(200, card, 0, target), None);
         Locked::take().settle();
         assert_eq!(T_BUDGET.load(Relaxed), 3000 * MIB + 2 * ELASTIC_STEP);
+    }
+
+    /// A budget asked for at launch is elastic as the automatic one, to the same
+    /// bounds; one at or above the title's lowers nothing and says why.
+    #[test]
+    fn an_asked_budget_rises_as_the_automatic_one_up_to_the_titles_own() {
+        let _serial = title_of_statics(2800 * MIB, 2800 * MIB);
+        set_elastic(2800 * MIB, 3977 * MIB, 4096 * MIB);
+        assert_eq!(ELASTIC_MOST.load(Relaxed), 3977 * MIB);
+        let (card, target) = (5000 * MIB, 7147 * MIB);
+        let mut total = 0;
+        let mut budget = 2800 * MIB;
+        while let Some(next) = {
+            total += 1000;
+            T_USED.store(T_BUDGET.load(Relaxed), Relaxed);
+            elastic_step(total, card, 0, target)
+        } {
+            assert_eq!(next, (budget + ELASTIC_STEP).min(3977 * MIB));
+            assert_eq!(T_BUDGET.load(Relaxed), next);
+            budget = next;
+        }
+        // At the title's own, and no further.
+        assert_eq!(budget, 3977 * MIB);
+        assert!(ELASTIC_TOP_SAID.load(Relaxed));
+        // Within the arena where that is the smaller.
+        set_elastic(2800 * MIB, 3977 * MIB, 3200 * MIB);
+        assert_eq!(ELASTIC_MOST.load(Relaxed), 3200 * MIB);
+        // A raise above the title's own: the line says it is ignored.
+        let line = above_own_line(8000 * MIB, 6236 * MIB, "--stream-budget");
+        assert!(line.contains("--stream-budget, 8000 MB"), "{line}");
+        assert!(line.contains("6236 MB"), "{line}");
+        assert!(line.contains("a raise above it is ignored"), "{line}");
     }
 
     /// A loan made in the streaming pause is repaid down to the elastic budget
