@@ -168,4 +168,5 @@ pub const SWITCHES: &[&str] = &[
 /// Switches of the translation added since the 1.7.6 manifest: part of what a kept translation
 /// was made with only when set, so that, unset (their default), the host's settings and with them
 /// every player's kept translations stay as they were.
-pub const LATER_SWITCHES: &[&str] = &["CLANCY_CLAMP_HDR", "CLANCY_MEMORY_40BIT", "CLANCY_RT_TMIN"];
+pub const LATER_SWITCHES: &[&str] =
+    &["CLANCY_CLAMP_HDR", "CLANCY_MEMORY_40BIT", "CLANCY_PS_KEEP_WATERFALL", "CLANCY_RT_TMIN"];

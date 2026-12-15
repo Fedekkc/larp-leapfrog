@@ -94,6 +94,10 @@ pub fn host_settings() -> String {
     put("coherent_views", &flag(lower::coherent_views_enabled()));
     put("loop_exit", &flag(super::loop_exit()));
     put("join_edges", &flag(super::join_edges()));
+    // Only where on (by the host or the switch), so every other host's settings stay as they were.
+    if lower::ps_keep_waterfall() {
+        put("ps_keep_waterfall", &1);
+    }
     let nonuniform: Vec<String> = lower::heap_nonuniform_programs().iter().map(|h| format!("{h:016x}")).collect();
     put("heap_nonuniform", &nonuniform.join(","));
     put("no_live_quads", &super::no_live_quads_key().unwrap_or_default());

@@ -2844,6 +2844,56 @@ pub fn host_nvidia() -> bool {
     HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The host's default for [`ps_keep_waterfall`] ([`set_ps_keep_waterfall_default`]).
+static PS_KEEP_WATERFALL_DEFAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`ps_keep_waterfall`], whatever the host and environment say.
+    pub(crate) static TEST_PS_KEEP_WATERFALL: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tells the translator whether pixel programs keep the console's waterfall loops unless the
+/// environment says otherwise: set by the host device, on for AMD RDNA 1 under Windows.
+pub fn set_ps_keep_waterfall_default(on: bool) {
+    PS_KEEP_WATERFALL_DEFAULT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a pixel program keeps the console compiler's waterfall loop around a heap entry it
+/// picks per lane (`resource::track`'s offset reads) instead of having it folded into one access
+/// through a non-uniform heap index.
+///
+/// Why: AMD's Windows driver for RDNA 1 (RX 5000, amdxc64) hangs the device (`0x887A0006`, no
+/// page fault) on a pixel program whose `createHandleFromHeap` takes a non-uniform index that
+/// feeds an implicit-LOD sample: the waterfall loop the driver builds for it never ends. Kept,
+/// the console's own bounded loop reads one entry per pass, the same in every active lane, so
+/// the handle is uniform. Each lane still samples its own entry; derivatives inside that loop are
+/// what the console's code had, which RDNA 1 runs.
+///
+/// Default from [`set_ps_keep_waterfall_default`]; `CLANCY_PS_KEEP_WATERFALL=1|on|true` or
+/// `0|off|false` overrides (read once).
+pub fn ps_keep_waterfall() -> bool {
+    #[cfg(test)]
+    if let Some(keep) = TEST_PS_KEEP_WATERFALL.get() {
+        return keep;
+    }
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| ps_keep_waterfall_asked(std::env::var("CLANCY_PS_KEEP_WATERFALL").ok().as_deref()));
+    asked.unwrap_or_else(|| PS_KEEP_WATERFALL_DEFAULT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `CLANCY_PS_KEEP_WATERFALL` as an override: `None` (the host's default) unset or unread.
+fn ps_keep_waterfall_asked(value: Option<&str>) -> Option<bool> {
+    let value = value?.trim();
+    if ["1", "on", "true"].iter().any(|v| value.eq_ignore_ascii_case(v)) {
+        Some(true)
+    } else if ["0", "off", "false"].iter().any(|v| value.eq_ignore_ascii_case(v)) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Whether a program of `stage` adds the host's zero to its user-data rows: on NVIDIA, in the
 /// stages of a graphics pipeline (`super::shader::USER_ZERO`); compute programs and other
 /// GPUs read their rows as before.
@@ -17282,6 +17332,156 @@ mod int_image_load_tests {
             (false, HwStage::Cs, false),
         ] {
             assert_eq!(super::user_zero_for(nvidia, stage), wanted, "nvidia {nvidia}, {stage:?}");
+        }
+    }
+
+    #[test]
+    fn the_keep_waterfall_switch_overrides_the_host_default() {
+        for (value, asked) in [
+            (None, None),
+            (Some(""), None),
+            (Some("maybe"), None),
+            (Some("1"), Some(true)),
+            (Some(" ON "), Some(true)),
+            (Some("true"), Some(true)),
+            (Some("0"), Some(false)),
+            (Some("Off"), Some(false)),
+            (Some(" false"), Some(false)),
+        ] {
+            assert_eq!(super::ps_keep_waterfall_asked(value), asked, "{value:?}");
+        }
+    }
+
+    /// A program that loads a texel through the console's waterfall loop over a heap entry
+    /// picked per lane (each lane's byte offset into the table in v1), as `stage`, translated
+    /// with [`super::ps_keep_waterfall`] at `keep`: what resource tracking proved, the DXIL, and
+    /// the heap handles made (sampler, non-uniform).
+    fn lower_offset_waterfall(stage: HwStage, keep: bool) -> (resource::Resources, Vec<u8>, Vec<(bool, bool)>) {
+        const VCC_LO: u32 = 106;
+        const EXEC_LO: u8 = 126;
+        let mut words = vec![s_mov_b32(1, 0x80)];
+        if stage == HwStage::Cs {
+            words.push(s_mov_b32(5, 0x80));
+            words.extend_from_slice(&s_load_dwordx4(8, 4));
+        }
+        words.extend_from_slice(&vop3(0x365, 0, 193, 128, 0)); // v_mbcnt_lo_u32_b32 v0, -1, 0
+        words.push(vop2(0x1A, 1, 0, 128 + 5)); // v_lshlrev_b32 v1, 5, v0: 32 bytes a lane
+        words.push(vop1(0x001, 2, 128)); // v_mov_b32 v2, 0
+        words.push(vop1(0x001, 3, 128)); // v_mov_b32 v3, 0
+        words.push(s_mov_b32(20, EXEC_LO)); // s_mov_b32 s20, exec_lo
+        let top = words.len();
+        words.push(vop1(0x002, 22, 256 + 1)); // v_readfirstlane_b32 s22, v1
+        words.push(0x7C00_0000 | 0xC2 << 17 | 1 << 9 | 22); // v_cmp_eq_u32 vcc_lo, s22, v1
+        words.push(0xBE80_0000 | 21 << 16 | 0x3C << 8 | VCC_LO); // s_and_saveexec_b32 s21, vcc_lo
+        // s_load_dwordx8 s[12:19], s[0:1], s22
+        words.extend_from_slice(&[0x3D << 26 | 0x03 << 18 | 12 << 6, 22 << 25]);
+        words.extend_from_slice(&image_load_2d(4, 2, 12, 0xF));
+        words.push(0x8000_0000 | 0x12 << 23 | (EXEC_LO as u32) << 16 | 21 << 8 | EXEC_LO as u32); // s_xor_b32 exec_lo, exec_lo, s21
+        let back = -((words.len() + 1 - top) as i16);
+        words.push(0xBF80_0000 | 9 << 16 | u32::from(back as u16)); // s_cbranch_execnz top
+        words.push(s_mov_b32(EXEC_LO, 20)); // s_mov_b32 exec_lo, s20
+        let table = |user_data, slot| RootParam {
+            root: RootType::Table,
+            table_offset_dwords: 0,
+            sgprs: 1,
+            base_register: 0,
+            user_data,
+            slot,
+        };
+        let view = |kind, dwords, user_data, slot| UsedResource {
+            kind,
+            root: RootType::Table,
+            table_offset_dwords: 0,
+            lower_bound: 0,
+            stride: 0,
+            dwords,
+            user_data,
+            slot,
+        };
+        let (layout, used, io, outputs) = if stage == HwStage::Ps {
+            words.extend_from_slice(&[0xF800_180F, 0x0706_0504, S_ENDPGM]); // exp mrt0 v4..v7
+            let target = super::SigElement {
+                name: "SV_Target".into(),
+                index: 0,
+                kind: 16,
+                comp: 9,
+                interp: 0,
+                row: Some(0),
+                col: 0,
+                cols: 4,
+                usage: 15,
+                half: false,
+            };
+            let io = StageIo::Ps {
+                inputs: Vec::new(),
+                input_addr: 0,
+                db_shader_control: 0,
+                cb_shader_mask: 0xf,
+                patches: Vec::new(),
+            };
+            (vec![table(0, 0)], vec![view(ResourceType::Srv, 8, 0, 0)], io, vec![target])
+        } else {
+            words.extend_from_slice(&buffer_store_dword(4, 8, 0));
+            words.push(S_ENDPGM);
+            let io = StageIo::Cs(ComputeIo {
+                rsrc2: 7 << 1,
+                threads: [32, 1, 1],
+            });
+            let used = vec![view(ResourceType::Srv, 8, 0, 0), view(ResourceType::Uav, 4, 4, 1)];
+            (vec![table(0, 0), table(4, 1)], used, io, Vec::new())
+        };
+        let native = NativeProgram {
+            stage,
+            wave64: false,
+            vgprs: 8,
+            layout,
+            used,
+            io,
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        super::TEST_PS_KEEP_WATERFALL.set(Some(keep));
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let stage_io = io::raise(&p, &native).expect("io::raise");
+        super::super::shader::HEAP_HANDLES.with(|h| h.borrow_mut().clear());
+        let lowered = super::lower(&super::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &stage_io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs,
+            prims: Vec::new(),
+            mesh_stride: 0,
+        });
+        super::TEST_PS_KEEP_WATERFALL.set(None);
+        let handles = super::super::shader::HEAP_HANDLES.with(|h| h.borrow().clone());
+        (res, lowered.expect("lower").dxil, handles)
+    }
+
+    #[test]
+    fn a_pixel_program_keeps_its_waterfall_loop_where_asked() {
+        // Folded (the default): one access through a non-uniform heap index.
+        let (res, folded, handles) = lower_offset_waterfall(HwStage::Ps, false);
+        assert!(!res.waterfall.loads.is_empty() && !res.waterfall.compares.is_empty());
+        assert!(handles.iter().any(|&(_, nonuniform)| nonuniform), "{handles:?}");
+        // Kept: the loop stays, and every heap handle is uniform.
+        let (res, kept, handles) = lower_offset_waterfall(HwStage::Ps, true);
+        assert!(res.waterfall.loads.is_empty() && res.waterfall.compares.is_empty());
+        assert!(!handles.is_empty() && handles.iter().all(|&(_, nonuniform)| !nonuniform), "{handles:?}");
+        assert_ne!(folded, kept);
+        // A compute program is folded either way.
+        let (res, compute, handles) = lower_offset_waterfall(HwStage::Cs, true);
+        assert!(!res.waterfall.loads.is_empty());
+        assert!(handles.iter().any(|&(_, nonuniform)| nonuniform), "{handles:?}");
+        if let Ok(mut v) =
+            super::super::validator::Validator::load(super::super::validator::Validator::default_path().as_deref())
+        {
+            for mut dxil in [folded, kept, compute] {
+                v.validate(&mut dxil).expect("validates");
+            }
         }
     }
 

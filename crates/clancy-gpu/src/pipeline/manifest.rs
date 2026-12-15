@@ -575,6 +575,11 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     // under another mode must not be reused.
     hash.update(&float_bits.to_le_bytes());
     hash.update(&[u8::from(clancy_shader::emit::host_nvidia())]);
+    // Pixel programs keeping their waterfall loops (AMD RDNA 1 under Windows), only where on so
+    // other hosts' identities stay as they were.
+    if clancy_shader::emit::ps_keep_waterfall() {
+        hash.update(b"ps_keep_waterfall");
+    }
     // Functions returning from one block (under Wine), as the shader cache hashes it.
     hash.update(&[u8::from(clancy_shader::emit::single_return())]);
     hash.update(&clancy_shader::emit::shader_opt().to_le_bytes());

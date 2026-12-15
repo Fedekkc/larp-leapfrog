@@ -136,8 +136,8 @@ pub fn host_is_amd_now() -> bool {
 
 pub use lower::{
     bvh_fences_enabled, clamp_hdr_enabled, coherent_views_enabled, heap_first_lane, heap_first_lane_enabled,
-    heap_nonuniform_programs, host_float_bits, host_nvidia, host_uses_wave32, quad_live_on, set_host_amd,
-    set_host_max_wave, set_host_nvidia, set_host_rdna2,
+    heap_nonuniform_programs, host_float_bits, host_nvidia, host_uses_wave32, ps_keep_waterfall, quad_live_on,
+    set_host_amd, set_host_max_wave, set_host_nvidia, set_host_rdna2, set_ps_keep_waterfall_default,
 };
 pub use rect::rect_list_gs;
 pub use shader::{

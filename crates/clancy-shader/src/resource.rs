@@ -354,14 +354,19 @@ pub fn track(
         out.waterfall.reads.extend(proof.reads);
     }
     // Unproven, an offset read stays the first lane's (one uniform entry),
-    // which is what the hardware reads outside a waterfall loop.
-    for (block, (accesses, mut reads, loads)) in offset_at {
-        reads.sort_unstable();
-        reads.dedup();
-        if let Ok(proof) = t.waterfall(block, &accesses, &reads) {
-            out.waterfall.compares.extend(proof.compares);
-            out.waterfall.reads.extend(proof.reads);
-            out.waterfall.loads.extend(loads);
+    // which is what the hardware reads outside a waterfall loop. A pixel
+    // program on a host where folding them hangs the driver keeps them all
+    // as loops (`emit::lower::ps_keep_waterfall`): each pass then reads one
+    // entry, the same in every active lane.
+    if !(stage == HwStage::Ps && crate::emit::ps_keep_waterfall()) {
+        for (block, (accesses, mut reads, loads)) in offset_at {
+            reads.sort_unstable();
+            reads.dedup();
+            if let Ok(proof) = t.waterfall(block, &accesses, &reads) {
+                out.waterfall.compares.extend(proof.compares);
+                out.waterfall.reads.extend(proof.reads);
+                out.waterfall.loads.extend(loads);
+            }
         }
     }
     out.lane_copied = t.lane_copied.take();

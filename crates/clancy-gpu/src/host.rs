@@ -3047,6 +3047,15 @@ fn create() -> windows::core::Result<Host> {
         };
         let rdna2 = is_amd && crate::amdgen::rdna2_workarounds(generation, byte_offset_views);
         clancy_shader::emit::set_host_rdna2(rdna2);
+        let keep_waterfall =
+            crate::amdgen::keep_ps_waterfall(is_amd, on_wine(), generation, barycentrics_supported(&device));
+        clancy_shader::emit::set_ps_keep_waterfall_default(keep_waterfall);
+        if clancy_shader::emit::ps_keep_waterfall() {
+            tracing::info!(
+                default = keep_waterfall,
+                "shader translation: pixel programs keep the console's waterfall loops over per-lane heap entries (CLANCY_PS_KEEP_WATERFALL; RX 5000 under Windows hangs on the folded form)"
+            );
+        }
         if is_amd {
             let driver = adapter
                 .as_ref()
