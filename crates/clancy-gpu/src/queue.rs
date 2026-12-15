@@ -778,6 +778,9 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
         clancy_tracy::title_thread_name("title: submits");
+        // Lists translated off the title's threads (`CLANCY_DEFER_LISTS`)
+        // are done before anything is taken from them.
+        crate::list::settle_all(lists);
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
         #[cfg(feature = "diagnostics")]
         crate::passes::submitted(
