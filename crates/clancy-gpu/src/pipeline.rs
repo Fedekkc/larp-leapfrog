@@ -64,6 +64,9 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// A replaced program's own translation, made only once the host has
+    /// refused a pipeline with the replacement ([`Shader::unreplaced`]).
+    unreplaced: OnceLock<Option<Translated>>,
 }
 
 impl std::fmt::Debug for Shader {
@@ -112,6 +115,7 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
                 container: Arc::from(bytes),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                unreplaced: OnceLock::new(),
             })
         })
         .clone()
@@ -267,6 +271,38 @@ impl Shader {
         )
     }
 
+    /// For a program whose code is a replacement's, the translator's own
+    /// code for it, made on first use and kept: what a pipeline runs once
+    /// the host has refused it with the replacement
+    /// (`host::HostPipeline::new`). `None` for a program that is not
+    /// replaced, and for one that does not translate.
+    pub(crate) fn unreplaced(&self) -> Option<&Translated> {
+        if !self.translated()?.replaced {
+            return None;
+        }
+        timed(&self.unreplaced, || {
+            let zone = clancy_tracy::zone!("shader translation (replacement refused)", "{} {}", self.stage, self.hash);
+            let done = translate(&self.container, false);
+            drop(zone);
+            match done {
+                Ok(t) => {
+                    KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    KEPT[3].fetch_add(t.host.dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                    Some(t)
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        stage = self.stage,
+                        hash = %self.hash,
+                        error = %e,
+                        "shader: its replacement was refused by the host and it does not translate either"
+                    );
+                    None
+                }
+            }
+        })
+    }
+
     /// A pixel program's quad mask variant, made on first use: its translation
     /// that begins by killing the pixels the draw's quad sample mask leaves out
     /// and is depth-tested after it runs
@@ -366,9 +402,12 @@ fn depth_first(container: &[u8]) -> bool {
 
 /// The pixel stage of the quad mask variant of a pipeline that has none, for
 /// its first stage `first` (`clancy_shader::emit::quad_mask_ps`): it reads
-/// nothing of the title's and stores nothing.
-pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
-    let host = match clancy_shader::emit::quad_mask_ps(&first.translated()?.host.dxil) {
+/// nothing of the title's and stores nothing. With `unreplaced`, made to
+/// match the first stage's own translation rather than its replacement
+/// ([`Shader::unreplaced`]), whose outputs may differ.
+pub(crate) fn quad_mask_stage(first: &Shader, unreplaced: bool) -> Option<Arc<Shader>> {
+    let source = if unreplaced { first.unreplaced()? } else { first.translated()? };
+    let host = match clancy_shader::emit::quad_mask_ps(&source.host.dxil) {
         Ok(host) => host,
         Err(e) => {
             tracing::warn!(first = %first.hash, error = %e, "quad mask variant: no pixel stage made");
@@ -389,10 +428,11 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
     Some(Arc::new(Shader {
         stage: "pixel",
         // (not a program's hash: nothing is found by it)
-        hash: format!("{}-quad-mask", first.hash),
+        hash: format!("{}-quad-mask{}", first.hash, if unreplaced { "-unreplaced" } else { "" }),
         container: Arc::from([]),
         translated,
         quad: OnceLock::new(),
+        unreplaced: OnceLock::new(),
     }))
 }
 

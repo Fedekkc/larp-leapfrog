@@ -393,6 +393,9 @@ pub(crate) struct Stage {
     pub(crate) heap_structures: bool,
     /// The stage runs its program's quad mask variant (`Shader::quad_translated`).
     pub(crate) quad: bool,
+    /// The stage runs its program's own translation in place of its
+    /// replacement, which the host refused (`Shader::unreplaced`).
+    pub(crate) unreplaced: bool,
     /// What a bind reads of the stage's program ([`Plan`]).
     pub(crate) plan: Plan,
 }
@@ -545,9 +548,29 @@ impl Plan {
 
 impl Stage {
     pub(crate) fn translated(&self) -> &Translated {
-        if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
-            .expect("host pipelines are made from translated shaders")
+        stage_translation(&self.shader, self.quad, self.unreplaced).expect("host pipelines are made from translated shaders")
     }
+}
+
+/// What a stage runs of `s`: its quad mask variant, its own translation in
+/// place of a refused replacement, or its translation.
+fn stage_translation(s: &Shader, quad: bool, unreplaced: bool) -> Option<&Translated> {
+    if quad {
+        s.quad_translated()
+    } else if unreplaced {
+        s.unreplaced()
+    } else {
+        s.translated()
+    }
+}
+
+/// Whether a pipeline the host refused is made again with its programs'
+/// own translations in place of their replacements: only when the host
+/// refused it (not when its making was passed over or it never reached
+/// the host), when one of its programs is replaced, and while the device
+/// is still there (a lost device refuses every pipeline).
+fn retry_unreplaced(refused: bool, replaced: bool, device_healthy: bool) -> bool {
+    refused && replaced && device_healthy
 }
 
 pub(crate) struct HostPipeline {
@@ -840,7 +863,44 @@ impl HostPipeline {
     /// A host pipeline for vertex and pixel shaders with the graphics
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
+    ///
+    /// A replacement (`crate::shader_replace`) the host refuses, its code
+    /// or its interface, used to cost the pipeline: its draws were dropped
+    /// for the whole run. The pipeline is then made again from the
+    /// programs' own translations, which the replacement stood in for.
     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
+        let refused = std::cell::Cell::new(false);
+        if let Some(made) = Self::make(shaders, g, quad, false, &refused) {
+            return Some(made);
+        }
+        // (no translation is made again for a pipeline the host never saw)
+        if !refused.get() {
+            return None;
+        }
+        let replaced = shaders.iter().any(|s| s.translated().is_some_and(|t| t.replaced) && s.unreplaced().is_some());
+        // SAFETY: a plain query of a live device.
+        let healthy = host().is_some_and(|h| unsafe { h.device.GetDeviceRemovedReason() }.is_ok());
+        if !retry_unreplaced(refused.get(), replaced, healthy) {
+            return None;
+        }
+        tracing::warn!(?shaders, "host pipeline: refused with a shader replacement, made again from the translations");
+        let made = Self::make(shaders, g, quad, true, &std::cell::Cell::new(false));
+        if made.is_none() {
+            tracing::warn!(?shaders, "host pipeline: refused from the translations as well");
+        }
+        made
+    }
+
+    /// [`HostPipeline::new`]'s pipeline, with `unreplaced` from the
+    /// translations of replaced programs; `refused` is set when the host
+    /// refused its root signature or the pipeline.
+    fn make(
+        shaders: &[Arc<Shader>],
+        g: Option<&GraphicsState>,
+        quad: bool,
+        unreplaced: bool,
+        refused: &std::cell::Cell<bool>,
+    ) -> Option<HostPipeline> {
         let _zone = clancy_tracy::zone!("host pipeline", "{shaders:?}");
         // For the report when the host device is removed: what this thread
         // has on disk from here on.
@@ -861,12 +921,15 @@ impl HostPipeline {
             );
         }
         let mesh = find("mesh");
+        // Whether a stage runs its program's own translation: on the second
+        // attempt, for a replaced program (a quad mask variant never is).
+        let unreplaced_of = |s: &Shader, quad: bool| unreplaced && !quad && s.translated().is_some_and(|t| t.replaced);
         if quad && compute.is_some() {
             return refuse("a quad mask variant of a compute pipeline", shaders);
         }
         // The variant's pixel stage where the pipeline has none.
         let quad_stage = match (quad, find("pixel"), mesh.or(find("vertex"))) {
-            (true, None, Some(first)) => Some(super::quad_mask_stage(first)?),
+            (true, None, Some(first)) => Some(super::quad_mask_stage(first, unreplaced_of(first, false))?),
             _ => None,
         };
         // Each stage, and whether it runs its program's quad mask variant.
@@ -886,11 +949,8 @@ impl HostPipeline {
         if mesh.is_some() && !host()?.mesh_shaders() {
             return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
         }
-        fn translation(s: &Shader, quad: bool) -> Option<&Translated> {
-            if quad { s.quad_translated() } else { s.translated() }
-        }
         for &(s, _, quad) in &stages {
-            translation(s, quad)?;
+            stage_translation(s, quad, unreplaced_of(s, quad))?;
         }
         let host = host()?;
 
@@ -904,7 +964,8 @@ impl HostPipeline {
         // Where the driver keeps the static samplers (`super::samplers`).
         let mut places = Vec::new();
         for &(shader, visibility, quad) in &stages {
-            let translated = translation(shader, quad)?;
+            let unreplaced = unreplaced_of(shader, quad);
+            let translated = stage_translation(shader, quad, unreplaced)?;
             let t = &translated.host;
             let mut stage = Stage {
                 shader: shader.clone(),
@@ -914,8 +975,10 @@ impl HostPipeline {
                 root_uavs: Vec::new(),
                 walks_listed: !t.root_srvs.iter().any(|&s| clancy_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(clancy_shader::emit::sites::listed),
-                heap_structures: crate::shader_replace::heap_structures(&shader.hash),
+                // (the replacement's: not when its program's own code runs)
+                heap_structures: !unreplaced && crate::shader_replace::heap_structures(&shader.hash),
                 quad,
+                unreplaced,
                 plan: Plan::of(translated),
             };
             let dwords = t.user_data_dwords();
@@ -1034,13 +1097,14 @@ impl HostPipeline {
             Ok(root) => root,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
+                refused.set(true);
                 return None;
             }
         };
         // Only names the cached blobs from here on.
         root_blob.extend(places);
         let code = |i: usize| {
-            stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)).map_or(
+            bound.get(i).map(Stage::translated).map_or(
                 D3D12_SHADER_BYTECODE::default(),
                 |t| D3D12_SHADER_BYTECODE {
                     pShaderBytecode: t.host.dxil.as_ptr().cast(),
@@ -1050,7 +1114,7 @@ impl HostPipeline {
         };
         // The same code as bytes for the pipeline's name on disk, borrowed
         // (a stage's DXIL runs to hundreds of kilobytes).
-        let dxil = |i: usize| code_slice(stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)));
+        let dxil = |i: usize| code_slice(bound.get(i).map(Stage::translated));
         if compute.is_some() {
             let wants_omm = crate::rt_hw::omm_pipelines()
                 && (bound[0].plan.structures || bound[0].heap_structures);
@@ -1103,6 +1167,7 @@ impl HostPipeline {
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                     host.log_messages();
+                    refused.set(true);
                     return None;
                 }
             };
@@ -1161,6 +1226,7 @@ impl HostPipeline {
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host mesh pipeline: refused");
                     host.log_messages();
+                    refused.set(true);
                     return None;
                 }
             };
@@ -1192,8 +1258,8 @@ impl HostPipeline {
         // fall back on what `draw` does for rectangles.
         let mut rect_gs = None;
         if g.topology.0 == RECTANGLES {
-            let ps = stages.get(1).and_then(|&(s, _, quad)| translation(s, quad));
-            let vs = &stages[0].0.translated()?.host.dxil;
+            let ps = bound.get(1).map(Stage::translated);
+            let vs = &bound[0].translated().host.dxil;
             match clancy_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
                 Ok(gs) => rect_gs = Some(gs),
                 Err(e) => tracing::warn!(error = %e, ?shaders, "rectangle geometry stage: not made, the draws fall back"),
@@ -1280,6 +1346,7 @@ impl HostPipeline {
             Fallback::Refused(e) => {
                 tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                 host.log_messages();
+                refused.set(true);
                 return None;
             }
         };
@@ -1840,5 +1907,97 @@ mod quad_mask_tests {
     fn the_default_state_does_not_take_the_quad_mask() {
         // Topology undefined and no depth format: not prewarmed.
         assert!(!GraphicsState::default().takes_quad_mask());
+    }
+}
+
+#[cfg(test)]
+mod unreplaced_tests {
+    use super::{Shader, Stage, Translated, retry_unreplaced, stage_translation};
+    use std::sync::{Arc, OnceLock};
+
+    fn translated(tag: u8, replaced: bool) -> Translated {
+        Translated {
+            host: clancy_shader::emit::HostShader {
+                stage: clancy_shader::HwStage::Ps,
+                dxil: vec![0x44, 0x58, 0x42, 0x43, tag],
+                user_data: Vec::new(),
+                samplers: Vec::new(),
+                static_samplers: Vec::new(),
+                root_cbvs: Vec::new(),
+                root_srvs: Vec::new(),
+                root_uavs: Vec::new(),
+                root_indexed_views: Vec::new(),
+                half_views: Vec::new(),
+                half_accesses: 0,
+                lds_meetings: [0, 0],
+                constant_reads: Vec::new(),
+                slot_views: Vec::new(),
+            },
+            used: Vec::new(),
+            stores: false,
+            stores_by_address: false,
+            stores_images: false,
+            threads: None,
+            replaced,
+            kills: false,
+        }
+    }
+
+    /// A pixel shader whose translation is `first`, and whose own
+    /// translation (behind a replacement) is `own` if given.
+    fn shader(first: Translated, own: Option<Translated>) -> Arc<Shader> {
+        let (translated, unreplaced) = (OnceLock::new(), OnceLock::new());
+        let _ = translated.set(Some(first));
+        if let Some(own) = own {
+            let _ = unreplaced.set(Some(own));
+        }
+        Arc::new(Shader {
+            stage: "pixel",
+            hash: "00000000000000aa".to_owned(),
+            container: Arc::from([]),
+            translated,
+            quad: OnceLock::new(),
+            unreplaced,
+        })
+    }
+
+    #[test]
+    fn a_refused_replacement_is_made_again_only_on_a_healthy_device() {
+        assert!(retry_unreplaced(true, true, true));
+        // Passed over or never at the host, no replacement, or a lost device.
+        assert!(!retry_unreplaced(false, true, true));
+        assert!(!retry_unreplaced(true, false, true));
+        assert!(!retry_unreplaced(true, true, false));
+    }
+
+    #[test]
+    fn a_stage_without_its_replacement_runs_its_own_translation() {
+        let s = shader(translated(1, true), Some(translated(2, false)));
+        assert_eq!(stage_translation(&s, false, false).unwrap().host.dxil[4], 1);
+        assert_eq!(stage_translation(&s, false, true).unwrap().host.dxil[4], 2);
+        let stage = Stage {
+            shader: s.clone(),
+            user_data: None,
+            root_cbvs: Vec::new(),
+            root_srvs: Vec::new(),
+            root_uavs: Vec::new(),
+            walks_listed: false,
+            heap_structures: false,
+            quad: false,
+            unreplaced: true,
+            plan: super::Plan::of(s.unreplaced().unwrap()),
+        };
+        assert!(!stage.translated().replaced);
+        assert!(std::ptr::eq(stage.translated(), s.unreplaced().unwrap()));
+    }
+
+    #[test]
+    fn a_program_that_is_not_replaced_has_no_other_translation() {
+        // Not replaced: nothing is translated again, even with a cell set.
+        let s = shader(translated(1, false), Some(translated(2, false)));
+        assert!(s.unreplaced().is_none());
+        // Replaced, with a container that does not translate: none either.
+        let s = shader(translated(1, true), None);
+        assert!(s.unreplaced().is_none());
     }
 }
