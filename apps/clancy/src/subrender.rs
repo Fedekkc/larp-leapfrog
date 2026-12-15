@@ -619,19 +619,27 @@ fn tag_stub(s: &Subrender) -> Vec<u8> {
     stub
 }
 
+/// The recording threads a small processor runs at most, unasked
+/// ([`unasked`]).
+const SMALL_THREADS: usize = 6;
+
 /// The recording threads to run, if more than the build's: what
-/// `CLANCY_SUBRENDER_WORKERS` asks for, else `most`.
+/// `CLANCY_SUBRENDER_WORKERS` asks for, else [`unasked`].
 fn asked(most: usize) -> Option<usize> {
     let Ok(text) = std::env::var("CLANCY_SUBRENDER_WORKERS") else {
-        // On an RX 9000 card (RDNA 4) the added threads made every lit window of the towers go
-        // dark together for a frame every few seconds at night; with the title's own five they
-        // do not (a player's RX 9060 XT; the same on RX 9070 XT cards). `CLANCY_SUBRENDER_WORKERS`
-        // still asks for more there.
-        if most > BUILT && clancy_gpu::amdgen::first_card_is_rdna4() {
+        let rdna4 = most > BUILT && clancy_gpu::amdgen::first_card_is_rdna4();
+        if rdna4 {
             tracing::info!("recording threads: the title's own {BUILT} on an RX 9000 card (more made the towers' lit windows blink at night; CLANCY_SUBRENDER_WORKERS asks for more)");
-            return None;
         }
-        return (most > BUILT).then_some(most);
+        let small = clancy_core::processors::small();
+        let threads = unasked(most, rdna4, small);
+        if small && threads.is_some_and(|n| n < most) {
+            tracing::info!(
+                "recording threads: {SMALL_THREADS} on 12 logical processors or fewer, not {most} \
+                 (CLANCY_SUBRENDER_WORKERS asks for more)"
+            );
+        }
+        return threads;
     };
     match text.trim().parse::<usize>() {
         Ok(n) if n == BUILT => None,
@@ -641,6 +649,22 @@ fn asked(most: usize) -> Option<usize> {
             None
         }
     }
+}
+
+/// The recording threads to run unasked, if more than the build's: `most`,
+/// but [`SMALL_THREADS`] at most on a `small` processor, where each one
+/// more takes a core from the title's other threads; the build's own on an
+/// RX 9000 card (`rdna4`). There the added threads made every lit window
+/// of the towers go dark together for a frame every few seconds at night;
+/// with the title's own five they do not (a player's RX 9060 XT; the same
+/// on RX 9070 XT cards). `CLANCY_SUBRENDER_WORKERS` still asks for more on
+/// either.
+fn unasked(most: usize, rdna4: bool, small: bool) -> Option<usize> {
+    if rdna4 {
+        return None;
+    }
+    let threads = if small { most.min(SMALL_THREADS) } else { most };
+    (threads > BUILT).then_some(threads)
 }
 
 /// Gives the title in the image at `base` the recording threads
@@ -802,4 +826,26 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
     patch("async compute's switch", s.async_compute.rva, s.async_compute.old, &with_last(&s.async_compute, &[0]))?;
     patch("the count", s.count.rva, s.count.old, &with_last(&s.count, &(threads as u32).to_le_bytes()))?;
     Ok(s.replay.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUILT, SMALL_THREADS, unasked};
+
+    #[test]
+    fn a_small_processor_runs_six_recording_threads_unasked() {
+        assert_eq!(unasked(8, false, true), Some(SMALL_THREADS));
+        assert_eq!(unasked(8, false, false), Some(8));
+        // Fewer than six to be had: those.
+        assert_eq!(unasked(6, false, true), Some(6));
+        assert_eq!(unasked(BUILT + 1, false, false), Some(BUILT + 1));
+    }
+
+    #[test]
+    fn the_build_s_own_on_an_rx_9000_card_or_with_none_added() {
+        for small in [true, false] {
+            assert_eq!(unasked(8, true, small), None);
+            assert_eq!(unasked(BUILT, false, small), None);
+        }
+    }
 }
