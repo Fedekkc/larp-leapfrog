@@ -346,6 +346,13 @@ impl Pending {
             || (made.is_some()
                 && retain_built_graphics(guarded, &GUARDED_BUILDS, &DRAWN_COMMIT_LOW, refresh_drawn_commit_guard));
         if made.is_none() || !self.release_if_unasked(keep_finished) {
+            // Before it is published: a draw that finds it made then finds
+            // the driver's work on it done too ([`warm_mesh`]).
+            if let Some(p) = made.as_ref()
+                && mesh_warm_wanted(p.mesh, on_worker(), holding_input(), mesh_warm())
+            {
+                warm_mesh(p);
+            }
             if world && keep_finished && made.is_some() {
                 WORLD_LOAD_KEPT.fetch_add(1, Ordering::Relaxed);
             }
@@ -3663,6 +3670,152 @@ impl Drop for Compile {
     }
 }
 
+/// Whether this thread is one of the pipeline workers ([`spawn_worker_slot`]):
+/// never a title thread making a pipeline it waits for ([`make_here`]).
+fn on_worker() -> bool {
+    WORKER_SLOT.try_with(std::cell::Cell::get).unwrap_or(usize::MAX) != usize::MAX
+}
+
+/// `CLANCY_MESH_WARM`: on unless an off word (`0`, `off`, `false`, `no`).
+fn parse_mesh_warm(value: Option<&str>) -> bool {
+    parse_keep_drawn_pipelines(value)
+}
+
+fn mesh_warm() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_mesh_warm(std::env::var("CLANCY_MESH_WARM").ok().as_deref());
+        if !on {
+            tracing::info!("pipelines: mesh pipelines made in play are not used once ahead of their first draw (CLANCY_MESH_WARM=0)");
+        }
+        on
+    })
+}
+
+/// Whether a kept pipeline is used once ahead of its first draw
+/// ([`warm_mesh`]): a mesh one, made by a worker, in play (not while the title
+/// is held at its menu, where nearly all are made only for their blobs and
+/// the time is the hold's), with the switch on.
+fn mesh_warm_wanted(mesh: bool, worker: bool, holding: bool, on: bool) -> bool {
+    mesh && worker && !holding && on
+}
+
+thread_local! {
+    /// A worker's own list for [`warm_mesh`] (closed between uses, never
+    /// executed), and the two shader-visible heaps of one descriptor each
+    /// that are set on it before a root signature (ours index the heaps
+    /// directly, so a heap must be set first).
+    static WARM_LIST: std::cell::RefCell<Option<WarmList>> = const { std::cell::RefCell::new(None) };
+}
+
+struct WarmList {
+    list: windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList6,
+    heaps: [Option<windows::Win32::Graphics::Direct3D12::ID3D12DescriptorHeap>; 2],
+}
+
+impl WarmList {
+    /// A new list, open on one of this thread's allocators, and its heaps.
+    fn new(
+        device: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
+    ) -> windows::core::Result<(crate::allocators::Lease, WarmList)> {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::core::Interface;
+        let heap = |kind| {
+            let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+                Type: kind,
+                NumDescriptors: 1,
+                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                NodeMask: 0,
+            };
+            // SAFETY: plain object creation.
+            unsafe { device.CreateDescriptorHeap::<ID3D12DescriptorHeap>(&desc) }
+        };
+        let heaps = [Some(heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)?), Some(heap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)?)];
+        let (lease, list) = crate::allocators::create(crate::allocators::DIRECT, device)?;
+        match list.cast::<ID3D12GraphicsCommandList6>() {
+            Ok(list) => Ok((lease, WarmList { list, heaps })),
+            Err(e) => {
+                // SAFETY: our own open list, closed with nothing recorded.
+                let _ = unsafe { list.Close() };
+                lease.closed();
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Mesh pipelines used once ahead of their first draw, and the µs it took.
+static MESH_WARMED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Uses the mesh pipeline `p` once, on the worker that made it, in a list of
+/// the worker's own that is closed and never executed, so that the driver
+/// finishes it here. A driver leaves part of a mesh pipeline's compile to its
+/// first use in a list: a pipeline the title made in play was finished inside
+/// the first `DispatchMesh` with it on a title thread, a frame of 0.8 s and
+/// one of 2.9 s. Recorded: the heaps (before the root signature, which
+/// indexes them directly), the root signature, the pipeline and one group.
+/// Nothing is executed, so the root arguments, targets and views a real draw
+/// needs do not have to be there; the list is reset onto an allocator at the
+/// next use and its allocator lease given back at once (a closed list that
+/// never runs does not hold its allocator).
+fn warm_mesh(p: &HostPipeline) {
+    let Some(host) = crate::host::host() else { return };
+    let began = Instant::now();
+    let warmed = WARM_LIST
+        .try_with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let opened = match slot.take() {
+                Some(warm) => {
+                    use windows::core::Interface;
+                    warm.list
+                        .cast::<windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList>()
+                        .and_then(|list| crate::allocators::open(crate::allocators::DIRECT, &list))
+                        .map(|lease| (lease, warm))
+                }
+                None => WarmList::new(&host.device),
+            };
+            let (lease, warm) = match opened {
+                Ok(opened) => opened,
+                Err(e) => {
+                    tracing::debug!(error = %e, "pipelines: no list to use a mesh pipeline once on");
+                    return false;
+                }
+            };
+            // SAFETY: the worker's own open list, closed below and never
+            // executed; the heaps, root signature and pipeline are live.
+            let closed = unsafe {
+                warm.list.SetDescriptorHeaps(&warm.heaps);
+                warm.list.SetGraphicsRootSignature(&p.root);
+                warm.list.SetPipelineState(&p.pso);
+                warm.list.DispatchMesh(1, 1, 1);
+                warm.list.Close()
+            };
+            lease.closed();
+            drop(lease);
+            if let Err(e) = closed {
+                tracing::debug!(error = %e, "pipelines: the list a mesh pipeline was used once on did not close");
+                return false;
+            }
+            *slot = Some(warm);
+            true
+        })
+        .unwrap_or(false);
+    if !warmed {
+        return;
+    }
+    let us = u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let n = MESH_WARMED[0].fetch_add(1, Ordering::Relaxed) + 1;
+    let total = MESH_WARMED[1].fetch_add(us, Ordering::Relaxed) + us;
+    if n <= 8 || n.is_power_of_two() || us >= 100_000 {
+        tracing::info!(
+            warmed = n,
+            this_ms = us / 1000,
+            ms_so_far = total / 1000,
+            "pipelines: a mesh pipeline made in play was used once on its worker ahead of its first draw"
+        );
+    }
+}
+
 /// Installs the handler for the driver's compiler crashing (AMD's does on an
 /// RX 9070 XT, and not on the same pipelines in every run: an access of the
 /// first pages in `amdxc64.dll`, clancy #208) and the thread that deals with
@@ -4698,6 +4851,23 @@ mod tests {
         assert!(!parse_hold_drawn(Some("1")));
         assert!(parse_hold_drawn(Some("drawn")));
         assert!(parse_hold_drawn(Some(" Drawn ")));
+    }
+
+    #[test]
+    fn mesh_pipelines_are_used_once_only_by_a_worker_in_play() {
+        assert!(parse_mesh_warm(None));
+        assert!(parse_mesh_warm(Some("1")));
+        assert!(!parse_mesh_warm(Some(" OFF ")));
+        assert!(!parse_mesh_warm(Some("0")));
+        assert!(mesh_warm_wanted(true, true, false, true));
+        // Not a vertex pipeline, not a title thread, not in the menu's hold,
+        // not when switched off.
+        assert!(!mesh_warm_wanted(false, true, false, true));
+        assert!(!mesh_warm_wanted(true, false, false, true));
+        assert!(!mesh_warm_wanted(true, true, true, true));
+        assert!(!mesh_warm_wanted(true, true, false, false));
+        // This test's thread is no worker.
+        assert!(!on_worker());
     }
 
     #[test]
