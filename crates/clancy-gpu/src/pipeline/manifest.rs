@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 80] = [
+const RUNTIME_ONLY: [&str; 81] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -106,6 +106,9 @@ const RUNTIME_ONLY: [&str; 80] = [
     "CLANCY_FG_BACKEND",
     "CLANCY_PRIORITY",
     "CLANCY_MMCSS",
+    // How high the title's own threads may run (`clancy_hle`'s `placement`):
+    // thread priorities, not the title's pipelines.
+    "CLANCY_TITLE_PRIORITY_CAP",
     "CLANCY_AUDIO_LOCK",
     "CLANCY_KEEP_DISPLAY_ON",
     "CLANCY_TITLE_GUARDS",

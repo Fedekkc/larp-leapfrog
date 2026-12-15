@@ -57,6 +57,9 @@
 //!   traces.) A host that cannot give each console processor
 //!   a core of its own gets no placement.
 //! - `free`: nothing is bound and no mask is passed on.
+//!
+//! The title's `SetThreadPriority` is this module's too, for how high its
+//! threads run ([`SetThreadPriority`], `CLANCY_TITLE_PRIORITY_CAP`).
 #![allow(non_snake_case)]
 // Title code calls this through its import table, passing pointers the real
 // API would trust.
@@ -565,6 +568,55 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// `THREAD_PRIORITY_ABOVE_NORMAL`.
+const ABOVE_NORMAL: i32 = 1;
+/// `THREAD_PRIORITY_TIME_CRITICAL`.
+const TIME_CRITICAL: i32 = 15;
+
+/// A title image's priority for a thread, held at above normal at most
+/// ([`capped`]) unless `CLANCY_TITLE_PRIORITY_CAP=0`. The title lifts some of
+/// its threads to highest; on the console each has cores set apart for it,
+/// but on a PC of few cores they take the processor from the threads the
+/// title waits on in a frame, and the frame waits on threads that cannot run
+/// (on a 6-core PC, 13 to 28 % of frames over 50 ms; 2 % with the cap).
+/// Time critical passes as asked: it is the level of the title's audio mixer
+/// (`apu`), which must not run late, and a thread cannot be told for the
+/// title's audio at the call (it names its threads, if at all, apart).
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
+    set(thread, if priority_cap() { capped(priority) } else { priority })
+}
+
+/// `priority` held at above normal at most: highest (and the levels between
+/// it and time critical, which a process of a normal class cannot have)
+/// become above normal. Time critical, the lower levels and the background
+/// mode's begin and end (`0x10000`, `0x20000`) pass as they are.
+fn capped(priority: i32) -> i32 {
+    if priority > ABOVE_NORMAL && priority < TIME_CRITICAL { ABOVE_NORMAL } else { priority }
+}
+
+/// `CLANCY_TITLE_PRIORITY_CAP`, read at the title's first call.
+fn priority_cap() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_priority_cap(std::env::var_os("CLANCY_TITLE_PRIORITY_CAP").as_deref());
+        if on {
+            tracing::info!(
+                "thread priority: the title's threads run at above normal at most (time critical kept, for its \
+                 audio); CLANCY_TITLE_PRIORITY_CAP=0 passes its priorities on as asked"
+            );
+        }
+        on
+    })
+}
+
+/// On unless `0` / `off` (or another off word).
+fn parse_priority_cap(value: Option<&std::ffi::OsStr>) -> bool {
+    let off = ["0", "off", "false", "no"];
+    let words = ["0", "off", "false", "no", "1", "on", "true", "yes"];
+    !clancy_core::switch::word_in("CLANCY_TITLE_PRIORITY_CAP", value, &words).is_some_and(|w| off.contains(&w))
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -574,14 +626,46 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-processtopology-*",
             "api-ms-win-core-processthreads-*",
         ],
-        exports: vec![hle_export!(SetThreadGroupAffinity), hle_export!(SetThreadAffinityMask), hle_export!(CreateThread)],
+        exports: vec![
+            hle_export!(SetThreadGroupAffinity),
+            hle_export!(SetThreadAffinityMask),
+            hle_export!(CreateThread),
+            hle_export!(SetThreadPriority),
+        ],
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CONSOLE_PROCESSORS, Mode, Placed, current_thread, largest_cache_mask, mask_of, mask_placed, parse_mode, placed};
+    use super::{
+        CONSOLE_PROCESSORS, Mode, Placed, capped, current_thread, largest_cache_mask, mask_of, mask_placed, parse_mode,
+        parse_priority_cap, placed,
+    };
     use std::ffi::OsStr;
+
+    #[test]
+    fn the_title_s_priorities_are_held_at_above_normal_but_time_critical() {
+        // Highest, and the levels only a realtime class has.
+        for asked in 2..15 {
+            assert_eq!(capped(asked), 1, "{asked}");
+        }
+        // Time critical (the audio mixer's), the lower levels and the background mode.
+        for asked in [15, 1, 0, -1, -2, -15, 0x10000, 0x20000] {
+            assert_eq!(capped(asked), asked, "{asked}");
+        }
+    }
+
+    #[test]
+    fn the_priority_cap_is_on_unless_turned_off() {
+        let cap = |v: &str| parse_priority_cap(Some(OsStr::new(v)));
+        assert!(parse_priority_cap(None), "unset");
+        for on in ["1", "on", " TRUE ", "", "x"] {
+            assert!(cap(on), "{on:?}");
+        }
+        for off in ["0", "off", " Off\r", "false", "no"] {
+            assert!(!cap(off), "{off:?}");
+        }
+    }
 
     /// A mask of `SetThreadAffinityMask` is placed as one of `SetThreadGroupAffinity`: only
     /// translated in `title`, not passed on in the others, and no processor passed as it is.
