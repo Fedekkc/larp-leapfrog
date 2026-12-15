@@ -773,11 +773,12 @@ pub(crate) fn stall_guard_off() -> bool {
 /// Runs `f` with [`stall_guard_off`]; says whether the program was still left at 64 lanes
 /// ([`note_still_wide`]).
 pub(crate) fn without_stall_guard<R>(f: impl FnOnce() -> R) -> (R, bool) {
-    let before = STALL_GUARD_OFF.replace(true);
-    let wide = STILL_WIDE.replace(false);
-    let r = f();
-    STALL_GUARD_OFF.set(before);
-    (r, STILL_WIDE.replace(wide))
+    crate::setting::with(&STALL_GUARD_OFF, true, || {
+        crate::setting::with(&STILL_WIDE, false, || {
+            let r = f();
+            (r, STILL_WIDE.get())
+        })
+    })
 }
 
 /// The program translated under [`without_stall_guard`] is left at 64 lanes all the same.
@@ -787,10 +788,7 @@ pub(crate) fn note_still_wide() {
 
 /// Runs `f` with [`gone_on`] for the program being translated on this thread.
 pub(crate) fn with_gone<R>(on: bool, f: impl FnOnce() -> R) -> R {
-    let before = GONE.replace(on);
-    let r = f();
-    GONE.set(before);
-    r
+    crate::setting::with(&GONE, on, f)
 }
 
 /// The natural loops of a reducible graph: per header, the blocks of its loop (the header,
@@ -1411,6 +1409,28 @@ fn members(set: &RegSet) -> impl Iterator<Item = Reg> + '_ {
         word += 1;
         bits = *set.get(word)?;
     })
+}
+
+#[cfg(test)]
+#[test]
+fn the_translation_modes_are_put_back_after_a_panic() {
+    let unwound = |f: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err();
+    assert!(unwound(&|| with_gone(true, || panic!("gone"))));
+    assert!(!gone_on());
+    STILL_WIDE.set(true);
+    assert!(unwound(&|| {
+        without_stall_guard(|| {
+            note_still_wide();
+            panic!("stall guard")
+        });
+    }));
+    assert!(!stall_guard_off());
+    assert!(STILL_WIDE.get(), "the earlier note stays");
+    STILL_WIDE.set(false);
+    // A normal return still says whether the program stayed wide.
+    assert_eq!(without_stall_guard(|| { note_still_wide(); 7 }), (7, true));
+    assert_eq!(without_stall_guard(|| 8), (8, false));
+    assert!(!STILL_WIDE.get() && !stall_guard_off());
 }
 
 #[cfg(test)]

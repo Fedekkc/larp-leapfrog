@@ -162,7 +162,38 @@ impl Pending {
     /// choice is made under the queue's lock, where a first ask queues it
     /// ([`start`]): an ask before the choice is seen by it, and one after
     /// finds the pipeline not queued.
+    ///
+    /// A panic in the making (the translator's, ours) is caught here: the
+    /// pipeline stands as not made, its waiters are woken, and the worker
+    /// goes on with the next one. Uncaught, it ended the worker's thread
+    /// with the pipeline never answered, and every thread that waited for
+    /// it (a title thread at a draw among them) waited for good.
     fn make(&self) {
+        self.guarded(|| self.make_unguarded());
+    }
+
+    /// Runs `make`, the making of this pipeline, catching a panic out of it
+    /// ([`Pending::panicked`]).
+    fn guarded(&self, make: impl FnOnce()) {
+        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)) {
+            self.panicked(panic.as_ref());
+        }
+    }
+
+    /// After a panic out of [`Pending::make_unguarded`]: answers the
+    /// pipeline (not made, unless it was answered before the panic), drops
+    /// what the thread kept of its description and wakes its waiters.
+    fn panicked(&self, panic: &(dyn std::any::Any + Send)) {
+        let why = super::panic_message(panic);
+        forget_described();
+        let (lock, done) = &DONE;
+        let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let answered_now = self.made.set(None).is_ok();
+        done.notify_all();
+        tracing::error!(pipeline = %self.key, shaders = ?self.shaders, answered_now, why, "pipeline: making it panicked; it stands as not made");
+    }
+
+    fn make_unguarded(&self) {
         if self.made.get().is_some() {
             return;
         }
@@ -4063,6 +4094,56 @@ mod tests {
         // Never fewer than 2, and memory never raises the count.
         assert_eq!(default_workers_for(1, Some(7)), 2);
         assert_eq!(default_workers_for(4, Some(127)), 3);
+    }
+
+    /// A panic out of a pipeline's making answers it (not made) and wakes
+    /// the thread that waits for it; the worker's next pipeline is made.
+    #[test]
+    fn a_panic_while_making_wakes_the_waiter_and_the_worker_goes_on() {
+        let p = pending("compute", "panics while made");
+        let next = pending("compute", "made after it");
+        let (ready, waiting) = std::sync::mpsc::channel();
+        let waiter = {
+            let p = p.clone();
+            std::thread::spawn(move || {
+                let (lock, done) = &DONE;
+                let held = lock.lock().unwrap_or_else(|e| e.into_inner());
+                ready.send(()).unwrap();
+                let held = done
+                    .wait_timeout_while(held, Duration::from_secs(30), |_| p.made.get().is_none())
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+                drop(held);
+                p.made.get().is_some()
+            })
+        };
+        waiting.recv().unwrap();
+        let next_made = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let (p, next, next_made) = (p.clone(), next.clone(), next_made.clone());
+            std::thread::spawn(move || {
+                p.guarded(|| panic!("a translator bug"));
+                next.guarded(|| next_made.store(true, Ordering::Relaxed));
+            })
+        };
+        assert!(waiter.join().unwrap(), "the waiter was not told");
+        worker.join().expect("the worker's thread survives");
+        assert!(matches!(p.made.get(), Some(None)));
+        assert!(next_made.load(Ordering::Relaxed));
+        // One answered before the panic keeps its answer.
+        let answered = pending("compute", "answered, then panics");
+        let _ = answered.made.set(None);
+        answered.guarded(|| panic!("late"));
+        assert!(matches!(answered.made.get(), Some(None)));
+    }
+
+    #[test]
+    fn a_translator_panic_is_a_translation_error() {
+        let failed = super::super::panic_as_error::<()>(|| panic!("index out of range"));
+        assert_eq!(failed, Err("the translator panicked: index out of range".to_owned()));
+        let failed = super::super::panic_as_error::<()>(|| std::panic::panic_any(7u32));
+        assert_eq!(failed, Err("the translator panicked: (no message)".to_owned()));
+        assert_eq!(super::super::panic_as_error(|| Ok(3)), Ok(3));
     }
 
     fn pending(stage: &'static str, name: &str) -> Arc<Pending> {

@@ -450,8 +450,30 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
 }
 
 /// The translation of `container`, or with `quad_masked` its quad mask variant
-/// (`clancy_shader::emit::translate_quad_masked`).
+/// (`clancy_shader::emit::translate_quad_masked`). A panic in the translator
+/// is an error like any other: the program does not translate (its cell
+/// keeps that answer, so it is not tried again), and the thread, a pipeline
+/// worker or a title thread, goes on.
 fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
+    panic_as_error(|| translate_unguarded(container, quad_masked))
+}
+
+/// `f`'s result, or its panic as an error.
+fn panic_as_error<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|panic| Err(format!("the translator panicked: {}", panic_message(panic.as_ref()))))
+}
+
+/// What a caught panic said, if it said it as text.
+pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(no message)")
+}
+
+fn translate_unguarded(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
     use clancy_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();

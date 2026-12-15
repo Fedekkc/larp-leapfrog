@@ -711,9 +711,19 @@ pub(crate) fn on_disk(name: &str) -> bool {
 /// nothing of it ([`passed_over`]). For a pipeline made at the menu for
 /// its blob alone (`super::make`): at a start after the first, every one.
 pub(crate) fn unless_on_disk<T>(warming: bool, make: impl FnOnce() -> T) -> (T, bool) {
+    /// Leaves the thread not warming however `make` ends: one left warming
+    /// by a panic would pass over the next pipeline it makes for a draw.
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            WARMING.set((false, false));
+        }
+    }
     WARMING.set((warming, false));
+    let done = Done;
     let made = make();
-    let (_, passed) = WARMING.replace((false, false));
+    let (_, passed) = WARMING.get();
+    drop(done);
     (made, passed)
 }
 
