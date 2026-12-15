@@ -754,6 +754,25 @@ fn fits_apart(f: Figures, bytes: u64, stream_left: u64) -> bool {
     f.used.saturating_add(bytes).saturating_add(stream_left).saturating_add(APART_SLACK) <= f.target()
 }
 
+/// The room [`apart_still_fits`] leaves past the members and the use.
+pub(crate) const STAY_APART_SLACK: u64 = 1 << 29;
+
+/// Whether members that had memory of their own in the layout before keep it in the next one
+/// (a mode change in the world): the use now (the old members gone, `crate::poolheap`), them and
+/// [`STAY_APART_SLACK`] under the target. The stream is not counted again: the world is loaded,
+/// and what it streams on is what it streamed with the members apart. Weighed with
+/// [`apart_fits`] alone, a mode change in the world (RX 7800 XT, native to 0.77, 9.5 GB used of a
+/// 15.4 GB budget, 3.6 GB said left to stream) shared them, and the frames went from 13 ms on the
+/// GPU to 80-210 for the rest of the run; apart (`CLANCY_ALIAS_SHARE=0`) twelve mode changes kept
+/// 4-8 ms at 9.3 GB.
+pub(crate) fn apart_still_fits(bytes: u64) -> bool {
+    figures().is_some_and(|f| stays_apart(f, bytes))
+}
+
+fn stays_apart(f: Figures, bytes: u64) -> bool {
+    f.used.saturating_add(bytes).saturating_add(STAY_APART_SLACK) <= f.target()
+}
+
 #[test]
 fn the_wait_for_frees_ends_when_the_use_stands_or_at_its_most() {
     const MB: u64 = 1 << 20;
@@ -771,6 +790,22 @@ fn the_wait_for_frees_ends_when_the_use_stands_or_at_its_most() {
     assert_eq!(run(&[9000, 8000], 75), Some((9000, 8000, 2)));
     // No figures.
     assert_eq!(run(&[], 75), None);
+}
+
+#[test]
+fn members_apart_before_stay_apart_where_they_fit_without_the_stream() {
+    const MB: u64 = 1 << 20;
+    let card = |budget: u64, used: u64| Figures { budget: budget * MB, system: budget * MB, used: used * MB };
+    // RX 7800 XT, native to 0.77 in the world: 9547 MB used, 2751 MB of members, 3636 to stream.
+    let rx = card(15408, 9547);
+    assert!(!fits_apart(rx, 2751 * MB, 3636 * MB));
+    assert!(stays_apart(rx, 2751 * MB));
+    // The same card with other programs on it: a budget of 13346 MB, 9400 used.
+    assert!(stays_apart(card(13346, 9400), 2751 * MB));
+    // ... and 10500 used: shared.
+    assert!(!stays_apart(card(13346, 10500), 2751 * MB));
+    // An 8 GB card: shared.
+    assert!(!stays_apart(card(7270, 5500), 2751 * MB));
 }
 
 #[test]

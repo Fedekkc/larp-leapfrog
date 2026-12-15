@@ -150,6 +150,9 @@ static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 /// Of the layout made last: members, the bytes of a host copy each, the
 /// heaps' bytes.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// Whether the last layout weighed automatically gave its members memory of their own: the next
+/// keeps it where it still fits ([`crate::cardmem::apart_still_fits`]).
+static APART_BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A layout is laid out in a heap of a layout the title let go, where one
 /// is large enough, instead of a heap made anew; `CLANCY_ALIAS_REUSE=0`
@@ -366,11 +369,9 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
         if wait {
             crate::host::settle_now(crate::host::WHY_SYNC);
             // The memory of the targets the title let go of is freed once what used them has
-            // landed, a moment after the settle: a heap made before that is made over the
-            // budget, and the system puts it in the PC's memory, where it stays. An upscaler
-            // mode change at 12.5 of a 13.3 GB budget (RX 7800 XT, native to 0.77) made the new
-            // layout's 1.6 GB heap there: the frame went from 7 ms on the GPU to 60-78, 6 fps,
-            // for the rest of the run, with the card later at 11.4 GB of 15.4.
+            // landed, a moment after the settle: the next layout is weighed by the use with
+            // them gone (an upscaler mode change weighed it at 12.5 GB of a 13.3 GB budget, the
+            // card at 11.4 GB a second later), and a heap made then is made with the room.
             crate::cardmem::await_frees();
             if let Some(s) = state().as_mut() {
                 s.settled = placement;
@@ -690,7 +691,9 @@ fn lay_out(
     let own: u64 = ones.iter().map(|o| o.size).sum();
     if crate::cardmem::sharing() == crate::cardmem::Sharing::Auto {
         let shared: u64 = placed.iter().map(|t| t.iter().map(|p| p.1).max().unwrap_or(0)).sum();
-        let apart = crate::cardmem::apart_fits(own);
+        let before = APART_BEFORE.load(Relaxed);
+        let apart = crate::cardmem::apart_fits(own) || (before && crate::cardmem::apart_still_fits(own));
+        APART_BEFORE.store(apart, Relaxed);
         tracing::info!(
             members = ones.len(),
             own_mb = own >> 20,
@@ -698,6 +701,7 @@ fn lay_out(
             stream_left_mb = crate::pager::stream_left().unwrap_or(0) >> 20,
             used_mb = crate::cardmem::figures().map_or(0, |f| f.used >> 20),
             target_mb = crate::cardmem::figures().map_or(0, |f| f.target() >> 20),
+            apart_before = before,
             "alias pool: {} (CLANCY_ALIAS_SHARE unset: memory of their own where it fits with the stream and {} MB more)",
             if apart { "each member with memory of its own" } else { "members shared, their own does not fit" },
             crate::cardmem::APART_SLACK >> 20,
