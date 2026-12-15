@@ -625,6 +625,15 @@ pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
     menu_values(settings).remove(key)
 }
 
+/// Values of the menu's own file beside `settings`, for one pass over many keys (the start
+/// options): the file is read and parsed at the first lookup and kept for the ones after,
+/// rather than read anew for each key; a pass whose every key the environment or command
+/// line already gives does not read it at all.
+pub fn menu_reader(settings: &Path) -> impl Fn(&str) -> Option<String> + '_ {
+    let values = std::cell::LazyCell::new(move || menu_values(settings));
+    move |key| values.get(key).cloned()
+}
+
 /// The settings file's keys that are the layer's own and no option of the
 /// menu: `clancy run` reads them before the title starts ([`layer_value`]).
 pub const LAYER_KEYS: &[&str] = &["pipeline_cache_dir", "keep_graphics_pipelines"];
@@ -660,7 +669,28 @@ fn layer_value_in(text: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod layer_tests {
-    use super::{LAYER_KEYS, SETTINGS, file, layer_value, layer_value_in, menu_value};
+    use super::{LAYER_KEYS, SETTINGS, file, layer_value, layer_value_in, menu_reader, menu_value};
+
+    /// A reader takes the file as it is at its first lookup and keeps it; the next reader
+    /// reads it again.
+    #[test]
+    fn a_menu_reader_reads_the_file_at_its_first_lookup_and_keeps_it() {
+        let dir = std::env::temp_dir().join(format!("clancy-menu-reader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (settings, menu) = (dir.join("settings.ini"), dir.join("menu_style.ini"));
+        std::fs::write(&menu, "controls = pad\n").unwrap();
+        let value = menu_reader(&settings);
+        std::fs::write(&menu, "controls = mnk\nstream_budget = 512\n").unwrap();
+        let controls = value("controls");
+        std::fs::write(&menu, "stream_budget = 1024\n").unwrap();
+        let (budget, missing) = (value("stream_budget"), value("card_budget"));
+        let next = menu_reader(&settings)("stream_budget");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(controls.as_deref(), Some("mnk"));
+        assert_eq!(budget.as_deref(), Some("512"));
+        assert_eq!(missing, None);
+        assert_eq!(next.as_deref(), Some("1024"));
+    }
 
     #[test]
     fn a_layer_key_is_read_as_written_whatever_its_section() {
