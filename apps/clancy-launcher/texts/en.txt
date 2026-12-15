@@ -5,7 +5,7 @@ adv_show_note = Diagnostics, audio, weather, ray tracing, pipelines, processor p
 agility_missing = missing (required)
 all_pipes = Make every known pipeline at the start
 all_pipes_note = Fewer hitches; a slower start and more memory
-all_pipes_small = This holds over 1 GB of the graphics card's memory. On a card of 8 GB or less the game can go past what the card has and slow down: better off.
+all_pipes_small = Not available on graphics cards under 10 GB: it holds over 1 GB of the card's memory, and the game would go past what the card has and slow down.
 audio_lock = Keep the game's audio in memory
 audio_lock_note = For sound that crackles or stutters in long sessions; keeps up to 1 GB of RAM for it. Automatic: on with 24 GB of RAM or more
 b_check = Check now
@@ -366,6 +366,7 @@ resolution_note = Default: the game's own
 rt_omm = Opacity micromaps
 rt_omm_no = This graphics card cannot use them: they need DirectX ray tracing 1.2 with the hardware for it (GeForce RTX 40 or 50, with a recent driver). The game runs the same without them.
 rt_omm_note = On by default on cards that support it (DirectX ray tracing 1.2: GeForce RTX 40 or 50 with a recent driver); on other cards it does nothing. Off by default on the RTX 30, which has no hardware for them (CLANCY_RT_OMM=1 in More variables turns them on there). Leaves, fences and grilles have see-through parts; without micromaps the card stops on each ray that crosses them to test the texture. With them, a map made once per object already says which parts are solid and which are see-through, so the card settles it in its ray tracing hardware: less work in the ray-traced shadows and reflections of scenes with a lot of vegetation. The first start makes the ray tracing pipelines again. Read at the start.
+rtss_note = RivaTuner's overlay (MSI Afterburner) is running, and OptiScaler is in the game's folder: together they have stopped the picture when OptiScaler generates frames. Close RivaTuner, or set clancy.exe's 'Application detection level' to 'None' in it.
 save_backup = Back up saves before playing
 save_backup_note = Copies your saves into the backups folder before each start and keeps the last five (a few MB). Support > Saves opens the data folder; backups are beside it
 screen = Picture at the size of the screen

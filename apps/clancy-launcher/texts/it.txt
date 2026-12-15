@@ -5,7 +5,7 @@ adv_show_note = Diagnostica, audio, meteo, ray tracing, pipeline, priorità del 
 agility_missing = mancante (obbligatorio)
 all_pipes = Crea tutte le pipeline note all'avvio
 all_pipes_note = Meno scatti; avvio più lento e più memoria
-all_pipes_small = Occupa oltre 1 GB della memoria della scheda video. Su una scheda da 8 GB o meno il gioco può superare quella disponibile e rallentare: meglio disattivato.
+all_pipes_small = Non disponibile sulle schede video sotto i 10 GB: occupa oltre 1 GB della memoria della scheda, e il gioco supererebbe ciò che la scheda ha e rallenterebbe.
 audio_lock = Tieni l'audio del gioco in memoria
 audio_lock_note = Per l'audio che gracchia o scatta nelle sessioni lunghe; riserva fino a 1 GB di RAM. Automatico: attivo con 24 GB di RAM o più
 b_check = Controlla ora
@@ -365,6 +365,7 @@ resolution_note = Predefinita: quella del gioco
 rt_omm = Opacity micromaps
 rt_omm_no = Questa scheda video non può usarle: serve DirectX ray tracing 1.2 con l’hardware dedicato (GeForce RTX 40 o 50, con un driver recente). Il gioco funziona allo stesso modo senza.
 rt_omm_note = Attivo per impostazione predefinita sulle schede che lo supportano (DirectX ray tracing 1.2: GeForce RTX 40 o 50 con un driver recente); sulle altre schede non fa nulla. Disattivato per impostazione predefinita sulla RTX 30, che non ha hardware per questo (CLANCY_RT_OMM=1 in Altre variabili lo attiva lì). Foglie, recinzioni e grate hanno parti trasparenti; senza micromaps la scheda si ferma su ogni raggio che le attraversa per verificare la texture. Con le micromaps, una mappa fatta una volta per oggetto dice già quali parti sono piene e quali trasparenti, e la scheda lo risolve nel suo hardware di ray tracing: meno lavoro per ombre e riflessi in ray tracing nelle scene con molta vegetazione. Il primo avvio ricrea le pipeline di ray tracing. Letto all'avvio.
+rtss_note = L'overlay di RivaTuner (MSI Afterburner) è aperto e OptiScaler è nella cartella del gioco: insieme hanno bloccato l'immagine quando OptiScaler genera fotogrammi. Chiudi RivaTuner, oppure imposta in esso 'Application detection level' su 'None' per clancy.exe.
 save_backup = Backup dei salvataggi prima di giocare
 save_backup_note = Copia i tuoi salvataggi nella cartella backups prima di ogni avvio e conserva gli ultimi cinque (pochi MB). Supporto > Salvataggi apre la cartella data; i backup sono lì accanto
 screen = Immagine alle dimensioni dello schermo

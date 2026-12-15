@@ -5,7 +5,7 @@ adv_show_note = Diagnóstico, audio, clima, trazado de rayos, pipelines, priorid
 agility_missing = falta (obligatorio)
 all_pipes = Crear todos los pipelines conocidos al iniciar
 all_pipes_note = Menos tirones; inicio más lento y más memoria
-all_pipes_small = Esto ocupa más de 1 GB de la memoria de la tarjeta gráfica. En una tarjeta de 8 GB o menos el juego puede pasar de lo que la tarjeta admite y volverse lento: mejor desactivado.
+all_pipes_small = No disponible en tarjetas gráficas de menos de 10 GB: ocupa más de 1 GB de la memoria de la tarjeta, y el juego superaría lo que la tarjeta tiene y se volvería lento.
 audio_lock = Mantener el audio del juego en memoria
 audio_lock_note = Para sonido que chasquea o se entrecorta en sesiones largas; reserva hasta 1 GB de RAM para ello. Automático: activado con 24 GB de RAM o más
 b_check = Buscar ahora
@@ -365,6 +365,7 @@ resolution_note = Por defecto: la del propio juego
 rt_omm = Opacity micromaps
 rt_omm_no = Esta tarjeta gráfica no puede usarlos: necesitan DirectX ray tracing 1.2 con hardware propio (GeForce RTX 40 o 50, con un controlador reciente). El juego funciona igual sin ellos.
 rt_omm_note = Activado por defecto en las tarjetas compatibles (DirectX ray tracing 1.2: GeForce RTX 40 o 50 con un controlador reciente); en otras tarjetas no hace nada. Desactivado por defecto en la RTX 30, que no tiene hardware para ello (CLANCY_RT_OMM=1 en Más variables lo activa allí). Hojas, vallas y rejas tienen partes transparentes; sin micromaps, la tarjeta se detiene en cada rayo que las cruza para probar la textura. Con ellos, un mapa hecho una vez por objeto ya dice qué partes son sólidas y cuáles transparentes, y la tarjeta lo resuelve en su hardware de trazado de rayos: menos trabajo en las sombras y reflejos con trazado de rayos en escenas con mucha vegetación. El primer inicio vuelve a crear los pipelines de trazado de rayos. Se lee al iniciar.
+rtss_note = El overlay de RivaTuner (MSI Afterburner) está abierto y OptiScaler está en la carpeta del juego: juntos han congelado la imagen cuando OptiScaler genera fotogramas. Cierra RivaTuner o, en él, pon clancy.exe con 'Application detection level' en 'None'.
 save_backup = Copia de seguridad de las partidas antes de jugar
 save_backup_note = Copia tus partidas guardadas en la carpeta backups antes de cada inicio y conserva las cinco últimas (unos pocos MB). Soporte > Partidas abre la carpeta data; las copias están a su lado
 screen = Imagen al tamaño de la pantalla

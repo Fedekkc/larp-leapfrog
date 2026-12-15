@@ -23,9 +23,14 @@ impl App {
             self.toggle_card(ui, "rt_omm", "rt_omm", "rt_omm_note", true);
         }
         head(ui, self.t("grp_pipelines"), false);
-        self.toggle_card(ui, "pipelines_all", "all_pipes", "all_pipes_note", true);
-        if self.s.on("pipelines_all") && self.hw.as_ref().is_some_and(system::holds_few_pipelines) {
-            banner(ui, self.t("all_pipes_small"), true);
+        // Off and greyed out on a card under 10 GB: over a gigabyte more of its memory.
+        let small = self.hw.as_ref().is_some_and(system::holds_few_pipelines);
+        if small {
+            self.s.set("pipelines_all", "off");
+        }
+        self.toggle_card(ui, "pipelines_all", "all_pipes", "all_pipes_note", !small);
+        if small {
+            banner(ui, self.t("all_pipes_small"), false);
         }
         self.picker_card(ui, "pipeline_wait", "wait", "wait_note", true);
         head(ui, self.t("grp_cpu"), false);

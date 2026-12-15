@@ -5,7 +5,7 @@ adv_show_note = Diagnostyka, dźwięk, pogoda, ray tracing, potoki, priorytet pr
 agility_missing = brak (wymagane)
 all_pipes = Twórz wszystkie znane potoki przy starcie
 all_pipes_note = Mniej przycięć; wolniejszy start i więcej pamięci
-all_pipes_small = Zajmuje ponad 1 GB pamięci karty graficznej. Na karcie z 8 GB lub mniej gra może przekroczyć jej pojemność i zwolnić: lepiej wyłączyć.
+all_pipes_small = Niedostępne na kartach graficznych poniżej 10 GB: zajmuje ponad 1 GB pamięci karty, a gra przekroczyłaby to, co karta ma, i zwolniłaby.
 audio_lock = Trzymaj dźwięk gry w pamięci
 audio_lock_note = Na trzeszczący lub przerywany dźwięk w długich sesjach; rezerwuje na to do 1 GB RAM. Automatycznie: włączone przy 24 GB RAM lub więcej
 b_check = Sprawdź teraz
@@ -365,6 +365,7 @@ resolution_note = Domyślnie: rozdzielczość gry
 rt_omm = Opacity micromaps
 rt_omm_no = Ta karta graficzna nie może ich używać: wymagają DirectX ray tracing 1.2 i odpowiedniego sprzętu (GeForce RTX 40 lub 50 z nowym sterownikiem). Gra działa bez nich tak samo.
 rt_omm_note = Domyślnie włączone na kartach, które to obsługują (DirectX ray tracing 1.2: GeForce RTX 40 lub 50 z aktualnym sterownikiem); na innych kartach nic nie robi. Domyślnie wyłączone na RTX 30, która nie ma do tego sprzętu (CLANCY_RT_OMM=1 w Więcej zmiennych włącza je tam). Liście, płoty i kraty mają przezroczyste części; bez micromaps karta zatrzymuje się przy każdym promieniu, który przez nie przechodzi, aby sprawdzić teksturę. Z nimi mapa tworzona raz dla każdego obiektu już mówi, które części są pełne, a które przezroczyste, i karta rozstrzyga to w sprzęcie do ray tracingu: mniej pracy przy cieniach i odbiciach ray tracingu w scenach z dużą ilością roślinności. Pierwsze uruchomienie tworzy od nowa potoki ray tracingu. Odczytywane przy starcie.
+rtss_note = Nakładka RivaTuner (MSI Afterburner) działa, a OptiScaler jest w folderze gry: razem zatrzymywały obraz, gdy OptiScaler generuje klatki. Zamknij RivaTuner albo ustaw w nim dla clancy.exe 'Application detection level' na 'None'.
 save_backup = Kopia zapasowa zapisów przed grą
 save_backup_note = Kopiuje zapisy do folderu backups przed każdym uruchomieniem i zachowuje pięć ostatnich (kilka MB). Pomoc > Zapisy otwiera folder danych; kopie zapasowe są obok
 screen = Obraz w rozmiarze ekranu

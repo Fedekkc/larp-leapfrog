@@ -5,7 +5,7 @@ adv_show_note = 诊断、音频、天气、光线追踪、管线、处理器优�
 agility_missing = 缺失（必需）
 all_pipes = 启动时创建所有已知管线
 all_pipes_note = 卡顿更少；启动更慢，占用更多内存
-all_pipes_small = 这会占用超过 1 GB 显存。在 8 GB 或更小的显卡上，游戏可能超出显存容量而变慢：建议关闭。
+all_pipes_small = 显存低于 10 GB 的显卡不可用：它会占用超过 1 GB 显存，游戏会超出显卡的容量并变慢。
 audio_lock = 将游戏音频保留在内存中
 audio_lock_note = 用于长时间游戏后声音爆音或断续的情况；最多为此占用 1 GB 内存。自动：内存为 24 GB 或以上时开启
 b_check = 立即检查
@@ -365,6 +365,7 @@ resolution_note = 默认：游戏自身的设置
 rt_omm = Opacity micromaps（不透明度微贴图）
 rt_omm_no = 这张显卡无法使用：需要带专用硬件的 DirectX 光线追踪 1.2（GeForce RTX 40 或 50，并安装较新的驱动）。没有它游戏照常运行。
 rt_omm_note = 在支持的显卡上默认开启（DirectX 光线追踪 1.2：GeForce RTX 40 或 50 系列并使用较新的驱动）；在其他显卡上不起作用。RTX 30 没有相应硬件，默认关闭（在“更多变量”中加入 CLANCY_RT_OMM=1 可开启）。树叶、栅栏和格栅有透明部分；没有微贴图时，显卡会在每条穿过它们的光线上停下来测试纹理。有了它，每个物体只需生成一次的贴图就已标明哪些部分是实心、哪些是透明的，显卡直接在光线追踪硬件中处理：在植被多的场景中，光线追踪阴影和反射的工作量更少。首次启动会重新创建光线追踪管线。启动时读取。
+rtss_note = RivaTuner 的叠加层（MSI Afterburner）正在运行，且 OptiScaler 位于游戏文件夹中：两者同时存在时，OptiScaler 生成帧会导致画面卡死。请关闭 RivaTuner，或在其中将 clancy.exe 的 'Application detection level' 设为 'None'。
 save_backup = 游戏前备份存档
 save_backup_note = 每次启动前将存档复制到 backups 文件夹，并保留最近五份（几 MB）。“支持 > 存档”会打开 data 文件夹；备份就在它旁边
 screen = 按屏幕尺寸输出画面

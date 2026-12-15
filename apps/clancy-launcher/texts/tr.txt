@@ -5,7 +5,7 @@ adv_show_note = Tanılama, ses, hava durumu, ışın izleme, ardışık düzenle
 agility_missing = eksik (gerekli)
 all_pipes = Bilinen tüm ardışık düzenleri başlangıçta oluştur
 all_pipes_note = Daha az takılma; daha yavaş açılış ve daha fazla bellek
-all_pipes_small = Ekran kartı belleğinin 1 GB'tan fazlasını tutar. 8 GB veya daha az belleği olan kartlarda oyun kartın kapasitesini aşıp yavaşlayabilir: kapalı olması daha iyi.
+all_pipes_small = 10 GB'tan az belleği olan ekran kartlarında kullanılamaz: kartın belleğinin 1 GB'tan fazlasını kaplar ve oyun kartın kapasitesini aşıp yavaşlar.
 audio_lock = Oyunun sesini bellekte tut
 audio_lock_note = Uzun oturumlarda cızırdayan veya takılan ses için; bunun için en fazla 1 GB RAM ayırır. Otomatik: 24 GB veya daha fazla RAM varsa açık
 b_check = Şimdi denetle
@@ -365,6 +365,7 @@ resolution_note = Varsayılan: oyunun kendisi
 rt_omm = Opacity micromaps
 rt_omm_no = Bu ekran kartı bunları kullanamaz: donanım destekli DirectX ray tracing 1.2 gerekir (güncel sürücülü GeForce RTX 40 veya 50). Oyun onlarsız da aynı şekilde çalışır.
 rt_omm_note = Destekleyen kartlarda varsayılan olarak açık (DirectX ray tracing 1.2: güncel sürücülü GeForce RTX 40 veya 50); diğer kartlarda hiçbir şey yapmaz. Bunun için donanımı olmayan RTX 30'da varsayılan olarak kapalı (Diğer değişkenler'de CLANCY_RT_OMM=1 orada açar). Yaprakların, çitlerin ve ızgaraların saydam kısımları vardır; micromaps olmadan kart, dokuyu denemek için bunlardan geçen her ışında durur. Onlarla, her nesne için bir kez yapılan bir harita hangi kısımların dolu, hangilerinin saydam olduğunu zaten söyler ve kart bunu ışın izleme donanımında çözer: bitki örtüsü yoğun sahnelerde ışın izlemeli gölge ve yansımalarda daha az iş. İlk başlatmada ışın izleme pipeline'ları yeniden oluşturulur. Başlangıçta okunur.
+rtss_note = RivaTuner katmanı (MSI Afterburner) açık ve OptiScaler oyunun klasöründe: ikisi birlikte, OptiScaler kare ürettiğinde görüntüyü dondurdu. RivaTuner'ı kapatın ya da içinde clancy.exe için 'Application detection level' ayarını 'None' yapın.
 save_backup = Oynamadan önce kayıtları yedekle
 save_backup_note = Her başlatmadan önce kayıtlarınızı backups klasörüne kopyalar ve son beşini saklar (birkaç MB). Destek > Kayıtlar data klasörünü açar; yedekler onun yanındadır
 screen = Ekran boyutunda görüntü

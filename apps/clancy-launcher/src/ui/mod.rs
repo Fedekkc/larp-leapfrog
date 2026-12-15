@@ -163,6 +163,8 @@ pub struct App {
     folder_rx: Option<(Receiver<Option<PathBuf>>, &'static str)>,
     /// When the power state was last read, and why Windows holds the PC back (`power_r_*`).
     power: (Option<std::time::Instant>, Option<&'static str>),
+    /// When RivaTuner was last looked for, and whether it runs beside OptiScaler's frame generation.
+    rtss: (Option<std::time::Instant>, bool),
     /// The Mods page's list, read when the page is shown (again after a change or Refresh).
     mods_view: Option<ModsView>,
     /// The Game options page: what it shows, and the catalogue being asked for.
@@ -253,6 +255,7 @@ impl App {
             dialogs: VecDeque::new(),
             folder_rx: None,
             power: (None, None),
+            rtss: (None, false),
             mods_view: None,
             opts: OptionsView::default(),
             running: (None, Vec::new()),
@@ -1362,10 +1365,11 @@ impl App {
                 // A launcher updated past a change of the suggestion: offered once again.
                 self.s.set("reco_version", system::RECO_VERSION);
                 self.recommend(false, true);
-            } else if self.s.on("pipelines_all") && !self.s.on("pipelines_all_told") && self.hw.as_ref().is_some_and(system::holds_few_pipelines) {
-                // Every pipeline held on a small card: offered once to turn it off.
-                self.s.set("pipelines_all_told", "on");
-                self.recommend(false, true);
+            }
+            // Every pipeline held does not fit a card under 10 GB: off there, and not offered
+            // (Advanced shows it greyed out).
+            if self.hw.as_ref().is_some_and(system::holds_few_pipelines) {
+                self.s.set("pipelines_all", "off");
             }
         }
         if let Check::Checking(rx) = &self.check

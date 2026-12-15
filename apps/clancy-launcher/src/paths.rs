@@ -176,6 +176,16 @@ pub fn folder_mb(dir: &Path) -> u64 {
 
 /// Whether a process named `clancy.exe` (the game) runs.
 pub fn game_running() -> bool {
+    process_running(&["clancy.exe"])
+}
+
+/// Whether RivaTuner Statistics Server (MSI Afterburner's overlay) runs.
+pub fn rtss_running() -> bool {
+    process_running(&["RTSS.exe"])
+}
+
+/// Whether a process of one of `names` runs.
+fn process_running(names: &[&str]) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -191,7 +201,8 @@ pub fn game_running() -> bool {
         let mut more = Process32FirstW(snap, &mut entry) != 0;
         while more {
             let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case("clancy.exe") {
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if names.iter().any(|n| name.eq_ignore_ascii_case(n)) {
                 found = true;
                 break;
             }

@@ -5,7 +5,7 @@ adv_show_note = Diagnose, Audio, Wetter, Raytracing, Pipelines, Prozessorpriorit
 agility_missing = fehlt (erforderlich)
 all_pipes = Alle bekannten Pipelines beim Start erstellen
 all_pipes_note = Weniger Ruckler; langsamerer Start und mehr Speicherbedarf
-all_pipes_small = Das belegt über 1 GB des Grafikspeichers. Auf einer Karte mit 8 GB oder weniger kann das Spiel mehr brauchen, als sie hat, und langsam werden: besser aus.
+all_pipes_small = Auf Grafikkarten unter 10 GB nicht verfügbar: Es belegt über 1 GB des Kartenspeichers, und das Spiel würde über das hinausgehen, was die Karte hat, und langsamer werden.
 audio_lock = Spielaudio im Speicher halten
 audio_lock_note = Bei knisterndem oder stockendem Ton in langen Sitzungen; hält dafür bis zu 1 GB RAM. Automatisch: ein ab 24 GB RAM
 b_check = Jetzt prüfen
@@ -365,6 +365,7 @@ resolution_note = Standard: die des Spiels
 rt_omm = Opacity Micromaps
 rt_omm_no = Diese Grafikkarte kann sie nicht nutzen: Sie brauchen DirectX-Raytracing 1.2 mit eigener Hardware dafür (GeForce RTX 40 oder 50 mit aktuellem Treiber). Das Spiel läuft ohne sie genauso.
 rt_omm_note = Standardmäßig an auf Karten, die es unterstützen (DirectX Raytracing 1.2: GeForce RTX 40 oder 50 mit aktuellem Treiber); auf anderen Karten bewirkt es nichts. Auf der RTX 30, die keine Hardware dafür hat, standardmäßig aus (CLANCY_RT_OMM=1 unter Weitere Variablen schaltet sie dort ein). Blätter, Zäune und Gitter haben durchsichtige Stellen; ohne Micromaps hält die Karte bei jedem Strahl, der sie trifft, an, um die Textur zu prüfen. Mit ihnen sagt eine einmal pro Objekt erstellte Karte schon, welche Teile fest und welche durchsichtig sind, und die Karte klärt das in ihrer Raytracing-Hardware: weniger Arbeit bei Raytracing-Schatten und -Spiegelungen in Szenen mit viel Vegetation. Der erste Start erstellt die Raytracing-Pipelines neu. Wird beim Start gelesen.
+rtss_note = Das Overlay von RivaTuner (MSI Afterburner) läuft, und OptiScaler liegt im Spielordner: Zusammen haben sie das Bild angehalten, wenn OptiScaler Frames erzeugt. Schließe RivaTuner oder stelle dort für clancy.exe 'Application detection level' auf 'None'.
 save_backup = Spielstände vor dem Spielen sichern
 save_backup_note = Kopiert Ihre Spielstände vor jedem Start in den Ordner backups und behält die letzten fünf (wenige MB). Hilfe > Spielstände öffnet den Datenordner; die Sicherungen liegen daneben
 screen = Bild in Bildschirmgröße

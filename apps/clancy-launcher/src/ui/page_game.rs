@@ -50,6 +50,16 @@ impl App {
         if let Some(why) = self.power.1 {
             banner(ui, &fmt(self.t("power_note"), &[self.t(why)]), true);
         }
+        // RivaTuner's overlay running while OptiScaler (its dxgi.dll beside clancy.exe) can make
+        // frames: a player's game stopped at every present of the generated frames. Read again
+        // every few seconds.
+        if self.rtss.0.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(5)) {
+            let optiscaler = self.root.layer.as_ref().is_some_and(|l| l.bin.join("dxgi.dll").is_file());
+            self.rtss = (Some(std::time::Instant::now()), optiscaler && paths::rtss_running());
+        }
+        if self.rtss.1 {
+            banner(ui, self.t("rtss_note"), true);
+        }
         head(ui, self.t("grp_game"), true);
         // The game folder: a field and Browse.
         let mut dir = self.s.get("game_dir").to_owned();

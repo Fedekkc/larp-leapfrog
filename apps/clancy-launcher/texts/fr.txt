@@ -5,7 +5,7 @@ adv_show_note = Diagnostic, audio, météo, ray tracing, pipelines, priorité du
 agility_missing = manquant (requis)
 all_pipes = Créer tous les pipelines connus au démarrage
 all_pipes_note = Moins de saccades ; démarrage plus lent et plus de mémoire
-all_pipes_small = Cela occupe plus de 1 Go de la mémoire de la carte graphique. Sur une carte de 8 Go ou moins, le jeu peut dépasser ce qu'elle contient et ralentir : mieux vaut désactivé.
+all_pipes_small = Indisponible sur les cartes graphiques de moins de 10 Go : cela occupe plus de 1 Go de la mémoire de la carte, et le jeu dépasserait ce qu'elle a et ralentirait.
 audio_lock = Garder l'audio du jeu en mémoire
 audio_lock_note = Pour un son qui grésille ou saccade lors de longues sessions ; réserve jusqu'à 1 GB de RAM pour lui. Automatique : activé avec 24 GB de RAM ou plus
 b_check = Vérifier maintenant
@@ -365,6 +365,7 @@ resolution_note = Par défaut : celle du jeu
 rt_omm = Opacity micromaps
 rt_omm_no = Cette carte graphique ne peut pas les utiliser : il faut DirectX ray tracing 1.2 avec le matériel dédié (GeForce RTX 40 ou 50, avec un pilote récent). Le jeu fonctionne de la même façon sans elles.
 rt_omm_note = Activé par défaut sur les cartes compatibles (DirectX ray tracing 1.2 : GeForce RTX 40 ou 50 avec un pilote récent) ; sur les autres cartes, cela ne fait rien. Désactivé par défaut sur la RTX 30, qui n'a pas de matériel pour cela (CLANCY_RT_OMM=1 dans Autres variables l'active là). Les feuilles, clôtures et grilles ont des parties transparentes ; sans micromaps, la carte s'arrête sur chaque rayon qui les traverse pour tester la texture. Avec elles, une carte faite une fois par objet indique déjà quelles parties sont pleines et lesquelles sont transparentes, et la carte le règle dans son matériel de ray tracing : moins de travail pour les ombres et reflets en ray tracing dans les scènes très végétalisées. Le premier lancement recrée les pipelines de ray tracing. Lu au lancement.
+rtss_note = L'overlay de RivaTuner (MSI Afterburner) tourne et OptiScaler est dans le dossier du jeu : ensemble, ils ont figé l'image quand OptiScaler génère des images. Fermez RivaTuner, ou réglez-y 'Application detection level' sur 'None' pour clancy.exe.
 save_backup = Copie de sécurité des sauvegardes avant de jouer
 save_backup_note = Copie vos sauvegardes dans le dossier backups avant chaque démarrage et conserve les cinq dernières (quelques MB). Assistance > Sauvegardes ouvre le dossier data ; les copies de sécurité sont à côté
 screen = Image à la taille de l'écran

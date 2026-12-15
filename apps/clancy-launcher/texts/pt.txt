@@ -5,7 +5,7 @@ adv_show_note = Diagnóstico, áudio, clima, ray tracing, pipelines, prioridade 
 agility_missing = faltando (obrigatório)
 all_pipes = Criar todos os pipelines conhecidos na abertura
 all_pipes_note = Menos engasgos; abre mais devagar e usa mais memória
-all_pipes_small = Isto ocupa mais de 1 GB da memória da placa de vídeo. Numa placa de 8 GB ou menos o jogo pode passar do que a placa comporta e ficar lento: melhor desligado.
+all_pipes_small = Indisponível em placas de vídeo com menos de 10 GB: ocupa mais de 1 GB da memória da placa, e o jogo passaria do que a placa comporta e ficaria lento.
 audio_lock = Manter o áudio do jogo na memória
 audio_lock_note = Para som que picota ou engasga em sessões longas; reserva até 1 GB de RAM para ele. Automático: ligado com 24 GB de RAM ou mais
 b_check = Procurar agora
@@ -366,6 +366,7 @@ resolution_note = Padrão: a do próprio jogo
 rt_omm = Opacity micromaps
 rt_omm_no = Esta placa de vídeo não consegue usá-las: precisam do DirectX ray tracing 1.2 com hardware próprio (GeForce RTX 40 ou 50, com driver recente). O jogo roda igual sem elas.
 rt_omm_note = Ligada por padrão nas placas que suportam (DirectX ray tracing 1.2: GeForce RTX 40 ou 50 com driver recente); nas outras placas não faz nada. Desligada por padrão na RTX 30, que não tem hardware para isso (CLANCY_RT_OMM=1 em Mais variáveis liga nela). Folhas, cercas e grades têm partes vazadas; sem as micromaps, a placa para em cada raio que passa por elas para testar a textura. Com elas, um mapa feito uma vez por objeto já diz quais partes são sólidas e quais são vazadas, e a placa resolve isso no hardware de ray tracing: menos trabalho nas sombras e reflexos com ray tracing em cenas com muita vegetação. A primeira abertura cria de novo os pipelines de ray tracing. Vale ao abrir.
+rtss_note = O overlay do RivaTuner (MSI Afterburner) está aberto, e o OptiScaler está na pasta do jogo: juntos, já travaram a imagem quando o OptiScaler gera quadros. Feche o RivaTuner, ou nele coloque o clancy.exe com 'Application detection level' em 'None'.
 save_backup = Backup dos saves antes de jogar
 save_backup_note = Copia os seus saves para a pasta backups antes de cada abertura e guarda os cinco últimos (poucos MB). Suporte > Saves abre a pasta de dados; os backups ficam ao lado
 screen = Imagem no tamanho da tela
