@@ -149,6 +149,11 @@ variables de `extra`). Antes del primer perfil guarda `launcher-perfil-respaldo.
 perfil** lo restaura y lo borra (cambiar de un perfil a otro conserva el respaldo original). Nada se
 aplica al juego hasta el próximo JUGAR. Código: `apps/clancy-launcher/src/medicion.rs` (tests).
 
+**Desde 2.5.0 (base Clancy 1.9.0)** los tres perfiles dejan el pool de streaming en **automático** (`default`: 3000 MB
+y elástico en placas de 8 GB; 1.9.0 midió 2500 peor y solo el automático es elástico) y **Equilibrado y Calidad no
+tocan la resolución de salida** (la del jugador queda); solo Fluido la cambia a 1920×1080, y lo dice en su nombre y su
+nota. La tabla de abajo es la de 2.3.0 (pool 2500/2800, salida 1440p fija): sus predicciones de VRAM son de entonces.
+
 | | Fluido | Equilibrado | Calidad | Config de referencia (1.8.2) |
 |---|---|---|---|---|
 | consola | series-s | series-s | series-s | series-s |
