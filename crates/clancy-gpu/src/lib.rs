@@ -62,6 +62,7 @@ mod sparse;
 pub mod cardmem;
 mod hostmem;
 mod lowram;
+mod drivercache;
 mod poolheap;
 mod ownedslab;
 mod copyheaps;

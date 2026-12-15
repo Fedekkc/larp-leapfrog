@@ -2146,6 +2146,9 @@ pub(crate) fn host() -> Option<&'static Host> {
             // Said once at the start: whether the layer keeps less on a PC
             // with little memory (`crate::lowram`).
             crate::lowram::on();
+            // The NVIDIA driver's mapped cache files kept out of our working
+            // set (`crate::drivercache`).
+            crate::drivercache::start(host.is_nvidia());
             // Shader capabilities first: a card refused for them is not
             // told that `CLANCY_ALLOW_NO_RT` bypasses the ray-tracing check.
             let verdict =
@@ -17705,6 +17708,14 @@ impl Host {
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
             .is_some_and(|d| d.VendorId == 0x1002)
+    }
+
+    /// Whether the host GPU adapter is an NVIDIA GPU (`VendorId == 0x10de`).
+    pub(crate) fn is_nvidia(&self) -> bool {
+        self.adapter
+            .as_ref()
+            .and_then(|a| unsafe { a.GetDesc1() }.ok())
+            .is_some_and(|d| d.VendorId == 0x10de)
     }
 
     /// Whether the host GPU adapter is a discrete NVIDIA GPU (`VendorId == 0x10de`).

@@ -963,7 +963,7 @@ pub(crate) fn pipeline(
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
-    pipeline_in(
+    let made = pipeline_in(
         store(),
         name,
         kind,
@@ -972,7 +972,12 @@ pub(crate) fn pipeline(
             create(cached).map_err(|e| creation_error(e, || unsafe { device.GetDeviceRemovedReason() }))
         },
         cached_blob,
-    )
+    );
+    if made.is_ok() {
+        // The driver's cache files grow and are read as it makes pipelines.
+        crate::drivercache::pipeline_made();
+    }
+    made
 }
 
 fn pipeline_in<T>(
