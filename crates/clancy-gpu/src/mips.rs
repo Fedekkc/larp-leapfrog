@@ -53,8 +53,10 @@
 //! (tiled) one, which Direct3D 12 guarantees at this layer's floor only for
 //! a single 2D texture (an array or cube with a full chain needs tier 4, a
 //! volume tier 3; vkd3d-proton refuses the same). One path serves every
-//! kind. The bytes are detiled on the CPU: detiling on the card would save
-//! the CPU's second pass over them, not the buffer.
+//! kind. The bytes are detiled on the CPU, or, for block-compressed levels
+//! (`CLANCY_GPU_DETILE`, `crate::gpudetile`), copied as they are into upload
+//! memory and detiled by a pass of ours ahead of the same copies: that saves
+//! the CPU's detiling walk, not the buffer or a copy of its bytes.
 //!
 //! **Completion.** A buffer's bytes land in pieces (a read is cut into
 //! requests that finish on several workers in any order): each request
@@ -523,8 +525,14 @@ static BUFFERS: AtomicU64 = AtomicU64::new(0);
 /// in the order queued.
 pub(crate) enum Op {
     /// Detiled levels into a change's texture: per subresource, the
-    /// footprint of its bytes in `buffer`.
-    Upload { into: Arc<Hosted>, buffer: ID3D12Resource, copies: Vec<(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)> },
+    /// footprint of its bytes in `buffer`. With `card`, `buffer` is a card
+    /// buffer the drain's pass detiles them into first (`crate::gpudetile`).
+    Upload {
+        into: Arc<Hosted>,
+        buffer: ID3D12Resource,
+        copies: Vec<(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
+        card: Option<Box<crate::gpudetile::Card>>,
+    },
     /// Levels a change keeps, from the texture the handle showed into the
     /// change's: (source subresource, destination subresource).
     Copy { from: Arc<Hosted>, into: Arc<Hosted>, subresources: Vec<(u32, u32)> },
@@ -1182,14 +1190,14 @@ pub fn landed(into: Destination, ok: bool) {
     let (id, d, shape, new, origin) = match work {
         Work::Check(check, image) => {
             let image = shifted_image(image);
-            let d = detile(&check.shape, &check.hosted, check.new, b.offset, bytes, false, image.as_ref(), DETILED_BYTES, true);
+            let d = detile(&check.shape, &check.hosted, check.new, b.offset, bytes, false, image.as_ref(), DETILED_BYTES, true, false);
             // (Its upload is not queued: the found texture stays as it is.)
             compare(&check, handle, &d.hashes);
             return;
         }
         Work::Change { id, shape, hosted, new, cpu, image, origin } => {
             let image = shifted_image(image);
-            let d = detile(&shape, &hosted, new, b.offset, bytes, cpu, image.as_ref(), DETILED_BYTES, kept_check());
+            let d = detile(&shape, &hosted, new, b.offset, bytes, cpu, image.as_ref(), DETILED_BYTES, kept_check(), true);
             (id, d, shape, new, origin)
         }
     };
@@ -1367,7 +1375,9 @@ fn relocated(
 /// `image`: the layout the range's bytes are in and the title level its
 /// level 0 is, where that is not the texture's own ([`Range::shifted`]).
 /// The bytes detiled are counted in `count`. With `hashes`, each piece
-/// detiled is hashed ([`Detiled::hashes`]).
+/// detiled is hashed ([`Detiled::hashes`]). With `card`, and neither `cpu`
+/// nor `hashes` (which read the detiled bytes here), the levels are
+/// detiled on the card where it can (`crate::gpudetile`).
 #[allow(clippy::too_many_arguments)]
 fn detile(
     shape: &Shape,
@@ -1379,6 +1389,7 @@ fn detile(
     image: Option<&(clancy_formats::texture::Layout, u32)>,
     count: usize,
     hashes: bool,
+    card: bool,
 ) -> Detiled {
     let _zone = clancy_tracy::zone!("mips: detile a read");
     let mut d = Detiled {
@@ -1441,6 +1452,39 @@ fn detile(
     if parts.is_empty() {
         return d;
     }
+    // The layout a piece is detiled by, and its slice in it (as below).
+    let piece_layout = |slice| match whole {
+        true => (std::borrow::Cow::Borrowed(layout), slice),
+        false => (std::borrow::Cow::Owned(relocated(layout, slice, offset, len, &pieces, shift)), 0),
+    };
+    if card && !cpu && !hashes && crate::gpudetile::on() {
+        let jobs: Option<Vec<_>> = parts
+            .iter()
+            .map(|&(level, slice, _, f, rows, _)| {
+                let (r, s) = piece_layout(slice);
+                crate::gpudetile::job(&r, level - shift, s, &f, rows, len)
+            })
+            .collect();
+        // For the check: the CPU's detiling of the same pieces.
+        let on_cpu = |into: *mut u8| {
+            parts.iter().all(|&(level, slice, _, footprint, rows, _)| {
+                let (r, s) = piece_layout(slice);
+                let part = crate::texture::Part { mip: level - shift, slice: s, footprint, rows };
+                crate::texture::detile_into(&r, bytes, into, &[part])
+            })
+        };
+        if let Some((buffer, at, staged)) = jobs.and_then(|jobs| crate::gpudetile::stage(bytes, total, jobs, on_cpu)) {
+            let mut copies = Vec::with_capacity(parts.len());
+            for &(level, slice, sub, mut f, rows, _) in &parts {
+                d.done.push((level, slice));
+                add(count, u64::from(f.Footprint.RowPitch) * u64::from(rows) * u64::from(f.Footprint.Depth));
+                f.Offset += at;
+                copies.push((sub, f));
+            }
+            d.upload = Some(Op::Upload { into: hosted.clone(), buffer, copies, card: Some(staged) });
+            return d;
+        }
+    }
     let Some((buffer, at, data)) = crate::texevents::upload_memory(total) else {
         add(NO_UPLOAD, 1);
         return d;
@@ -1493,7 +1537,7 @@ fn detile(
         }
     }
     if !copies.is_empty() {
-        d.upload = Some(Op::Upload { into: hosted.clone(), buffer, copies });
+        d.upload = Some(Op::Upload { into: hosted.clone(), buffer, copies, card: None });
         d.base = data.wrapping_sub(at as usize).cast_const();
     }
     d
@@ -2303,7 +2347,7 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
     match (&shape, &hosted) {
         (Some(shape), Some(hosted)) if !bytes.is_empty() => {
             let mips = shape.layout().desc.mips;
-            let d = detile(shape, hosted, (0, mips), 0, bytes, false, None, LOADED_BYTES, false);
+            let d = detile(shape, hosted, (0, mips), 0, bytes, false, None, LOADED_BYTES, false, false);
             let layout = shape.layout();
             let slices = if layout.desc.dimension == clancy_formats::texture::Dimension::Tex3d { 1 } else { layout.slices };
             let missing = (mips * slices) as usize - d.done.len().min((mips * slices) as usize);
@@ -3138,6 +3182,7 @@ pub(crate) fn remade(n: u64) {
 /// premises found wrong since the start, when one of the counts moved since
 /// the line last said them.
 pub(crate) fn line(frames: f64) {
+    crate::gpudetile::line();
     #[cfg(feature = "diagnostics")]
     {
         let c: [f64; COUNTS] = std::array::from_fn(|i| FRAME[i].swap(0, Relaxed) as f64 / frames);

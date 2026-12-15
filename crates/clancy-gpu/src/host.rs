@@ -9332,6 +9332,15 @@ impl Host {
         // subresources inside them.
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
+                // The reads detiled on the card, ahead of every copy (`crate::gpudetile`).
+                let cards: Vec<&crate::gpudetile::Card> = ops
+                    .iter()
+                    .filter_map(|op| match op {
+                        Op::Upload { card: Some(card), .. } => Some(&**card),
+                        _ => None,
+                    })
+                    .collect();
+                let scratch = crate::gpudetile::record(&list, number, &cards);
                 let mut barriers = Vec::new();
                 let mut states: Vec<D3D12_RESOURCE_STATES> = seen.iter().map(|s| s.state).collect();
                 let only: Vec<MipStep> = steps.iter().map(|s| s.0).collect();
@@ -9389,6 +9398,7 @@ impl Host {
                 if !barriers.is_empty() {
                     list.ResourceBarrier(&barriers);
                 }
+                crate::gpudetile::end(&list, &scratch);
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;

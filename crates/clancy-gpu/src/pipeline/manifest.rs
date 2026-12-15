@@ -142,6 +142,9 @@ const RUNTIME_ONLY: [&str; 85] = [
     "CLANCY_HITCH_MS",
     // Whether sparse texture heaps are compacted (`crate::mips`): no pipeline changes.
     "CLANCY_TEXHEAP_COMPACT",
+    // Whether streamed mip reads are detiled on the card (`crate::gpudetile`): a pass of the
+    // layer's own, no pipeline of the title's changes.
+    "CLANCY_GPU_DETILE",
     "CLANCY_STREAM_PRESSURE",
     // How long idle host copies and spare heaps are kept on a PC with little
     // memory (`crate::lowram`): what is kept, not how a pipeline is made.
