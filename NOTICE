@@ -66,6 +66,11 @@ Third-party code with its own notices: D3D12 Memory Allocator
 The launcher's font is Barlow (apps/clancy-launcher/assets/fonts, SIL Open
 Font License 1.1, by The Barlow Project Authors; OFL.txt is beside it).
 
+Linked into the clancy binary: libdeflate (https://github.com/ebiggers/libdeflate),
+MIT, "Copyright 2016 Eric Biggers, Copyright 2024 Google LLC", built from
+source through the libdeflater crate (Apache-2.0), for the DirectStorage
+workers' zlib inflate (crates/clancy-hle/src/modules/dstorage/inflate.rs).
+
 Fetched by the launcher on the player's computer, not in Clancy's zip:
 truekeys (https://github.com/FiveNine/truekeys), by FiveNine, GPL-3.0, for the
 native keyboard and mouse controls (its release's files and licences are kept

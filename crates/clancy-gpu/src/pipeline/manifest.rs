@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 86] = [
+const RUNTIME_ONLY: [&str; 87] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -205,6 +205,9 @@ const RUNTIME_ONLY: [&str; 86] = [
     "CLANCY_DS_LIGHTBAR",
     "CLANCY_DS_HAPTICS",
     "CLANCY_HAPTICS_GAIN_DB",
+    // How the storage workers inflate zlib (`clancy_hle`'s dstorage): the
+    // same bytes either way.
+    "CLANCY_INFLATE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
