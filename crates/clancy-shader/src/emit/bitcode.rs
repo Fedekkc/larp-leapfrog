@@ -476,6 +476,22 @@ impl Module {
         })
     }
 
+    /// The opcodes of the `dx.op` calls in `block`, in order, before any clean-up.
+    #[cfg(test)]
+    pub(super) fn dx_opcodes_in(&self, block: usize) -> Vec<i64> {
+        self.blocks[block]
+            .body
+            .iter()
+            .filter_map(|&i| {
+                let Op::Call(func, args) = &self.insts[i as usize].op else { return None };
+                if !self.funcs[*func as usize].name.starts_with("dx.op.") {
+                    return None;
+                }
+                self.int_value(*args.first()?)
+            })
+            .collect()
+    }
+
     /// Each `cbufferLoadLegacy` on `handle`, before any clean-up: its constant row, and the
     /// value added to that row if the row is `row + value` (`None` for a constant row).
     #[cfg(test)]
