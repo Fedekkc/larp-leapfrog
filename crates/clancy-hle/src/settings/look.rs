@@ -307,11 +307,12 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     let at = s.menu.look.row[tab].min(list.len().saturating_sub(1));
     let armed = s.menu.note.as_deref() == Some(t("look.restart.again"));
     s.menu.note = None;
-    // Reset the tab? Yes or no, nothing else.
+    // Reset the tab (A, Enter), every tab (X, Space), or nothing (B, Esc); nothing else.
     if s.menu.look.ask_reset {
-        if act & CONFIRM != 0 {
-            for item in &list {
-                if let Item::Opt(o) = *item
+        if act & (CONFIRM | RESET) != 0 {
+            let items: Vec<Item> = if act & RESET != 0 { tabs.iter().flat_map(rows).collect() } else { list.clone() };
+            for item in items {
+                if let Item::Opt(o) = item
                     && s.opts[o].env.is_none()
                 {
                     menu::change(s, o, None);
@@ -548,6 +549,8 @@ struct Words {
     reset_title: String,
     reset_text: String,
     yes: String,
+    /// Every tab's options back to their defaults.
+    all: String,
     no: String,
 }
 
@@ -927,6 +930,7 @@ fn view(s: &mut State) -> View {
             reset_title: upper(t("look.reset.title"), chinese),
             reset_text: t("look.reset.text").to_owned(),
             yes: upper(t("look.reset.yes"), chinese),
+            all: upper(t("look.reset.all"), chinese),
             no: upper(t("look.reset.no"), chinese),
         },
     }
@@ -1761,6 +1765,8 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         let mut right = geo.x(1884.0);
         right = foot_button(&mut c, geo, right, foot_mid, &v.words.no, 'B', v.pad, foot_px);
         right -= geo.s(36.0);
+        right = foot_button(&mut c, geo, right, foot_mid, &v.words.all, 'X', v.pad, foot_px);
+        right -= geo.s(36.0);
         foot_button(&mut c, geo, right, foot_mid, &v.words.yes, 'A', v.pad, foot_px);
     }
     Some((w, h, c.finish()))
@@ -1979,6 +1985,7 @@ pub(super) mod tests {
                 reset_title: "RESET?".into(),
                 reset_text: "text".into(),
                 yes: "YES".into(),
+                all: "EVERY TAB".into(),
                 no: "NO".into(),
             },
         }
