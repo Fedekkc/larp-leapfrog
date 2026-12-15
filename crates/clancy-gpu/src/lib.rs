@@ -41,6 +41,7 @@ macro_rules! eprintln {
 }
 
 mod ab;
+mod ahead;
 mod metrics;
 mod submitzones;
 pub mod framewaits;

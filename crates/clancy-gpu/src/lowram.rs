@@ -170,6 +170,12 @@ fn idle_ms_for(ms: u64, on: bool, tight: bool) -> u64 {
     }
 }
 
+/// Whether, with the mode on, the last look found the commit headroom
+/// tight: no memory is made ahead then (`crate::ahead`).
+pub(crate) fn tight() -> bool {
+    on() && TIGHT.load(Relaxed)
+}
+
 /// [`idle_ms_for`] with the mode and the last look.
 pub(crate) fn idle_ms(ms: u64) -> u64 {
     let mode = on();

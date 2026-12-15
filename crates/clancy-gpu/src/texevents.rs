@@ -1164,6 +1164,9 @@ struct Queue {
     /// Upload bytes waiting.
     bytes: u64,
     arena: Option<Arena>,
+    /// The next arena, made ahead by `crate::ahead`'s thread ([`arena_ahead`]):
+    /// taken when the arena lacks room, before one is made there.
+    next: Option<Arena>,
     /// Uploads into title texture objects' host copies (the video planes),
     /// in event order, their bytes taken at the event ([`take_objects`]).
     objects: Vec<ObjectUpload>,
@@ -1182,7 +1185,47 @@ enum Want {
 /// Upload memory made for a [`Want`], with no lock held ([`make_upload`]).
 enum Made {
     Own(ID3D12Resource, *mut u8),
-    Arena(Arena),
+    /// With the maker's ticket (`crate::ahead`): let go once the arena is
+    /// in place, or with it where it is not used.
+    Arena(Arena, Option<crate::ahead::Ticket>),
+    /// Nothing made: another thread's making of an arena was waited for;
+    /// cut again.
+    Again,
+}
+
+/// The name of the texture events' arenas at `crate::ahead`'s gate.
+const ARENA_GATE: &str = "texture events' upload arenas";
+
+/// An arena made on the host, named; `None` where the host made no upload
+/// memory.
+fn make_arena(host: &crate::host::Host) -> Option<Arena> {
+    let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, ARENA)?;
+    crate::host::name(&buffer, || "texture events' upload memory".into());
+    Some(Arena { buffer, data, used: 0 })
+}
+
+/// The job of `crate::ahead`'s thread: where the queue still wants one
+/// ([`Queue::wants_ahead`]) and no other thread makes an arena, the next
+/// arena made and left as the queue's `next`. A cut short of room while it
+/// is made waits for it ([`make_upload`]).
+fn arena_ahead() {
+    let Some(host) = crate::host::host() else { return };
+    if !with_queue(|q| q.wants_ahead()) {
+        return;
+    }
+    let Some(ticket) = crate::ahead::try_ticket(ARENA_GATE) else { return };
+    let Some(arena) = make_arena(host) else { return };
+    crate::ahead::made(crate::ahead::What::Arena, true);
+    let spare = with_queue(|q| {
+        if q.next.is_some() {
+            return Some(arena);
+        }
+        crate::ahead::held(ARENA);
+        q.next = Some(arena);
+        None
+    });
+    drop(ticket);
+    drop(spare);
 }
 
 /// A cut of upload memory: the buffer, the offset in it, where the CPU
@@ -1198,10 +1241,16 @@ fn make_upload(want: Want) -> Option<Made> {
             let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, len)?;
             Made::Own(buffer, data)
         }
+        // One maker at a time (`crate::ahead`): a cut short of room while
+        // another thread makes one waits for it and cuts again.
         Want::Arena => {
-            let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, ARENA)?;
-            crate::host::name(&buffer, || "texture events' upload memory".into());
-            Made::Arena(Arena { buffer, data, used: 0 })
+            let ticket = match crate::ahead::turn(ARENA_GATE) {
+                crate::ahead::Turn::Make(ticket) => ticket,
+                crate::ahead::Turn::Again => return Some(Made::Again),
+            };
+            let arena = make_arena(host)?;
+            crate::ahead::made(crate::ahead::What::Arena, false);
+            Made::Arena(arena, ticket)
         }
     })
 }
@@ -1210,9 +1259,10 @@ impl Queue {
     /// `len` bytes of upload memory on [`PLACEMENT`], cut from the arena, or
     /// what must be made first. `made`, memory made for an earlier `Want` of
     /// the same `len`: a buffer of its own is taken; an arena replaces the
-    /// current one only if that still lacks room. What is not used any more
-    /// (the made arena, or the one it replaced) is handed back, to be let go
-    /// after the lock.
+    /// current one only if that still lacks room, and where none was made
+    /// the arena made ahead does ([`Queue::next`]). What is not used any
+    /// more (the made arena, or the one it replaced) is handed back, to be
+    /// let go after the lock.
     fn cut(&mut self, len: u64, made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
         if len > OWN_UPLOAD {
             return match made {
@@ -1222,10 +1272,17 @@ impl Queue {
         }
         let len = len.next_multiple_of(PLACEMENT);
         let spare = if self.arena.as_ref().is_none_or(|a| a.used + len > ARENA) {
-            match made {
-                Some(Made::Arena(a)) => self.arena.replace(a).map(Made::Arena),
-                _ => return Err(Want::Arena),
-            }
+            let a = match made {
+                Some(Made::Arena(a, _ticket)) => a,
+                _ => match self.next.take() {
+                    Some(a) => {
+                        crate::ahead::spent(ARENA);
+                        a
+                    }
+                    None => return Err(Want::Arena),
+                },
+            };
+            self.arena.replace(a).map(|a| Made::Arena(a, None))
         } else {
             made
         };
@@ -1234,6 +1291,15 @@ impl Queue {
         a.used += len;
         // SAFETY: inside the arena's mapping (`ARENA` bytes).
         Ok(((a.buffer.clone(), at, unsafe { a.data.add(at as usize) }), spare))
+    }
+
+    /// Whether the next arena is to be made ahead (`crate::ahead`): the
+    /// arena is past three quarters cut, none is made ahead yet, and the
+    /// reserve allows one.
+    fn wants_ahead(&self) -> bool {
+        self.next.is_none()
+            && self.arena.as_ref().is_some_and(|a| crate::ahead::past(a.used, ARENA))
+            && crate::ahead::may_make(true, false, ARENA)
     }
 }
 
@@ -1246,33 +1312,38 @@ impl Queue {
 /// ([`make_upload`]), so that the drains are not held up by a creation;
 /// then the lock is taken again, `may` decided again, and the cut made
 /// with the new memory, which replaces the arena only if it still lacks
-/// room (another cut may have made one meanwhile; the spare is let go after
-/// the lock).
+/// room (the spare is let go after the lock). One thread makes an arena at
+/// a time: a cut short of room while another makes one waits for it and
+/// cuts again (`crate::ahead`); a cut that leaves the arena past three
+/// quarters asks for the next one ahead ([`arena_ahead`]).
 fn upload_then<R>(len: u64, may: impl Fn(&Queue) -> bool, then: impl FnOnce(&mut Queue, Cut) -> R) -> Option<R> {
-    let want = {
+    let mut made: Option<Made> = None;
+    loop {
         let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let q = g.get_or_insert_with(Queue::default);
         if !may(q) {
+            drop(g);
+            drop(made);
             return None;
         }
-        match q.cut(len, None) {
-            Ok((cut, _)) => return Some(then(q, cut)),
+        let want = match q.cut(len, made.take()) {
+            Ok((cut, spare)) => {
+                let r = then(q, cut);
+                let ahead = q.wants_ahead();
+                drop(g);
+                drop(spare);
+                if ahead {
+                    crate::ahead::ask(arena_ahead);
+                }
+                return Some(r);
+            }
             Err(want) => want,
-        }
-    };
-    let made = make_upload(want)?;
-    let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-    let q = g.get_or_insert_with(Queue::default);
-    if !may(q) {
+        };
         drop(g);
-        drop(made);
-        return None;
+        // (Made for this `len`, it is taken at the next cut; `Again` only
+        // where another thread's arena was made meanwhile.)
+        made = Some(make_upload(want)?);
     }
-    let (cut, spare) = q.cut(len, Some(made)).ok()?;
-    let r = then(q, cut);
-    drop(g);
-    drop(spare);
-    Some(r)
 }
 
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);

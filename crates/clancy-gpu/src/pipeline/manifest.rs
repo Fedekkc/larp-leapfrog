@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 84] = [
+const RUNTIME_ONLY: [&str; 85] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -117,6 +117,9 @@ const RUNTIME_ONLY: [&str; 84] = [
     // Whether the title's game saves are written on a thread of ours
     // (`clancy_hle`'s `xgamesave`): no pipeline.
     "CLANCY_ASYNC_SAVES",
+    // Whether upload memory is made ahead on a thread of ours, one maker at a
+    // time (`crate::ahead`): when memory is made, not what a pipeline is.
+    "CLANCY_UPLOAD_AHEAD",
     "CLANCY_KEEP_DISPLAY_ON",
     "CLANCY_TITLE_GUARDS",
     // The input mapping and button prompts, and the mouse and driving knobs

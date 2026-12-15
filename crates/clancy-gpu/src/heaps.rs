@@ -169,6 +169,9 @@ struct Heap {
     /// The host's sweeps in a row that found this card heap with every piece
     /// free ([`let_go_quiet_spares`]); back to 0 when a piece is taken.
     quiet_sweeps: u8,
+    /// Made ahead (`crate::ahead`) and no piece taken from it yet: counted
+    /// in the reserve until one is or it goes.
+    ahead: bool,
 }
 
 impl Heap {
@@ -269,39 +272,123 @@ fn pools() -> std::sync::MutexGuard<'static, [Pool; 5]> {
 /// heap is then installed under the lock, in a free number looked for again
 /// (one may have been released meanwhile), with its first piece cut from it.
 /// A heap is in `POOLS` only once installed, so nothing cuts from it or
-/// releases it before. Two takes short of room at once can make a heap each;
-/// one that empties goes by the rule for empty heaps, as any other. Out of
-/// memory pauses growth of that kind and admits one retry at a time
-/// ([`HeapCreation`]).
+/// releases it before. Out of memory pauses growth of that kind and admits
+/// one retry at a time ([`HeapCreation`]).
+///
+/// Upload memory's heaps ([`gated`]) are made by one thread at a time, and
+/// ahead where the kind is past three quarters taken with no spare
+/// (`crate::ahead`, [`upload_heap_ahead`]): a take short of room while
+/// another thread makes one waits for it to be installed and looks again,
+/// and makes one itself only if there is still no room (or the wait ran
+/// out). The maker's ticket is let go once its heap is installed, or on
+/// any return without one. Two takes of another kind short of room at once
+/// can make a heap each; one that empties goes by the rule for empty heaps,
+/// as any other.
 #[track_caller]
 fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
     size_heaps(device);
-    let attempt = {
-        let mut pools = pools();
-        let pool = &mut pools[kind as usize];
-        let fullest = pool
-            .heaps
-            .iter()
-            .enumerate()
-            .filter_map(|(i, h)| {
-                let h = h.as_ref()?;
-                let (&at, &n) = h.free.iter().find(|&(_, &n)| n >= len)?;
-                Some((h.free_bytes, i, at, n))
-            })
-            .min_by_key(|&(free, ..)| free);
-        if let Some((_, i, at, n)) = fullest
-            && let Some(h) = pool.heaps[i].as_mut()
+    let gated = gated(kind);
+    // This thread's turn to make one, once it has it (`crate::ahead`).
+    let mut turn: Option<Option<crate::ahead::Ticket>> = None;
+    let attempt = loop {
         {
-            h.free.remove(&at);
-            if n > len {
-                h.free.insert(at + len, n - len);
+            let mut pools = pools();
+            let pool = &mut pools[kind as usize];
+            if let Some(piece) = cut(pool, len) {
+                let ahead = gated && wants_ahead(pool);
+                drop(pools);
+                if ahead {
+                    crate::ahead::ask(upload_heap_ahead);
+                }
+                return Some(piece);
             }
-            h.free_bytes -= len;
-            h.quiet_sweeps = 0;
-            return Some((h.heap.clone(), i, at));
+            if !gated || turn.is_some() {
+                break pool.creation.begin(Instant::now)?;
+            }
         }
-        pool.creation.begin(Instant::now)?
+        match crate::ahead::turn(UPLOAD_GATE) {
+            crate::ahead::Turn::Make(ticket) => turn = Some(ticket),
+            crate::ahead::Turn::Again => {}
+        }
     };
+    let heap = make_heap(device, kind, attempt)?;
+    if gated {
+        crate::ahead::made(crate::ahead::What::Heap, false);
+    }
+    let mut free = BTreeMap::new();
+    if heap_size() > len {
+        free.insert(len, heap_size() - len);
+    }
+    let made = Heap { heap: heap.clone(), free, free_bytes: heap_size() - len, quiet_sweeps: 0, ahead: false };
+    let number = install(kind, made, attempt);
+    drop(turn);
+    Some((heap, number, 0))
+}
+
+/// The name of upload memory's heaps at `crate::ahead`'s gate.
+const UPLOAD_GATE: &str = "heaps of upload memory";
+
+/// Whether heaps of `kind` are made by one thread at a time and ahead
+/// (`crate::ahead`, `CLANCY_UPLOAD_AHEAD`): upload memory's.
+fn gated(kind: Kind) -> bool {
+    kind == Kind::Upload && crate::ahead::on()
+}
+
+/// A piece of `len` bytes cut from the fullest heap of `pool` that has a
+/// free piece that long, first fit within it; `None` where none has.
+fn cut(pool: &mut Pool, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
+    let (_, i, at, n) = pool
+        .heaps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| {
+            let h = h.as_ref()?;
+            let (&at, &n) = h.free.iter().find(|&(_, &n)| n >= len)?;
+            Some((h.free_bytes, i, at, n))
+        })
+        .min_by_key(|&(free, ..)| free)?;
+    let h = pool.heaps[i].as_mut()?;
+    h.free.remove(&at);
+    if n > len {
+        h.free.insert(at + len, n - len);
+    }
+    h.free_bytes -= len;
+    h.quiet_sweeps = 0;
+    if std::mem::take(&mut h.ahead) {
+        crate::ahead::spent(heap_size());
+    }
+    Some((h.heap.clone(), i, at))
+}
+
+/// When a heap made ahead went with no piece taken from it (ms of
+/// `crate::host::now_ms`; 0: never): the low-RAM mode's sweep lets a quiet
+/// spare go ([`let_go_quiet_spares`]), and one made again at once would
+/// only go again.
+static AHEAD_UNUSED_GONE: AtomicU64 = AtomicU64::new(0);
+/// How long after that none is made ahead.
+const AHEAD_REST_MS: u64 = 60_000;
+
+/// Whether `pool` wants a heap made ahead (`crate::ahead`): past three
+/// quarters of its heaps' bytes taken, none of them empty (the spare), the
+/// reserve's bound and the PC's memory allow one, and none made ahead went
+/// unused within [`AHEAD_REST_MS`].
+fn wants_ahead(pool: &Pool) -> bool {
+    let gone = AHEAD_UNUSED_GONE.load(Ordering::Relaxed);
+    if gone != 0 && crate::host::now_ms() < gone + AHEAD_REST_MS {
+        return false;
+    }
+    let (all, free, spare) = pool
+        .heaps
+        .iter()
+        .flatten()
+        .fold((0, 0, false), |(all, free, spare), h| (all + heap_size(), free + h.free_bytes, spare || h.empty()));
+    crate::ahead::may_make(crate::ahead::past(all - free, all), spare, heap_size())
+}
+
+/// A heap of `kind` made on the host, for creation attempt `attempt`, with no
+/// lock held: counted, named, its residency set. `None` where the host made
+/// none (said, and the kind's creation paused or stopped, [`HeapCreation`]).
+fn make_heap(device: &ID3D12Device, kind: Kind, attempt: u64) -> Option<ID3D12Heap> {
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: heap_size(),
         Properties: match kind {
@@ -347,11 +434,12 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         if kind == Kind::Card { crate::residency::Priority::Critical } else { crate::residency::Priority::Low },
     );
     crate::host::name(&heap, || "a heap of placed buffers".into());
-    let mut free = BTreeMap::new();
-    if heap_size() > len {
-        free.insert(len, heap_size() - len);
-    }
-    let made = Heap { heap: heap.clone(), free, free_bytes: heap_size() - len, quiet_sweeps: 0 };
+    Some(heap)
+}
+
+/// Installs `made`, a heap of `kind` made for attempt `attempt`, in its pool
+/// under the lock, in the first free number: the number.
+fn install(kind: Kind, made: Heap, attempt: u64) -> usize {
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
     let number = match pool.heaps.iter().position(Option::is_none) {
@@ -369,7 +457,33 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     if recovered {
         tracing::info!(kind = kind as usize, "heaps for placed buffers made again");
     }
-    Some((heap, number, 0))
+    number
+}
+
+/// The job of `crate::ahead`'s thread for upload memory's heaps: where the
+/// kind still wants one ([`wants_ahead`]) and no other thread makes one, a
+/// heap made and installed empty, the kind's spare. The takes short of room
+/// meanwhile wait for it ([`take`]); the first piece cut from it takes it
+/// out of the reserve ([`cut`]).
+fn upload_heap_ahead() {
+    let Some(host) = crate::host::host() else { return };
+    let Some(ticket) = crate::ahead::try_ticket(UPLOAD_GATE) else { return };
+    let attempt = {
+        let mut pools = pools();
+        let pool = &mut pools[Kind::Upload as usize];
+        if !wants_ahead(pool) {
+            return;
+        }
+        let Some(attempt) = pool.creation.begin(Instant::now) else { return };
+        attempt
+    };
+    let Some(heap) = make_heap(&host.device, Kind::Upload, attempt) else { return };
+    let size = heap_size();
+    crate::ahead::held(size);
+    crate::ahead::made(crate::ahead::What::Heap, true);
+    let made = Heap { heap, free: BTreeMap::from([(0, size)]), free_bytes: size, quiet_sweeps: 0, ahead: true };
+    install(Kind::Upload, made, attempt);
+    drop(ticket);
 }
 
 /// Gives a placed buffer's piece back ([`put_back`]), counted.
@@ -419,6 +533,10 @@ fn release(kind: usize, released: Option<Heap>) {
             crate::hostmem::Place::Pc
         };
         crate::hostmem::heap_of_pieces_gone(place, heap_size());
+        if h.ahead {
+            crate::ahead::spent(heap_size());
+            AHEAD_UNUSED_GONE.store(crate::host::now_ms().max(1), Ordering::Relaxed);
+        }
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         drop(h);
     }
