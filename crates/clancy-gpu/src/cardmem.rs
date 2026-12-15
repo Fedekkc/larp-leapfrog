@@ -463,6 +463,12 @@ pub(crate) const MOST_PRESSURE: u32 = 4;
 /// The most the card past its target raises the pressure to (far and middle
 /// bands thinned, the nearest whole).
 const CARD_OVER_MOST: u32 = 2;
+/// The level the pressure settles at once thinning was found not to be the lever
+/// (`no_lever`): far bands two levels down, the middle and the nearest one. At
+/// [`CARD_OVER_MOST`] the refusals of a full pool raised it again and again (every
+/// change a wave of drops and reads, frames past 50 ms doubled on a card short of
+/// memory); at [`MOST_PRESSURE`] the nearest lost two levels for the session.
+const NO_LEVER_MOST: u32 = 3;
 /// The level past which a raise needs the last one to have lowered the
 /// streamed textures ([`Pressure`], **The lever**).
 const LEVER_LEVEL: u32 = 3;
@@ -535,7 +541,7 @@ impl Pressure {
         if self.no_lever && s.card_most < MOST_PRESSURE && self.clock - self.no_lever_at >= NO_LEVER_MS {
             self.no_lever = false;
         }
-        let top = if self.no_lever { CARD_OVER_MOST } else { MOST_PRESSURE };
+        let top = if self.no_lever { NO_LEVER_MOST } else { MOST_PRESSURE };
         if self.level > top {
             // Thinning was not the lever: down to the cap, a dwell at a time,
             // whatever presses.
@@ -581,7 +587,10 @@ impl Pressure {
         self.hot = 0;
         // Full but taking what it asks: hold, past LEVER_LEVEL only while
         // thinning is the lever.
-        if (s.pool_milli >= POOL_FULL_MILLI && lever_now) || (card_most > 0 && self.level <= card_most) {
+        if (s.pool_milli >= POOL_FULL_MILLI && lever_now)
+            || (card_most > 0 && self.level <= card_most)
+            || (self.no_lever && self.level == NO_LEVER_MOST)
+        {
             self.calm = 0;
             return None;
         }
@@ -775,7 +784,7 @@ pub(crate) fn pressure_tick(frame: u64) {
             streamed_mb = streamed >> 20,
             card_mb = f.map_or(0, |f| f.used >> 20),
             "streaming pressure: the card is past its budget but thinning did not lower the streamed textures; \
-             the level comes back down to {CARD_OVER_MOST}, a step every {} s, and nothing (refusals neither) raises it \
+             the level comes back down to {NO_LEVER_MOST}, a step every {} s, and nothing (refusals neither) raises it \
              past that until the card is back under its budget, {} s at least",
             LOWER_DWELL_MS / 1000,
             NO_LEVER_MS / 1000
@@ -1545,9 +1554,9 @@ mod placement_budget_tests {
         let changes = past_budget_run(&mut p, 20 * 60, bursts);
         assert_dwells(&changes);
         let levels: Vec<u32> = changes.iter().map(|c| c.1).collect();
-        assert_eq!(levels, [1, 2, 3, 4, 3, CARD_OVER_MOST], "{changes:?}");
+        assert_eq!(levels, [1, 2, 3, 4, NO_LEVER_MOST], "{changes:?}");
         assert!(p.no_lever);
-        assert_eq!(p.level, CARD_OVER_MOST);
+        assert_eq!(p.level, NO_LEVER_MOST);
 
         // Refusals every frame, the streamed textures never falling: up to 3
         // and held there for good, nothing else.
