@@ -43,8 +43,26 @@ impl PreparedImage {
 /// * `FORCE_INTEGRITY` cleared, checksum zeroed: the copy is unsigned.
 pub fn prepare(original: &[u8]) -> Result<PreparedImage, PrepareError> {
     let info = ImageInfo::parse(original)?;
-    let mut bytes = original.to_vec();
+    let original_hash = blake3::hash(original);
+    patched(original.to_vec(), info, original_hash)
+}
 
+/// [`prepare()`] of an image the caller no longer needs as it was: patched in
+/// its own buffer, so a DLL read only to be mapped is not copied whole once
+/// more. The same bytes and hash as [`prepare()`] gives.
+pub fn prepare_owned(original: Vec<u8>) -> Result<PreparedImage, PrepareError> {
+    let info = ImageInfo::parse(&original)?;
+    let original_hash = blake3::hash(&original);
+    patched(original, info, original_hash)
+}
+
+/// The changes [`prepare()`] lists, made in `bytes` (the image `info` was
+/// parsed from, whose hash is `original_hash`).
+fn patched(
+    mut bytes: Vec<u8>,
+    info: ImageInfo,
+    original_hash: blake3::Hash,
+) -> Result<PreparedImage, PrepareError> {
     let fh = layout::file_header_offset(&bytes).ok_or(PrepareError::Patch("no file header"))?;
     let opt =
         layout::optional_header_offset(&bytes).ok_or(PrepareError::Patch("no optional header"))?;
@@ -109,7 +127,7 @@ pub fn prepare(original: &[u8]) -> Result<PreparedImage, PrepareError> {
     Ok(PreparedImage {
         info,
         bytes,
-        original_hash: blake3::hash(original),
+        original_hash,
     })
 }
 
@@ -274,6 +292,29 @@ mod tests {
             layout::read_u16(&prepared.bytes, RELOC_BLOCK + 8),
             Some(DIR64 << 12 | 0xFF0)
         );
+    }
+
+    /// An image handed over whole is patched in its own buffer, never grown,
+    /// into the bytes and hash the borrowing path gives.
+    #[test]
+    fn an_owned_image_is_patched_in_its_own_buffer_as_a_borrowed_one_is() {
+        const DIR64: u16 = 10;
+        let data = build_pe(0x1000, &[DIR64 << 12 | 0x018, DIR64 << 12 | 0x020]);
+        let borrowed = prepare(&data).expect("the borrowed image prepares");
+
+        let given = data.clone();
+        let (at, capacity) = (given.as_ptr(), given.capacity());
+        let owned = prepare_owned(given).expect("the owned image prepares");
+
+        assert_eq!(owned.bytes.as_ptr(), at, "patched in the buffer it was given");
+        assert_eq!(owned.bytes.capacity(), capacity, "and not grown");
+        assert_eq!(owned.bytes, borrowed.bytes);
+        assert_eq!(owned.original_hash, blake3::hash(&data), "the hash of the image as read");
+        assert_eq!(owned.original_hash, borrowed.original_hash);
+        assert_eq!(layout::read_u16(&owned.bytes, RELOC_BLOCK + 8), Some(0));
+        assert_eq!(layout::read_u16(&owned.bytes, RELOC_BLOCK + 10), Some(DIR64 << 12 | 0x020));
+        assert_eq!(owned.info.size_of_image, borrowed.info.size_of_image);
+        assert_eq!(owned.info.sections.len(), borrowed.info.sections.len());
     }
 
     /// A valid page RVA still neutralises the TLS callback field, and only that
