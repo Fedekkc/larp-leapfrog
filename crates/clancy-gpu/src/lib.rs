@@ -178,6 +178,7 @@ mod vmcalls;
 mod watch;
 pub mod wcheap;
 pub mod wcdemand;
+mod workers;
 #[cfg(feature = "diagnostics")]
 mod writers;
 #[cfg(test)]

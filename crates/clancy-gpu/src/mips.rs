@@ -508,7 +508,7 @@ struct Mips {
 static MIPS: Mutex<Option<Mips>> = Mutex::new(None);
 
 fn with_mips<R>(f: impl FnOnce(&mut Mips) -> R) -> R {
-    // Before the lock: the thread that makes textures ahead is started by
+    // Before the lock: the workers that make textures ahead are started by
     // the run's first call here, not under the locks at its first texture.
     ahead_thread();
     let mut g = MIPS.lock().unwrap_or_else(|e| e.into_inner());
@@ -562,60 +562,63 @@ fn put(queued: &mut Vec<Op>, ops: impl IntoIterator<Item = Op>) {
     }
 }
 
-/// Places held for the thread that makes textures ahead.
+/// Places held for the workers that make textures ahead.
 const AHEAD_PLACES: usize = 16384;
 
-/// Has the thread `clancy-mips-ahead` make `hosted`'s texture before the
+/// Workers that make textures ahead, at most.
+const AHEAD_WORKERS: usize = 4;
+
+/// Has a worker `clancy-mips-ahead` make `hosted`'s texture before the
 /// drain that sends its copies needs it, so the submitting thread finds it
 /// made (`Host::mips_send`) instead of placing it there. Does not wait for
-/// a place in the thread's queue, nor for the thread to make anything:
-/// with no place left ([`AHEAD_NO_PLACE`] counts it), or no thread, the
-/// drain makes it as before. The hand-over itself is the channel's
-/// (`try_send`): it shares the channel's synchronization with the thread's
-/// receive and wakes the thread if it sleeps, so it is short, not free. It
-/// is sent as a `Weak`, so a texture let go before the thread reaches it
+/// a place in the workers' queue, nor for a worker to make anything:
+/// with no place left ([`AHEAD_NO_PLACE`] counts it), or no worker, the
+/// drain makes it as before. The hand-over itself takes the queue's lock
+/// for one push and wakes a worker that sleeps, so it is short, not free.
+/// It is sent as a `Weak`, so a texture let go before a worker reaches it
 /// is not made and lives no longer. A texture made already (a compaction's
-/// copy, `Hosted::moved`) is not sent.
+/// copy, `Hosted::moved`) is not sent; one sent twice is made once
+/// (`Hosted::make_ahead`).
 ///
 /// Lock order: called under the handles' lock and the queue's ([`OPS`]);
-/// the channel is used last and only for the hand-over. The thread takes
-/// neither the handles' lock nor the queue's: it holds no lock of this
-/// module while it makes a texture.
+/// the workers' queue lock is taken last and only for the hand-over. The
+/// workers take neither the handles' lock nor the queue's: they hold no
+/// lock of this module while they make a texture.
 fn ahead(hosted: &Arc<Hosted>) {
     if hosted.made_or_refused() {
         return;
     }
-    if let Some(send) = ahead_thread()
-        && let Err(std::sync::mpsc::TrySendError::Full(_)) = send.try_send(Arc::downgrade(hosted))
+    if let Some(workers) = ahead_thread()
+        && !workers.push(Arc::downgrade(hosted))
     {
         AHEAD_NO_PLACE.fetch_add(1, Relaxed);
     }
 }
 
-/// The hand-over to the thread `clancy-mips-ahead` ([`ahead`]), which the
-/// first call starts: `None` when it could not be started. [`with_mips`]
+/// The hand-over to the workers `clancy-mips-ahead` ([`ahead`]), which the
+/// first call starts: `None` when none could be started. [`with_mips`]
 /// calls it ahead of the handles' lock, so the start (once a run) is paid
 /// by the run's first call into this module, with no lock of it held, and
-/// [`ahead`] finds the thread there.
-fn ahead_thread() -> Option<&'static std::sync::mpsc::SyncSender<Weak<Hosted>>> {
-    static THREAD: OnceLock<Option<std::sync::mpsc::SyncSender<Weak<Hosted>>>> = OnceLock::new();
-    let thread = THREAD.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::sync_channel::<Weak<Hosted>>(AHEAD_PLACES);
-        let work = move || {
-            crate::host::frame_thread();
-            for hosted in receive {
-                make_ahead_of(&hosted, Hosted::made_or_refused, Hosted::make_ahead);
+/// [`ahead`] finds the workers there.
+fn ahead_thread() -> Option<&'static Arc<crate::workers::Workers<Weak<Hosted>>>> {
+    static WORKERS: OnceLock<Option<Arc<crate::workers::Workers<Weak<Hosted>>>>> = OnceLock::new();
+    WORKERS
+        .get_or_init(|| {
+            let workers = crate::workers::start(
+                "clancy-mips-ahead",
+                AHEAD_WORKERS,
+                Some(AHEAD_PLACES),
+                crate::host::frame_thread,
+                |hosted: Weak<Hosted>| {
+                    make_ahead_of(&hosted, Hosted::made_or_refused, Hosted::make_ahead);
+                },
+            );
+            if workers.is_none() {
+                tracing::warn!("mip handles: no thread to make textures ahead, the drains make them");
             }
-        };
-        match std::thread::Builder::new().name("clancy-mips-ahead".into()).spawn(work) {
-            Ok(_) => Some(send),
-            Err(e) => {
-                tracing::warn!("mip handles: no thread to make textures ahead, the drains make them: {e}");
-                None
-            }
-        }
-    });
-    thread.as_ref()
+            workers
+        })
+        .as_ref()
 }
 
 /// Textures left to the drain because the queue of the thread that makes

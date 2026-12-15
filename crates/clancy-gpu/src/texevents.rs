@@ -505,7 +505,7 @@ static MADE_BY: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static NOT_MADE: AtomicU64 = AtomicU64::new(0);
 static MADE_UNLIKE: AtomicU64 = AtomicU64::new(0);
 /// Makes ahead ([`Hosted::make_ahead`]) the host had no memory for (left
-/// to the maker that needs the texture). Written by the one thread that
+/// to the maker that needs the texture). Written by the workers that
 /// makes ahead.
 static AHEAD_FAILED: AtomicU64 = AtomicU64::new(0);
 
@@ -1116,28 +1116,34 @@ fn read_late(late: &Late, by_drain: bool) {
     }
 }
 
-/// Hands `late` to the texture thread, started at the first one. Without
-/// the thread the drain reads it.
+/// Texture threads that read and detile uploads, at most. Each keeps a read
+/// buffer of its own ([`READ`]), so there are few.
+const TEXTURE_THREADS: usize = 3;
+
+/// The texture threads' queue, started at the first call: `None` when none
+/// could be started. [`placed`] calls it before it takes the registry's
+/// lock, so they are never started under it.
+fn texture_threads() -> Option<&'static Arc<crate::workers::Workers<Arc<Late>>>> {
+    static WORKERS: OnceLock<Option<Arc<crate::workers::Workers<Arc<Late>>>>> = OnceLock::new();
+    WORKERS
+        .get_or_init(|| {
+            let workers = crate::workers::start("clancy-textures", TEXTURE_THREADS, None, crate::host::frame_thread, |late: Arc<Late>| {
+                read_late(&late, false)
+            });
+            if workers.is_none() {
+                tracing::warn!("texture events: no texture thread, the drains read the textures' bytes");
+            }
+            workers
+        })
+        .as_ref()
+}
+
+/// Hands `late` to the texture threads, started at the first one. Without
+/// them the drain reads it; a texture thread and a drain that reach it
+/// together read it once ([`read_late`]).
 fn send_late(late: &Arc<Late>) {
-    static THREAD: OnceLock<Option<Mutex<std::sync::mpsc::Sender<Arc<Late>>>>> = OnceLock::new();
-    let thread = THREAD.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::channel::<Arc<Late>>();
-        let work = move || {
-            crate::host::frame_thread();
-            for late in receive {
-                read_late(&late, false);
-            }
-        };
-        match std::thread::Builder::new().name("clancy-textures".into()).spawn(work) {
-            Ok(_) => Some(Mutex::new(send)),
-            Err(e) => {
-                tracing::warn!("texture events: no texture thread, the drains read the textures' bytes: {e}");
-                None
-            }
-        }
-    });
-    if let Some(send) = thread {
-        let _ = send.lock().unwrap_or_else(|e| e.into_inner()).send(late.clone());
+    if let Some(workers) = texture_threads() {
+        workers.push(late.clone());
     }
 }
 
@@ -1488,6 +1494,8 @@ pub(crate) fn placed(view: &View) {
         told(address);
         return;
     };
+    // The texture threads start here, not under the registry's lock.
+    texture_threads();
     let (kind, refill, others) = with_registry(|r| {
         let found = match r.entries.get(&address) {
             Some(e) if e.key == key && e.first == first => (AGAIN, Some(e.hosted.clone())),
