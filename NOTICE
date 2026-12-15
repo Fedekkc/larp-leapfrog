@@ -49,6 +49,23 @@ code came from:
   and 30 cards, the world's load pipelines kept by commit headroom, draws
   counted per list, mip handles' textures made ahead of the drain, by
   Dr.Jumbled). GPL-3.0-or-later.
+- Fixes from larp's main (https://github.com/larpcity/larp) up to 15/12/2026,
+  rewritten for this tree in 1.9.2: shader translation (image address counts
+  and gradients, half-precision rounding, signed overflow, ray queries, cube
+  samples, dot products), runtime fixes (texture aliases, buffer view slots,
+  copyable footprints, samplers, list guards, pipeline recovery), and
+  performance work (ray tracing updates and barriers, copy checks, mip
+  barriers, fed heap copies, the pager's refusals, the settings menu and
+  overlay, audio conversion, texture detiling in bands, translation and
+  pipeline keys, DLL loading). GPL-3.0-or-later.
+- Ideas read in other GPL-3.0 trees and written anew here in 1.9.2, no code
+  taken: bandaid (https://github.com/dasidk/bandaid, by dasidk): mesh
+  pipelines used once on their worker, whole-buffer zlib inflate; jaxe
+  (MrEikka): the title's thread priorities held at above normal, saves
+  written off the title's thread, denormals flushed on audio threads, the
+  drawn pipeline list kept whole on large PCs; SHADDER
+  (https://github.com/shadder6/SHADDER, by shadder6): fewer helper threads on
+  small processors, upload memory made ahead.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
