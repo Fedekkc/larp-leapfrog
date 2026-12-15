@@ -2124,6 +2124,19 @@ pub(crate) fn host() -> Option<&'static Host> {
             }
         }
         Err(e) => {
+            // A queue, fence or event that failed after the device was made
+            // is no missing feature of the adapter's: said as what it is.
+            if let Some(what) = setup_step_failed() {
+                let text = setup_failed_text(what, &e);
+                tracing::error!("{text}");
+                if !cfg!(test)
+                    && let Some(report) = ON_FAILURE.get()
+                {
+                    report(&text);
+                }
+                let _ = NO_DEVICE.set(text);
+                return None;
+            }
             tracing::error!(error = %e, "host device: no D3D12 device; command lists will not run");
             // With no device nothing draws, and the run ended later at a read of a texture the card
             // never made (#20: "no readback buffer ... (WaterTarget)", an RTX 3060 Laptop whose
@@ -2140,6 +2153,34 @@ pub(crate) fn host() -> Option<&'static Host> {
         }
     })
     .as_ref()
+}
+
+/// The setup step of [`create`] after the device was made that failed, if
+/// one did ([`setup_step`]).
+static SETUP_FAILED: Mutex<Option<&'static str>> = Mutex::new(None);
+
+fn setup_step_failed() -> Option<&'static str> {
+    *SETUP_FAILED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `result` of [`create`]'s setup step `what`, remembered if it failed.
+fn setup_step<T>(what: &'static str, result: windows::core::Result<T>) -> windows::core::Result<T> {
+    if result.is_err() {
+        *SETUP_FAILED.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
+    }
+    result
+}
+
+/// What a run ends with when the device was made and a setup step after it
+/// (`what`: a queue, fence or event) failed with `error`: the step and its
+/// result, and that this is no missing GPU feature.
+fn setup_failed_text(what: &str, error: &windows::core::Error) -> String {
+    format!(
+        "host GPU: the D3D12 device was made, but {what} failed ({error}, HRESULT {:#010x}). This is not a GPU \
+         the layer cannot use: update the graphics driver and close programs that use the GPU heavily; if it \
+         happens again, report it with the log.",
+        error.code().0
+    )
 }
 
 /// What a run with no host device ends with (the crash report the launcher
@@ -2332,9 +2373,29 @@ fn refuse_unsupported_gpu(refusal: &str) {
         eprintln!("{refusal}\nhost device refused: tests that need it skip");
         return;
     }
-    // The log is the process' stderr, so this one line reaches both.
-    tracing::error!("{refusal}");
+    say_before_stopping(refusal);
     std::process::exit(EXIT_UNSUPPORTED_GPU);
+}
+
+/// Where the line a run stops with goes: the log (the process' stderr),
+/// unless the log takes no errors from here (`CLANCY_LOG` filtering the GPU
+/// side out), and then stderr itself. Through the log alone, such a filter
+/// ended the run with exit code 78 and not a word of why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StopLine {
+    Log,
+    Stderr,
+}
+
+fn stop_line() -> StopLine {
+    if tracing::enabled!(tracing::Level::ERROR) { StopLine::Log } else { StopLine::Stderr }
+}
+
+fn say_before_stopping(text: &str) {
+    match stop_line() {
+        StopLine::Log => tracing::error!("{text}"),
+        StopLine::Stderr => eprintln!("{text}"),
+    }
 }
 
 /// In clancy-gpu's test binary a refusal returns instead of panicking or
@@ -2552,6 +2613,42 @@ fn require_ray_queries(device: &ID3D12Device) -> Result<(), String> {
         RayQueries::Refused => return Err(ray_queries_refusal(tier.unwrap_or(0), wine)),
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_setup_step_is_named_with_its_result_and_is_no_missing_feature() {
+    let error = windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY);
+    let text = setup_failed_text("making the copy fence", &error);
+    assert!(text.starts_with("host GPU: the D3D12 device was made, but making the copy fence failed"), "{text}");
+    assert!(text.contains("HRESULT 0x8007000e"), "{text}");
+    assert!(text.contains("not a GPU the layer cannot use") && !text.contains(SUPPORTED_GPUS), "{text}");
+    // A step that succeeds is not remembered.
+    assert_eq!(setup_step("a step", Ok::<u8, windows::core::Error>(1)).ok(), Some(1));
+}
+
+#[cfg(test)]
+#[test]
+fn the_stop_line_goes_to_stderr_when_the_log_takes_no_errors() {
+    /// A log that takes everything.
+    struct Everything;
+    impl tracing::Subscriber for Everything {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {}
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+    tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+        assert_eq!(stop_line(), StopLine::Stderr);
+    });
+    tracing::subscriber::with_default(Everything, || assert_eq!(stop_line(), StopLine::Log));
 }
 
 #[cfg(test)]
@@ -2858,24 +2955,35 @@ fn create() -> windows::core::Result<Host> {
         // its device proxy (the native queue behind it is ours to submit on).
         let queue: ID3D12CommandQueue = match crate::slfg::device_made(&device) {
             Some(queue) => queue,
-            None => device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-                Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
-                ..Default::default()
-            })?,
+            None => setup_step(
+                "making the direct queue",
+                device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                    Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                    ..Default::default()
+                }),
+            )?,
         };
-        let compute: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: crate::queues::COMPUTE_TYPE,
-            ..Default::default()
-        })?;
-        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let compute_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let copy_queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_COPY,
-            ..Default::default()
-        })?;
-        let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let event = CreateEventW(None, false, false, None)?;
+        let compute: ID3D12CommandQueue = setup_step(
+            "making the compute queue",
+            device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: crate::queues::COMPUTE_TYPE,
+                ..Default::default()
+            }),
+        )?;
+        let fence: ID3D12Fence = setup_step("making the direct fence", device.CreateFence(0, D3D12_FENCE_FLAG_NONE))?;
+        let compute_fence: ID3D12Fence =
+            setup_step("making the compute fence", device.CreateFence(0, D3D12_FENCE_FLAG_NONE))?;
+        let copy_queue: ID3D12CommandQueue = setup_step(
+            "making the copy queue",
+            device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_COPY,
+                ..Default::default()
+            }),
+        )?;
+        let copy_fence: ID3D12Fence = setup_step("making the copy fence", device.CreateFence(0, D3D12_FENCE_FLAG_NONE))?;
+        let tiles_fence: ID3D12Fence =
+            setup_step("making the tiles fence", device.CreateFence(0, D3D12_FENCE_FLAG_NONE))?;
+        let event = setup_step("making the fence event", CreateEventW(None, false, false, None))?;
         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
