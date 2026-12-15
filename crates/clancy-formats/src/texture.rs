@@ -695,6 +695,18 @@ impl Layout {
         self.desc.swizzle == Swizzle::LINEAR || self.table.is_some()
     }
 
+    /// For each axis (x, y, z), the address bit inside a block that each bit
+    /// of an element's position in the block lands on: the pattern the copies
+    /// use, for a detile done elsewhere (on the card). `None` for linear and
+    /// unaddressable layouts.
+    pub fn block_bits(&self) -> Option<[Vec<u32>; 3]> {
+        let axes = &self.table?.0.axes;
+        // Each table is the spread of its bits, 2^bits entries long.
+        Some(std::array::from_fn(|a| {
+            (0..axes[a].len().trailing_zeros()).map(|i| axes[a][1 << i].trailing_zeros()).collect()
+        }))
+    }
+
     /// The slice and the depth inside it for `z` (an array slice or a 3D
     /// depth slice).
     fn split(&self, z: u32) -> (u32, u32) {
