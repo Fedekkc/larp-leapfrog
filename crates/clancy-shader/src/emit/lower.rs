@@ -14717,6 +14717,14 @@ impl<'a> Lower<'a> {
                     // length of 0 gives minus infinity, which the sampler
                     // clamps to level 0.
                     let lod = self.unary(23, texels);
+                    // SampleLevel has no clamp operand, so the least level of
+                    // `_cl` (which the other samples pass to the host's
+                    // sampler) bounds the computed level here instead.
+                    let lod = if has_cl {
+                        self.binary(35, lod, clamp) // maximum
+                    } else {
+                        lod
+                    };
                     args.extend(&os);
                     args.push(lod);
                     Some(("sampleLevel.f32", 62))
@@ -18112,6 +18120,147 @@ mod signed_scalar_scc_tests {
                 got == *want,
                 "s_addk_i32 {a}, {k:#x}: SCC should be {}\n--- got\n{got}--- want\n{want}",
                 u8::from(overflow)
+            );
+        }
+    }
+}
+
+/// A cube sample with explicit gradients is made at a level computed from
+/// them (SampleLevel, which takes no clamp), so its `_cl` least level must
+/// bound that level.
+#[cfg(test)]
+mod cube_least_level_tests {
+    use crate::native::{
+        ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
+    };
+    use crate::{io, ir, resource, structure};
+
+    /// MIMG `image_sample_d` and `image_sample_d_cl` of a cube, dmask x.
+    const SAMPLE_D: u32 = 0xF088_0118;
+    const SAMPLE_D_CL: u32 = 0xF08C_0118;
+    /// Second word: address v5, data v4, image s[8:15], sampler s[16:19].
+    const WORD1: u32 = 0x0082_0405;
+    /// The two least levels a program can pick, in v13 and v14 (values no
+    /// other part of the program makes).
+    const LOW: f32 = 1.25;
+    const HIGH: f32 = 3.75;
+
+    /// The DXIL and the cleaned-up listing of a compute program that samples
+    /// a cube with zero gradients (v5..v8) at coordinates v9..v11, v12 being
+    /// the least level copied from v`level_from` (13 or 14), and stores the
+    /// result.
+    fn lowered(first: u32, level_from: u32, wave64: bool) -> (Vec<u8>, String) {
+        let table = |user_data, slot| RootParam {
+            root: RootType::Table,
+            table_offset_dwords: 0,
+            sgprs: 1,
+            base_register: 0,
+            user_data,
+            slot,
+        };
+        let range = |kind, table_offset_dwords, dwords, user_data, slot| UsedResource {
+            kind,
+            root: RootType::Table,
+            table_offset_dwords,
+            lower_bound: 0,
+            stride: 0,
+            dwords,
+            user_data,
+            slot,
+        };
+        let words = [
+            0xBE84_0300u32, // s_mov_b32 s4, s0
+            0xBE85_0380,    // s_mov_b32 s5, 0
+            0xBE86_0301,    // s_mov_b32 s6, s1
+            0xBE87_0380,    // s_mov_b32 s7, 0
+            0xF40C_0202,    // s_load_dwordx8 s[8:15], s[4:5], 0
+            0xFA00_0000,
+            0xF408_0403, // s_load_dwordx4 s[16:19], s[6:7], 0
+            0xFA00_0000,
+            0xF408_0502, // s_load_dwordx4 s[20:23], s[4:5], 64
+            0xFA00_0040,
+            0x7E0A_0280, // v_mov_b32 v5..v8, 0
+            0x7E0C_0280,
+            0x7E0E_0280,
+            0x7E10_0280,
+            0x7E12_02FF, // v_mov_b32 v9, 1.5
+            1.5f32.to_bits(),
+            0x7E14_02FF, // v_mov_b32 v10, 1.5
+            1.5f32.to_bits(),
+            0x7E16_02FF, // v_mov_b32 v11, 2.0 (the face)
+            2.0f32.to_bits(),
+            0x7E1A_02FF, // v_mov_b32 v13, LOW
+            LOW.to_bits(),
+            0x7E1C_02FF, // v_mov_b32 v14, HIGH
+            HIGH.to_bits(),
+            0x7E18_0300 | level_from, // v_mov_b32 v12, v13 or v14
+            first,
+            WORD1,
+            0xE070_0000, // buffer_store_dword v4, off, s[20:23], 0
+            0x8005_0400,
+            0xBF81_0000, // s_endpgm
+        ];
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64,
+            vgprs: 16,
+            layout: vec![table(0, 0), table(1, 1)],
+            used: vec![
+                range(ResourceType::Srv, 0, 8, 0, 0),
+                range(ResourceType::Sampler, 0, 4, 1, 1),
+                range(ResourceType::Uav, 16, 4, 0, 0),
+            ],
+            io: StageIo::Cs(ComputeIo { rsrc2: 2 << 1, threads: [1, 1, 1] }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let stage_io = io::raise(&p, &native).expect("io::raise");
+        #[allow(unused_mut)]
+        let mut l = super::lower(&super::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &stage_io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            prims: Vec::new(),
+            mesh_stride: 0,
+        })
+        .expect("lower");
+        let listing = super::super::shader::LISTING.with(|l| l.take());
+        #[cfg(windows)]
+        if let Ok(mut v) = crate::emit::validator::Validator::load(
+            crate::emit::validator::Validator::default_path().as_deref(),
+        ) {
+            v.validate(&mut l.dxil).expect("DXIL validation failed");
+        }
+        (l.dxil, listing)
+    }
+
+    #[test]
+    fn a_cube_sample_with_gradients_keeps_its_least_level() {
+        let constant = |x: f32| format!("Float({})", x.to_bits());
+        for wave64 in [false, true] {
+            let (plain_low, plain_listing) = lowered(SAMPLE_D, 13, wave64);
+            let (plain_high, _) = lowered(SAMPLE_D, 14, wave64);
+            assert!(plain_low == plain_high, "no least level read without _cl, wave64 {wave64}");
+            assert!(
+                !plain_listing.contains(&constant(LOW)) && !plain_listing.contains(&constant(HIGH)),
+                "no least level without _cl, wave64 {wave64}:\n{plain_listing}"
+            );
+            let (low, low_listing) = lowered(SAMPLE_D_CL, 13, wave64);
+            let (high, high_listing) = lowered(SAMPLE_D_CL, 14, wave64);
+            assert!(low != high, "the least level is dropped, wave64 {wave64}");
+            assert!(
+                low_listing.contains(&constant(LOW)) && !low_listing.contains(&constant(HIGH)),
+                "the least level picked (v13) reaches the sample, wave64 {wave64}:\n{low_listing}"
+            );
+            assert!(
+                high_listing.contains(&constant(HIGH)) && !high_listing.contains(&constant(LOW)),
+                "the least level picked (v14) reaches the sample, wave64 {wave64}:\n{high_listing}"
             );
         }
     }
