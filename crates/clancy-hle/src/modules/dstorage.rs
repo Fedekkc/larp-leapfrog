@@ -58,6 +58,8 @@ const E_OUTOFMEMORY: HRESULT = 0x8007_000E_u32 as i32;
 const END_OF_FILE: HRESULT = 0x8007_0026_u32 as i32;
 /// `HRESULT_FROM_WIN32(ERROR_INVALID_DATA)`: a bad compressed stream.
 const INVALID_DATA: HRESULT = 0x8007_000D_u32 as i32;
+/// `E_FAIL`: what a request that panicked ends with.
+const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
 
 type Out = *mut *mut c_void;
 
@@ -330,6 +332,14 @@ const AGAIN: [Duration; 5] = [
 fn the_drive_failed(hr: HRESULT) -> bool {
     let hr = hr as u32;
     hr >> 16 == 0x8007 && matches!(hr & 0xffff, 21 | 23 | 31 | 55 | 121 | 433 | 483 | 1006 | 1117 | 1167)
+}
+
+/// Whether a read failed for want of the system's resources (memory, pool, quotas, the commit
+/// limit: errors 8, 14 and 1450-1455): on a PC short of memory they pass, and the read is tried
+/// again as one the drive failed is, the file kept.
+fn short_of_resources(hr: HRESULT) -> bool {
+    let hr = hr as u32;
+    hr >> 16 == 0x8007 && matches!(hr & 0xffff, 8 | 14 | 1450..=1455)
 }
 
 /// The path `file` has on the host.
@@ -764,7 +774,18 @@ fn work(scheduler: &'static Scheduler) {
         };
         drop(lanes);
         stats::started(job.queued);
-        let result = execute(&job.request, job.into.as_ref());
+        // A request that panics fails (E_FAIL) and the worker goes on: a worker lost to it left
+        // its job unfinished, and the lane waiting on that job waited for good.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute(&job.request, job.into.as_ref())))
+            .unwrap_or_else(|panic| {
+                let why = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_owned())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                tracing::error!(why, "dstorage: a request panicked; it fails and the worker goes on");
+                Err(E_FAIL)
+            });
         // Release source staging budget before synchronous mip landing so another
         // queued read can enter staging without waiting on GPU upload scheduling.
         if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
@@ -1610,6 +1631,19 @@ fn read_file_bytes(request: &Request) -> Result<Vec<u8>, HRESULT> {
         let read = read_file_once(request);
         let Some(file) = file_of(request) else { return read };
         match read {
+            Err(hr) if short_of_resources(hr) => {
+                let Some(&wait) = AGAIN.get(tries) else { return Err(hr) };
+                if tries == 0 {
+                    tracing::warn!(
+                        file = file.name(),
+                        offset = request.offset,
+                        hr = format_args!("{:#010x}", hr as u32),
+                        "dstorage: a read refused for want of memory or the system's resources; it is tried again for a few seconds"
+                    );
+                }
+                std::thread::sleep(wait);
+                tries += 1;
+            }
             Err(hr) if the_drive_failed(hr) && !file.lost.load(Ordering::Relaxed) => {
                 let Some(&wait) = AGAIN.get(tries) else {
                     file.lost.store(true, Ordering::Relaxed);
@@ -1728,6 +1762,7 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     let reader = if again.is_some() { None } else { state.reader() };
     let file = again.as_deref().or(reader.as_ref()).unwrap_or(&state.file);
     let mut done = 0;
+    let mut tries = 0;
     let read = loop {
         if done == out.len() {
             break Ok(());
@@ -1735,7 +1770,25 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         match file.seek_read(&mut out[done..], request.offset + done as u64) {
             Ok(0) => break Err(END_OF_FILE),
             Ok(n) => done += n,
-            Err(error) => break Err(from_win32(&error)),
+            Err(error) => {
+                // As [`read_file_bytes`]: a read refused for want of resources, or one the drive
+                // did not answer, is tried again after each wait of [`AGAIN`], where it stopped.
+                let hr = from_win32(&error);
+                match AGAIN.get(tries) {
+                    Some(&wait) if short_of_resources(hr) || the_drive_failed(hr) => {
+                        if tries == 0 {
+                            tracing::warn!(
+                                offset = request.offset,
+                                hr = format_args!("{:#010x}", hr as u32),
+                                "dstorage: a read into the title's memory failed; it is tried again for a few seconds"
+                            );
+                        }
+                        std::thread::sleep(wait);
+                        tries += 1;
+                    }
+                    _ => break Err(hr),
+                }
+            }
         }
     };
     if let Some(reader) = reader {
@@ -2675,6 +2728,17 @@ mod queue_tests {
 
     /// A failure of the drive is told from one of the request, the file is opened again by its
     /// path, and reads then go through it.
+    #[test]
+    fn reads_short_of_resources_are_tried_again_and_others_not() {
+        for code in [8u32, 14, 1450, 1451, 1452, 1453, 1454, 1455] {
+            assert!(short_of_resources((0x8007_0000 | code) as i32), "{code}");
+        }
+        for code in [5u32, 21, 1449, 1456] {
+            assert!(!short_of_resources((0x8007_0000 | code) as i32), "{code}");
+        }
+        assert!(!short_of_resources(INVALID_DATA));
+    }
+
     #[test]
     fn a_file_whose_drive_came_back_is_read_through_a_new_handle() {
         for code in [433u32, 1167, 1117, 23, 21] {
