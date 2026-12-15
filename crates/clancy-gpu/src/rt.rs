@@ -4324,15 +4324,21 @@ fn give_sizes(
     descs: &[(D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC, usize, Option<u32>)],
 ) {
     if let Some(post) = post {
+        // The builds that wrote it are behind the global UAV barrier [`record_jobs`] ends them
+        // with, and nothing is recorded on the list between that barrier and this call: the
+        // transition alone makes it a copy source.
         // SAFETY: an open list; the buffer was written by this list's builds.
         unsafe {
-            l.list.ResourceBarrier(&[
-                transition(&post.resource, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                uav_barrier(),
-            ]);
+            l.list.ResourceBarrier(&[transition(
+                &post.resource,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+            )]);
         }
         l.keep(&post.resource);
     }
+    // Sizes copied into title copies on the card below.
+    let mut copied = 0usize;
     for (_, k, slot) in descs {
         let job = &jobs[*k];
         if job.posts.is_empty() {
@@ -4372,11 +4378,23 @@ fn give_sizes(
             // SAFETY: an open list; both buffers live while the list holds them (the copy is
             // kept by its refresh).
             unsafe { l.list.CopyBufferRegion(&copy.buffer, copy.offset(dest), &post.resource, 8 * u64::from(*slot), 8) };
+            copied += 1;
             C[C_POST_GIVEN].fetch_add(1, Ordering::Relaxed);
         }
     }
-    // SAFETY: an open list.
-    unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+    if sizes_need_barrier(copied) {
+        // SAFETY: an open list.
+        unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+    }
+}
+
+/// Whether [`give_sizes`] ends with a global UAV barrier, having recorded `copied` copies of
+/// compacted sizes into title copies. Since the barrier that ends the builds, those copies are
+/// the only writes on the list ([`Shadow::refresh`](crate::shadow::Shadow::refresh) and the
+/// title-memory answers are done on the CPU): with none there is nothing to order, and a
+/// barrier there only stalled the card once more for every call of builds.
+fn sizes_need_barrier(copied: usize) -> bool {
+    copied > 0
 }
 
 /// Thread groups a pass of ours dispatches at most in x; its threads step by the threads
@@ -6561,6 +6579,18 @@ mod meshlet_bounds_tests {
         let out = to_u32s(run_pass(&masked, &super::INSTANCES_ROOT, &described(good), &[1, 0, 0, 0], 64));
         assert_eq!(out[..12], good.map(f32::to_bits));
         assert_eq!(out[12..], [0x0000_1234, 0x0300_0056, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod give_sizes_tests {
+    use super::sizes_need_barrier;
+
+    #[test]
+    fn only_copied_sizes_are_ordered_by_a_barrier() {
+        assert!(!sizes_need_barrier(0));
+        assert!(sizes_need_barrier(1));
+        assert!(sizes_need_barrier(7));
     }
 }
 
