@@ -902,15 +902,54 @@ static REFUSED: Mutex<BTreeMap<i32, u64>> = Mutex::new(BTreeMap::new());
 /// a draw asked for meanwhile, and that is made after all, is not counted.
 pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 
+/// Whether a creation failed with `code` because the device is gone (hung,
+/// removed or reset, or its driver failed): trying again on it, with the
+/// blob or without, cannot succeed. Running out of memory is not one: a
+/// pipeline refused from its blob for that may still be made without it.
+pub(crate) fn device_lost(code: windows::core::HRESULT) -> bool {
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    };
+    matches!(
+        code,
+        DXGI_ERROR_DEVICE_HUNG | DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+    )
+}
+
+/// A creation's error as the caller should see it: a device that is gone
+/// can make a creation fail with a plain code (E_INVALIDARG, E_FAIL), so the
+/// device's removal reason (`removed`) is asked then, and given in its place
+/// when it says the device is lost.
+fn creation_error(error: windows::core::Error, removed: impl FnOnce() -> windows::core::Result<()>) -> windows::core::Error {
+    if device_lost(error.code()) {
+        return error;
+    }
+    match removed() {
+        Err(reason) if device_lost(reason.code()) => reason,
+        _ => error,
+    }
+}
+
 /// The pipeline named `name`, of `kind`: by `create` with its cached blob
-/// if there is one, else (or if the host refuses it) by `create(None)`,
-/// its blob then queued for the writer. Returned at once in every case.
+/// if there is one, else (or if the host refuses the blob) by
+/// `create(None)`, its blob then queued for the writer. Returned at once in
+/// every case. A failure on a lost `device` is not tried again.
 pub(crate) fn pipeline(
+    device: &ID3D12Device,
     name: &str,
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
-    pipeline_in(store(), name, kind, create, cached_blob)
+    pipeline_in(
+        store(),
+        name,
+        kind,
+        |cached| {
+            // SAFETY: a plain query of the live device the creation was made on.
+            create(cached).map_err(|e| creation_error(e, || unsafe { device.GetDeviceRemovedReason() }))
+        },
+        cached_blob,
+    )
 }
 
 fn pipeline_in<T>(
@@ -951,6 +990,9 @@ fn pipeline_in<T>(
                     });
                     return Ok(pso);
                 }
+                // The device is gone: made without the blob it fails as well,
+                // and the entry is not the blob's fault.
+                Err(e) if device_lost(e.code()) => return Err(e),
                 Err(e) => {
                     let first = {
                         let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());

@@ -528,3 +528,81 @@ fn in_play_splits_creations_from_their_blob_and_compiled() {
     driver.assert_calls(&[Call::Accepted(BLOB_A)]);
     assert_eq!(in_play_counts(), (from_blob, compiled));
 }
+
+#[test]
+fn a_creation_error_names_a_lost_device_when_the_device_says_so() {
+    use windows::Win32::Foundation::E_FAIL;
+    use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED};
+    // A healthy device keeps the creation's own error.
+    let kept = creation_error(E_INVALIDARG.into(), || Ok(()));
+    assert_eq!(kept.code(), E_INVALIDARG);
+    assert!(!device_lost(kept.code()));
+    // A plain failure on a hung device is the device's.
+    assert_eq!(creation_error(E_FAIL.into(), || Err(DXGI_ERROR_DEVICE_HUNG.into())).code(), DXGI_ERROR_DEVICE_HUNG);
+    // A removal reason that is no loss keeps the creation's error.
+    assert_eq!(creation_error(E_INVALIDARG.into(), || Err(E_FAIL.into())).code(), E_INVALIDARG);
+    // A loss reported by the creation itself is not asked about again.
+    let removed = creation_error(DXGI_ERROR_DEVICE_REMOVED.into(), || panic!("not asked"));
+    assert_eq!(removed.code(), DXGI_ERROR_DEVICE_REMOVED);
+}
+
+/// Sets up `store` with `blob` on disk for [`PSO`].
+fn with_entry(store: &Store, blob: &[u8]) {
+    let driver = Driver::default();
+    assert!(!driver.request(store, blob, false));
+    await_persistence(store, blob);
+}
+
+#[test]
+fn a_pipeline_refused_from_its_blob_on_a_lost_device_is_not_made_again() {
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    };
+    let scratch = Scratch::new();
+    let store = disk(&scratch.0, A);
+    with_entry(&store, BLOB_A);
+    let bytes = fs::read(entry(&store)).unwrap();
+    for code in
+        [DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DRIVER_INTERNAL_ERROR]
+    {
+        let asked = RefCell::new(Vec::new());
+        let made = pipeline_in(
+            Some(&store),
+            PSO,
+            "graphics",
+            |cached| -> windows::core::Result<()> {
+                asked.borrow_mut().push(cached.is_some());
+                Err(code.into())
+            },
+            |_| panic!("nothing made, no blob to keep"),
+        );
+        assert_eq!(made.unwrap_err().code(), code);
+        assert_eq!(asked.into_inner(), [true], "made again after {code:?}");
+        assert_eq!(fs::read(entry(&store)).unwrap(), bytes, "the entry is kept");
+    }
+}
+
+#[test]
+fn a_pipeline_refused_from_its_blob_for_memory_is_made_without_it() {
+    use windows::Win32::Foundation::E_OUTOFMEMORY;
+    let scratch = Scratch::new();
+    let store = disk(&scratch.0, A);
+    with_entry(&store, BLOB_A);
+    let asked = RefCell::new(Vec::new());
+    let made = pipeline_in(
+        Some(&store),
+        PSO,
+        "graphics",
+        |cached| {
+            asked.borrow_mut().push(cached.is_some());
+            match cached {
+                Some(_) => Err(creation_error(E_OUTOFMEMORY.into(), || Ok(()))),
+                None => Ok(7),
+            }
+        },
+        |_| Ok(Arc::from(BLOB_B)),
+    );
+    assert_eq!(made.unwrap(), 7);
+    assert_eq!(asked.into_inner(), [true, false]);
+    await_persistence(&store, BLOB_B);
+}
