@@ -725,7 +725,7 @@ fn lay_out(
             apart_most_mb = most >> 20,
             "alias pool: {} (CLANCY_ALIAS_SHARE unset: memory of their own where it fits with the stream and {} MB more)",
             if apart { "each member with memory of its own" } else { "members shared, their own does not fit" },
-            crate::cardmem::APART_SLACK >> 20,
+            crate::cardmem::figures().map_or(crate::cardmem::APART_SLACK, crate::cardmem::apart_slack) >> 20,
         );
         if apart {
             return Ok(Layout { apart: true, range, placement, heaps: Vec::new(), places: HashMap::new() });

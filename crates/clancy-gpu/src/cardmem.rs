@@ -750,8 +750,23 @@ pub(crate) fn apart_fits(bytes: u64) -> bool {
     figures().is_some_and(|f| fits_apart(f, bytes, crate::pager::stream_left().unwrap_or(0)))
 }
 
+/// Cards whose budget is under this get [`APART_SLACK_SMALL`] in place of [`APART_SLACK`].
+const APART_SMALL_UNDER: u64 = 9 << 30;
+
+/// The room left on a card under [`APART_SMALL_UNDER`]. The choice is made at the start, before
+/// the world: on an 8 GB card (RX 6600, 7147 MB target) the members' own 1571 MB fitted by 15 MB
+/// with [`APART_SLACK`], then the world's geometry, textures, copies and ray tracing structures
+/// (2.9 GB on such a card) took it past its budget for the whole session, at 13 fps where it
+/// had 22; shared, the members take 593 MB.
+const APART_SLACK_SMALL: u64 = 3 << 30;
+
+/// The room [`fits_apart`] leaves on a card of these figures.
+pub(crate) fn apart_slack(f: Figures) -> u64 {
+    if f.budget < APART_SMALL_UNDER { APART_SLACK_SMALL } else { APART_SLACK }
+}
+
 fn fits_apart(f: Figures, bytes: u64, stream_left: u64) -> bool {
-    f.used.saturating_add(bytes).saturating_add(stream_left).saturating_add(APART_SLACK) <= f.target()
+    f.used.saturating_add(bytes).saturating_add(stream_left).saturating_add(apart_slack(f)) <= f.target()
 }
 
 #[test]
@@ -789,8 +804,16 @@ fn members_go_apart_only_where_the_stream_and_the_slack_still_fit() {
     // An 8 GB card at 1440p: 1 GB used, 2.2 GB of members, 2.4 GB to stream.
     let small = Figures { budget: 7 * GB + GB / 5, system: 7 * GB + GB / 5, used: GB };
     assert!(!fits_apart(small, 2 * GB + GB / 5, 2 * GB + 2 * GB / 5));
-    // The same card with an upscaler: 0.6 GB of members.
-    assert!(fits_apart(small, 3 * GB / 5, 2 * GB + 2 * GB / 5));
+    // The same card with an upscaler, 0.6 GB of members: shared too, for the world's 3 GB.
+    assert!(!fits_apart(small, 3 * GB / 5, 2 * GB + 2 * GB / 5));
+    // The 8 GB card at the start: 1428 MB used, 1571 MB of members, 2597 MB to stream.
+    const MB: u64 = 1 << 20;
+    let start = Figures { budget: 7378 * MB, system: 7378 * MB, used: 1428 * MB };
+    assert!(!fits_apart(start, 1571 * MB, 2597 * MB));
+    // A 12 GB card keeps the slack it had: 1.4 GB used, 2 GB of members, 4.5 GB to stream.
+    let mid = Figures { budget: 11475 * MB, system: 11475 * MB, used: 1400 * MB };
+    assert_eq!(apart_slack(mid), APART_SLACK);
+    assert!(fits_apart(mid, 2 * GB, 4608 * MB));
 }
 
 /// Whether the small host copies are packed into heaps they share
