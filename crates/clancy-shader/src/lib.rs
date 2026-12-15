@@ -6,6 +6,20 @@
 //! (compiler options) and the zlib-compressed GFX10 code. The bitcode may use
 //! console-only intrinsics, so the GFX10 code is translated in general.
 
+/// `eprintln!` for this crate without the standard one's panic when the
+/// write fails (a closed pipe, a full disk): this crate runs inside the
+/// title's process, where that panic aborts the run. The same as
+/// `clancy_core::out`, which this crate does not depend on; defined ahead
+/// of everything that prints. Tests keep the standard macro.
+#[cfg(not(test))]
+#[allow(unused_macros)]
+macro_rules! eprintln {
+    ($($args:tt)*) => {{
+        use ::std::io::Write as _;
+        let _ = ::std::writeln!(::std::io::stderr().lock(), $($args)*);
+    }};
+}
+
 pub mod bvh;
 pub mod dxbc;
 pub mod dxil;

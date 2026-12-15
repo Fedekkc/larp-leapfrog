@@ -3,6 +3,31 @@
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
 
+/// `println!` and `eprintln!` for this crate over `clancy_core::out`. The
+/// standard ones panic when the write fails (a closed pipe, a full disk),
+/// and from a hook the title calls that panic aborts the run. Defined
+/// ahead of the modules so every line they print comes through here.
+/// Tests keep the standard macros, whose output the harness captures.
+#[cfg(not(test))]
+macro_rules! println {
+    () => {
+        ::clancy_core::out::stdout(format_args!(""))
+    };
+    ($($args:tt)*) => {
+        ::clancy_core::out::stdout(format_args!($($args)*))
+    };
+}
+#[cfg(not(test))]
+#[allow(unused_macros)]
+macro_rules! eprintln {
+    () => {
+        ::clancy_core::out::stderr(format_args!(""))
+    };
+    ($($args:tt)*) => {
+        ::clancy_core::out::stderr(format_args!($($args)*))
+    };
+}
+
 mod advisor;
 mod agility;
 mod census;
