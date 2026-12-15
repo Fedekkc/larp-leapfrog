@@ -105,6 +105,7 @@ lf_file_none = Not there yet: it is written when a switch changes, and before PL
 lf_heap_nz = Card heaps not zeroed
 lf_heap_nz_note = Makes the VRAM buffer heaps without Windows filling them with zeros (every piece is written before it is read): less work when they are made. If Windows refuses it, it goes back to as before by itself
 lf_intro = These switches go into bin\\clancy-fork.env, which the fork's clancy.exe reads when the game starts: they take effect at the next PLAY.
+lf_keys_file = The native controls' keys are changed in truekeys.ini, in the game's folder (a running game takes the change within a second).
 lf_overlap = CPU/GPU overlap
 lf_overlap_max = Overlap depth
 lf_overlap_max_note = How many frames the CPU may run ahead (1 is the safest)
@@ -118,6 +119,8 @@ lf_pressure = Far texture pressure
 lf_pressure_max = Pressure ceiling
 lf_pressure_max_note = How far it may go: 4 levels is everything two steps down (blurry); 2-3 recommended
 lf_pressure_note = When streaming is refused for lack of memory, thins the textures of far objects first and keeps the near ones sharp
+lf_pressure_up = Clancy 1.9.0 streaming pressure
+lf_pressure_up_note = Since 2.5.0 the fork's VRAM governor and far texture pressure are Clancy's own: on cards under 10 GB far textures lose detail first when the pool or the card fills, and the automatic pool grows where there is room. No switches here any more; to turn it off put CLANCY_STREAM_PRESSURE=0 in Environment variables (Settings > Technical).
 lf_probe = Long session probe
 lf_probe_note = Writes a line a minute to the log with the world's frame, the card (clock, temperature, power) and the process's memory: to see why a long game degrades. Changes nothing drawn
 lf_promote = Move what is read every frame to the card

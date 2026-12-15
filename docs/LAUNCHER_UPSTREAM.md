@@ -1,4 +1,4 @@
-# El launcher de Clancy 1.8 y la cabina de larp-leapfrog
+# El launcher de Clancy 1.8 / 1.9 y la cabina de larp-leapfrog
 
 Desde 2.1.0 (base Clancy 1.8.2; 2.2.0 sobre 1.8.4) la cabina conserva su diseño (título propio, cuatro indicadores, JUGAR, tres puertas: Partidas, Rendimiento, Ajustes) y no copia las páginas de Clancy. Lo que el launcher de Clancy sumó entre 1.7.5 y 1.8.2 se trajo como lógica (los módulos de upstream: `options.rs`, `mods.rs`, `optiscaler.rs`, `paths.rs`, `play.rs`, `system.rs`) y se dibujó a la manera de la cabina en `apps/clancy-launcher/src/ui/upstream18.rs` y `ui/cockpit.rs`.
 
@@ -31,6 +31,30 @@ Textos nuevos en `texts/fork-es.txt` con voseo (y `fork-en`/`fork-pt` donde el t
 | 1.8.4: nombres, montos y mensajes de los donantes en la barra lateral y su tarea horaria (55d9530, deb4c00) | Igual que la donación: es del autor de Clancy. `donors.rs`, `.github/workflows/donors.yml` y `tools/donors*` se borraron; `donors_tip` no está en los textos. |
 | Texto del informe de crash con "Clancy never asks…" (141d012) | Se conserva el aviso de seguridad, con el nombre de larp-leapfrog (`services.rs`). |
 | Busca de actualizaciones de Clancy | Ya en 2.0: el launcher del fork busca releases del fork, no las de Clancy (instalaría Clancy encima). |
+
+## Clancy 1.9.0 (larp-leapfrog 2.5.0)
+
+1.9.0 partió `ui.rs` en `ui/mod.rs` y ocho páginas (`page_*.rs`, con `frame.rs`, `theme.rs`, `widgets.rs`, `brand.rs`, `pages.rs`): esos archivos **no se compilan en el fork**; la cabina sigue en `ui.rs` + `ui/cockpit.rs`, `sheets.rs`, `look.rs`, `upstream18.rs` y ahora `ui/upstream19.rs`. La lógica nueva de upstream entra sola (`settings.rs`, `play.rs`, `deps.rs`, `system.rs`, `options.rs`, `services.rs`, `cachesize.rs`, `keymap.rs`, `nativekeys.rs`).
+
+| Upstream 1.9.0 (commit) | En la cabina |
+|---|---|
+| Versión de DLSS (1a07b45: la más nueva 310.9.16, 310.5.3 o la 3.7.20 CNN), se baja al elegirla | Ajustes > Fluidez, debajo de la versión de FSR (solo con placa NVIDIA y DLSS en `bin\dlss`). |
+| Archivo de Ray Reconstruction con los de DLSS (d23fcaf) | Rendimiento > Componentes: DLSS sin RR se marca "falta el archivo de Ray Reconstruction: Descargar". |
+| Controles nativos de teclado y mouse (truekeys, 4089f13, 62d294d) | Ajustes > Controles: interruptor que los instala/saca de la carpeta del juego; se reinstalan solos si faltan o los puso otra versión. El editor de teclas de upstream (5a6f99b) no se trajo: la fila "Teclas" muestra `truekeys.ini`. |
+| Caché de shaders: tamaños, versiones viejas y la caché del driver (e358df3, 5dccc8d) | Rendimiento > Memoria y mantenimiento: "Borrar caché vieja" con los tamaños y "Caché de shaders del driver"; el ofrecimiento de borrar > 3 GB viejos, una vez por sesión. Medido fuera del hilo de la ventana. |
+| Qué probar después de un cierre, por tipo (43a227b, `services::crash_hint`) | En el aviso de cierre al abrir el launcher. |
+| Sugerencia por potencia de la placa, HDR, versión de DLSS y opciones del juego (d7a1eaf, 3699384) | "Recomendado para esta PC" aplica también densidad de peatones/tráfico y distancias (escritas en el `settings.ini` del juego). Sin casillas por cambio: se acepta o no todo junto. |
+| Placa que no puede correr el juego, dicho claramente (edbc36f) y nombre de placa disfrazado (9091012) | JUGAR se niega con el aviso; fila "Tarjeta gráfica" en Componentes. |
+| Interruptor de micromapas de opacidad gris en placas que no los usan (f4cde44) | Ajustes > Detalle. |
+| IDs de la Store sin conexión (536f1ed) | Ajustes > Juego: Ultimate Edition, Pack Vice City e IDs adicionales (textos en voseo en `fork-es`). |
+| Prioridad y MMCSS prendidos por defecto (be9bed7, `priority_version`) | Entra solo (`settings.rs`): un `launcher.ini` anterior los prende una vez. |
+| Opciones del juego guardadas antes del primer inicio, distancias y densidades (586fced, 21d2327, 62d294d) | Las distancias y densidades son opciones del F10: están en Ajustes > Opciones del F10 (no como deslizadores propios). |
+| Pánico del launcher a `logs\launcher-crash.log` (5dccc8d) | `main.rs`, con el nombre del fork. |
+| Tamaño real de la primera descarga, Series S nativo que se cortó al arrancar (0e3b58a, c8b9fbc) | Textos y `play.rs` de upstream. |
+
+Dejado afuera en 1.9.0: la lista de donantes completa, sus montos y su tarea (5eedf5b, b26b227, abff76f, edbc36f en su parte de donantes), el botón de Discord de Clancy (9091012) y el aviso de releases al Discord de Clancy (`release-discord.yml`, cbe11f0); los perfiles Liviano/Equilibrado/Alto de Gráficos (ec87b2f, `system::profile`), porque la cabina ya tiene Fluido/Equilibrado/Calidad (Rendimiento > Medición y perfiles); el editor de teclas; la estructura de páginas, la marca y la tipografía Barlow.
+
+Riesgos: nada de esto corrió en Windows con el juego; compila en CI y se chequeó con `cargo check`/tests del launcher en Linux (arnés con stubs de Windows). Los controles nativos copian archivos a la carpeta del juego (los saca al apagarlos, como upstream).
 
 ## Riesgos
 - Nada de esto se probó todavía en Windows con el juego: compila en CI y se vio en el arnés de Linux (capturas). Los diálogos de Windows (carpeta, administrador para `tdr`) solo existen en Windows.

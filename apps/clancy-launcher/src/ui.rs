@@ -25,12 +25,13 @@ use crate::settings::Settings;
 use crate::system::{self, Hardware, RES_SIZES};
 use crate::texts::{Lang, fmt, text};
 use crate::update::{self, Progress, Release};
-use crate::{adopt, deps, fork, lastrun, medicion, mods, optiscaler, options, play, services, vram, win_fx};
+use crate::{adopt, cachesize, deps, fork, lastrun, medicion, mods, nativekeys, optiscaler, options, play, services, vram, win_fx};
 
 mod cockpit;
 mod look;
 mod sheets;
 mod upstream18;
+mod upstream19;
 
 /// The system fonts the launcher draws with, egui's own where one is missing: Segoe UI for the
 /// text, its Semibold for labels, its Light for the gauges' numbers, its Black for the name and
@@ -165,6 +166,9 @@ enum Work {
     Adopt(adopt::Prepared),
     /// [larp-leapfrog] Clancy's files put back.
     BackToClancy,
+    /// Clancy 1.9: the native keyboard and mouse controls (truekeys) set up in the game's folder
+    /// (`true`) or taken out; the second: said only on a failure (a set-up again by itself).
+    NativeKeys(bool, bool),
 }
 
 /// [larp-leapfrog] Where the fork comes from.
@@ -202,8 +206,9 @@ enum Then {
     ImportSaves(PathBuf),
     /// The last crash, reported (its crash and its time as shown).
     Report(services::Crash, String),
-    /// The suggestion's changes, applied.
-    Reco(Vec<(&'static str, String)>),
+    /// The suggestion's changes, applied: the launcher's, then the game's own options (Clancy
+    /// 1.9: crowd, traffic and the distances, written into its `settings.ini`).
+    Reco(Vec<(&'static str, String)>, Vec<(&'static str, String)>),
     /// PLAY again from its check number `n` (see [`App::play`]).
     Play(u8),
     /// This folder's game left running (`pids`), ended; then PLAY goes on.
@@ -215,6 +220,12 @@ enum Then {
     Update(Release),
     /// The shader cache's folder emptied.
     ClearCache(PathBuf),
+    /// Clancy 1.9: the shader cache's folders of old versions, drivers or cards removed; or
+    /// declined at this size (MB: offered again only once they grew 2 GB more).
+    RemoveOld(Vec<PathBuf>),
+    DeclineOld(u64),
+    /// Clancy 1.9: the video driver's own shader caches emptied.
+    ClearDriver(Vec<PathBuf>),
     /// The shader cache's contents moved to the folder just chosen.
     MoveCache(PathBuf, PathBuf),
     Reset,
@@ -276,6 +287,13 @@ pub struct App {
     /// Windows' GPU timeout as last read (`None` inside: not set, 2 s), and the answer of the
     /// Administrator run that changes it, while it runs (on a thread of its own).
     tdr: (Option<Option<u32>>, Option<Receiver<Option<u32>>>),
+    /// Clancy 1.9: the shader caches' sizes (this version's, old ones', the driver's), measured
+    /// off the window's thread; the old ones' removal offered once a session.
+    cache_sizes: Option<cachesize::Sizes>,
+    cache_sizes_rx: Option<Receiver<cachesize::Sizes>>,
+    old_offered: bool,
+    /// Clancy 1.9: the native controls looked at once a session (set up again if lost).
+    keys_tried: bool,
     /// Clancy 1.8.4: the game started to prepare its shaders (Performance > upkeep), while it
     /// runs, and when it started.
     preparing: Option<(std::process::Child, std::time::Instant)>,
@@ -384,6 +402,10 @@ impl App {
             opts: OptionsView::default(),
             running: (None, Vec::new()),
             tdr: (None, None),
+            cache_sizes: None,
+            cache_sizes_rx: None,
+            old_offered: false,
+            keys_tried: false,
             preparing: None,
             root,
         };
@@ -534,10 +556,11 @@ impl App {
             Then::Saves(Some(folder)) => self.import_saves(&folder),
             Then::ImportSaves(from) => self.replace_saves(&from),
             Then::Report(crash, when) => self.report(&crash, &when),
-            Then::Reco(changes) => {
+            Then::Reco(changes, game) => {
                 for (k, v) in changes {
                     self.s.set(k, v);
                 }
+                self.write_game_options(&game);
             }
             Then::Play(n) => self.play(ctx, n),
             Then::EndGame(pids) => {
@@ -577,6 +600,32 @@ impl App {
             Then::ClearCache(dir) => {
                 services::clear_cache(&dir);
                 self.cache_mb = None;
+                self.cache_sizes = None;
+            }
+            Then::RemoveOld(dirs) => {
+                if paths::game_running() {
+                    self.say(self.t("m_close_game"), Kind::Warning);
+                } else {
+                    let freed = self.cache_sizes.as_ref().map_or(0, |s| s.old_mb);
+                    let stayed = cachesize::remove(&dirs);
+                    self.cache_sizes = None;
+                    self.cache_mb = None;
+                    if stayed == 0 {
+                        self.say(fmt(self.t("m_cache_old_removed"), &[&cachesize::gb(freed, self.comma())]), Kind::Info);
+                    } else {
+                        self.say(self.t("m_cache_in_use"), Kind::Warning);
+                    }
+                }
+            }
+            Then::DeclineOld(mb) => self.s.set("cache_old_seen", mb.to_string()),
+            Then::ClearDriver(dirs) => {
+                if paths::game_running() {
+                    self.say(self.t("m_close_game"), Kind::Warning);
+                } else {
+                    let stayed: usize = dirs.iter().map(|d| cachesize::empty(d)).sum();
+                    self.cache_sizes = None;
+                    self.say(self.t(if stayed == 0 { "m_driver_cleared" } else { "m_cache_in_use" }).to_owned(), if stayed == 0 { Kind::Info } else { Kind::Warning });
+                }
             }
             Then::MoveCache(from, to) => {
                 if paths::game_running() {
@@ -791,7 +840,8 @@ impl App {
             what = what.chars().take(300).collect::<String>() + "...";
         }
         let when = paths::local_time(crash.when);
-        let ask = fmt(self.t("m_crash_found"), &[&when, &what]);
+        // Clancy 1.9: what to try, by the crash's kind.
+        let ask = format!("{}\n\n{}", fmt(self.t("m_crash_found"), &[&when, &what]), self.t(services::crash_hint(&crash.what)));
         self.ask(ask, Kind::Warning, Then::Report(crash, when));
     }
 
@@ -827,17 +877,44 @@ impl App {
                     "stream_budget" => self.t("budget"),
                     "frame_generation" => self.t("framegen"),
                     "texture_upgrades" => self.t("upgrades"),
+                    "dlss_version" => self.t("dlss_version"),
+                    "hdr" => self.t("hdr"),
                     _ => self.t("texture"),
                 };
-                lines.push(format!("{name}: {}  ->  {}", self.label_of(key, &now), self.label_of(key, &want)));
+                let (from, to) = if key == "hdr" {
+                    let word = |v: &str| self.t(if v == "on" { "on" } else { "off" }).to_owned();
+                    (word(&now), word(&want))
+                } else {
+                    (self.label_of(key, &now), self.label_of(key, &want))
+                };
+                lines.push(format!("{name}: {from}  ->  {to}"));
                 changes.push((key, want));
+            }
+        }
+        // Clancy 1.9: the game's own options, the crowd and traffic by the processor, the
+        // distances on small cards.
+        let mut game = Vec::new();
+        for (key, want) in system::recommendation_game(&hw) {
+            let default = if key.ends_with("_density") { "100%" } else { "1" };
+            let now = self.game_option(key, default);
+            if now != want {
+                let name = match key {
+                    "crowd_density" => self.t("dens_crowd"),
+                    "traffic_density" => self.t("dens_traffic"),
+                    "object_detail_distance" => self.t("dist_render"),
+                    "grass_lod" => self.t("dist_grass"),
+                    _ => self.t("dist_textures"),
+                };
+                let shown = |v: &str| v.replace('.', if self.comma() { "," } else { "." });
+                lines.push(format!("{name}: {}  ->  {}", shown(&now), shown(&want)));
+                game.push((key, want));
             }
         }
         if hw.ram_gb > 0.0 && hw.ram_gb < 15.5 {
             lines.push(self.t("reco_ram").to_owned());
         }
-        let pc = format!("{}, {:.0} GB", hw.gpu, hw.vram_gb);
-        if changes.is_empty() {
+        let pc = if hw.cpu.is_empty() { format!("{}, {:.0} GB", hw.gpu, hw.vram_gb) } else { format!("{}, {:.0} GB, {}", hw.gpu, hw.vram_gb, hw.cpu) };
+        if changes.is_empty() && game.is_empty() {
             if !first && !again {
                 self.say(fmt(self.t("m_reco_same"), &[&pc]), Kind::Info);
             }
@@ -850,7 +927,7 @@ impl App {
         } else {
             "m_reco"
         };
-        self.ask(fmt(self.t(key), &[&pc, &lines.join("\n")]), Kind::Question, Then::Reco(changes));
+        self.ask(fmt(self.t(key), &[&pc, &lines.join("\n")]), Kind::Question, Then::Reco(changes, game));
     }
 
     /// The label a picker shows for `value` of `key`.
@@ -954,6 +1031,12 @@ impl App {
                 v
             }
             "fsr_version" => vec![("newest".into(), t("v_newest")), ("3.1".into(), "FSR 3.1".into())],
+            // Clancy 1.9: the DLSS upscaler's version; an older one is fetched when picked.
+            "dlss_version" => vec![
+                ("newest".into(), format!("{} ({})", t("v_newest"), deps::DLSS_VERSION)),
+                (deps::DLSS_OLDER[0].0.into(), deps::DLSS_OLDER[0].0.into()),
+                (deps::DLSS_OLDER[1].0.into(), format!("{} ({})", deps::DLSS_OLDER[1].0, t("v_dlss_cnn"))),
+            ],
             "sharpening" => {
                 let mut v = vec![("default".to_owned(), t("v_sharp_default")), ("off".to_owned(), t("v_off_f"))];
                 for x in ["0.2", "0.4", "0.6", "0.8"] {
@@ -1021,6 +1104,13 @@ impl App {
     /// Yes goes on from the next check.
     fn play(&mut self, ctx: &egui::Context, from: u8) {
         let Some(layer) = self.root.layer.clone() else { return };
+        // Clancy 1.9: a card without what the game's pipelines need, said plainly, rather than
+        // the game closing at once with no word.
+        if from == 0 && self.hw.as_ref().is_some_and(|h| h.unsupported) {
+            let gpu = self.hw.as_ref().map_or_else(String::new, |h| h.gpu.clone());
+            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu]), Kind::Error);
+            return;
+        }
         if from == 0 {
             match self.game_state() {
                 GameExe::Ok => {}
@@ -1248,6 +1338,14 @@ impl App {
                     let _ = tx.send(r.map(Done::Installed).map_err(|e| format!("{e:#}")));
                 });
             }
+            Work::NativeKeys(on, _) => {
+                let on = *on;
+                let game = PathBuf::from(self.s.get("game_dir").trim());
+                std::thread::spawn(move || {
+                    let result = if on { nativekeys::install(&layer.bin, &game, &p) } else { nativekeys::uninstall(&layer.bin, &game) };
+                    let _ = tx.send(result.map(Done::Lines).map_err(told));
+                });
+            }
             Work::BackToClancy => {
                 let stamp = paths::stamp_now();
                 std::thread::spawn(move || {
@@ -1260,6 +1358,7 @@ impl App {
 
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_prepare();
+        self.poll19(ctx);
         if let Some(rx) = &self.hw_rx
             && let Ok(hw) = rx.try_recv()
         {
@@ -1289,6 +1388,19 @@ impl App {
         if let Some(result) = finished {
             let task = self.task.take();
             match (task.map(|t| t.work), result) {
+                (Some(Work::NativeKeys(on, quiet)), result) => match result {
+                    Ok(_) if on => {
+                        self.s.set("native_keys_version", nativekeys::VERSION);
+                        if !quiet {
+                            self.say(fmt(self.t("m_keys_done"), &[nativekeys::VERSION]), Kind::Info);
+                        }
+                    }
+                    Ok(_) => {
+                        self.s.set("native_keys_version", "");
+                        self.say(self.t("m_keys_removed").to_owned(), Kind::Info);
+                    }
+                    Err(e) => self.say(fmt(self.t("m_keys_failed"), &[&e]), Kind::Warning),
+                },
                 (Some(Work::Prepare(_)), Ok(Done::NoRelease)) => self.say(self.t("m_adopt_none"), Kind::Info),
                 (Some(Work::Prepare(_)), Ok(Done::Prepared(p))) => {
                     let mut ask = fmt(self.t("m_adopt_ask"), &[&p.version, &p.from, &self.root.version]);

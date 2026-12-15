@@ -320,9 +320,11 @@ impl App {
         // The card's memory: the fork's governor and the game's own texture choices.
         let has = self.root.layer.is_some();
         group(ui, self.t("grp_lf_mem"), pal::AQUA, |ui| {
-            self.env_toggle_row(ui, "CLANCY_FORK_VRAM", "lf_vram", "lf_vram_note", has);
-            let pressure = self.env_toggle_row(ui, "CLANCY_FORK_PRESSURE", "lf_pressure", "lf_pressure_note", has);
-            self.env_choice_row(ui, "CLANCY_FORK_PRESSURE_MAX", "lf_pressure_max", "lf_pressure_max_note", &["1", "2", "3", "4"], has && pressure);
+            // [2.5.0] The fork's governor and far texture pressure are Clancy 1.9.0's own now
+            // (streaming pressure on by default under 10 GB, the elastic pool): one note, no
+            // switches (CLANCY_FORK_VRAM / CLANCY_FORK_PRESSURE are no-ops, FORK.md).
+            let _ = has;
+            row(ui, self.t("lf_pressure_up"), self.t("lf_pressure_up_note"), true, |_| {});
             self.picker_row(ui, "texture_detail", "texture", "texture_note", true);
             self.picker_row(ui, "stream_budget", "budget", "budget_note", true);
             self.picker_row(ui, "texture_upgrades", "upgrades", "upgrades_note", true);
@@ -623,6 +625,11 @@ impl App {
             Some(layer) => rows.push(("st_layer", pal::GOOD, found.clone(), layer.exe.display().to_string(), None)),
             None => rows.push(("st_layer", pal::BAD, self.t("not_found").to_owned(), String::new(), None)),
         }
+        // Clancy 1.9: a card that cannot run the game, or whose name another program replaced.
+        if let Some((bad, note)) = self.gpu_note() {
+            let short = if bad { self.t("gpu_unsupported") } else { self.t("gpu_spoofed") };
+            rows.push(("st_gpu", if bad { pal::BAD } else { pal::WARN }, short.to_owned(), note, None));
+        }
         let dll = |has: bool, key: &'static str, dir: &str, missing: &str, warn: Color32, set: deps::Set, rows: &mut Vec<_>| {
             if has {
                 rows.push((key, pal::GOOD, found.clone(), l.map(|l| l.bin.join(dir).display().to_string()).unwrap_or_default(), None));
@@ -633,7 +640,9 @@ impl App {
         dll(play::has_agility(l), "st_agility", "D3D12", self.t("agility_missing"), pal::BAD, deps::Set::Agility, &mut rows);
         dll(play::has_fsr(l), "st_fsr", "fsr", self.t("fsr_missing"), pal::WARN, deps::Set::Fsr, &mut rows);
         if self.has_nvidia {
-            dll(play::has_dlss(l), "st_dlss", "dlss", self.t("dlss_missing"), pal::WARN, deps::Set::Dlss, &mut rows);
+            // Clancy 1.9: a folder from before has the upscaler but not Ray Reconstruction's file.
+            let missing = if play::has_dlss(l) { self.t("dlss_no_rr") } else { self.t("dlss_missing") };
+            dll(play::has_dlss_all(l), "st_dlss", "dlss", missing, pal::WARN, deps::Set::Dlss, &mut rows);
         }
         dll(play::has_xess(l), "st_xess", "xess", self.t("xess_missing"), pal::WARN, deps::Set::Xess, &mut rows);
         if self.has_nvidia {
@@ -736,6 +745,7 @@ impl App {
                 row(ui, self.t("p_nv_heap"), &note, layer.is_some(), |ui| heap = button(ui, self.t("b_show_file"), false, 100.0, 30.0).clicked());
             }
             row(ui, self.t("t_cache"), self.t("t_cache_note"), layer.is_some(), |ui| cache = button(ui, self.t("b_clear"), false, 100.0, 30.0).clicked());
+            self.cache_sizes_rows(ui);
             self.prepare_row(ui);
             self.tdr_row(ui);
             self.toggle_row(ui, "perf_panel", "perf", "perf_note", true);
@@ -883,6 +893,7 @@ impl App {
             self.picker_row(ui, "upscaler", "upscaler", "upscaler_note", true);
             let uses_fsr = fsr && self.s.get("upscaler") != "game taa";
             self.picker_row(ui, "fsr_version", "fsr_version", "fsr_version_note", uses_fsr);
+            self.dlss_version_row(ui);
             self.picker_row(ui, "sharpening", "sharpening", "sharpening_note", uses_fsr);
             self.picker_row(ui, "frame_generation", "framegen", "framegen_note", uses_fsr);
             if self.has_nvidia {
@@ -908,7 +919,7 @@ impl App {
         let (name, tone) = SECTIONS[2];
         group(ui, self.t(name), tone, |ui| {
             self.toggle_row(ui, "quality_ultra", "ultra", "ultra_note", true);
-            self.toggle_row(ui, "rt_omm", "rt_omm", "rt_omm_note", true);
+            self.omm_row(ui);
             self.toggle_row(ui, "weather_fix", "weather", "weather_note", true);
         });
     }
@@ -917,7 +928,10 @@ impl App {
         let (name, tone) = SECTIONS[3];
         let was = self.s.on("sdl_pads");
         group(ui, self.t(name), tone, |ui| {
-            self.segmented_row(ui, "input", "input", "input_note", true);
+            // Clancy 1.9: with the native controls on, the game takes keyboard and mouse itself.
+            let native = play::native_keys_active(&self.s);
+            self.segmented_row(ui, "input", "input", if native { "input_native" } else { "input_note" }, !native);
+            self.native_keys_row(ui);
             self.toggle_row(ui, "first_person", "first_person", "first_person_note", true);
             self.picker_row(ui, "mouse_sens", "sens", "", true);
             self.toggle_row(ui, "invert_y", "invert", "invert_note", true);
@@ -947,6 +961,7 @@ impl App {
             self.picker_row(ui, "prompts", "prompts", "prompts_note", true);
             self.toggle_row(ui, "skip_intro", "skip_intro", "skip_intro_note", true);
             self.segmented_row(ui, "audio_lock", "audio_lock", "audio_lock_note", true);
+            self.store_rows(ui);
         });
     }
 
@@ -956,7 +971,7 @@ impl App {
         group(ui, self.t(name), tone, |ui| {
             self.toggle_row(ui, "pipelines_all", "all_pipes", "all_pipes_note", true);
             self.picker_row(ui, "pipeline_wait", "wait", "wait_note", true);
-            // Clancy 1.8: above-normal priority and Windows' Games task, both opt-in.
+            // Clancy 1.8: above-normal priority and Windows' Games task; on by default since 1.9 (be9bed7).
             self.toggle_row(ui, "priority", "prio", "prio_note", true);
             self.toggle_row(ui, "mmcss", "mmcss", "mmcss_note", true);
             if ui.cursor().top() > ui.max_rect().top() + 1.0 {
