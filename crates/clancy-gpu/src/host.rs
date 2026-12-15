@@ -653,7 +653,8 @@ mod copy_runs_tests {
 pub(crate) fn copy_line(frames: f64) {
     let c: [u64; 2 * COPY_CLASSES + 2] = std::array::from_fn(|i| COPY_COUNTS[i].swap(0, Ordering::Relaxed));
     let waits = COPY_WAITS.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
-    if c.iter().all(|&v| v == 0) && waits == [0, 0] {
+    let early = HEAP_EARLY.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+    if c.iter().all(|&v| v == 0) && waits == [0, 0] && early == [0; 3] {
         return;
     }
     let n = |v: u64| v as f64 / frames;
@@ -669,7 +670,8 @@ pub(crate) fn copy_line(frames: f64) {
     copy_say!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
-         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached",
+         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; the fed heap's copies sent \
+         ahead of a submission {:.2}, not (a submission being made {:.2}, one on the card {:.2})",
         h.0,
         h.1,
         o.0,
@@ -682,7 +684,34 @@ pub(crate) fn copy_line(frames: f64) {
         n(c[COPY_SIGNAL_COUNT]),
         n(waits[0]),
         n(waits[1]),
+        n(early[0]),
+        n(early[1]),
+        n(early[2]),
     );
+}
+
+/// Since the last copy line, of the fed heap's copies due ahead of a submission
+/// ([`heap_early`]): sends made, and sends not made because a submission was being made or
+/// one was still on the card.
+static HEAP_EARLY: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Whether the fed heap's queued copies may go to the copy queue now, ahead of the next
+/// submission, with submission `started` the last started and `finished` the last finished:
+/// only while none is on the card. A submission still running may read the heap, and on the
+/// console its lists saw the heap's bytes as they were until the title's next submission;
+/// the copy queue does not wait for the host queues, so with one running the copies wait for
+/// the next submission, as before.
+fn heap_early_allowed(started: u64, finished: u64) -> bool {
+    started <= finished
+}
+
+/// The fed heap's queued copies are many ([`crate::heapfeed::EARLY_BYTES`]): sent to the copy
+/// queue now where that is safe ([`Host::heap_early`]), else they go with the next submission.
+/// Called from title threads, with no lock of the feed held.
+pub(crate) fn heap_early() {
+    if let Some(host) = host_if_initialized() {
+        host.heap_early();
+    }
 }
 
 /// A retired object, dropped on whatever thread finishes the submission.
@@ -1214,7 +1243,13 @@ static REAPER_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 const REAPER_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 
 pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
-    let started = STARTED.load(Ordering::Acquire);
+    retire_release_after(STARTED.load(Ordering::Acquire), bytes, object);
+}
+
+/// [`retire_release`] until submission `number` has finished (one not started yet, for
+/// what goes to the card ahead of it).
+fn retire_release_after<T: Send + 'static>(number: u64, bytes: usize, object: T) {
+    let started = number;
     if started <= FINISHED.load(Ordering::Acquire) {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
         drop(object);
@@ -4884,6 +4919,15 @@ fn compare_run(
     runs.push(CompareRun { range, skew, first, pieces, at });
     *next += pieces;
     Some(at)
+}
+
+#[cfg(test)]
+#[test]
+fn fed_heap_copies_go_early_only_with_no_submission_on_the_card() {
+    assert!(heap_early_allowed(0, 0));
+    assert!(heap_early_allowed(7, 7));
+    assert!(!heap_early_allowed(8, 7));
+    assert!(!heap_early_allowed(9, 2));
 }
 
 #[cfg(test)]
@@ -8927,6 +8971,55 @@ impl Host {
             }
             COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
             COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The fed heap's queued copies to the copy queue now, ahead of the next submission
+    /// ([`heap_early`]), with the submission lock taken (not waited for: a submission being
+    /// made sends them itself) and no submission on the card ([`heap_early_allowed`]).
+    ///
+    /// What the next submission needs of them is what it needs of copies sent while it is made:
+    /// they are taken for it (number `started() + 1`: no submission starts while the lock is
+    /// held), so the staging pieces and uploads they read are let go only once it has
+    /// finished, and its queues go behind every copy sent so far ([`Host::behind_copies`]).
+    /// Copies sent here keep the order they were queued in, ahead of those queued later.
+    fn heap_early(&self) {
+        let _submitting = match self.submitted.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                HEAP_EARLY[1].fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        };
+        let last = started();
+        if !heap_early_allowed(last, finished()) {
+            HEAP_EARLY[2].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let number = last + 1;
+        let Some((queued, buffer)) = crate::heapfeed::take_for_send(number) else {
+            return;
+        };
+        let copies: Vec<CopyRef<'_>> = queued
+            .iter()
+            .map(|q| CopyRef { class: CopyClass::Heap, to: &buffer, from: &q.buffer, offset: q.offset, at: q.at, len: q.len })
+            .collect();
+        self.copy_send_refs(number, &copies);
+        drop(copies);
+        self.signal_copies();
+        HEAP_EARLY[0].fetch_add(1, Ordering::Relaxed);
+        // An upload of its own is kept until that submission has finished (its queues ran
+        // behind the copy); a staging piece by its arena.
+        let (mut bytes, mut own) = (0usize, Vec::new());
+        for q in queued {
+            if q.arena.is_none() {
+                bytes = bytes.saturating_add(q.len as usize);
+                own.push(q.buffer);
+            }
+        }
+        if !own.is_empty() {
+            retire_release_after(number, bytes, own);
         }
     }
 
