@@ -90,9 +90,11 @@
 //! nothing held. A map refused after its loans (a
 //! later chunk that finds no room, the arena not open) takes them back
 //! ([`Locked::unlend`]): only what is handed out stays lent. Once the pause
-//! is over the budget goes back to the lowered one at every hand-out and
-//! release: at once where the pause held it under, with the use where it
-//! lent past ([`repaid`]), never under the use.
+//! is over the budget goes back at every hand-out and release to the one it
+//! rests at, the lowered one or the elastic one where that has risen
+//! ([`rest_budget`]): at once where the pause held it under, with the use
+//! where it lent past ([`repaid`]), never under the use. The elastic rise is
+//! no loan: it is kept apart ([`ELASTIC_NOW`]) and nothing repays it.
 //!
 //! **The GPU side.** Nothing of the arena is on the card: a buffer whose
 //! memory lies in it has a piece of the layer's buffers (`crate::pieces`),
@@ -193,6 +195,8 @@ static CEILING: AtomicU64 = AtomicU64::new(0);
 static CEILING_LOOK: AtomicU64 = AtomicU64::new(0);
 /// Loans made since the start ([`Locked::lend`]).
 static LOANS: AtomicU64 = AtomicU64::new(0);
+/// [`LOANS`] when the budget lent was last said to be back ([`Locked::settle`]).
+static REPAID_SAID: AtomicU64 = AtomicU64::new(0);
 /// What was said in the streaming pause held now ([`SAID_LENT`],
 /// [`SAID_HELD`], [`SAID_BLIND`], [`SAID_PAUSE`]), each once a pause; cleared as it ends.
 static PAUSE_SAID: AtomicU8 = AtomicU8::new(0);
@@ -449,6 +453,7 @@ fn lower_budget() {
         let arena = (ARENA[1].load(Relaxed) as u64) & !0xFFFF;
         ELASTIC_MOST.store(own.min(arena).max(asked), Relaxed);
         ELASTIC_BASE.store(asked, Relaxed);
+        ELASTIC_NOW.store(asked, Relaxed);
     }
     let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
     tracing::info!(
@@ -687,7 +692,8 @@ impl Locked {
         let budget = self.budget();
         let mb = |b: u64| b >> 20;
         if !self.streaming_pause() {
-            if CEILING.load(Relaxed) == 0 && budget == lowered && PAUSE_SAID.load(Relaxed) == 0 {
+            let rest = rest_budget();
+            if CEILING.load(Relaxed) == 0 && budget == rest && PAUSE_SAID.load(Relaxed) == 0 {
                 return Pause::Off;
             }
             CEILING.store(0, Relaxed);
@@ -698,15 +704,17 @@ impl Locked {
                      it goes back to {} MB{}",
                     mb(budget),
                     mb(self.used()),
-                    mb(lowered),
-                    if budget > lowered { " as the use falls" } else { "" }
+                    mb(rest),
+                    if budget > rest { " as the use falls" } else { "" }
                 );
             }
-            let to = if budget < lowered { lowered } else { repaid(budget, lowered, self.used()) };
+            let to = if budget < rest { rest } else { repaid(budget, rest, self.used()) };
             if to != budget {
                 self.set_budget(to);
-                if budget > lowered && to == lowered {
-                    tracing::info!("streamed memory: the budget lent is back at {} MB", mb(lowered));
+                // Said once for the loans made since the last time it was said.
+                let loans = LOANS.load(Relaxed);
+                if budget > rest && to == rest && REPAID_SAID.swap(loans, Relaxed) != loans {
+                    tracing::info!("streamed memory: the budget lent is back at {} MB", mb(rest));
                 }
             }
             return Pause::Off;
@@ -804,9 +812,16 @@ fn pause_ceiling_for(used: u64, own: u64, room: Option<u64>, past_room: bool) ->
     if past_room { by_room.max(own & !0xFFFF) } else { by_room }
 }
 
+/// The budget the title's rests at out of its streaming pause, in bytes: the
+/// lowered one, or the elastic one where that has risen past it
+/// ([`ELASTIC_NOW`]). A loan is repaid down to it, never under it.
+fn rest_budget() -> u64 {
+    LOWERED.load(Relaxed).max(ELASTIC_NOW.load(Relaxed))
+}
+
 /// The budget once the streaming pause is over, with `used` in use: down
-/// to the use (in 64 KiB) or to the `lowered` one, whichever is more, and
-/// never up.
+/// to the use (in 64 KiB) or to the `lowered` one (the budget it rests at,
+/// [`rest_budget`]), whichever is more, and never up.
 fn repaid(budget: u64, lowered: u64, used: u64) -> u64 {
     budget.min(lowered.max(used.saturating_add(0xFFFF) & !0xFFFF))
 }
@@ -1645,6 +1660,11 @@ static REFUSED_FOR_BUDGET: AtomicU64 = AtomicU64::new(0);
 /// title's own, within the arena); 0: none set, nothing moves.
 static ELASTIC_BASE: AtomicU64 = AtomicU64::new(0);
 static ELASTIC_MOST: AtomicU64 = AtomicU64::new(0);
+/// The elastic budget now, between [`ELASTIC_BASE`] and [`ELASTIC_MOST`]: its own
+/// state, apart from the title's budget, which a loan in the streaming pause also
+/// raises. Out of the pause the title's budget rests at it ([`rest_budget`]), so a
+/// loan's repayment never takes back the elastic rise. Written under the title's lock.
+static ELASTIC_NOW: AtomicU64 = AtomicU64::new(0);
 /// Refusals for the budget at the last step, and frames since one.
 static ELASTIC_SEEN: AtomicU64 = AtomicU64::new(0);
 static ELASTIC_CALM_FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -1705,11 +1725,19 @@ fn elastic_next(
 /// use, the free space in the texture heaps and the target: the new budget
 /// if it moved.
 pub(crate) fn elastic_tick(card: u64, room: u64, target: u64) -> Option<u64> {
-    let base = ELASTIC_BASE.load(Relaxed);
-    if base == 0 || ARENA[1].load(Relaxed) == 0 {
+    if ELASTIC_BASE.load(Relaxed) == 0 || ARENA[1].load(Relaxed) == 0 {
         return None;
     }
-    let total = REFUSED_FOR_BUDGET.load(Relaxed);
+    elastic_step(REFUSED_FOR_BUDGET.load(Relaxed), card, room, target)
+}
+
+/// [`elastic_tick`] with `total` refusals for the budget since the start. The
+/// elastic budget steps from its own value ([`ELASTIC_NOW`]), not from the
+/// title's, which a loan may have raised; the title's then follows it under
+/// its lock as at a hand-out ([`Locked::settle`]): out of the streaming pause
+/// it rests at the new one, a loan over it still repaid as the use falls.
+fn elastic_step(total: u64, card: u64, room: u64, target: u64) -> Option<u64> {
+    let base = ELASTIC_BASE.load(Relaxed);
     let refused = total.saturating_sub(ELASTIC_SEEN.swap(total, Relaxed));
     let calm = if refused > 0 {
         ELASTIC_CALM_FRAMES.store(0, Relaxed);
@@ -1717,15 +1745,15 @@ pub(crate) fn elastic_tick(card: u64, room: u64, target: u64) -> Option<u64> {
     } else {
         ELASTIC_CALM_FRAMES.fetch_add(1, Relaxed) + 1
     };
-    let (used, budget) = title_use();
-    let next = elastic_next(budget, base, ELASTIC_MOST.load(Relaxed), used, refused, calm, card, room, target);
-    if next == budget {
+    let now = ELASTIC_NOW.load(Relaxed).max(base);
+    let (used, _) = title_use();
+    let next = elastic_next(now, base, ELASTIC_MOST.load(Relaxed), used, refused, calm, card, room, target);
+    if next == now {
         return None;
     }
     let l = Locked::take();
-    // SAFETY: the title's pool budget, eight bytes in its image, written
-    // under its lock as its pager reads it.
-    unsafe { (l.0.budget as *mut u64).write_volatile(next) };
+    ELASTIC_NOW.store(next, Relaxed);
+    l.settle();
     drop(l);
     Some(next)
 }
@@ -2667,7 +2695,13 @@ mod tests {
         LOWERED.store(lowered, Relaxed);
         CEILING.store(0, Relaxed);
         LOANS.store(0, Relaxed);
+        REPAID_SAID.store(0, Relaxed);
         PAUSE_SAID.store(0, Relaxed);
+        ELASTIC_BASE.store(0, Relaxed);
+        ELASTIC_MOST.store(0, Relaxed);
+        ELASTIC_NOW.store(0, Relaxed);
+        ELASTIC_SEEN.store(0, Relaxed);
+        ELASTIC_CALM_FRAMES.store(0, Relaxed);
         unarm_lend();
         crate::cardmem::set_room(Some(4096 * MIB));
         serial
@@ -2707,6 +2741,67 @@ mod tests {
         T_USED.store(2000 * MIB, Relaxed);
         assert!(!t.lend(4 * MIB));
         assert_eq!(T_BUDGET.load(Relaxed), 2000 * MIB);
+    }
+
+    /// The elastic budget of a 3000 MB budget that rises to the title's 3977 MB, on
+    /// the title of statics.
+    fn elastic_of_statics(used: u64) -> std::sync::MutexGuard<'static, ()> {
+        let serial = title_of_statics(used, 3000 * MIB);
+        ELASTIC_BASE.store(3000 * MIB, Relaxed);
+        ELASTIC_MOST.store(3977 * MIB, Relaxed);
+        ELASTIC_NOW.store(3000 * MIB, Relaxed);
+        serial
+    }
+
+    /// An 8 GB card's run: the elastic budget rose a step a frame and the next
+    /// hand-out's settle took each step back as a loan repaid, so the pool sat at
+    /// its 3000 MB with millions of refusals a minute. The rise is kept apart and
+    /// stays through every settle.
+    #[test]
+    fn a_settle_keeps_the_elastic_rise() {
+        let _serial = elastic_of_statics(3000 * MIB);
+        let (card, target) = (6400 * MIB, 6963 * MIB);
+        assert_eq!(elastic_step(100, card, 0, target), Some(3000 * MIB + ELASTIC_STEP));
+        assert_eq!(T_BUDGET.load(Relaxed), 3000 * MIB + ELASTIC_STEP);
+        // A hand-out's settle, out of the pause: the rise stays.
+        Locked::take().settle();
+        assert_eq!(T_BUDGET.load(Relaxed), 3000 * MIB + ELASTIC_STEP);
+        // The next frame's refusals: a step more, kept too.
+        assert_eq!(elastic_step(200, card, 0, target), Some(3000 * MIB + 2 * ELASTIC_STEP));
+        Locked::take().settle();
+        assert_eq!(T_BUDGET.load(Relaxed), 3000 * MIB + 2 * ELASTIC_STEP);
+        assert_eq!(ELASTIC_NOW.load(Relaxed), 3000 * MIB + 2 * ELASTIC_STEP);
+        // No refusals in a frame: it stays.
+        assert_eq!(elastic_step(200, card, 0, target), None);
+        Locked::take().settle();
+        assert_eq!(T_BUDGET.load(Relaxed), 3000 * MIB + 2 * ELASTIC_STEP);
+    }
+
+    /// A loan made in the streaming pause is repaid down to the elastic budget
+    /// where that has risen past the lowered one, never under it; a lowering of
+    /// the elastic budget takes the title's down with it out of the pause.
+    #[test]
+    fn a_loan_is_repaid_down_to_the_elastic_budget_and_no_further() {
+        let _serial = elastic_of_statics(3000 * MIB);
+        let (card, target) = (6400 * MIB, 6963 * MIB);
+        assert_eq!(elastic_step(100, card, 0, target), Some(3032 * MIB));
+        assert_eq!(elastic_step(200, card, 0, target), Some(3064 * MIB));
+        T_USED.store(3064 * MIB, Relaxed);
+        // A loan in the pause.
+        T_PAUSE.store(STREAMING_PAUSE, Relaxed);
+        let t = Locked::take();
+        assert!(t.lend(4 * MIB));
+        assert_eq!(T_BUDGET.load(Relaxed), 3132 * MIB);
+        // Over, with the use back down: repaid to the elastic budget, not to 3000.
+        T_PAUSE.store(0, Relaxed);
+        T_USED.store(2500 * MIB, Relaxed);
+        t.settle();
+        assert_eq!(T_BUDGET.load(Relaxed), 3064 * MIB);
+        drop(t);
+        // Calm: the elastic budget steps down, and the title's with it.
+        ELASTIC_CALM_FRAMES.store(ELASTIC_CALM, Relaxed);
+        assert_eq!(elastic_step(200, card, 0, target), Some(3032 * MIB));
+        assert_eq!(T_BUDGET.load(Relaxed), 3032 * MIB);
     }
 
     /// A resource map of `sizes`, all virtual chunks, as the title lays one

@@ -494,8 +494,45 @@ impl Pressure {
 static PRESSURE_LEVEL: AtomicU64 = AtomicU64::new(0);
 /// The frame the pressure was last stepped in.
 static PRESSURE_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
-/// The pressure and the refusal counts (all, for the budget) at its last step.
-static PRESSURE: Mutex<(Pressure, [u64; 2])> = Mutex::new((Pressure::NEW, [0; 2]));
+/// The pressure, the refusal counts (all, for the budget) at its last step, and
+/// whether the pool's budget is still rising ([`Rise`]).
+static PRESSURE: Mutex<(Pressure, [u64; 2], Rise)> = Mutex::new((Pressure::NEW, [0; 2], Rise::NEW));
+
+/// Frames the pool's budget may stand still before a refusal at it counts as a
+/// shortage again although the elastic budget could still rise ([`Rise`]).
+const RISE_FRAMES: u32 = 30;
+
+/// Whether the title's pool budget has actually risen of late. A refusal at the
+/// budget is no shortage while the elastic budget rises for it (`crate::pager`
+/// "The elastic budget"); one whose budget could rise by the card's figures but
+/// does not (taken back, held by a pause, at a bound the figures do not show) is
+/// one: an 8 GB card sat at its 3000 MB budget with millions of refusals a minute
+/// and no pressure at all while the card had room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Rise {
+    /// The budget at the last step, and frames since it last rose.
+    last: u64,
+    still: u32,
+}
+
+impl Rise {
+    pub(crate) const NEW: Rise = Rise { last: 0, still: 0 };
+
+    /// Steps by the pool's `budget` this frame: whether it rose within the last
+    /// [`RISE_FRAMES`] frames.
+    pub(crate) fn step(&mut self, budget: u64) -> bool {
+        self.still = if budget > self.last { 0 } else { self.still.saturating_add(1) };
+        self.last = budget;
+        self.still < RISE_FRAMES
+    }
+}
+
+/// The refusals of a frame that count as a shortage: all of them (`refused`),
+/// less those at the budget (`for_budget`) while the elastic budget may rise for
+/// them (`grows`) and has actually been rising (`rising`, [`Rise`]).
+pub(crate) fn shortage(refused: u64, for_budget: u64, grows: bool, rising: bool) -> u64 {
+    if grows && rising { refused.saturating_sub(for_budget) } else { refused }
+}
 
 /// Cards under this are small cards ([`small_card`]).
 const SMALL_CARD: u64 = 10 << 30;
@@ -553,7 +590,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     }
     let Some((refused_total, used, budget)) = crate::pager::pressure_sample() else { return };
     let Ok(mut g) = PRESSURE.try_lock() else { return };
-    let (p, seen) = &mut *g;
+    let (p, seen, rise) = &mut *g;
     let refused = refused_total[0].saturating_sub(seen[0]);
     let for_budget = refused_total[1].saturating_sub(seen[1]);
     *seen = refused_total;
@@ -561,11 +598,12 @@ pub(crate) fn pressure_tick(frame: u64) {
     let card_most = card_most(f);
     // The elastic budget follows the pool's use down, so against the budget
     // alone the pool reads as full for good and the level never comes back
-    // down; and a refusal the budget rises for is no shortage.
+    // down; and a refusal the budget rises for is no shortage, as long as the
+    // budget does rise.
     let (grows, roof) = f
         .and_then(|f| crate::pager::elastic_room(used, budget, f.used, texture_heap_room(), f.target()))
         .unwrap_or((false, budget));
-    let short = if grows { refused.saturating_sub(for_budget) } else { refused };
+    let short = shortage(refused, for_budget, grows, rise.step(budget));
     let pool_milli = if roof == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(roof)) as u64 };
     if frame.is_multiple_of(SUMMARY_FRAMES) {
         summary(p.level, used, budget, refused);
@@ -1127,6 +1165,35 @@ mod placement_budget_tests {
         assert_eq!(levels, (CARD_OVER_MOST..MOST_PRESSURE).rev().collect::<Vec<_>>());
         // Under the target: down to the title's own detail.
         assert_eq!(run(&mut p, CALM, 1_000_000).last(), Some(&0));
+    }
+
+    /// Refusals at a budget that could rise by the card's figures are no shortage
+    /// while it does rise; with the budget standing still they are, and they raise
+    /// the pressure.
+    #[test]
+    fn refusals_at_a_budget_that_does_not_rise_raise_the_pressure() {
+        const MB: u64 = 1 << 20;
+        let frames = |rising_budget: bool| {
+            let (mut p, mut rise) = (Pressure::default(), Rise::NEW);
+            let mut budget = 3000 * MB;
+            let mut raised = Vec::new();
+            for _ in 0..(RISE_FRAMES + RAISE_FRAMES * 2) {
+                if rising_budget {
+                    budget += 32 * MB;
+                }
+                let refused = shortage(5000, 5000, true, rise.step(budget));
+                raised.extend(p.step(Sample { refused, pool_milli: 1000, card_most: 0 }));
+            }
+            raised
+        };
+        // The elastic budget rises a step a frame: nothing is short.
+        assert!(frames(true).is_empty());
+        // It stands at 3000 MB: past RISE_FRAMES the refusals count.
+        assert_eq!(frames(false), [1, 2]);
+        // Refusals for room count whatever the budget does.
+        assert_eq!(shortage(10, 4, true, true), 6);
+        assert_eq!(shortage(10, 4, false, true), 10);
+        assert_eq!(shortage(10, 4, true, false), 10);
     }
 
     #[test]
