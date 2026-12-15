@@ -32,9 +32,10 @@
 //!   - the layer's frame threads as each starts (`clancy_gpu::on_frame_thread`).
 //!
 //!   A mask a title image gives a thread with `SetThreadAffinityMask` (the
-//!   video library's, for its own threads: one console processor) is not
-//!   passed on either ([`SetThreadAffinityMask`]): it would take the thread
-//!   off those cores, or put it on one processor of them.
+//!   video library's, for its own threads: one console processor) is placed
+//!   as one of `SetThreadGroupAffinity` in every mode ([`SetThreadAffinityMask`]):
+//!   not passed on here, where it would take the thread off those cores, or
+//!   put it on one processor of them.
 //!
 //!   A thread the card driver starts from the host's own side under Proton
 //!   is not a Windows thread: it takes its creator's mask (Linux), which is
@@ -412,23 +413,43 @@ pub extern "system" fn CreateThread(
     thread
 }
 
-/// A title image's mask for a thread: in [`Mode::Fast`] not passed on (the
-/// module's text; the answer is the mask the thread is taken to have, the
-/// better cores); in the other modes the host's call as it is.
+/// A title image's mask for a thread, placed as [`SetThreadGroupAffinity`] places one in
+/// every mode (the module's text): translated to the host's cores in [`Mode::Title`], not
+/// passed on in the others, where the answer is the mask the thread has. Before, it was
+/// passed on as it was where nothing was bound (`free`, `title`, a host whose cores are
+/// alike), putting the thread on the host processor of the console processor's number.
+/// No processor at all goes to the host as it is, which refuses it as the console does.
 pub extern "system" fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize {
-    static SAID: std::sync::Once = std::sync::Once::new();
-    match bound_to() {
-        Some(bound) => {
-            SAID.call_once(|| {
-                tracing::debug!(
-                    asked = listed(mask as u64),
-                    "thread placement: a title image places a thread with SetThreadAffinityMask; not passed on"
-                )
-            });
-            bound
+    let set = host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize);
+    match mask_placed(mode(), mask as u64, placed) {
+        Placed::AsItIs => set(thread, mask),
+        Placed::Host(host) => {
+            let before = set(thread, host as usize);
+            said(mask as u64, Some(host), before != 0);
+            before
         }
-        None => host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize)(thread, mask),
+        Placed::Dropped => {
+            said(mask as u64, None, true);
+            mask_of(thread)
+        }
     }
+}
+
+/// What becomes of a mask `SetThreadAffinityMask` is given in `mode`; `placed` translates
+/// one in [`Mode::Title`].
+fn mask_placed(mode: Mode, mask: u64, placed: impl FnOnce(u64) -> Placed) -> Placed {
+    match mode {
+        _ if mask == 0 => Placed::AsItIs,
+        Mode::Title => placed(mask),
+        Mode::Fast | Mode::Ccd | Mode::Free => Placed::Dropped,
+    }
+}
+
+/// The mask `thread` runs on, as `SetThreadAffinityMask` answers (0: no thread).
+fn mask_of(thread: *mut c_void) -> usize {
+    let get = host!("kernel32.dll", "GetThreadGroupAffinity": extern "system" fn(*mut c_void, *mut GroupAffinity) -> i32);
+    let mut now = GroupAffinity { mask: 0, group: 0, reserved: [0; 3] };
+    if get(thread, &mut now) == 0 { 0 } else { now.mask }
 }
 
 fn host_cores() -> Result<[u64; CONSOLE_PROCESSORS], NoCores> {
@@ -462,8 +483,8 @@ fn listed(mask: u64) -> String {
     out.join(", ")
 }
 
-/// What the layer does with a mask the title places a thread with, in
-/// [`Mode::Title`].
+/// What the layer does with a mask the title places a thread with.
+#[derive(Debug, PartialEq)]
 enum Placed {
     /// A mask of console processors: these host processors.
     Host(u64),
@@ -559,8 +580,31 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONSOLE_PROCESSORS, Mode, largest_cache_mask, parse_mode};
+    use super::{CONSOLE_PROCESSORS, Mode, Placed, current_thread, largest_cache_mask, mask_of, mask_placed, parse_mode, placed};
     use std::ffi::OsStr;
+
+    /// A mask of `SetThreadAffinityMask` is placed as one of `SetThreadGroupAffinity`: only
+    /// translated in `title`, not passed on in the others, and no processor passed as it is.
+    #[test]
+    fn a_thread_affinity_mask_is_placed_in_every_mode() {
+        let never = |_| unreachable!("translated only in title mode");
+        for mode in [Mode::Fast, Mode::Ccd, Mode::Free] {
+            assert_eq!(mask_placed(mode, 1 << 2, never), Placed::Dropped, "{mode:?}");
+            assert_eq!(mask_placed(mode, 1 << CONSOLE_PROCESSORS, never), Placed::Dropped, "{mode:?}");
+        }
+        for mode in [Mode::Fast, Mode::Ccd, Mode::Title, Mode::Free] {
+            assert_eq!(mask_placed(mode, 0, never), Placed::AsItIs, "{mode:?}");
+        }
+        assert_eq!(mask_placed(Mode::Title, 1 << 2, |m| Placed::Host(m << 4)), Placed::Host(1 << 6));
+        // The title's mask of all, made from the host's count: to the host as it is.
+        assert_eq!(mask_placed(Mode::Title, 1 << CONSOLE_PROCESSORS, placed), Placed::AsItIs);
+    }
+
+    #[test]
+    fn a_dropped_mask_answers_the_mask_the_thread_has() {
+        assert_ne!(mask_of(current_thread()), 0);
+        assert_eq!(mask_of(std::ptr::null_mut()), 0);
+    }
 
     #[test]
     fn cores_mode_reads_each_word_whatever_its_case() {
