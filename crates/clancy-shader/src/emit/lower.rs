@@ -5701,10 +5701,18 @@ impl<'a> Lower<'a> {
         let Fields::Valu(v) = &inst.fields else {
             unreachable!()
         };
-        let op = *v.src.get(k).ok_or("a missing operand")?;
         if v.abs >> k & 1 != 0 || v.neg >> k & 1 != 0 {
             return Err("integer operand modifiers");
         }
+        self.src_unmodified(inst, k)
+    }
+
+    /// Source `k` as bits, its abs and neg modifiers ignored.
+    fn src_unmodified(&mut self, inst: &Inst, k: usize) -> Result<V, Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let op = *v.src.get(k).ok_or("a missing operand")?;
         match self.src0 {
             Some(x) if k == 0 => Ok(x),
             _ => {
@@ -5715,6 +5723,29 @@ impl<'a> Lower<'a> {
                 })
             }
         }
+    }
+
+    /// Source `k` as bits with its abs and neg modifiers applied to the
+    /// sign bit alone (clear, then flip), as the hardware does for the
+    /// instructions that only move bits (`v_mov_b32`, `v_cndmask_b32`). A
+    /// float `fabs` or negation on the host may flush a denormal or quiet a
+    /// signalling NaN, which a move must pass through unchanged.
+    fn src_sign_modified(&mut self, inst: &Inst, k: usize) -> Result<V, Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let (abs, neg) = (v.abs >> k & 1 != 0, v.neg >> k & 1 != 0);
+        let mut x = self.src_unmodified(inst, k)?;
+        let c = self.cur;
+        if abs {
+            let m = self.s.m.i32(0x7FFF_FFFF);
+            x = self.s.m.bin(c, Bin::And, x, m);
+        }
+        if neg {
+            let m = self.s.m.i32(0x8000_0000);
+            x = self.s.m.bin(c, Bin::Xor, x, m);
+        }
+        Ok(x)
     }
 
     fn unary(&mut self, op: u32, f: V) -> V {
@@ -11645,11 +11676,13 @@ impl<'a> Lower<'a> {
                 int(self, r)
             }
             "v_mov_b32" => {
-                if v.abs != 0 || v.neg != 0 || v.clamp || v.omod != 0 {
-                    let a = f(self, 0)?;
+                // abs and neg move the sign bit only; clamp and omod (applied
+                // by the float write) make it a float operation.
+                let a = self.src_sign_modified(inst, 0)?;
+                if v.clamp || v.omod != 0 {
+                    let a = self.as_float(a);
                     return float(self, a);
                 }
-                let a = s(self, 0)?;
                 int(self, a)
             }
             "v_add_f32" | "v_sub_f32" | "v_subrev_f32" | "v_mul_f32" | "v_mul_legacy_f32"
@@ -11921,10 +11954,19 @@ impl<'a> Lower<'a> {
             "v_cvt_i32_f32" | "v_cvt_u32_f32" | "v_cvt_flr_i32_f32" | "v_cvt_rpi_i32_f32" => {
                 let mut a = f(self, 0)?;
                 if name == "v_cvt_rpi_i32_f32" {
-                    let h = self.s.m.f32(0.5f32.to_bits());
-                    a = self.s.m.bin(c, Bin::Add, a, h);
-                }
-                if name != "v_cvt_i32_f32" && name != "v_cvt_u32_f32" {
+                    // floor(x + 0.5) of the exact sum. Adding 0.5 in f32
+                    // rounds first: 0.49999997 becomes 1.0, and odd integers
+                    // in [2^23, 2^24) move up by one. Instead take floor(x)
+                    // and step up when the fraction x - floor(x), which is
+                    // exact, is at least one half.
+                    let down = self.unary(27, a);
+                    let frac = self.s.m.bin(c, Bin::Sub, a, down);
+                    let half = self.s.m.f32(0.5f32.to_bits());
+                    let up = self.s.m.cmp(c, pred::OGE, frac, half);
+                    let one = self.s.m.f32(1.0f32.to_bits());
+                    let next = self.s.m.bin(c, Bin::Add, down, one);
+                    a = self.s.m.select(c, up, next, down);
+                } else if name == "v_cvt_flr_i32_f32" {
                     a = self.unary(27, a);
                 }
                 // D3D's conversions saturate and give 0 for NaN, as the
@@ -12156,12 +12198,9 @@ impl<'a> Lower<'a> {
                     }
                     None => return Err(UNTRACKED),
                 };
-                if v.abs != 0 || v.neg != 0 {
-                    let (a, bb) = (f(self, 0)?, f(self, 1)?);
-                    let r = self.s.m.select(c, cond, bb, a);
-                    return float(self, r);
-                }
-                let (a, bb) = (s(self, 0)?, s(self, 1)?);
+                // A select moves bits: abs and neg touch the sign bit only.
+                let a = self.src_sign_modified(inst, 0)?;
+                let bb = self.src_sign_modified(inst, 1)?;
                 let r = self.s.m.select(c, cond, bb, a);
                 int(self, r)
             }
@@ -14373,9 +14412,12 @@ impl<'a> Lower<'a> {
             // The coordinates the host's sampler takes, of the coordinate VGPRs' values `raw`
             // (from `coord_base`): the f16 halves under a16, a cube's direction, texel
             // coordinates divided by the size of level 0.
+            // A level query (`image_get_lod`) has no array slice among its
+            // address VGPRs: only the spatial coordinates are read.
+            let read_coords = if op == 81 { spatial } else { coords };
             let make_coords = |l: &mut Self, raw: &[V]| -> Vec<V> {
                 let mut cs = vec![fu; 4];
-                for (k, slot) in cs.iter_mut().enumerate().take(coords) {
+                for (k, slot) in cs.iter_mut().enumerate().take(read_coords) {
                     let mut x = raw[if *a16 { k / 2 } else { k }];
                     if *a16 {
                         let c = l.cur;
@@ -14403,7 +14445,7 @@ impl<'a> Lower<'a> {
                 }
                 cs
             };
-            let coord_regs = if *a16 { coords.div_ceil(2) } else { coords };
+            let coord_regs = if *a16 { read_coords.div_ceil(2) } else { read_coords };
             let raw = (0..coord_regs)
                 .map(|j| addr_u32(self, coord_base + j))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -17364,6 +17406,90 @@ mod int_image_load_tests {
             }
         });
         ands
+    }
+
+    /// The `xor` instructions of the emitted function (INST_BINOP opcode 12).
+    fn dxil_xors(dxil: &[u8]) -> usize {
+        let mut xors = 0;
+        dxil_records(dxil, |blk, code, ops| {
+            if blk == Some(12) && code == 2 && ops.get(2) == Some(&12) {
+                xors += 1;
+            }
+        });
+        xors
+    }
+
+    /// `inst` (a VOP3 instruction) with the abs modifier on the sources in
+    /// `abs` and the neg modifier on those in `neg` (bit k: source k).
+    const fn with_modifiers(inst: [u32; 2], abs: u32, neg: u32) -> [u32; 2] {
+        [inst[0] | (abs & 7) << 8, inst[1] | (neg & 7) << 29]
+    }
+
+    #[test]
+    fn v_mov_b32_abs_neg_move_the_sign_bit_only() {
+        const V: u16 = 256;
+        // v_mov_b32_e64 v0, v5 (VOP3 opcode 0x181), then v0, -|v5|.
+        let plain = vop3(0x181, 0, V + 5, 0, 0);
+        let modified = with_modifiers(plain, 1, 1);
+        let (p, m) = (emit_image_load_cs(&plain), emit_image_load_cs(&modified));
+        let names = dxil_names(&m);
+        assert!(
+            !names.iter().any(|n| n == "dx.op.unary.f32"),
+            "a float fabs would flush denormals: {names:?}"
+        );
+        assert_eq!(dxil_ands(&m), dxil_ands(&p) + 1, "abs: one and of the sign mask");
+        assert_eq!(dxil_xors(&m), dxil_xors(&p) + 1, "neg: one xor of the sign bit");
+    }
+
+    #[test]
+    fn v_cndmask_b32_abs_neg_move_the_sign_bit_only() {
+        const V: u16 = 256;
+        // vcc = v1 > v2; v_cndmask_b32_e64 v0, v5, v4, vcc (VOP3 opcode 0x101),
+        // then v0, -v5, |v4|, vcc.
+        let cmp = 0x7C00_0000 | 0x04 << 17 | 2 << 9 | (V + 1) as u32;
+        let plain = vop3(0x101, 0, V + 5, V + 4, 106);
+        let modified = with_modifiers(plain, 0b10, 0b01);
+        let p = emit_image_load_cs(&[cmp, plain[0], plain[1]]);
+        let m = emit_image_load_cs(&[cmp, modified[0], modified[1]]);
+        let names = dxil_names(&m);
+        assert!(
+            !names.iter().any(|n| n == "dx.op.unary.f32"),
+            "a float fabs would flush denormals: {names:?}"
+        );
+        assert_eq!(dxil_ands(&m), dxil_ands(&p) + 1, "abs of the second source");
+        assert_eq!(dxil_xors(&m), dxil_xors(&p) + 1, "neg of the first source");
+    }
+
+    #[test]
+    fn v_cvt_rpi_i32_f32_floors_then_steps_up() {
+        // VOP1 v_cvt_rpi_i32_f32 v0, v5 (opcode 0x0c): a floor of the source.
+        let names = dxil_names(&emit_image_load_cs(&[vop1(0x0c, 0, 256 + 5)]));
+        assert!(names.iter().any(|n| n == "dx.op.unary.f32"), "no floor: {names:?}");
+    }
+
+    /// The rounding `v_cvt_rpi_i32_f32` is lowered to, floor(x) plus one when
+    /// x - floor(x) >= 0.5, all in f32, is floor(x + 0.5) of the exact sum;
+    /// adding 0.5 in f32 first is not, at the values listed first.
+    #[test]
+    fn round_half_up_without_a_rounded_sum() {
+        let lowered = |x: f32| {
+            let down = x.floor();
+            if x - down >= 0.5 { down + 1.0 } else { down }
+        };
+        let exact = |x: f32| (f64::from(x) + 0.5).floor() as f32;
+        let naive = |x: f32| (x + 0.5).floor();
+        let wrong_when_naive = [0.499_999_97f32, 8_388_609.0, 16_777_213.0, -8_388_609.0];
+        for x in wrong_when_naive {
+            assert_ne!(naive(x), exact(x), "{x} is no case of a rounded sum");
+            assert_eq!(lowered(x), exact(x), "{x}");
+        }
+        let others = [
+            0.0f32, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.25, -0.25, -0.499_999_97, -0.500_000_06,
+            1e-30, -1e-30, 8_388_608.0, 16_777_216.0, -16_777_216.0, 123.456, -123.456,
+        ];
+        for x in others {
+            assert_eq!(lowered(x), exact(x), "{x}");
+        }
     }
 
     /// A pixel program that writes its lane's own number to its target, as a
