@@ -643,12 +643,20 @@ const RAY_REACH: f32 = 1e10;
 /// A direction with no coordinate past this from 0 is none.
 const RAY_STILL: f32 = 1e-20;
 
-/// Emits DXIL ray-validity checks (`origin`, `direction` within [`RAY_REACH`], which nothing that
-/// is no number or infinite is, and a direction that goes somewhere: a ray that goes nowhere
-/// divides by zero at every box, and can send a card through a whole structure; and when `clamp_tmin`
-/// is set `tmin` ordered and `select(tmin > floor, tmin, floor) <= tmax`; otherwise
-/// `tmin <= tmax` directly, floored by `CLANCY_RT_TMIN` when non-zero) in block `c`,
-/// returning `(valid, non_negative_tmin)`.
+/// Emits DXIL ray-validity checks in block `c`, returning `(valid, non_negative_tmin)`:
+/// `origin`, `direction` within [`RAY_REACH`], which nothing that is no number or infinite is,
+/// and a direction that goes somewhere (a ray that goes nowhere divides by zero at every box,
+/// and can send a card through a whole structure); and the ray's extent in order. The lower
+/// end is `tmin` raised to the `CLANCY_RT_TMIN` floor (0 unset); when `clamp_tmin` is set a
+/// negative or NaN `tmin` also becomes the floor, and a NaN `tmin` makes the ray invalid.
+/// `tmax` must be ordered, not negative (-0 is the same end as +0) and not below the lower end.
+///
+/// The extent is compared on the bits, not with float compares: a host may flush f32
+/// denormals in a compare but hand them to `TraceRayInline` as they are, so a float compare
+/// could pass `TMin = 2 * 2^-149, TMax = 2^-149` (both 0 when flushed) or a TMax of `-2^-149`
+/// (which flushes to -0) and trace an inverted or negative extent. Non-negative floats order
+/// as their bits do, so a signed compare of the bits orders them exactly, and puts every
+/// negative TMax below them.
 fn emit_ray_valid(
     s: &mut crate::emit::shader::Shader,
     c: usize,
@@ -659,23 +667,49 @@ fn emit_ray_valid(
     direction: [V; 3],
 ) -> (V, V) {
     let floor = rt_tmin();
-    let (mut valid, clamped_tmin) = if clamp_tmin {
-        let tmin_ord = s.m.cmp(c, pred::ORD, tmin, tmin);
-        let floor_f = s.m.f32(floor.to_bits());
-        // `fcmp ogt(tmin, floor)` with `select` guarantees `-0.0`, negative subnormals,
-        // and NaN produce canonical `+0.0` (or `CLANCY_RT_TMIN`) across all drivers (some
-        // drivers implement DXIL `FMax(0.0, -0.0)` using `maxss` and return `-0.0`).
-        let tmin_pos = s.m.cmp(c, pred::OGT, tmin, floor_f);
-        let clamped_tmin = s.m.select(c, tmin_pos, tmin, floor_f);
-        let in_order = s.m.cmp(c, pred::OLE, clamped_tmin, tmax);
-        (s.m.bin(c, Bin::And, tmin_ord, in_order), clamped_tmin)
-    } else if floor > 0.0 {
-        let floor_f = s.m.f32(floor.to_bits());
-        let above = s.m.cmp(c, pred::OGT, tmin, floor_f);
-        let clamped_tmin = s.m.select(c, above, tmin, floor_f);
-        (s.m.cmp(c, pred::OLE, clamped_tmin, tmax), clamped_tmin)
+    // (+0 for a floor of 0, whatever its sign)
+    let floor_bits = if floor > 0.0 { floor.to_bits() } else { 0 };
+    let (i32t, f32t) = (s.t.i32, s.t.f32);
+    let inf_bits = f32::INFINITY.to_bits();
+    let (inf, neg_zero) = (s.m.i32(inf_bits), s.m.i32(0x8000_0000));
+    let max_bits = s.m.cast(c, Cast::Bitcast, tmax, i32t);
+    let max_is_neg_zero = s.m.cmp(c, pred::EQ, max_bits, neg_zero);
+    // A constant non-negative t min (the sites that do not clamp have one): its lower end is
+    // known here, and a TMax from it up to +inf is valid (which no NaN is).
+    let known = if clamp_tmin { None } else { s.m.float_k(tmin).map(f32::to_bits).filter(|&b| b <= inf_bits) };
+    let (mut valid, clamped_tmin) = if let Some(bits) = known {
+        let low = bits.max(floor_bits);
+        let clamped_tmin = if low == bits { tmin } else { s.m.f32(low) };
+        let not_above_inf = s.m.cmp(c, pred::IULE, max_bits, inf);
+        let valid = if low == 0 {
+            s.m.bin(c, Bin::Or, not_above_inf, max_is_neg_zero)
+        } else {
+            let low = s.m.i32(low);
+            let not_below = s.m.cmp(c, pred::IUGE, max_bits, low);
+            s.m.bin(c, Bin::And, not_above_inf, not_below)
+        };
+        (valid, clamped_tmin)
     } else {
-        (s.m.cmp(c, pred::OLE, tmin, tmax), tmin)
+        let min_bits = s.m.cast(c, Cast::Bitcast, tmin, i32t);
+        let low = if clamp_tmin || floor_bits != 0 {
+            // Kept if it is +0 to +inf (no -0, negative or NaN) and above the floor. A
+            // `select` on the bits, not FMax: some drivers give -0 for `FMax(0.0, -0.0)`.
+            let mut keep = s.m.cmp(c, pred::IULE, min_bits, inf);
+            let floor_i = s.m.i32(floor_bits);
+            if floor_bits != 0 {
+                let above = s.m.cmp(c, pred::IUGT, min_bits, floor_i);
+                keep = s.m.bin(c, Bin::And, keep, above);
+            }
+            s.m.select(c, keep, min_bits, floor_i)
+        } else {
+            min_bits
+        };
+        let clamped_tmin = if low == min_bits { tmin } else { s.m.cast(c, Cast::Bitcast, low, f32t) };
+        let zero = s.m.i32(0);
+        let max_key = s.m.select(c, max_is_neg_zero, zero, max_bits);
+        let in_order = s.m.cmp(c, pred::SLE, low, max_key);
+        let ordered = s.m.cmp(c, pred::ORD, tmin, tmax);
+        (s.m.bin(c, Bin::And, ordered, in_order), clamped_tmin)
     };
     let (reach, back) = (s.m.f32(RAY_REACH.to_bits()), s.m.f32((-RAY_REACH).to_bits()));
     for &v in origin.iter().chain(&direction) {
@@ -708,7 +742,10 @@ mod tests {
     use crate::emit::{HostShader, UserData, validator};
     use crate::native::HwStage;
 
-    fn build_ray_valid_shader(clamp_tmin: bool) -> (HostShader, Vec<String>) {
+    /// A shader that stores `emit_ray_valid`'s results for the ray in its 8 user-data dwords
+    /// (t min, t max, origin, direction); with `constant_zero_tmin` the t min is the constant
+    /// +0 (as the sites that do not clamp have it) and the first dword goes unread.
+    fn build_ray_valid_shader(clamp_tmin: bool, constant_zero_tmin: bool) -> (HostShader, Vec<String>) {
         let (dxil, ops) = recording(|| {
             let mut s = Shader::new(false);
             s.threads = Some([1, 1, 1]);
@@ -743,8 +780,9 @@ mod tests {
                 let v = s.m.extract(b, row1, c);
                 f.push(s.m.cast(b, Cast::Bitcast, v, f32t));
             }
+            let tmin = if constant_zero_tmin { s.m.f32(0) } else { f[0] };
             let (valid, clamped_tmin) =
-                emit_ray_valid(&mut s, b, f[0], clamp_tmin, f[1], [f[2], f[3], f[4]], [f[5], f[6], f[7]]);
+                emit_ray_valid(&mut s, b, tmin, clamp_tmin, f[1], [f[2], f[3], f[4]], [f[5], f[6], f[7]]);
             let valid_i32 = s.m.select(b, valid, one, zero);
             let clamped_i32 = s.m.cast(b, Cast::Bitcast, clamped_tmin, i32t);
             let (undef, four, mask) = (s.m.undef(i32t), s.m.i32(4), s.m.i8(0xF));
@@ -783,7 +821,7 @@ mod tests {
 
     #[test]
     fn ray_valid_emits_select_clamp_and_validates() {
-        let (mut shader, ops) = build_ray_valid_shader(true);
+        let (mut shader, ops) = build_ray_valid_shader(true, false);
         assert!(!ops.iter().any(|op| op == "binary.f32"), "must use ogt+select instead of FMax");
         #[cfg(windows)]
         {
@@ -966,6 +1004,47 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn ray_valid_clamps_negative_tmin_and_rejects_nan_or_negative_tmax_on_gpu() {
+        check_ray_valid_on_gpu(true, false, 0.0);
+    }
+
+    /// The sites that do not clamp: a constant +0 t min, whose check is on t max alone.
+    #[cfg(windows)]
+    #[test]
+    fn ray_valid_with_constant_zero_tmin_on_gpu() {
+        check_ray_valid_on_gpu(false, true, 0.0);
+    }
+
+    /// A `CLANCY_RT_TMIN` floor, with a clamped and a constant t min.
+    #[cfg(windows)]
+    #[test]
+    fn ray_valid_with_a_tmin_floor_on_gpu() {
+        check_ray_valid_on_gpu(true, false, 0.5);
+        check_ray_valid_on_gpu(false, true, 0.5);
+    }
+
+    /// What `emit_ray_valid` must give for `input` (t min, t max, origin, direction, as bits)
+    /// on exact values (f64, which keeps every f32 denormal): whether the ray is valid, and
+    /// the bits of its lower end. `constant_zero`: the t min is +0, not `input[0]`.
+    fn ray_valid_model(input: [u32; 8], clamp_tmin: bool, constant_zero: bool, floor: f32) -> [u32; 2] {
+        let f = |b: u32| f64::from(f32::from_bits(b));
+        let floor_bits = if floor > 0.0 { floor.to_bits() } else { 0 };
+        let tmin_bits = if constant_zero { 0 } else { input[0] };
+        let tmin = f(tmin_bits);
+        let start = if clamp_tmin && (tmin.is_nan() || tmin_bits >> 31 != 0) { floor_bits } else { tmin_bits };
+        let low = if f(start) > f(floor_bits) { start } else { floor_bits };
+        let tmax = f(input[1]);
+        let reach = f64::from(RAY_REACH);
+        let near = input[2..].iter().all(|&b| f(b).abs() < reach);
+        let goes = input[5..].iter().any(|&b| f(b).abs() > f64::from(RAY_STILL));
+        let valid = !tmin.is_nan() && !tmax.is_nan() && tmax >= f(low) && near && goes;
+        [u32::from(valid), low]
+    }
+
+    /// [`emit_ray_valid`] on the hardware adapter and WARP (those there are), for each case
+    /// against [`ray_valid_model`], and with a clamped t min and no floor against the cases'
+    /// own expectations.
+    #[cfg(windows)]
+    fn check_ray_valid_on_gpu(clamp_tmin: bool, constant_zero_tmin: bool, floor: f32) {
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
         use windows::Win32::Graphics::Direct3D12::*;
         use windows::Win32::Graphics::Dxgi::Common::*;
@@ -1071,7 +1150,9 @@ mod tests {
             }
         }
 
-        let (shader, _) = build_ray_valid_shader(true);
+        let was = TEST_RT_TMIN.replace(Some(floor));
+        let (shader, _) = build_ray_valid_shader(clamp_tmin, constant_zero_tmin);
+        TEST_RT_TMIN.set(was);
         let ray_case = |tmin: f32, tmax: f32, origin: [f32; 3], dir: [f32; 3]| -> [u32; 8] {
             [
                 tmin.to_bits(),
@@ -1088,7 +1169,6 @@ mod tests {
         enum ExpectTmin {
             Any,
             Exact(u32),
-            IfValidZero { raw_tmax: u32 },
         }
         let cases: &[(&str, [u32; 8], Option<u32>, ExpectTmin)] = &[
             (
@@ -1176,10 +1256,42 @@ mod tests {
                 ExpectTmin::Exact(0),
             ),
             (
-                "positive_denorm_tmin_zero_tmax",
+                // (flushed, both ends would be 0)
+                "positive_denorm_tmin_zero_tmax_rejected",
                 ray_case(f32::from_bits(0x0000_0001), 0.0, [0.0; 3], [0.0, 0.0, 1.0]),
-                None,
-                ExpectTmin::IfValidZero { raw_tmax: 0 },
+                Some(0),
+                ExpectTmin::Exact(1),
+            ),
+            (
+                "equal_denorm_ends_valid",
+                ray_case(f32::from_bits(1), f32::from_bits(1), [0.0; 3], [0.0, 0.0, 1.0]),
+                Some(1),
+                ExpectTmin::Exact(1),
+            ),
+            (
+                "inverted_denorm_ends_rejected",
+                ray_case(f32::from_bits(2), f32::from_bits(1), [0.0; 3], [0.0, 0.0, 1.0]),
+                Some(0),
+                ExpectTmin::Exact(2),
+            ),
+            (
+                // (flushed, -0: the same end as +0)
+                "negative_denorm_tmax_rejected",
+                ray_case(0.0, f32::from_bits(0x8000_0001), [0.0; 3], [0.0, 0.0, 1.0]),
+                Some(0),
+                ExpectTmin::Exact(0),
+            ),
+            (
+                "zero_tmin_neg_zero_tmax_valid",
+                ray_case(0.0, f32::from_bits(0x8000_0000), [0.0; 3], [0.0, 0.0, 1.0]),
+                Some(1),
+                ExpectTmin::Exact(0),
+            ),
+            (
+                "positive_denorm_tmin_neg_zero_tmax_rejected",
+                ray_case(f32::from_bits(1), f32::from_bits(0x8000_0000), [0.0; 3], [0.0, 0.0, 1.0]),
+                Some(0),
+                ExpectTmin::Exact(1),
             ),
             (
                 "neg_inf_tmin_clamps",
@@ -1313,7 +1425,13 @@ mod tests {
                 back.Unmap(0, None);
                 slice
             };
-            for ((name, _, want_valid, want_tmin), [got_valid, got_tmin]) in cases.iter().zip(got) {
+            let mode = format!("clamp {clamp_tmin}, constant zero {constant_zero_tmin}, floor {floor}");
+            for ((name, input, want_valid, want_tmin), [got_valid, got_tmin]) in cases.iter().zip(got) {
+                let model = ray_valid_model(*input, clamp_tmin, constant_zero_tmin, floor);
+                assert_eq!([got_valid, got_tmin], model, "{label}/{name} ({mode}): [valid, t min bits] against the model");
+                if !clamp_tmin || floor != 0.0 {
+                    continue;
+                }
                 if let Some(want_valid) = want_valid {
                     assert_eq!(got_valid, *want_valid, "{label}/{name}: valid mismatch");
                 }
@@ -1321,15 +1439,6 @@ mod tests {
                     ExpectTmin::Any => {}
                     ExpectTmin::Exact(want) => {
                         assert_eq!(got_tmin, want, "{label}/{name}: clamped tmin bits mismatch");
-                    }
-                    ExpectTmin::IfValidZero { raw_tmax } => {
-                        if got_valid != 0 {
-                            assert!(
-                                f32::from_bits(got_tmin) <= f32::from_bits(raw_tmax)
-                                    && (got_tmin & 0x8000_0000) == 0,
-                                "{label}/{name}: valid ray got out-of-range clamped tmin {got_tmin:#x}"
-                            );
-                        }
                     }
                 }
             }
@@ -1356,17 +1465,21 @@ mod tests {
     #[test]
     fn rt_tmin_floor_emits_clamp_for_const_and_dynamic_tmin() {
         let was = TEST_RT_TMIN.replace(Some(0.0));
-        let (off_const, _) = build_ray_valid_shader(false);
-        let (off_dyn, _) = build_ray_valid_shader(true);
+        let (off_const, _) = build_ray_valid_shader(false, false);
+        let (off_dyn, _) = build_ray_valid_shader(true, false);
+        let (off_zero, _) = build_ray_valid_shader(false, true);
         TEST_RT_TMIN.set(Some(0.001));
-        let (mut on_const, _) = build_ray_valid_shader(false);
-        let (mut on_dyn, _) = build_ray_valid_shader(true);
+        let (mut on_const, _) = build_ray_valid_shader(false, false);
+        let (mut on_dyn, _) = build_ray_valid_shader(true, false);
+        let (mut on_zero, _) = build_ray_valid_shader(false, true);
         TEST_RT_TMIN.set(was);
         assert!(on_const.dxil.len() > off_const.dxil.len(), "CLANCY_RT_TMIN should emit floor select on !clamp_tmin");
         assert_ne!(on_dyn.dxil, off_dyn.dxil, "CLANCY_RT_TMIN should replace 0.0 floor on clamp_tmin");
+        assert_ne!(on_zero.dxil, off_zero.dxil, "CLANCY_RT_TMIN should raise a constant 0.0 t min");
         if let Ok(mut val) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
             val.validate(&mut on_const.dxil).expect("on_const DXIL valid");
             val.validate(&mut on_dyn.dxil).expect("on_dyn DXIL valid");
+            val.validate(&mut on_zero.dxil).expect("on_zero DXIL valid");
         }
     }
 }
