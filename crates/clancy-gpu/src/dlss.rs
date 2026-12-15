@@ -126,6 +126,12 @@ static NOT_USED: OnceLock<String> = OnceLock::new();
 /// and counts the 16-pixel tiles they hold rounding up.
 const GRID: i32 = 16;
 
+/// The most [`GRID`] tiles one side of the render size may hold. The
+/// title's tiled lighting packs a tile's position as `row << 8 | column`
+/// and never masks the column, so column 256 spills into the next row's
+/// column 0: every pixel right of (or below) 4096 is then never lit.
+const MAX_TILES: i32 = 256;
+
 /// Whether `upscaler` can answer in this run.
 fn ready(upscaler: u32) -> bool {
     match upscaler {
@@ -347,10 +353,45 @@ pub fn answers() -> bool {
 }
 
 /// The render size on the path DLSS or FSR answers for an output of `width` x
-/// `height`: each side the scale taken of the output's, to the nearest
-/// line of the title's grid ([`GRID`]) that is not past the output's.
+/// `height`: the scale taken, held to what the title's lighting reaches
+/// ([`held_scale`]), applied to the output ([`size_at`]).
 pub fn render_size(width: i32, height: i32) -> (i32, i32) {
-    let scale = f64::from(f32::from_bits(taken() as u32));
+    let asked = f64::from(f32::from_bits(taken() as u32));
+    let scale = held_scale(width, height, asked);
+    let size = size_at(width, height, scale);
+    if scale < asked {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::info!(
+                asked,
+                scale,
+                output = format_args!("{width}x{height}"),
+                render = format_args!("{}x{}", size.0, size.1),
+                "upscaler: render size held to 4096 pixels a side, the widest the title's tiled lighting covers (said once)"
+            );
+        }
+    }
+    size
+}
+
+/// `scale`, lowered where needed so that neither side of the render size
+/// holds more than [`MAX_TILES`] tiles. Both sides share the one scale, so
+/// the picture keeps its aspect ratio.
+fn held_scale(width: i32, height: i32, scale: f64) -> f64 {
+    let longest = f64::from(width.max(height).max(1));
+    scale.min(f64::from(MAX_TILES * GRID) / longest)
+}
+
+/// The render size for an output at `scale`. At native (a scale of 1) it is
+/// the output itself, whether or not its sides are on the grid: the upscaler
+/// then only anti-aliases, where the grid line below a 1080-line output
+/// would render 1072 lines and stretch them. Below native each side is
+/// `scale` of the output's, to the nearest line of the title's grid
+/// ([`GRID`]) that is not past the output's.
+fn size_at(width: i32, height: i32, scale: f64) -> (i32, i32) {
+    if scale >= 1.0 {
+        return (width.max(1), height.max(1));
+    }
     let side = |output: i32| {
         let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
         lines.min(output / GRID).max(1) * GRID
@@ -2253,11 +2294,62 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
 
 #[cfg(test)]
 mod tests {
-    use super::{History, default_preset, parse_negate_jitter, parse_preset};
+    use super::{GRID, History, MAX_TILES, default_preset, held_scale, parse_negate_jitter, parse_preset, size_at};
     use crate::mfg::Arch;
 
     const NGX_SUCCESS: u32 = 1;
     const NGX_FAIL: u32 = 0xBAD0_0000;
+
+    /// The render size for an output at the scale asked for.
+    fn sized(width: i32, height: i32, scale: f64) -> (i32, i32) {
+        size_at(width, height, held_scale(width, height, scale))
+    }
+
+    #[test]
+    fn no_side_of_the_render_size_passes_the_lit_tiles() {
+        // Native on a 5120-wide output used to leave everything past x = 4096 dark.
+        assert_eq!(sized(5120, 1440, 1.0), (4096, 1152));
+        assert_eq!(sized(5120, 2880, 1.0), (4096, 2304));
+        assert_eq!(sized(7680, 2160, 2.0 / 3.0), (4096, 1152));
+        for (width, height) in [(5120, 1440), (5120, 2160), (5120, 2880), (7680, 2160), (7680, 4320), (2160, 5120), (4100, 2304)] {
+            for scale in [1.0, 0.95, 0.81, 0.8, 0.77, 0.58, 1.0 / 3.0] {
+                let (w, h) = sized(width, height, scale);
+                let last = [(w - 1) / GRID, (h - 1) / GRID];
+                assert!(last.iter().all(|&t| t < MAX_TILES), "{width}x{height} at {scale}: {w}x{h}");
+                // The packed position of the last tile unpacks to itself.
+                let packed = last[1] << 8 | last[0];
+                assert_eq!([packed & 0xff, packed >> 8], last, "{width}x{height} at {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn outputs_the_lighting_covers_keep_the_scale_asked_for() {
+        assert_eq!(sized(5120, 1440, f64::from(0.77f32)), (3936, 1104));
+        assert_eq!(sized(5120, 1440, f64::from(2.0f32 / 3.0)), (3408, 960));
+        assert_eq!(sized(5120, 1440, 0.5), (2560, 720));
+        for (width, height) in [(1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160), (4096, 2160)] {
+            for scale in [1.0, 0.77, 0.5] {
+                assert_eq!(held_scale(width, height, scale), scale);
+            }
+        }
+    }
+
+    #[test]
+    fn native_renders_every_line_of_the_output() {
+        // 1080 and 936 are off the 16-line grid: native is still the output
+        // size, not the grid line below (1072, 928).
+        assert_eq!(sized(1920, 1080, 1.0), (1920, 1080));
+        assert_eq!(sized(1664, 936, 1.0), (1664, 936));
+        assert_eq!(sized(2560, 1440, 1.0), (2560, 1440));
+        assert_eq!(sized(3840, 2160, 1.0), (3840, 2160));
+        // Below native the size stays on the grid and never past the output.
+        assert_eq!(sized(1920, 1080, 0.5), (960, 544));
+        assert_eq!(sized(1920, 1080, 2.0 / 3.0), (1280, 720));
+        assert_eq!(sized(1920, 1080, f64::from(0.77f32)), (1472, 832));
+        assert_eq!(sized(1920, 1100, 0.999), (1920, 1088));
+        assert_eq!(sized(1920, 16, 0.99), (1904, 16));
+    }
 
     #[test]
     fn negate_jitter_flag_trims_environment_whitespace() {
