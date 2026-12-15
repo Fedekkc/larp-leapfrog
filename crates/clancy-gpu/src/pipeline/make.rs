@@ -99,15 +99,34 @@ unsafe impl Sync for Pending {}
 impl Pending {
     pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Arc<GraphicsState>>) -> Pending {
         let described = graphics.as_deref().map(GraphicsState::describe);
-        Self::new_described(shaders, graphics, described.as_deref().unwrap_or(""))
+        let key = key_of_described(
+            shaders.iter().map(|s| (s.stage, s.hash.as_str())),
+            described.as_deref().unwrap_or(""),
+        );
+        Self::with_key(shaders, graphics, key)
     }
 
+    /// [`Pending::new`] for a state whose description is already formatted
+    /// (`None`: no state). The key is the same; most of its hash comes from
+    /// what `described` keeps ([`Described::key`]).
     pub(crate) fn new_described(
         shaders: Vec<Arc<Shader>>,
         graphics: Option<Arc<GraphicsState>>,
-        described: &str,
+        described: Option<&Described>,
     ) -> Pending {
-        let key = key_of_described(shaders.iter().map(|s| (s.stage, s.hash.as_str())), described);
+        let named = shaders.iter().map(|s| (s.stage, s.hash.as_str()));
+        let key = match described {
+            Some(described) => described.key(named),
+            None => key_of_described(named, ""),
+        };
+        Self::with_key(shaders, graphics, key)
+    }
+
+    fn with_key(
+        shaders: Vec<Arc<Shader>>,
+        graphics: Option<Arc<GraphicsState>>,
+        key: String,
+    ) -> Pending {
         Pending {
             shaders,
             graphics,
@@ -441,6 +460,83 @@ pub(crate) fn key_of_described<'a>(
     }
     key.update(described.as_bytes());
     key.finalize().to_hex()[..32].to_owned()
+}
+
+/// A `GraphicsState::describe()` text that many listed pipelines share, and the part of
+/// their [`key_of_described`] hashes that the text alone decides.
+///
+/// The key hashes the shaders' names, then the text (about 4 KiB). BLAKE3 hashes its input
+/// as a tree over 1 KiB chunks: every chunk after the first holds text only, so the subtrees
+/// to the right of the path from the root down to the first chunk hash to values that
+/// depend only on the text and on how many bytes of names come before it. A catalog has
+/// far fewer states than pipelines, so those values are kept here, per length of names,
+/// and a key hashes its first chunk and joins it with them. The keys are byte for byte
+/// those of `key_of_described`.
+pub(crate) struct Described {
+    text: String,
+    /// (length of the names, the right subtrees' chaining values from the root down).
+    /// Single-threaded: the catalog is read on one thread.
+    kept: std::cell::RefCell<Vec<(usize, Vec<blake3::hazmat::ChainingValue>)>>,
+}
+
+impl Described {
+    pub(crate) fn new(text: String) -> Described {
+        Described { text, kept: std::cell::RefCell::new(Vec::new()) }
+    }
+
+    /// [`key_of_described`] of `shaders` and this text.
+    pub(crate) fn key<'a>(
+        &self,
+        shaders: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+    ) -> String {
+        use blake3::hazmat::{HasherExt, Mode, merge_subtrees_non_root, merge_subtrees_root};
+        const CHUNK: usize = blake3::CHUNK_LEN;
+        let text = self.text.as_bytes();
+        let names: usize = shaders.clone().map(|(stage, hash)| stage.len() + hash.len()).sum();
+        // One chunk in all, or one the names fill: no subtree holds text only.
+        if names >= CHUNK || names + text.len() <= CHUNK {
+            return key_of_described(shaders, &self.text);
+        }
+        let mut kept = self.kept.borrow_mut();
+        let at = match kept.iter().position(|(n, _)| *n == names) {
+            Some(at) => at,
+            None => {
+                kept.push((names, right_subtrees(names, text)));
+                kept.len() - 1
+            }
+        };
+        let mut first = blake3::Hasher::new();
+        for (stage, hash) in shaders {
+            first.update(stage.as_bytes());
+            first.update(hash.as_bytes());
+        }
+        first.update(&text[..CHUNK - names]);
+        let mut left = first.finalize_non_root();
+        let (root_right, rights) = kept[at].1.split_first().expect("two chunks or more");
+        // Up from the first chunk: the deepest right subtree joins it first.
+        for right in rights.iter().rev() {
+            left = merge_subtrees_non_root(&left, right, Mode::Hash);
+        }
+        merge_subtrees_root(&left, root_right, Mode::Hash).to_hex()[..32].to_owned()
+    }
+}
+
+/// For `names` bytes followed by `text`, more than one chunk in all: the chaining value of
+/// every right subtree on the way from the root down to the first chunk, the root's first.
+/// Each lies past the first chunk, so it holds no byte of the names.
+fn right_subtrees(names: usize, text: &[u8]) -> Vec<blake3::hazmat::ChainingValue> {
+    use blake3::hazmat::{HasherExt, left_subtree_len};
+    let mut rights = Vec::new();
+    let mut len = names + text.len();
+    while len > blake3::CHUNK_LEN {
+        let left = left_subtree_len(len as u64) as usize;
+        let mut right = blake3::Hasher::new();
+        right.set_input_offset(left as u64);
+        right.update(&text[left - names..len - names]);
+        rights.push(right.finalize_non_root());
+        len = left;
+    }
+    rights
 }
 
 /// What identifies a title pipeline across runs: its shaders, by stage and
@@ -3841,6 +3937,54 @@ fn flushed(queued: u64, waited: Duration, limit: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kept description keys as [`key_of_described`] does for names and texts of every
+    /// length around the chunk and subtree edges, the first time and with its kept values.
+    #[test]
+    fn a_kept_description_keys_as_the_whole_hash_does() {
+        let hash = "0123456789abcdef";
+        let long = "n".repeat(1100);
+        let name_sets: [&[(&str, &str)]; 6] = [
+            &[],
+            &[("cs", hash)],
+            &[("vs", hash), ("ps", hash)],
+            &[("as", hash), ("ms", hash), ("ps", hash)],
+            // Names that end at the first chunk's end, and past it.
+            &[(&long[..1008], hash)],
+            &[(&long, hash)],
+        ];
+        let lengths = [
+            0, 1, 950, 983, 984, 1000, 1023, 1024, 1025, 2047, 2048, 2049, 3071, 3072, 3073, 4095,
+            4096, 4097, 5000, 8192, 9001,
+        ];
+        for len in lengths {
+            let text: String = (0..len).map(|i| char::from(b'!' + (i * 7 % 90) as u8)).collect();
+            let described = Described::new(text.clone());
+            for names in name_sets.iter().chain(&name_sets) {
+                let whole = key_of_described(names.iter().copied(), &text);
+                let kept = described.key(names.iter().copied());
+                assert_eq!(kept, whole, "{len} bytes after {names:?}");
+            }
+        }
+    }
+
+    /// Two keys whose names differ but have one length share the kept values and still
+    /// differ, each as the whole hash has it.
+    #[test]
+    fn names_of_one_length_share_the_kept_values_and_keep_their_keys() {
+        let text = "d".repeat(4097);
+        let described = Described::new(text.clone());
+        let a = [("cs", "0123456789abcdef")];
+        let b = [("cs", "fedcba9876543210")];
+        let whole_a = key_of_described(a.iter().copied(), &text);
+        let whole_b = key_of_described(b.iter().copied(), &text);
+        assert_ne!(whole_a, whole_b);
+        for _ in 0..2 {
+            assert_eq!(described.key(a.iter().copied()), whole_a);
+            assert_eq!(described.key(b.iter().copied()), whole_b);
+        }
+        assert_eq!(described.kept.borrow().len(), 1);
+    }
 
     #[test]
     fn the_world_load_marks_at_most_its_cap_and_none_when_commit_is_low() {
