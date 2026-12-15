@@ -2226,4 +2226,51 @@ mod gpu {
             assert_eq!(&got[36..], &[0; 28], "{adapter}");
         }
     }
+
+    /// `v_cvt_f16_f32` to nearest even, on the hardware adapter and WARP: the one-add
+    /// lowering (`Lower::f16_bits_rne`) gives the same halves as the bit path it replaces
+    /// (built with `TEST_F16_BIT_PATH`), and as its CPU model, for every f16 value over a
+    /// stride and the ties above them with their f32 neighbours, both signs, the denormal,
+    /// overflow and flushing edges, infinity and NaN payloads.
+    #[test]
+    fn f16_narrowing_to_nearest_even_matches_the_bit_path_on_the_gpu() {
+        let mut inputs: Vec<u32> = vec![
+            0x0000_0000, 0x0000_0001, 0x007F_FFFF, 0x0080_0000, 0x3300_0000, 0x3300_0001,
+            0x3380_0000, 0x387F_E000, 0x387F_F000, 0x3880_0000, 0x3F80_0000, 0x477F_E000,
+            0x477F_EFFF, 0x477F_F000, 0x4780_0000, 0x7F7F_FFFF, 0x7F80_0000, 0x7F80_0001,
+            0x7FC0_0000, 0x7FBF_E000, 0x7FFF_FFFF, 0x7FA0_2000,
+        ];
+        for h in (0u32..0x7C00).step_by(37).chain([0x3FF, 0x400, 0x7BFF]) {
+            // The half's value as an f32, and the tie between it and the next half.
+            let (e, m) = (h >> 10, h & 0x3FF);
+            let v = if e == 0 { (m as f32 * 2f32.powi(-24)).to_bits() } else { (e + 112) << 23 | m << 13 };
+            let tie = v + (1 << 12);
+            let tie = if e == 0 { (f32::from_bits(v) + 2f32.powi(-25)).to_bits() } else { tie };
+            for b in [v, tie] {
+                inputs.extend([b.wrapping_sub(1), b, b + 1]);
+            }
+        }
+        let inputs: Vec<u32> = inputs.iter().flat_map(|&x| [x, x | 0x8000_0000]).collect();
+        let cases: Vec<[u32; 4]> = inputs.iter().map(|&x| [x, 0, 0, 0]).collect();
+        let body = [vop1(0x0A, 0, vgpr(1))];
+        let was = lower::TEST_F16_BIT_PATH.replace(true);
+        let bit_path = build_valu_cs(&body);
+        lower::TEST_F16_BIT_PATH.set(false);
+        let one_add = build_valu_cs(&body);
+        lower::TEST_F16_BIT_PATH.set(was);
+        assert_ne!(bit_path.dxil, one_add.dxil, "the two lowerings differ");
+        let mut want = Vec::new();
+        run_cases(&bit_path, &cases, |label, [x, ..], got| want.push((label.to_owned(), x, got & 0xFFFF)));
+        let mut got = Vec::new();
+        run_cases(&one_add, &cases, |label, [x, ..], r| got.push((label.to_owned(), x, r & 0xFFFF)));
+        assert_eq!(got.len(), want.len());
+        let mut wrong = Vec::new();
+        for ((label, x, old), (_, _, new)) in want.iter().zip(&got) {
+            let model = lower::f16_bits_rne_model(*x, false);
+            if (new != old || *new != model) && wrong.len() < 20 {
+                wrong.push(format!("{label}: {x:#010x} -> {new:#06x}, bit path {old:#06x}, model {model:#06x}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }

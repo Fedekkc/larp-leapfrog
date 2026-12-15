@@ -2774,6 +2774,13 @@ pub fn host_float_bits() -> u32 {
 
 #[cfg(test)]
 thread_local! {
+    /// For tests on this thread: [`Lower::f16_bits`] to nearest even on its bit path, not
+    /// [`Lower::f16_bits_rne`] (to compare the two on the GPU).
+    pub(super) static TEST_F16_BIT_PATH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// For tests on this thread: [`host_uses_wave32`] as if the host's widest wave were 32
     /// lanes (`Some(true)`) or 64 (`Some(false)`), whatever [`set_host_max_wave`] said.
     pub(super) static TEST_HOST_WAVE32: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
@@ -5898,7 +5905,18 @@ impl<'a> Lower<'a> {
     /// toward zero; NVIDIA's, AMD's and WARP's do). f32 denormals read as zero (they round
     /// to a zero either way); an overflow is infinity to nearest, the largest half toward
     /// zero; a NaN keeps the top of its payload, quieted (as RDNA2 converts).
+    ///
+    /// To nearest even this is [`Self::f16_bits_rne`], which gives the same bits in far
+    /// fewer operations; the nearest-even branches below are the reference it is held to
+    /// (`f16_rne_tests`, and on the GPU with [`TEST_F16_BIT_PATH`]).
     fn f16_bits(&mut self, f: V, rtz: bool) -> V {
+        #[cfg(test)]
+        let bit_path = TEST_F16_BIT_PATH.get();
+        #[cfg(not(test))]
+        let bit_path = false;
+        if !rtz && !bit_path {
+            return self.f16_bits_rne(f);
+        }
         let c = self.cur;
         let x = self.as_int(f);
         let k = |l: &mut Self, v: u32| l.s.m.i32(v);
@@ -5968,6 +5986,64 @@ impl<'a> Lower<'a> {
         let nan = self.s.m.bin(c, Bin::Or, payload, quiet);
         let r = self.s.m.select(c, is_nan, nan, r);
         self.s.m.bin(c, Bin::Or, r, sign)
+    }
+
+    /// [`Self::f16_bits`] to nearest even with one float add doing the rounding (18
+    /// operations where the bit path takes 42, bitcasts aside).
+    ///
+    /// With `e` the exponent of `|f|`, raised to -14 (the scale of the f16 denormals), let
+    /// `C = 2^(e + 13)`. Then `s = |f| + C` stays in C's binade (or carries just out of it),
+    /// where one f32 step is exactly one f16 step at `e`, and C is an even number of those
+    /// steps: the add, correctly rounded, rounds `|f|` to the f16 grid with ties to even.
+    /// Inside one binade an f32's bits and an f16's bits both count steps, so with `n` the
+    /// biased f32 exponent of `|f|` (raised to 113) the half is `bits(s) - bits(C) + (n -
+    /// 113) * 2^10`, and a carry out of the binade lands on the next exponent. `|f|` is first
+    /// clamped to 65520 (`0x477F_F000`), the least value that rounds to infinity, which also
+    /// takes infinity and NaN there; NaN is then picked apart with a select. An f32 denormal
+    /// that the add flushes counts as 0, which is what it rounds to as well.
+    fn f16_bits_rne(&mut self, f: V) -> V {
+        let c = self.cur;
+        let i32t = self.s.t.i32;
+        let k = |l: &mut Self, v: u32| l.s.m.i32(v);
+        let x = self.as_int(f);
+        let abs_mask = k(self, 0x7FFF_FFFF);
+        let a = self.s.m.bin(c, Bin::And, x, abs_mask);
+        let top = k(self, 0x477F_F000);
+        let clamped = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[a, top]); // UMin
+        let k23 = k(self, 23);
+        let n = self.s.m.bin(c, Bin::LShr, clamped, k23);
+        let lowest = k(self, 113);
+        let n = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 39, &[n, lowest]); // UMax
+        let c_bits = self.s.m.bin(c, Bin::Shl, n, k23);
+        let thirteen = k(self, 13 << 23);
+        let c_bits = self.s.m.bin(c, Bin::Add, c_bits, thirteen);
+        let (af, cf) = (self.as_float(clamped), self.as_float(c_bits));
+        // The rounding is this add's: it must stay a plain add with no fast-math flags,
+        // never folded with anything around it.
+        let sum = self.s.m.bin(c, Bin::Add, af, cf);
+        let sum = self.as_int(sum);
+        let step = k(self, F16_RNE_STEP);
+        let h = self.s.m.bin(c, Bin::Mul, n, step);
+        let h = self.s.m.bin(c, Bin::Add, h, sum);
+        // NaN: the top of its payload, quieted, `((a >> 13) | 0x200) - 0x38000` being
+        // `0x7E00 | a[22:13]`. Like the other arm it carries `F16_RNE_K`, taken off below.
+        let infinity = k(self, 0x7F80_0000);
+        let is_nan = self.s.m.cmp(c, pred::IUGT, a, infinity);
+        let k13 = k(self, 13);
+        let payload = self.s.m.bin(c, Bin::LShr, a, k13);
+        let quiet = k(self, 0x200);
+        let payload = self.s.m.bin(c, Bin::Or, payload, quiet);
+        let nan_k = k(self, F16_RNE_K.wrapping_sub(0x38000));
+        let nan = self.s.m.bin(c, Bin::Add, payload, nan_k);
+        let h = self.s.m.select(c, is_nan, nan, h);
+        // (the half is below 0x8000: its sign can be added, with the constant's removal)
+        let k16 = k(self, 16);
+        let sign = self.s.m.bin(c, Bin::LShr, x, k16);
+        let sign_bit = k(self, 0x8000);
+        let sign = self.s.m.bin(c, Bin::And, sign, sign_bit);
+        let minus_k = k(self, F16_RNE_K.wrapping_neg());
+        let sign = self.s.m.bin(c, Bin::Add, sign, minus_k);
+        self.s.m.bin(c, Bin::Add, h, sign)
     }
 
     /// `(a >> off[4:0]) & ((1 << width) - 1)`, sign-extended from the field's
@@ -16515,6 +16591,105 @@ const RCP_CARRIERS: &[&str] = &[
     "v_min_f32",
     "v_max_f32",
 ];
+
+/// [`Lower::f16_bits_rne`]: adding `n * F16_RNE_STEP` to `bits(s)` takes `n * 2^23` off and
+/// puts `n * 2^10` on.
+const F16_RNE_STEP: u32 = 1024u32.wrapping_sub(1 << 23);
+/// [`Lower::f16_bits_rne`]: what is left to take off, `bits(C) - (n - 113) * 2^10 - n *
+/// (2^23 - 2^10)` for every `n`.
+const F16_RNE_K: u32 = (13 << 23) + (113 << 10);
+
+/// [`Lower::f16_bits_rne`] on the CPU, operation for operation; `ftz` flushes the add's
+/// denormal input (as a host may) and output.
+#[cfg(test)]
+pub(crate) fn f16_bits_rne_model(x: u32, ftz: bool) -> u32 {
+    let flush = |v: u32| if ftz && v & 0x7F80_0000 == 0 { v & 0x8000_0000 } else { v };
+    let a = x & 0x7FFF_FFFF;
+    let clamped = a.min(0x477F_F000);
+    let n = (clamped >> 23).max(113);
+    let c_bits = (n << 23).wrapping_add(13 << 23);
+    let sum = flush((f32::from_bits(flush(clamped)) + f32::from_bits(c_bits)).to_bits());
+    let h = n.wrapping_mul(F16_RNE_STEP).wrapping_add(sum);
+    let nan = ((a >> 13) | 0x200).wrapping_add(F16_RNE_K.wrapping_sub(0x38000));
+    let h = if a > 0x7F80_0000 { nan } else { h };
+    h.wrapping_add(((x >> 16) & 0x8000).wrapping_add(F16_RNE_K.wrapping_neg()))
+}
+
+#[cfg(test)]
+mod f16_rne_tests {
+    use super::f16_bits_rne_model;
+
+    /// The bit path of `Lower::f16_bits` to nearest even, operation for operation (shift
+    /// counts masked to 5 bits, as DXIL's are).
+    fn bit_path(x: u32) -> u32 {
+        let sign = (x >> 16) & 0x8000;
+        let a = x & 0x7FFF_FFFF;
+        let rebased = a.wrapping_sub(0x3800_0000);
+        let lsb = (rebased >> 13) & 1;
+        let normal = rebased.wrapping_add(0xFFF).wrapping_add(lsb) >> 13;
+        let normal = if normal >= 0x7C00 { 0x7C00 } else { normal };
+        let normal = if a == 0x7F80_0000 { 0x7C00 } else { normal };
+        let e = a >> 23;
+        let s = 126u32.wrapping_sub(e);
+        let s = if s > 31 { 31 } else { s };
+        let mant = if e == 0 { 0 } else { (a & 0x7F_FFFF) | 0x80_0000 };
+        let q = mant >> s;
+        let s1 = s.wrapping_sub(1) & 31;
+        let half = (mant >> s1) & 1;
+        let below = (1u32 << s1).wrapping_sub(1);
+        let rest = u32::from(mant & below != 0);
+        let den = q.wrapping_add(half & (rest | (q & 1)));
+        let r = if a < 0x3880_0000 { den } else { normal };
+        let r = if a > 0x7F80_0000 { ((a >> 13) & 0x3FF) | 0x7E00 } else { r };
+        r | sign
+    }
+
+    /// Every sign, exponent and top 7 mantissa bits, with the low 16 bits at each multiple
+    /// of 0x1000 and one either side: every tie of the normal halves (bit 12) and its
+    /// neighbours, every tie of the denormal halves (bits 13 and up), the overflow edge
+    /// 0x477F_F000, infinity and NaN payloads; with and without a flushing add.
+    #[test]
+    fn one_rounding_add_gives_the_bit_paths_halves() {
+        let mut checked = 0u32;
+        for hi in 0u32..1 << 16 {
+            for m in 0u32..16 {
+                for d in [-1i32, 0, 1] {
+                    let x = (hi << 16) | ((m << 12).wrapping_add_signed(d) & 0xFFFF);
+                    let want = bit_path(x);
+                    for ftz in [false, true] {
+                        let got = f16_bits_rne_model(x, ftz);
+                        assert_eq!(got, want, "{x:#010x} (flushing {ftz}): {got:#06x}, want {want:#06x}");
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 3 << 20);
+    }
+
+    /// A few halves by value, so the reference itself is pinned down.
+    #[test]
+    fn the_bit_path_rounds_to_nearest_even() {
+        for (x, want) in [
+            (1.0f32.to_bits(), 0x3C00),
+            ((-2.0f32).to_bits(), 0xC000),
+            (65504.0f32.to_bits(), 0x7BFF),
+            (65519.0f32.to_bits(), 0x7BFF),
+            (65520.0f32.to_bits(), 0x7C00),
+            (f32::INFINITY.to_bits(), 0x7C00),
+            (2f32.powi(-24).to_bits(), 0x0001),
+            (2f32.powi(-25).to_bits(), 0x0000),
+            ((3.0 * 2f32.powi(-25)).to_bits(), 0x0002),
+            (0x3F80_1000, 0x3C00),
+            (0x3F80_3000, 0x3C02),
+            (0x0000_0001, 0x0000),
+            (0x7FC0_0000, 0x7E00),
+            (0xFFBF_E000, 0xFFFF),
+        ] {
+            assert_eq!(bit_path(x), want, "{x:#010x}");
+        }
+    }
+}
 
 /// Whether the console's immediate sampler with words 0 and 2 (`SQ_IMG_SAMP_WORD0-3`) takes a
 /// point sample by rounding its scaled coordinate, from one level: its truncation bit (word 0,
