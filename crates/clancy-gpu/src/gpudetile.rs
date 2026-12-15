@@ -564,7 +564,7 @@ pub(crate) fn line() {
     let now: [u64; 5] = std::array::from_fn(|i| COUNTS[i].load(Relaxed));
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
     if now != *said {
-        tracing::debug!(
+        tracing::info!(
             "mip detiling on the card since the start: {} reads, {:.1} MB; {} left to the CPU for want of room; \
              checks {} compared, {} differed",
             now[CARD],
