@@ -6302,7 +6302,9 @@ impl<'a> Lower<'a> {
     /// (0, 32, 64, ...). A GPU need not give a host wave consecutive thread indices (NVIDIA's
     /// 8 x 8 groups), so each wave takes the next 32 from an LDS counter instead: every thread
     /// zeroes it, the group meets, each wave's first lane adds 32 and the wave takes what it
-    /// found. Branch-free, in the entry block, which every thread runs.
+    /// found. In a group whose size is not a multiple of 32 the one host wave of fewer than 32
+    /// lanes takes the group's last threads and leaves the counter alone, so the full waves
+    /// share the ranges before it. Branch-free, in the entry block, which every thread runs.
     fn wave_base(&mut self) -> Option<V> {
         let slot = self.halves?;
         if let Some(v) = self.wave_base {
@@ -6318,10 +6320,31 @@ impl<'a> Lower<'a> {
         let lane = self.s.op(e, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
         let first = self.s.m.cmp(e, pred::EQ, lane, zero);
         let k32 = self.s.m.i32(32);
-        let add = self.s.m.select(e, first, k32, zero);
+        let group = self.s.threads.map_or(0, |t| t.iter().product::<u32>());
+        // The short wave: fewer than 32 lanes here (every lane of a host wave reaches the
+        // entry block).
+        let short = (!group.is_multiple_of(32)).then(|| {
+            let four = self.s.m.named_struct("dx.types.fouri32", vec![i32t; 4]);
+            let yes = self.s.m.bool(true);
+            let bits = self.s.op(e, "waveActiveBallot", Attr::NoUnwind, four, 116, &[yes]);
+            let lo = self.s.m.extract(e, bits, 0);
+            // Countbits (dx.op 31)
+            let lanes = self.s.op(e, "unaryBits.i32", Attr::ReadNone, i32t, 31, &[lo]);
+            self.s.m.cmp(e, pred::IULT, lanes, k32)
+        });
+        let mut add = self.s.m.select(e, first, k32, zero);
+        if let Some(short) = short {
+            add = self.s.m.select(e, short, zero, add);
+        }
         let ptr = self.s.m.element(e, lds, k);
         let old = self.s.m.atomic(e, Rmw::Add, ptr, add);
-        let base = self.s.op(e, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[old]);
+        let mut base = self.s.op(e, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[old]);
+        if let Some(short) = short {
+            // Whatever order the waves reach the counter in, the short wave's range is the
+            // last one, past every full wave's.
+            let tail = self.s.m.i32(group / 32 * 32);
+            base = self.s.m.select(e, short, tail, base);
+        }
         self.s.flags |= flags::WAVE_OPS;
         self.wave_base = Some(base);
         Some(base)

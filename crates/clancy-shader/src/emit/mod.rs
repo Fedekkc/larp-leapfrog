@@ -2063,6 +2063,39 @@ mod widen_tests {
         Ok(shader)
     }
 
+    /// `v_mbcnt_lo_u32_b32 v2, -1, 0`, `v_mbcnt_hi_u32_b32 v2, -1, v2` (the console lane),
+    /// `v_lshlrev_b32 v1, 2, v2`, `buffer_store_dword v2, v1, s[8:11], 0 offen`.
+    const LANE_STORE: [u32; 7] = [
+        0xD765_0002,
+        0x0001_00C1,
+        0xD766_0002,
+        0x0002_04C1,
+        0x3402_0082,
+        0xE070_1000,
+        0x8002_0201,
+    ];
+
+    /// A console wave64 program in host waves of 32 whose group size is not a multiple of 32
+    /// (one host wave is short) translates and validates, and the host group keeps the
+    /// console's size.
+    #[test]
+    fn groups_with_a_short_host_wave_keep_their_size() {
+        with_host_wave32(true, || {
+            for threads in [33, 36, 48, 64] {
+                let b = build_fixture(&LANE_STORE, threads, true);
+                let c = empty_container();
+                let (shader, width) =
+                    super::emit_program(&c, &b.native, &b.p, &b.st, &b.io, &b.res)
+                        .unwrap_or_else(|e| panic!("{threads} threads: {e:?}"));
+                assert_eq!(width, Some(32), "{threads} threads");
+                let dxil = crate::dxbc::Container::parse(&shader.dxil).expect("container");
+                let psv = dxil.part(crate::dxbc::FourCC::PSV0).expect("PSV0").data;
+                assert_eq!(u32::from_le_bytes(psv[40..44].try_into().unwrap()), threads);
+                validate_dxil(&shader.dxil);
+            }
+        });
+    }
+
     type Translate = fn(&[u32], u32, bool) -> Result<HostShader, ShaderError>;
 
     const ENTRY_POINTS: [(&str, Translate); 3] =

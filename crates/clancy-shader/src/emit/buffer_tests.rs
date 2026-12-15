@@ -508,6 +508,19 @@ mod gpu {
     /// read zeros (the table's descriptor is the raw view at heap slot 0),
     /// but the table of strides, which holds `typed`'s.
     fn run(host: &Host, shader: &HostShader, cases: &[[u32; 4]], typed: Option<Typed>) -> Result<Vec<u32>, String> {
+        run_words(host, shader, cases, typed, 1)
+    }
+
+    /// [`run`], reading back the first `words` dwords of the buffer per case.
+    fn run_words(
+        host: &Host,
+        shader: &HostShader,
+        cases: &[[u32; 4]],
+        typed: Option<Typed>,
+        words: usize,
+    ) -> Result<Vec<u32>, String> {
+        assert!((1..=1024).contains(&words));
+        let bytes = 4 * words as u64;
         let (root, pso) = host.compute_pipeline(shader)?;
         let device = &host.device;
         let n = cases.len() as u64;
@@ -525,9 +538,9 @@ mod gpu {
             let list: ID3D12GraphicsCommandList = device
                 .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None)
                 .map_err(|e| e.to_string())?;
-            let target = buffer(device, 256, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            let target = buffer(device, bytes.max(256), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             let zeros = buffer(device, 1 << 16, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON);
-            let back = buffer(device, 4 * n.max(1), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+            let back = buffer(device, bytes * n.max(1), D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
             let heap: ID3D12DescriptorHeap = device
                 .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
@@ -542,7 +555,7 @@ mod gpu {
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
                     Buffer: D3D12_BUFFER_UAV {
                         FirstElement: 0,
-                        NumElements: 64,
+                        NumElements: words.max(64) as u32,
                         Flags: D3D12_BUFFER_UAV_FLAG_RAW,
                         ..Default::default()
                     },
@@ -704,7 +717,7 @@ mod gpu {
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                     D3D12_RESOURCE_STATE_COPY_SOURCE,
                 )]);
-                list.CopyBufferRegion(&back, 4 * i as u64, &target, 0, 4);
+                list.CopyBufferRegion(&back, bytes * i as u64, &target, 0, bytes);
                 list.ResourceBarrier(&[transition(
                     &target,
                     D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -727,7 +740,7 @@ mod gpu {
             }
             let mut p = std::ptr::null_mut();
             back.Map(0, None, Some(&mut p)).map_err(|e| e.to_string())?;
-            let out = std::slice::from_raw_parts(p.cast::<u32>(), cases.len()).to_vec();
+            let out = std::slice::from_raw_parts(p.cast::<u32>(), words * cases.len()).to_vec();
             back.Unmap(0, None);
             Ok(out)
         }
@@ -2082,5 +2095,135 @@ mod gpu {
             }
         }
         assert!(saw_own_positive, "expected at least one wave64>32 on wave32-host case to run own_bits::find");
+    }
+
+    /// The hardware adapters (SM 6.6, wave operations) whose waves can be 32 lanes, by name.
+    fn wave32_hosts() -> Vec<(String, Host)> {
+        let mut hosts = Vec::new();
+        // SAFETY: plain D3D12/DXGI calls with valid out pointers.
+        unsafe {
+            let Ok(factory) = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)) else {
+                return hosts;
+            };
+            let mut index = 0;
+            while let Ok(adapter) = factory.EnumAdapters1(index) {
+                index += 1;
+                let Ok(desc) = adapter.GetDesc1() else { continue };
+                if desc.Flags & 2 != 0 {
+                    continue;
+                }
+                let mut device: Option<ID3D12Device> = None;
+                if D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device).is_err() {
+                    continue;
+                }
+                let Some(device) = device else { continue };
+                let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL { HighestShaderModel: D3D_SHADER_MODEL_6_6 };
+                let mut caps = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+                if device
+                    .CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, (&raw mut sm).cast(), size_of_val(&sm) as u32)
+                    .is_err()
+                    || sm.HighestShaderModel.0 < D3D_SHADER_MODEL_6_6.0
+                    || device
+                        .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut caps).cast(), size_of_val(&caps) as u32)
+                        .is_err()
+                    || !caps.WaveOps.as_bool()
+                    || !(caps.WaveLaneCountMin..=caps.WaveLaneCountMax).contains(&32)
+                {
+                    continue;
+                }
+                let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+                hosts.push((String::from_utf16_lossy(&desc.Description[..end]), Host { device }));
+            }
+        }
+        hosts
+    }
+
+    /// A console wave64 program in a 6 x 6 group (36 threads) in host waves of 32: one full
+    /// host wave and one of 4 lanes. Each thread stores its console lane plus one at its flat
+    /// thread index, so the 36 dwords read 1 to 36 only if the short wave took threads 32-35,
+    /// and nothing lands past the group.
+    #[test]
+    #[ignore = "needs a hardware GPU with 32-lane waves"]
+    fn a_short_host_wave_takes_the_last_threads_of_the_group() {
+        let _one = super::super::host::GPU_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut words = vec![s_mov_b32(5, 0x80)];
+        words.extend_from_slice(&s_load_dwordx4(8, 4));
+        words.extend_from_slice(&[
+            // v_mbcnt_lo_u32_b32 v2, -1, 0; v_mbcnt_hi_u32_b32 v2, -1, v2 (the console lane)
+            0xD765_0002,
+            0x0001_00C1,
+            0xD766_0002,
+            0x0002_04C1,
+            // v_mul_lo_u32 v3, s0, v1 (y times the row width); v_add_nc_u32 v3, v0, v3
+            0xD569_0003,
+            0x0002_0200,
+            0x4A06_0700,
+            // v_lshlrev_b32 v4, 2, v3; v_add_nc_u32 v2, 1, v2
+            0x3408_0682,
+            0x4A04_0481,
+            // buffer_store_dword v2, v4, s[8:11], 0 offen
+            0xE070_1000,
+            0x8002_0204,
+        ]);
+        words.push(S_ENDPGM);
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs: 16,
+            layout: vec![
+                RootParam {
+                    root: RootType::Constants,
+                    table_offset_dwords: 0,
+                    sgprs: 4,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                },
+                RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 4,
+                    slot: 1,
+                },
+            ],
+            used: vec![UsedResource {
+                kind: ResourceType::Uav,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 4,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Cs(ComputeIo {
+                // 5 user SGPRs; thread ids in x and y (v0, v1)
+                rsrc2: 5 << 1 | 1 << 11,
+                threads: [6, 6, 1],
+            }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        let c = crate::dxbc::Container { digest: [0; 16], version: (0, 0), size: 0, parts: Vec::new(), raw: &[] };
+        let was = lower::TEST_HOST_WAVE32.replace(Some(true));
+        let shader = super::super::emit(&c, &native, &p, &st, &io, &res);
+        lower::TEST_HOST_WAVE32.set(was);
+        let shader = shader.expect("emit");
+        let mut v = validator::Validator::load(validator::Validator::default_path().as_deref()).expect("dxil.dll");
+        v.validate(&mut shader.dxil.clone()).expect("DXIL validation failed");
+        let hosts = wave32_hosts();
+        assert!(!hosts.is_empty(), "no hardware adapter with 32-lane waves");
+        for (adapter, host) in hosts {
+            let got = run_words(&host, &shader, &[[6, 0, 0, 0]], None, 64).unwrap_or_else(|e| panic!("{adapter}: {e}"));
+            assert_eq!(&got[..36], (1..=36).collect::<Vec<_>>(), "{adapter}");
+            assert_eq!(&got[36..], &[0; 28], "{adapter}");
+        }
     }
 }
