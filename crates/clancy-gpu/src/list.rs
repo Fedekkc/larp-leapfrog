@@ -1315,6 +1315,11 @@ fn unlike(dst: This, src: This) -> bool {
 
 extern "system" fn copy_resource(this: This, dst: This, src: This) {
     let _zone = clancy_tracy::zone_fine!("list: copy resource");
+    // A resource copied onto itself: D3D12 refuses it (the debug layer
+    // calls it an error, a driver may fault); there is nothing to copy.
+    if dst == src {
+        return;
+    }
     let Some(list) = host_list(this) else {
         return;
     };
@@ -1322,7 +1327,7 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
         crate::resource::host_resource(dst),
         crate::resource::host_resource(src),
     ) {
-        if unlike(dst, src) {
+        if windows::core::Interface::as_raw(to) == windows::core::Interface::as_raw(from) || unlike(dst, src) {
             return;
         }
         // A source the title fills holds what its statements put there
@@ -1341,7 +1346,8 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
     } else if let (Some((to, a)), Some((from, b))) = (
         crate::resource::buffer_bytes(dst),
         crate::resource::buffer_bytes(src),
-    ) && !copy_owned(list, to as u64, from as u64, a.min(b))
+    ) && to != from
+        && !copy_owned(list, to as u64, from as u64, a.min(b))
     {
         list.defer_copy(to, from, a.min(b) as usize, crate::host::StepFrom::CopyResource);
     }
@@ -1359,6 +1365,37 @@ pub(crate) struct CopyLocation {
     resource: This,
     kind: u32,
     footprint: crate::resource::PlacedFootprint,
+}
+
+/// The subresource a location names by index (type 0), whose index is
+/// the first four bytes of the union the footprint fills otherwise.
+fn location_subresource(location: &CopyLocation) -> Option<u32> {
+    (location.kind == 0).then_some(location.footprint.offset as u32)
+}
+
+/// Whether a copy within one texture, from `from` (with `source_box`, the
+/// whole subresource if `None`) to `to` at `at`, must not be recorded:
+/// D3D12 lets a texture copy to itself only between different
+/// subresources or between regions of one subresource that do not
+/// overlap. An empty box copies nothing and is dropped as well.
+fn overlapping_self_copy(to: u32, from: u32, at: [u32; 3], source_box: Option<[u32; 6]>) -> bool {
+    if to != from {
+        return false;
+    }
+    let Some([left, top, front, right, bottom, back]) = source_box else {
+        // The whole subresource onto itself.
+        return true;
+    };
+    if left >= right || top >= bottom || front >= back {
+        return true;
+    }
+    // The source span [min, max) and the destination span of the same
+    // length from `start` meet; widened so a start near the top cannot wrap.
+    let meet = |min: u32, max: u32, start: u32| {
+        let end = u64::from(start) + u64::from(max - min);
+        u64::from(min) < end && u64::from(start) < u64::from(max)
+    };
+    meet(left, right, at[0]) && meet(top, bottom, at[1]) && meet(front, back, at[2])
 }
 
 /// Texture to texture on the GPU; buffer to texture through an upload
@@ -1457,6 +1494,17 @@ extern "system" fn copy_texture_region(
         let Some(texture) = crate::resource::host_resource(src.resource) else {
             return;
         };
+        if to.as_raw() == texture.as_raw()
+            && let (Some(to_sub), Some(from_sub)) = (location_subresource(&dst), location_subresource(&src))
+        {
+            // SAFETY: a null box or the title's `D3D12_BOX` (six u32s).
+            let source_box = unsafe { source_box.as_ref() }.copied();
+            if overlapping_self_copy(to_sub, from_sub, [x, y, z], source_box) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| tracing::debug!("copies: a texture region copied onto itself skipped (said once)"));
+                return;
+            }
+        }
         #[cfg(feature = "diagnostics")]
         if crate::texture::title_written(texture) {
             crate::texture::used(src.resource);
@@ -1491,7 +1539,13 @@ extern "system" fn copy_texture_region(
             None => list.note_op(text),
         }
     }
-    const _: () = assert!(size_of::<CopyLocation>() == size_of::<D3D12_TEXTURE_COPY_LOCATION>());
+    const _: () = {
+        assert!(size_of::<CopyLocation>() == size_of::<D3D12_TEXTURE_COPY_LOCATION>());
+        // The subresource index read through the footprint's offset.
+        assert!(std::mem::offset_of!(CopyLocation, footprint) == std::mem::offset_of!(D3D12_TEXTURE_COPY_LOCATION, Anonymous));
+        assert!(std::mem::offset_of!(crate::resource::PlacedFootprint, offset) == 0);
+        assert!(size_of::<[u32; 6]>() == size_of::<D3D12_BOX>());
+    };
     // SAFETY: an open list; both locations in the host's layout, naming
     // live resources; the box is the title's (same layout).
     unsafe {
@@ -1884,6 +1938,12 @@ extern "system" fn clear_rtv(
     }
 }
 
+/// The planes a depth-stencil clear's flags name (1 depth, 2 stencil);
+/// `None` when they name neither: D3D12 rejects a clear of no plane.
+fn depth_clear_planes(flags: u32) -> Option<i32> {
+    Some((flags & 3) as i32).filter(|&planes| planes != 0)
+}
+
 /// `ClearDepthStencilView(handle, flags, depth, stencil, count, rects)`;
 /// flags: 1 depth, 2 stencil.
 extern "system" fn clear_dsv(
@@ -1897,6 +1957,9 @@ extern "system" fn clear_dsv(
 ) {
     let _zone = clancy_tracy::zone_fine!("list: clear");
     use windows::Win32::Graphics::Direct3D12::D3D12_CLEAR_FLAGS;
+    let Some(planes) = depth_clear_planes(flags) else {
+        return;
+    };
     let (Some(list), Some(record)) = (host_list(this), crate::descriptor::dsv_record(handle))
     else {
         return;
@@ -1933,7 +1996,7 @@ extern "system" fn clear_dsv(
     // SAFETY: an open list, a fresh view of a live texture.
     unsafe {
         list.list
-            .ClearDepthStencilView(dsv, D3D12_CLEAR_FLAGS(flags as i32 & 3), depth, stencil, rects)
+            .ClearDepthStencilView(dsv, D3D12_CLEAR_FLAGS(planes), depth, stencil, rects)
     };
 }
 
@@ -2043,6 +2106,10 @@ extern "system" fn end_query(this: This, heap: This, kind: u32, index: u32) {
 /// run on the host GPU; their results are plausible values, not measured
 /// ones (time spans come out as the submission's length). The title
 /// resolves none of them.
+///
+/// The destination offset must be 8-byte aligned and the results must fit
+/// in the buffer; a count or offset large enough to wrap the end past zero
+/// is refused rather than written outside the buffer ([`results_fit`]).
 extern "system" fn resolve_queries(
     this: This,
     heap: This,
@@ -2058,7 +2125,7 @@ extern "system" fn resolve_queries(
         return;
     };
     if let Some((answers, at)) = crate::query::resolved(heap, kind, first, count) {
-        if offset + at.len() as u64 * 8 > size {
+        if !results_fit(offset, at.len() as u64, 8, size) {
             return;
         }
         if let Some(list) = host_list(this) {
@@ -2078,7 +2145,7 @@ extern "system" fn resolve_queries(
         PIPELINE_STATISTICS => (Written::Value(0), 88),
         _ => (Written::Value(0), 16),
     };
-    if offset + u64::from(count) * bytes > size {
+    if !results_fit(offset, u64::from(count), bytes, size) {
         return;
     }
     for i in 0..u64::from(count) {
@@ -2090,6 +2157,16 @@ extern "system" fn resolve_queries(
             defer_write(this, at as u64, what, 8);
         }
     }
+}
+
+/// Whether `count` results of `each` bytes from `offset` fit in a buffer of
+/// `size` bytes, the offset 8-byte aligned, without the sum wrapping.
+fn results_fit(offset: u64, count: u64, each: u64, size: u64) -> bool {
+    offset.is_multiple_of(8)
+        && count
+            .checked_mul(each)
+            .and_then(|bytes| bytes.checked_add(offset))
+            .is_some_and(|end| end <= size)
 }
 
 /// IUnknown 3, object 4, device child 1, allocator 2.
@@ -2468,6 +2545,38 @@ fn count_draw() {
     crate::framewaits::happened(crate::framewaits::Then::Draw);
 }
 
+/// The bytes from the arguments offset that `max` records `stride` apart
+/// of a one-argument signature span, up to the end of the last record's
+/// argument; `None` for a stride too short for the argument or not 4-byte
+/// aligned, an argument kind the layer does not run, or no record at all.
+fn indirect_span(args: &[[u32; 4]], stride: u32, max: u32) -> Option<u64> {
+    let [[kind, ..]] = args else {
+        return None;
+    };
+    let argument: u32 = match *kind {
+        0 => 16,            // draw
+        1 => 20,            // indexed draw
+        2 | 10 | 105 => 12, // dispatch, mesh dispatch, single-pass dispatch
+        _ => return None,
+    };
+    if max == 0 || stride < argument || !stride.is_multiple_of(4) {
+        return None;
+    }
+    Some(u64::from(stride) * u64::from(max - 1) + u64::from(argument))
+}
+
+/// The title address `offset` bytes into a buffer at `base` of `width`
+/// bytes, if `bytes` from there lie inside it, the offset 4-byte aligned
+/// and nothing wraps.
+fn indirect_address(base: u64, width: u64, offset: u64, bytes: u64) -> Option<u64> {
+    if bytes == 0 || !offset.is_multiple_of(4) || offset.checked_add(bytes)? > width {
+        return None;
+    }
+    let address = base.checked_add(offset)?;
+    address.checked_add(bytes)?;
+    Some(address)
+}
+
 /// `ExecuteIndirect(signature, max count, arguments, offset, count buffer,
 /// offset)`. The title's signatures (title+0x2479466)
 /// hold one argument each: draw (stride 16), indexed draw (20), dispatch
@@ -2487,12 +2596,23 @@ extern "system" fn execute_indirect(
     count_offset: u64,
 ) {
     let _zone = clancy_tracy::zone_fine!("list: ExecuteIndirect");
+    // No record to run: D3D12 does nothing.
+    if max == 0 {
+        return;
+    }
     count_draw();
     let Some((stride, args)) = crate::signature::layout(signature) else {
         return;
     };
-    let address = crate::resource::buffer_bytes(arguments).map(|(p, _)| p as u64 + offset);
-    let counter = crate::resource::buffer_bytes(count).map(|(p, _)| p as u64 + count_offset);
+    // The records and the count must lie inside their own buffers: an
+    // offset past the end (or one that wraps the address) made the host
+    // read memory the buffer does not own.
+    let address = indirect_span(args, stride, max).and_then(|bytes| {
+        crate::resource::buffer_bytes(arguments)
+            .and_then(|(p, width)| indirect_address(p as u64, width, offset, bytes))
+    });
+    let counter = crate::resource::buffer_bytes(count)
+        .and_then(|(p, width)| indirect_address(p as u64, width, count_offset, 4));
     let mut ran = false;
     if let ([[kind, ..]], Some(address)) = (args, address)
         && (count.is_null() || counter.is_some())
@@ -3425,5 +3545,88 @@ mod pix_table_tests {
             .count();
         assert_eq!(begins, MAX_LIST_EVENT_DEPTH + 1);
         assert_eq!(begins, ends);
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::{depth_clear_planes, indirect_address, indirect_span, overlapping_self_copy, results_fit};
+
+    #[test]
+    fn a_texture_copy_onto_itself_is_dropped_only_where_it_overlaps() {
+        // Another subresource of the same texture: always fine.
+        assert!(!overlapping_self_copy(1, 0, [0; 3], None));
+        assert!(!overlapping_self_copy(1, 0, [0; 3], Some([0, 0, 0, 64, 64, 1])));
+        // The whole subresource onto itself, or an empty box.
+        assert!(overlapping_self_copy(0, 0, [64, 0, 0], None));
+        assert!(overlapping_self_copy(0, 0, [64, 0, 0], Some([0, 0, 0, 0, 16, 1])));
+        assert!(overlapping_self_copy(0, 0, [64, 0, 0], Some([8, 0, 0, 4, 16, 1])));
+        assert!(overlapping_self_copy(0, 0, [0, 0, 1], Some([0, 0, 2, 16, 16, 1])));
+        // Side by side along each axis, and backwards: no overlap.
+        assert!(!overlapping_self_copy(0, 0, [64, 0, 0], Some([0, 0, 0, 64, 64, 1])));
+        assert!(!overlapping_self_copy(0, 0, [0, 64, 0], Some([0, 0, 0, 64, 64, 1])));
+        assert!(!overlapping_self_copy(0, 0, [0, 0, 1], Some([0, 0, 0, 64, 64, 1])));
+        assert!(!overlapping_self_copy(0, 0, [0, 0, 0], Some([64, 0, 0, 128, 64, 1])));
+        // Overlapping on all three axes.
+        assert!(overlapping_self_copy(0, 0, [0, 0, 0], Some([0, 0, 0, 64, 64, 1])));
+        assert!(overlapping_self_copy(0, 0, [32, 32, 0], Some([0, 0, 0, 64, 64, 1])));
+        assert!(overlapping_self_copy(0, 0, [0, 0, 0], Some([32, 32, 0, 96, 96, 1])));
+        // A destination near the top of the range does not wrap.
+        assert!(!overlapping_self_copy(0, 0, [u32::MAX - 2, 0, 0], Some([0, 0, 0, 8, 1, 1])));
+        assert!(overlapping_self_copy(0, 0, [u32::MAX - 4, 0, 0], Some([u32::MAX - 8, 0, 0, u32::MAX, 1, 1])));
+    }
+
+    #[test]
+    fn a_depth_clear_of_no_plane_clears_nothing() {
+        assert_eq!(depth_clear_planes(0), None);
+        assert_eq!(depth_clear_planes(0x8000_0000), None);
+        assert_eq!(depth_clear_planes(0xffff_fffc), None);
+        assert_eq!(depth_clear_planes(1), Some(1));
+        assert_eq!(depth_clear_planes(2), Some(2));
+        assert_eq!(depth_clear_planes(3), Some(3));
+        assert_eq!(depth_clear_planes(u32::MAX), Some(3));
+    }
+
+    #[test]
+    fn resolved_results_must_fit_aligned_without_wrapping() {
+        assert!(results_fit(0, 4, 8, 32));
+        assert!(results_fit(16, 2, 8, 32));
+        assert!(results_fit(0, 1, 88, 88));
+        assert!(results_fit(8, 0, 8, 8));
+        assert!(!results_fit(4, 1, 8, 32));
+        assert!(!results_fit(7, 1, 8, 32));
+        assert!(!results_fit(24, 2, 8, 32));
+        assert!(!results_fit(u64::MAX - 7, 1, 8, u64::MAX));
+        assert!(!results_fit(0, u64::MAX, 88, u64::MAX));
+    }
+
+    #[test]
+    fn indirect_records_need_a_fitting_stride_and_a_record() {
+        assert_eq!(indirect_span(&[[0, 0, 0, 0]], 16, 4), Some(64));
+        assert_eq!(indirect_span(&[[0, 0, 0, 0]], 24, 2), Some(40));
+        assert_eq!(indirect_span(&[[1, 0, 0, 0]], 20, 2), Some(40));
+        assert_eq!(indirect_span(&[[2, 0, 0, 0]], 12, 3), Some(36));
+        assert_eq!(indirect_span(&[[10, 0, 0, 0]], 12, 2), Some(24));
+        assert_eq!(indirect_span(&[[105, 0, 0, 0]], 16, 1), Some(12));
+        assert_eq!(indirect_span(&[[0, 0, 0, 0]], 16, 0), None);
+        assert_eq!(indirect_span(&[[1, 0, 0, 0]], 16, 1), None);
+        assert_eq!(indirect_span(&[[2, 0, 0, 0]], 8, 1), None);
+        assert_eq!(indirect_span(&[[0, 0, 0, 0]], 18, 1), None);
+        assert_eq!(indirect_span(&[], 16, 1), None);
+        assert_eq!(indirect_span(&[[0, 0, 0, 0], [1, 0, 0, 0]], 32, 1), None);
+        assert_eq!(indirect_span(&[[99, 0, 0, 0]], 16, 1), None);
+        // The largest record count does not overflow.
+        assert_eq!(indirect_span(&[[0, 0, 0, 0]], u32::MAX - 3, u32::MAX).map(|b| b > 0), Some(true));
+    }
+
+    #[test]
+    fn indirect_buffers_are_read_inside_their_width() {
+        assert_eq!(indirect_address(0x1000, 64, 16, 32), Some(0x1010));
+        assert_eq!(indirect_address(0x1000, 64, 32, 32), Some(0x1020));
+        assert_eq!(indirect_address(0x1000, 64, 0, 0), None);
+        assert_eq!(indirect_address(0x1000, 64, 2, 16), None);
+        assert_eq!(indirect_address(0x1000, 64, 48, 32), None);
+        assert_eq!(indirect_address(u64::MAX - 8, 64, 16, 16), None);
+        assert_eq!(indirect_address(0x1000, 64, u64::MAX, 4), None);
     }
 }
