@@ -313,6 +313,8 @@ struct File {
     again: RwLock<Option<Arc<std::fs::File>>>,
     /// Its drive did not come back within [`AGAIN`]: later reads fail without the waits.
     lost: AtomicBool,
+    /// Its length, asked of the host at the first read and kept ([`File::len`]).
+    len: OnceLock<u64>,
 }
 
 /// The waits before a read that failed for its drive is tried again, each through the file
@@ -374,7 +376,21 @@ impl File {
             path,
             again: RwLock::new(None),
             lost: AtomicBool::new(false),
+            len: OnceLock::new(),
         }
+    }
+
+    /// The file's length for the range check of every read. Asking the host for it is a
+    /// system call per read (a server round trip under a translation layer, one the storage
+    /// workers queue on), and the title's archives are read-only and keep their length while
+    /// open, so it is asked once, through `handle`, and kept. A failed ask is not kept: the
+    /// next read asks again.
+    fn len(&self, handle: &std::fs::File) -> std::io::Result<u64> {
+        if let Some(&len) = self.len.get() {
+            return Ok(len);
+        }
+        let len = handle.metadata()?.len();
+        Ok(*self.len.get_or_init(|| len))
     }
 
     /// The file opened again, if it was.
@@ -1679,7 +1695,7 @@ fn read_file_once(request: &Request) -> Result<Vec<u8>, HRESULT> {
     // SAFETY: a file object we created; the title keeps it open.
     let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
     let again = state.opened_again();
-    let file_len = again.as_deref().unwrap_or(&state.file).metadata().map_err(|error| from_win32(&error))?.len();
+    let file_len = state.len(again.as_deref().unwrap_or(&state.file)).map_err(|error| from_win32(&error))?;
     if request
         .offset
         .checked_add(u64::from(request.source_size))
@@ -2795,6 +2811,9 @@ mod queue_tests {
         // A range that fits is still read, and its bytes still come back.
         let in_range = Request { offset: 1, source_size: 4, ..request };
         assert_eq!(read_file_bytes(&in_range).unwrap(), b"ello");
+        // The length was asked at the first read and kept for the ones after.
+        // SAFETY: the file object made above, still alive.
+        assert_eq!(unsafe { &*file.cast_const().cast::<Instance<File>>() }.state.len.get(), Some(&5));
         release::<File>(file.cast());
         std::fs::remove_file(&path).unwrap();
     }
