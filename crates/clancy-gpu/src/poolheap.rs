@@ -733,6 +733,19 @@ fn lay_out(
             heaps.push(heap);
             continue;
         }
+        // No spare is large enough: the spares go before a heap is made (they are let go once
+        // nothing placed in them is left). Kept beside the new heap, a mode change from a small
+        // layout to a larger one (an upscaler mode to native, RX 7800 XT) held both, and the frame
+        // stayed at 4-5 fps on the new one, also when it was taken again later (26-27 fps with
+        // `CLANCY_ALIAS_REUSE=0`, which never keeps them).
+        if !spares.is_empty() {
+            tracing::info!(
+                spares = spares.len(),
+                need_mb = desc.SizeInBytes >> 20,
+                "alias pool: no spare heap is large enough for this layout: the spares are let go before one is made"
+            );
+            spares.clear();
+        }
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
         let made = unsafe { host.device.CreateHeap(&desc, &mut heap) };
