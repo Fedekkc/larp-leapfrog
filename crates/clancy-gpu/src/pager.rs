@@ -2258,15 +2258,17 @@ mod tests {
         let (used, card) = (2769 * MB, 5900 * MB);
         // What the pressure ends at, the pool's use taken against `full` of the budget.
         let after = |full: &dyn Fn(u64) -> u64| {
-            let mut p = Pressure::default();
+            // Raised to the top, each raise lowering the streamed textures.
+            let (mut p, mut streamed) = (Pressure::default(), 2000 * MB);
             while p.level < MOST_PRESSURE {
-                p.step(Sample { refused: 1, pool_milli: 1000, card_most: 0 });
+                streamed -= 16 * MB;
+                p.step(Sample { refused: 1, pool_milli: 1000, card_most: 0, streamed });
             }
             let mut budget = most;
             for calm in 0..20_000 {
                 budget = elastic_next(budget, base, most, used, 0, calm, card, 0, target);
                 let pool_milli = used * 1000 / full(budget);
-                p.step(Sample { refused: 0, pool_milli, card_most: 0 });
+                p.step(Sample { refused: 0, pool_milli, card_most: 0, streamed: streamed - 64 * MB });
             }
             (p.level, budget)
         };
