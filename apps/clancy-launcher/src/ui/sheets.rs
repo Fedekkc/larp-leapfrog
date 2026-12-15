@@ -1153,7 +1153,7 @@ fn page_of(set: deps::Set) -> &'static str {
     match set {
         deps::Set::Agility => paths::AGILITY_PAGE,
         deps::Set::Fsr => paths::FSR_PAGE,
-        deps::Set::Dlss => paths::DLSS_PAGE,
+        deps::Set::Dlss | deps::Set::DlssOlder(_) => paths::DLSS_PAGE,
         deps::Set::Xess => paths::XESS_PAGE,
         deps::Set::Sdl => paths::SDL_PAGE,
         deps::Set::Streamline => paths::STREAMLINE_PAGE,
