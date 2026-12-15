@@ -83,6 +83,8 @@ fn dry_run(root: &paths::Root) -> i32 {
     // SAFETY: the parent's console, if it has one.
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     let s = settings::Settings::load(&root.ini());
+    let mut root = root.clone();
+    root.with_data(s.get("data_dir"));
     let Some(layer) = &root.layer else {
         println!("clancy.exe not found (bin\\clancy.exe, or clancy.exe beside the launcher)");
         return 1;
@@ -93,7 +95,7 @@ fn dry_run(root: &paths::Root) -> i32 {
     }
     if let Some(id) = paths::title_id(s.get("game_dir")) {
         let (file, menu) = play::menu_choices(&s, Some(layer));
-        let data = layer.home.join("data").join(&id);
+        let data = layer.data.join(&id);
         for (name, values) in [("settings.ini", &file), ("menu_style.ini", &menu)] {
             for (k, v) in values {
                 println!("{}: {k} = {v}", data.join(name).display());

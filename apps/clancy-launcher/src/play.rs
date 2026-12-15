@@ -370,7 +370,7 @@ pub fn f10_changes(before: &str, settings: &str, menu: &str, controls: &str, dls
 /// [`f10_changes`] for `game_dir`'s title in `layer`'s data folder.
 pub fn f10_changes_of(layer: &Layer, game_dir: &str, dlss: bool) -> Vec<(&'static str, String)> {
     let Some(id) = crate::paths::title_id(game_dir) else { return Vec::new() };
-    let data = layer.home.join("data").join(id);
+    let data = layer.data.join(id);
     let read = |name: &str| std::fs::read_to_string(data.join(name)).unwrap_or_default();
     let controls = crate::options::read_text(&crate::options::controls_path(layer));
     f10_changes(&read(WRITTEN), &read("settings.ini"), &read("menu_style.ini"), &controls, dlss)
@@ -380,7 +380,7 @@ pub fn f10_changes_of(layer: &Layer, game_dir: &str, dlss: bool) -> Vec<(&'stati
 /// in the `settings.ini` of `game_dir`'s title (nothing where its id is not known).
 pub fn ultra_off(layer: &Layer, game_dir: &str) -> std::io::Result<()> {
     let Some(id) = crate::paths::title_id(game_dir) else { return Ok(()) };
-    let ini = layer.home.join("data").join(id).join("settings.ini");
+    let ini = layer.data.join(id).join("settings.ini");
     let now = match std::fs::read_to_string(&ini) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -607,7 +607,7 @@ pub fn environment(s: &Settings, layer: &Layer, files_written: bool, stamp: &str
     };
     let bin = &layer.bin;
     set(&mut e, "CLANCY_GAME_DIR", s.get("game_dir").trim().to_owned());
-    set(&mut e, "CLANCY_DATA_DIR", layer.home.join("data").display().to_string());
+    set(&mut e, "CLANCY_DATA_DIR", layer.data.display().to_string());
     set(&mut e, "CLANCY_CACHE_DIR", crate::paths::cache_dir(&layer.home, s.get("cache_dir")).display().to_string());
     if let Some(r) = &layer.replace {
         set(&mut e, "CLANCY_SHADER_REPLACE", r.display().to_string());
@@ -847,10 +847,11 @@ fn launch(s: &Settings, layer: &Layer, preload: bool) -> anyhow::Result<(Vec<Str
     for d in ["data", "cache", "logs"] {
         std::fs::create_dir_all(layer.home.join(d))?;
     }
+    std::fs::create_dir_all(&layer.data)?;
     let id = crate::paths::title_id(s.get("game_dir"));
     if let Some(id) = &id {
         let (file, menu) = menu_choices(s, Some(layer));
-        let data = layer.home.join("data").join(id);
+        let data = layer.data.join(id);
         // The saves as they are before this start (a save cut short, a script gone wrong).
         if s.on("save_backup")
             && let Err(e) = backup_saves(&data, &layer.home.join("backups"), &crate::paths::stamp_now())
@@ -1031,7 +1032,7 @@ mod tests {
             std::fs::create_dir_all(bin.join("dlss")).unwrap();
             std::fs::write(bin.join("dlss").join("nvngx_dlss.dll"), b"x").unwrap();
         }
-        Layer { exe: bin.join("clancy.exe"), bin, replace: None, home: dir.to_path_buf() }
+        Layer { exe: bin.join("clancy.exe"), bin, replace: None, home: dir.to_path_buf(), data: dir.join("data") }
     }
 
     fn scratch(name: &str) -> PathBuf {

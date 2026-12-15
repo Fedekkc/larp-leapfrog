@@ -16,7 +16,7 @@ pub struct Crash {
 }
 
 pub fn last_crash(layer: Option<&Layer>) -> Option<Crash> {
-    let data = layer?.home.join("data");
+    let data = layer?.data.clone();
     let mut best: Option<Crash> = None;
     for title in std::fs::read_dir(&data).ok()?.flatten() {
         let Ok(text) = std::fs::read_to_string(title.path().join("crashes.log")) else { continue };
@@ -106,7 +106,7 @@ pub fn log_zip(layer: &Layer) -> Option<PathBuf> {
     let _ = std::process::Command::new(&layer.exe)
         .arg("zip-logs")
         .current_dir(&layer.home)
-        .env("CLANCY_DATA_DIR", layer.home.join("data"))
+        .env("CLANCY_DATA_DIR", &layer.data)
         .creation_flags(CREATE_NO_WINDOW)
         .status();
     let zip = std::fs::read_dir(layer.home.join("logs"))
@@ -145,7 +145,7 @@ pub fn files_in(dir: &Path) -> (usize, Option<std::time::SystemTime>) {
 }
 
 /// The save files under `data\<title>\saves`, and the newest one's time.
-fn saves_in(data: &Path) -> (usize, Option<std::time::SystemTime>) {
+pub fn saves_in(data: &Path) -> (usize, Option<std::time::SystemTime>) {
     let (mut n, mut newest) = (0, None);
     let Ok(titles) = std::fs::read_dir(data) else { return (0, None) };
     for t in titles.flatten() {
@@ -157,7 +157,7 @@ fn saves_in(data: &Path) -> (usize, Option<std::time::SystemTime>) {
 /// A Clancy folder beside this one with saves, when this one has none: (folder, files, newest).
 pub fn other_saves(root: &Root) -> Option<(PathBuf, usize, i64)> {
     let layer = root.layer.as_ref()?;
-    if !root.packaged || saves_in(&layer.home.join("data")).0 > 0 {
+    if !root.packaged || saves_in(&layer.data).0 > 0 {
         return None;
     }
     let parent = root.dir.parent()?;

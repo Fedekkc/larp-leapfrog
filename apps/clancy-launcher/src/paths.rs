@@ -44,6 +44,9 @@ pub struct Layer {
     pub bin: PathBuf,
     pub replace: Option<PathBuf>,
     pub home: PathBuf,
+    /// The title's data folder (saves, its settings, crashes): `data` in [`Self::home`], or the one
+    /// chosen in the launcher ([`data_dir`], [`Root::with_data`]).
+    pub data: PathBuf,
 }
 
 /// The launcher's folder and what is found from it.
@@ -65,7 +68,7 @@ impl Root {
     pub fn at(dir: &Path) -> Root {
         let packaged_exe = dir.join("bin").join("clancy.exe");
         let (layer, packaged) = if packaged_exe.is_file() {
-            (Some(Layer { exe: packaged_exe, bin: dir.join("bin"), replace: None, home: dir.to_path_buf() }), true)
+            (Some(Layer { exe: packaged_exe, bin: dir.join("bin"), replace: None, home: dir.to_path_buf(), data: dir.join("data") }), true)
         } else if dir.join("clancy.exe").is_file() {
             // A build tree: the launcher beside clancy.exe in target\release.
             let target = dir.parent().unwrap_or(dir);
@@ -76,6 +79,7 @@ impl Root {
                     bin: dir.to_path_buf(),
                     replace: replace.is_dir().then_some(replace),
                     home: target.join("play"),
+                    data: target.join("play").join("data"),
                 }),
                 false,
             )
@@ -93,6 +97,13 @@ impl Root {
 
     pub fn ini(&self) -> PathBuf {
         self.dir.join("launcher.ini")
+    }
+
+    /// The data folder the settings choose (`data_dir`, [`data_dir`]) taken by the layer.
+    pub fn with_data(&mut self, chosen: &str) {
+        if let Some(l) = &mut self.layer {
+            l.data = data_dir(&l.home, chosen);
+        }
     }
 }
 
@@ -358,6 +369,14 @@ pub enum Kind {
 }
 
 /// The folder the user picks (Windows' folder dialog), starting at `start` if it exists.
+/// The title's data folder (saves, its settings): the one chosen in the launcher (Tools), else
+/// `data` in Clancy's. Chosen, one folder serves every Clancy folder (a new version unzipped
+/// beside the last plays on the same saves, nothing imported).
+pub fn data_dir(home: &Path, chosen: &str) -> PathBuf {
+    let chosen = chosen.trim().trim_end_matches('\\');
+    if chosen.is_empty() { home.join("data") } else { PathBuf::from(chosen) }
+}
+
 /// The shader cache's folder: the one chosen in the launcher (Tools), else `cache` in Clancy's.
 pub fn cache_dir(home: &Path, chosen: &str) -> PathBuf {
     let chosen = chosen.trim().trim_end_matches('\\');
@@ -534,6 +553,8 @@ mod cache_folder_tests {
         let home = Path::new("C:\\Clancy");
         assert_eq!(cache_dir(home, ""), PathBuf::from("C:\\Clancy\\cache"));
         assert_eq!(cache_dir(home, "  D:\\Shaders\\ "), PathBuf::from("D:\\Shaders"));
+        assert_eq!(data_dir(home, ""), PathBuf::from("C:\\Clancy\\data"));
+        assert_eq!(data_dir(home, " D:\\Saves\\Clancy\\ "), PathBuf::from("D:\\Saves\\Clancy"));
     }
 
     #[test]

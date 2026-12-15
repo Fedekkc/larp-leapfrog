@@ -197,7 +197,7 @@ pub struct Files {
 
 impl Files {
     pub fn of(layer: &Layer, game_dir: &str) -> Option<Files> {
-        let data = layer.home.join("data").join(crate::paths::title_id(game_dir)?);
+        let data = layer.data.join(crate::paths::title_id(game_dir)?);
         Some(Files { settings: data.join("settings.ini"), menu: data.join("menu_style.ini"), controls: controls_path(layer) })
     }
 

@@ -61,6 +61,7 @@ impl App {
         }
         head(ui, self.t("grp_files"), false);
         self.toggle_card(ui, "save_backup", "save_backup", "save_backup_note", true);
+        self.data_folder_card(ui, bw);
         self.toggle_card(ui, "memory_check", "mem_check", "mem_check_note", true);
         let mut act = "";
         card(ui, self.t("t_logs"), self.t("t_logs_note"), true, |ui| {

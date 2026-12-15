@@ -81,6 +81,9 @@ enum Then {
     /// The saves of a folder chosen on the Tools page (a [`play::saves_source`]) put in place
     /// of these, which are backed up first.
     ImportSaves(PathBuf),
+    /// The title's data copied from the folder used before into the one chosen for it, which
+    /// has none (the Tools page's data folder).
+    CopyData(PathBuf, PathBuf),
     /// The last crash, reported (its crash and its time as shown).
     Report(services::Crash, String),
     /// The suggestion's changes, applied: the launcher's, then the game's own options.
@@ -225,9 +228,10 @@ struct ModsView {
 }
 
 impl App {
-    pub fn new(root: Root, lang_arg: Option<String>, page_arg: Option<usize>) -> App {
+    pub fn new(mut root: Root, lang_arg: Option<String>, page_arg: Option<usize>) -> App {
         let first_open = !root.ini().is_file();
         let s = Settings::load(&root.ini());
+        root.with_data(s.get("data_dir"));
         let lang = Self::lang_of(lang_arg.as_deref().unwrap_or(s.get("ui_language")));
         let last = s.get("last_tab");
         let last = pages::page_of_old(last).unwrap_or(last);
@@ -443,6 +447,7 @@ impl App {
             Then::Saves(None) => self.s.set("saves_import", "declined"),
             Then::Saves(Some(folder)) => self.import_saves(&folder),
             Then::ImportSaves(from) => self.replace_saves(&from),
+            Then::CopyData(from, to) => self.copy_data(&from, &to),
             Then::Report(crash, when) => self.report(&crash, &when),
             Then::Reco(changes, game) => {
                 for (k, v) in changes {
@@ -643,12 +648,26 @@ impl App {
             return;
         }
         let Some(layer) = self.root.layer.clone() else { return };
-        let code = services::robocopy(&folder.join("data"), &layer.home.join("data"), &["/E"]);
+        let code = services::robocopy(&folder.join("data"), &layer.data, &["/E"]);
         if code >= 8 {
             self.say(fmt(self.t("m_saves_failed"), &[&format!("robocopy {code}")]), Kind::Warning);
             return;
         }
         self.s.set("saves_import", "done");
+        self.say(self.t("m_saves_copied"), Kind::Info);
+    }
+
+    /// The title's data of the folder used before copied into the one now chosen ([`Then::CopyData`]).
+    fn copy_data(&mut self, from: &std::path::Path, to: &std::path::Path) {
+        if paths::game_running() {
+            self.say(self.t("m_close_game"), Kind::Warning);
+            return;
+        }
+        let code = services::robocopy(from, to, &["/E"]);
+        if code >= 8 {
+            self.say(fmt(self.t("m_saves_failed"), &[&format!("robocopy {code}")]), Kind::Warning);
+            return;
+        }
         self.say(self.t("m_saves_copied"), Kind::Info);
     }
 
@@ -659,7 +678,7 @@ impl App {
             self.say(self.t("opt_no_game"), Kind::Warning);
             return None;
         };
-        let data = layer.home.join("data").join(id);
+        let data = layer.data.join(id);
         Some((layer, data))
     }
 
@@ -1438,6 +1457,7 @@ impl App {
             self.folder_rx = None;
             match (picked, key) {
                 (Some(p), "cache_dir") => self.cache_folder_chosen(p),
+                (Some(p), "data_dir") => self.data_folder_chosen(p),
                 (Some(p), "import") => self.import_picked(&p),
                 (Some(p), _) => self.s.set("game_dir", p.display().to_string().trim_end_matches('\\')),
                 (None, _) => {}

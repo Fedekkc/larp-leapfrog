@@ -56,6 +56,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("audio_lock", "auto"),
     ("weather_fix", "off"),
     ("cache_dir", ""),
+    ("data_dir", ""),
     ("cache_old_seen", "0"),
     ("rt_omm", "on"),
     ("quality_ultra", "off"),
