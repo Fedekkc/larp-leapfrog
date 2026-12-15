@@ -2084,3 +2084,74 @@ mod pixel_discard_tests {
         assert!(!module.write().is_empty());
     }
 }
+
+#[cfg(test)]
+impl Module {
+    /// For tests: the instructions of the blocks reachable from the entry,
+    /// one per line, with results renumbered in the order listed and
+    /// constants, functions and globals written out by value or name. Two
+    /// modules that compute the same thing the same way list identically,
+    /// whatever unused constants or dead code each left behind.
+    pub(crate) fn listing(&self) -> String {
+        use std::fmt::Write;
+        let reached = self.reached();
+        let mut num: FxHashMap<u32, usize> = FxHashMap::default();
+        let mut out = String::new();
+        for (b, block) in self.blocks.iter().enumerate() {
+            if !reached[b] {
+                continue;
+            }
+            let _ = writeln!(out, "block {b}:");
+            for &i in block.phis.iter().chain(&block.body) {
+                let n = num.len();
+                num.insert(i, n);
+                let op = self.listed(&format!("{:?}", self.insts[i as usize].op), &num);
+                let _ = writeln!(out, "  %{n} = {op}");
+            }
+            let _ = writeln!(out, "  {}", self.listed(&format!("{:?}", block.term), &num));
+        }
+        out
+    }
+
+    /// Constant `id` as [`Self::listing`] writes it, aggregates element by element.
+    fn listed_const(&self, id: u32) -> String {
+        match &self.consts[id as usize].1 {
+            Const::Aggregate(all) => {
+                let all: Vec<String> = all.iter().map(|&e| self.listed_const(e)).collect();
+                format!("{{{}}}", all.join(", "))
+            }
+            k => format!("{k:?}"),
+        }
+    }
+
+    /// `text`, the `Debug` form of an operation or terminator, with each
+    /// value reference replaced as [`Self::listing`] names it.
+    fn listed(&self, text: &str, num: &FxHashMap<u32, usize>) -> String {
+        use std::fmt::Write;
+        const KEYS: [&str; 4] = ["Inst(", "Const(", "Func(", "Global("];
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some((at, key)) = KEYS.iter().filter_map(|&k| rest.find(k).map(|at| (at, k))).min() {
+            let open = at + key.len();
+            let close = open + rest[open..].find(')').expect("a closing parenthesis");
+            out.push_str(&rest[..at]);
+            let id: u32 = rest[open..close].parse().expect("an index");
+            match key {
+                "Inst(" => match num.get(&id) {
+                    Some(n) => {
+                        let _ = write!(out, "%{n}");
+                    }
+                    None => {
+                        let _ = write!(out, "%later{id}");
+                    }
+                },
+                "Const(" => out.push_str(&self.listed_const(id)),
+                "Func(" => out.push_str(&self.funcs[id as usize].name),
+                _ => out.push_str(&self.globals[id as usize].name),
+            }
+            rest = &rest[close + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+}
