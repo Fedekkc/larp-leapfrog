@@ -980,13 +980,20 @@ fn emit_forms(
                 return again.map(|(shader, _)| shader);
             }
         }
-        let forms = [form(ir::without_early_outs(p)), form(ir::without_skips(p, false))];
-        for (p, st, io, res) in forms.iter().flatten() {
-            let again = emit_program(c, native, p, st, io, res);
-            if done(&again) {
-                return again.map(|(shader, _)| shader);
+        // Each form is made where it is first tried, so a program the first one takes never
+        // pays for the second (`form` reads nothing an attempt changes).
+        let mut forms = [None, None];
+        for (n, slot) in forms.iter_mut().enumerate() {
+            let program = if n == 0 { ir::without_early_outs(p) } else { ir::without_skips(p, false) };
+            let made = slot.insert(form(program));
+            if let Some((p, st, io, res)) = made {
+                let again = emit_program(c, native, p, st, io, res);
+                if done(&again) {
+                    return again.map(|(shader, _)| shader);
+                }
             }
         }
+        let forms = forms.map(Option::flatten);
         // The form with every skip left out that the code after it cannot see
         // ([`ir::without_skips`]): made where it is first tried (below), taken again last.
         let mut deep = None;
@@ -1307,13 +1314,19 @@ fn widen_with(
     };
     // (a first round with no branch wide is `structure(p)`: the caller's, when it has it)
     let mut first = first.filter(|_| !per_lane_resources && wide.is_empty());
+    // `io::raise(p)`: no branch made wide changes it, so it is raised at the first round that
+    // needs it (after that round's structurisation, whose error comes first) and kept.
+    let mut raised: Option<io::Io> = None;
     loop {
-        let (made_st, made_io, tracked);
+        let (made_st, tracked);
         let (st, io, res) = match first.take() {
             Some(f) => f,
             None => {
                 made_st = structure::structure_wide(p, &wide)?;
-                made_io = io::raise(p, native)?;
+                let made_io = match &mut raised {
+                    Some(io) => &*io,
+                    None => raised.insert(io::raise(p, native)?),
+                };
                 let res = match &per_lane {
                     Some(res) => res,
                     None => {
@@ -1321,7 +1334,7 @@ fn widen_with(
                         &tracked
                     }
                 };
-                (&made_st, &made_io, res)
+                (&made_st, made_io, res)
             }
         };
         if several_waves && barrier_in_wide(p, st, &wide) {

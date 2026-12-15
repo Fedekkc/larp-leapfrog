@@ -149,7 +149,46 @@ const MAX_MEETS: usize = 1 << 18;
 /// the conditions no lane satisfies.
 #[derive(Debug, Default)]
 pub struct Meets {
-    none: Set<Box<[u32]>>,
+    /// (looked up and added to, never walked: how it hashes orders nothing)
+    none: HashSet<Box<[u32]>, BuildHasherDefault<FxWords>>,
+}
+
+/// [`Fx`] over eight bytes a step. A condition set of [`Meets`] hashes as one run of bytes,
+/// which [`Fx`] takes one byte a step: eight times the steps for the same set.
+#[derive(Default)]
+struct FxWords(Fx);
+
+impl Hasher for FxWords {
+    fn finish(&self) -> u64 {
+        self.0.finish()
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut words = bytes.chunks_exact(8);
+        for word in &mut words {
+            self.0.write_u64(u64::from_le_bytes(word.try_into().expect("eight bytes")));
+        }
+        let rest = words.remainder();
+        if !rest.is_empty() {
+            // The last bytes, zero-filled: the length the slice hashes first keeps `[x]` and
+            // `[x, 0]` apart.
+            let mut last = [0; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.0.write_u64(u64::from_le_bytes(last));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0.write_u32(n);
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0.write_u64(n);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.0.write_usize(n);
+    }
 }
 
 /// Bits of a node number in a slot of [`Bools::unique`] (every node number is below
@@ -1905,6 +1944,30 @@ fn check_reducible(p: &Program, order: &[usize], index: &[usize]) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`Meets::none`] adds a `Box<[u32]>` and looks up a `&[u32]` cut from a longer one:
+    /// [`FxWords`] hashes both alike, for an odd count of `u32`s (a half-filled last word)
+    /// too, and the zeros that fill that word do not make `[x]` and `[x, 0]` one set.
+    #[test]
+    fn meets_find_a_boxed_condition_set_by_its_slice() {
+        use std::hash::BuildHasher;
+        let words = BuildHasherDefault::<FxWords>::default();
+        let work: Vec<u32> = (1..=10).map(|n: u32| n.wrapping_mul(0x9E37_79B9)).collect();
+        let mut seen = Meets::default();
+        for len in 0..=6 {
+            let cut = &work[2..2 + len];
+            let boxed: Box<[u32]> = cut.into();
+            assert_eq!(words.hash_one(&boxed), words.hash_one(cut), "length {len}");
+            assert!(!seen.none.contains(cut), "length {len}");
+            seen.none.insert(boxed);
+            assert!(seen.none.contains(cut), "length {len}");
+        }
+        assert_eq!(seen.none.len(), 7);
+        for len in 0..=6 {
+            let padded: Vec<u32> = work[2..2 + len].iter().copied().chain([0]).collect();
+            assert!(!seen.none.contains(&padded[..]), "length {len} and a zero");
+        }
+    }
 
     /// A small xorshift generator: the same operations on every run.
     fn next(state: &mut u64) -> u64 {
