@@ -48,39 +48,16 @@ pub(crate) fn indirect_parts() -> bool {
 }
 
 /// The title's threads that record command lists run at least at the
-/// priority of its highest job threads (`CLANCY_RECORD_PRIORITY`, `1` or `0`
-/// to force; `crate::list` `raise_recording_thread`). On the console the
+/// priority of its highest job threads (`CLANCY_RECORD_PRIORITY`, on by
+/// default, `0` turns it off; `crate::list` `raise_recording_thread`). On the console the
 /// title keeps them on cores of their own; here they share the host's
 /// cores with the job threads, which the title runs a step higher and
 /// which then take the processor from them while a frame's recording
-/// waits. Never lowers a priority. Unset, on, except on a small processor
-/// ([`record_priority_for`]). Also read by the XMA decoder (`clancy_hle`),
-/// which runs as high as the recording threads.
-pub fn record_priority() -> bool {
+/// waits. Never lowers a priority.
+#[inline]
+pub(crate) fn record_priority() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let small = clancy_core::processors::small();
-        let on = record_priority_for(std::env::var_os("CLANCY_RECORD_PRIORITY").as_deref(), small);
-        tracing::info!(
-            on,
-            small,
-            "perf: the title's recording threads run as high as its job threads (CLANCY_RECORD_PRIORITY; unset, off \
-             on 12 logical processors or fewer)"
-        );
-        on
-    })
-}
-
-/// [`record_priority`] for the switch's value on a `small` processor or not:
-/// a value forces it as [`flag_on`] reads one; unset (or empty), off on a
-/// small processor, where the raised recording threads took turns with the
-/// title's own on a few cores and crowded out those the frame waits on, and
-/// on elsewhere.
-fn record_priority_for(value: Option<&std::ffi::OsStr>, small: bool) -> bool {
-    match value.and_then(|v| v.to_str()).map(str::trim) {
-        None | Some("") => !small,
-        Some(_) => flag_on(value),
-    }
+    env_bool(&ON, "CLANCY_RECORD_PRIORITY", "the title's recording threads run as high as its job threads")
 }
 
 #[inline]
@@ -189,24 +166,6 @@ fn skip_untouched_asked(value: Option<&std::ffi::OsStr>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn record_priority_is_off_on_a_small_processor_unless_forced() {
-        use super::record_priority_for;
-        use std::ffi::OsStr;
-        for unset in [None, Some(OsStr::new("")), Some(OsStr::new(" "))] {
-            assert!(!record_priority_for(unset, true), "{unset:?}");
-            assert!(record_priority_for(unset, false), "{unset:?}");
-        }
-        for small in [true, false] {
-            for on in ["1", " on ", "yes"] {
-                assert!(record_priority_for(Some(OsStr::new(on)), small), "{on:?} {small}");
-            }
-            for off in ["0", "off ", "OFF"] {
-                assert!(!record_priority_for(Some(OsStr::new(off)), small), "{off:?} {small}");
-            }
-        }
-    }
-
     #[test]
     fn skipping_untouched_lists_is_off_unless_asked() {
         use super::skip_untouched_asked;
