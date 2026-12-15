@@ -460,13 +460,45 @@ pub(crate) fn photo_due() -> bool {
     PHOTOS.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_ok()
 }
 
-/// Where photos go: `CLANCY_PHOTOS`, else the user's Pictures\Clancy.
+/// Where photos go: `CLANCY_PHOTOS`, else Clancy in the user's Pictures folder where Windows keeps
+/// it (OneDrive can move it: `OneDrive\Imagens` on a PC here, which had no `%USERPROFILE%\Pictures`).
 pub fn photo_folder() -> PathBuf {
     if let Some(dir) = std::env::var_os("CLANCY_PHOTOS").filter(|v| !v.is_empty()) {
         return PathBuf::from(dir);
     }
-    let home = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    home.join("Pictures").join("Clancy")
+    let pictures = pictures_folder().unwrap_or_else(|| {
+        std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from).join("Pictures")
+    });
+    pictures.join("Clancy")
+}
+
+/// The user's Pictures folder as Explorer's shell folders name it (`My Pictures`, its variables
+/// expanded).
+fn pictures_folder() -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
+    let value = wide("My Pictures");
+    let mut buf = vec![0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: names null-terminated; the buffer's size in bytes is given and written back.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let path = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+    (!path.as_os_str().is_empty()).then_some(path)
 }
 
 /// The name of a photo taken now: the local date and time, then a count for photos of the same second.
