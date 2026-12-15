@@ -13,6 +13,9 @@ pub const PROMPTS_VERSION: &str = "2";
 /// saved before (with no `priority_version`, or an older one) are turned on once, and a choice
 /// made after that stays.
 pub const PRIORITY_VERSION: &str = "1";
+/// Written with a file from 1.9.2 on: the launcher stays open while the game runs (its END GAME
+/// button), where before 1.9.2 it closed by default.
+pub const STAY_VERSION: &str = "1";
 
 /// Every key with its default, in the order they are written.
 pub const DEFAULTS: &[(&str, &str)] = &[
@@ -73,7 +76,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("rebar_seen", ""),
     ("save_backup", "on"),
     ("memory_check", "on"),
-    ("close_on_play", "on"),
+    ("close_on_play", "off"),
+    ("stay_version", STAY_VERSION),
     ("last_tab", "game"),
     ("nv_heap", "ask"),
     ("nv_heap_crash", "0"),
@@ -119,6 +123,7 @@ impl Settings {
         let mut s = Settings::default();
         let mut prompts_version = None;
         let mut priority_version = None;
+        let mut stay_version = None;
         for line in text.lines() {
             let line = line.trim_start_matches('\u{feff}');
             let Some((key, value)) = line.split_once('=') else { continue };
@@ -131,6 +136,9 @@ impl Settings {
             }
             if key == "priority_version" {
                 priority_version = Some(value.trim());
+            }
+            if key == "stay_version" {
+                stay_version = Some(value.trim());
             }
             s.set(key, value.trim());
         }
@@ -146,6 +154,12 @@ impl Settings {
             s.set("priority", "on");
             s.set("mmcss", "on");
             s.set("priority_version", PRIORITY_VERSION);
+        }
+        // Saved before 1.9.2: closing the window when the game opens, on then by default and
+        // always written, is turned off once, so the END GAME button is there.
+        if stay_version != Some(STAY_VERSION) {
+            s.set("close_on_play", "off");
+            s.set("stay_version", STAY_VERSION);
         }
         s
     }
@@ -209,6 +223,17 @@ mod tests {
         assert_eq!(s.get("prompts"), "auto");
         s.set("prompts", "xbox");
         assert_eq!(Settings::parse(&s.text()).get("prompts"), "xbox");
+    }
+
+    #[test]
+    fn the_window_stays_open_once_for_a_file_from_before_and_as_chosen_since() {
+        let old = Settings::parse("close_on_play = on\r\n");
+        assert!(!old.on("close_on_play"));
+        assert_eq!(old.get("stay_version"), STAY_VERSION);
+        assert!(!Settings::default().on("close_on_play"));
+        let mut s = Settings::default();
+        s.set("close_on_play", "on");
+        assert!(Settings::parse(&s.text()).on("close_on_play"));
     }
 
     #[test]
