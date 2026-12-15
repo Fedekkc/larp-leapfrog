@@ -1,4 +1,6 @@
-//! [fork] VRAM governor for 8 GB cards (`CLANCY_FORK_VRAM=1`; off by default: with it off
+//! [fork] VRAM governor for 8 GB cards (`CLANCY_FORK_VRAM=1`). **No-op since 2.5.0** (Clancy
+//! 1.9.0's streaming pressure and elastic pool do it: `params`); what follows is what it did.
+//! (Was off by default: with it off
 //! nothing here runs and every value it hands out is the neutral one).
 //!
 //! Keeps the card's own memory in use (the system's count, the frame line's "card memory"
@@ -48,10 +50,23 @@ fn env_u64(name: &str, default: u64) -> u64 {
 fn params() -> &'static Params {
     static P: OnceLock<Params> = OnceLock::new();
     P.get_or_init(|| {
-        let on = std::env::var("CLANCY_FORK_VRAM").is_ok_and(|v| {
+        let asked = std::env::var("CLANCY_FORK_VRAM").is_ok_and(|v| {
             let v = v.trim();
             v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
         });
+        // [2.5.0] A documented no-op on Clancy 1.9.0: upstream's streaming pressure (on by
+        // default under 10 GB, every band past the budget: ceb155c, 82211d0, 36b96fe) and its
+        // elastic pool budget do what the governor did (textures thinned, the title's pool
+        // held), from the same figures; two loops on the same budget would fight. The switch is
+        // `CLANCY_STREAM_PRESSURE` (FORK.md). The `fork vram2:` line and the leads' ticks
+        // (`tick`) go on.
+        if asked {
+            tracing::warn!(
+                "fork vram: CLANCY_FORK_VRAM is a no-op since larp-leapfrog 2.5.0 (Clancy 1.9.0's streaming pressure \
+                 and elastic pool do it; CLANCY_STREAM_PRESSURE=0/1)"
+            );
+        }
+        let on = false;
         let p = Params {
             on,
             margin: env_u64("CLANCY_FORK_VRAM_MARGIN_MB", 300) * MB,
