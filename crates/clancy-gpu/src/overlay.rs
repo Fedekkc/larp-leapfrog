@@ -448,6 +448,20 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         }
         y += rh;
     }
+
+    /// `colour` over `pixel` by `cover`, the share of the pixel the letter covers.
+    fn ink(pixel: &mut [u8; 3], colour: [u8; 3], cover: f32) {
+        if cover == 1.0 {
+            // What the mixing gives at 1.
+            *pixel = colour;
+        } else if cover > 0.0 {
+            *pixel = std::array::from_fn(|n| {
+                let under = f32::from(pixel[n]);
+                (under + (f32::from(colour[n]) - under) * cover).round() as u8
+            });
+        }
+    }
+
     let is_zh_tw = clancy_core::i18n::language() == "zh-TW";
     for (column, top, big, text, colour) in texts {
         let mut col = column;
@@ -468,26 +482,31 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 let (x0, y0) = (px(left), px(top));
                 let x1 = px(left + glyph[0].len() as u32 * big).min(width);
                 let y1 = px(top + GLYPH_H * big).min(height);
-                for y in y0..y1 {
-                    let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
-                    for x in x0..x1 {
+                // A picture column covers the same glyph columns on every row: their
+                // bounds are worked out once a glyph, a strip of columns at a time so a
+                // large heading needs no heap.
+                const STRIP: usize = 16;
+                let glyph_w = glyph[0].len();
+                for strip in (x0..x1).step_by(STRIP) {
+                    let mut bounds = [(0.0f32, 0.0f32, 0usize, 0usize); STRIP];
+                    for (x, b) in (strip..x1).zip(&mut bounds) {
                         let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
-                        let mut cover = 0.0f32;
-                        for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
-                            let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
-                            for gx in (u0 as usize)..glyph[gy].len().min(u1.ceil() as usize) {
-                                if glyph[gy][gx] {
-                                    cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                        *b = (u0, u1, u0 as usize, glyph_w.min(u1.ceil() as usize));
+                    }
+                    for y in y0..y1 {
+                        let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
+                        let row = &mut pixels[(y * width + strip) as usize..(y * width + x1) as usize];
+                        for (pixel, &(u0, u1, from, to)) in row.iter_mut().zip(&bounds) {
+                            let mut cover = 0.0f32;
+                            for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
+                                let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
+                                for gx in from..to {
+                                    if glyph[gy][gx] {
+                                        cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
+                                    }
                                 }
                             }
-                        }
-                        let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
-                        if cover > 0.0 {
-                            let at = (y * width + x) as usize;
-                            let under = pixels[at];
-                            pixels[at] = std::array::from_fn(|n| {
-                                (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round() as u8
-                            });
+                            ink(pixel, colour, (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0));
                         }
                     }
                 }
@@ -505,13 +524,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                             let mx = (x - x0) as usize;
                             let alpha = mask[my * cell_w_px as usize + mx];
                             if alpha > 0 {
-                                let cover = f32::from(alpha) / 255.0;
-                                let at = (y * width + x) as usize;
-                                let under = pixels[at];
-                                pixels[at] = std::array::from_fn(|n| {
-                                    (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round()
-                                        as u8
-                                });
+                                ink(&mut pixels[(y * width + x) as usize], colour, f32::from(alpha) / 255.0);
                             }
                         }
                     }
@@ -544,6 +557,16 @@ impl Texel {
     }
 }
 
+/// A display value (sRGB) as a linear one.
+fn linear(v: u8) -> f32 {
+    let c = f32::from(v) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// An f32 in [0, 1] as an IEEE half (normal values and zero only).
 fn half(v: f32) -> u16 {
     if v <= 0.0 {
@@ -566,14 +589,9 @@ fn half(v: f32) -> u16 {
 /// `to` must be writable for `pitch * picture.height` bytes, and `pitch`
 /// at least `picture.width * texel.bytes()`.
 pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize) {
-    let linear = |v: u8| {
-        let c = f32::from(v) / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
+    // A channel is a byte: its 256 values are made linear halves once, not a power per channel
+    // of every pixel of every panel.
+    static LINEAR: std::sync::LazyLock<[u16; 256]> = std::sync::LazyLock::new(|| std::array::from_fn(|v| half(linear(v as u8))));
     for y in 0..picture.height as usize {
         let row = &picture.pixels[y * picture.width as usize..(y + 1) * picture.width as usize];
         // SAFETY: inside the caller's rows.
@@ -596,7 +614,8 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
                         out.add(4 * x).cast::<u32>().write_unaligned(v);
                     }
                     Texel::Rgba16f => {
-                        let v = [half(linear(r)), half(linear(g)), half(linear(b)), half(1.0)];
+                        let linear = &*LINEAR;
+                        let v = [linear[usize::from(r)], linear[usize::from(g)], linear[usize::from(b)], half(1.0)];
                         out.add(8 * x).cast::<[u16; 4]>().write_unaligned(v);
                     }
                 }
@@ -1133,6 +1152,48 @@ mod tests {
 
     fn columns(row: &Row) -> Vec<u16> {
         row.spans.iter().map(|s| s.column).collect()
+    }
+
+    /// The float texel's table gives what each channel converted on its own gave, and the
+    /// rows' padding is left alone.
+    #[test]
+    fn float_overlay_keeps_every_channel_value_and_the_row_padding() {
+        let direct = |v: u8| super::half(super::linear(v));
+        let picture = super::Picture {
+            width: 128,
+            height: 2,
+            pixels: (0..=255u8).map(|v| [v, !v, v.rotate_left(3)]).collect(),
+            rgba: None,
+        };
+        let pitch = 128 * 8 + 7;
+        let mut actual = vec![0xa5; 1 + pitch * 2];
+        let mut expected = actual.clone();
+        for (i, &[r, g, b]) in picture.pixels.iter().enumerate() {
+            let at = 1 + (i / 128) * pitch + (i % 128) * 8;
+            for (k, word) in [direct(r), direct(g), direct(b), 0x3c00].into_iter().enumerate() {
+                expected[at + k * 2..at + k * 2 + 2].copy_from_slice(&word.to_le_bytes());
+            }
+        }
+        // SAFETY: two whole pitches past the unaligned start are writable.
+        unsafe { super::encode(&picture, super::Texel::Rgba16f, actual.as_mut_ptr().add(1), pitch) };
+        assert_eq!(actual, expected);
+    }
+
+    /// Bitmap letters at a whole scale are the 1x letters' pixels enlarged, a glyph wider than
+    /// a strip of columns included.
+    #[test]
+    fn enlarged_bitmap_text_keeps_every_column_of_each_glyph() {
+        let panel = Panel { columns: 5, rows: vec![row(&[(0, "W8Q@M")])] };
+        let draw = |scale| super::raster(&panel, super::Look::corner(scale));
+        let small = draw(1.0);
+        assert!(small.pixels.iter().any(|&p| p != super::BACKGROUND));
+        let large = draw(3.0);
+        assert_eq!((large.width, large.height), (3 * small.width, 3 * small.height));
+        for (y, line) in large.pixels.chunks_exact(large.width as usize).enumerate() {
+            for (x, pixel) in line.iter().enumerate() {
+                assert_eq!(*pixel, small.pixels[y / 3 * small.width as usize + x / 3], "at {x}, {y}");
+            }
+        }
     }
 
     #[test]
