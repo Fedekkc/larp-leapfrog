@@ -14229,19 +14229,17 @@ impl<'a> Lower<'a> {
             // Coordinates the size divides (not the array slice); explicit
             // gradients (x then y) come before the coordinates.
             let spatial = coords - usize::from(kind == 6 || kind == 7);
-            // A cube's gradients are the two of its face coordinates.
+            // A cube's gradients are the two of its face coordinates. They are
+            // 32-bit, one VGPR each, even under a16 (only the `_g16` opcodes,
+            // not lowered here, pack them).
             let grads = if kind == 5 { 2 } else { spatial };
-            let deriv_regs = if op == 63 {
-                if *a16 {
-                    grads.div_ceil(2)
-                } else {
-                    grads
-                }
-            } else {
-                0
-            };
+            let deriv_regs = if op == 63 { grads } else { 0 };
             let coord_base = first + 2 * deriv_regs;
-            // With a16, sampling coordinates, gradients, LOD and clamp are f16.
+            let gradient = |l: &mut Self, reg_idx: usize| -> Result<V, Why> {
+                let x = addr_u32(l, reg_idx)?;
+                Ok(l.as_float(x))
+            };
+            // With a16, sampling coordinates, LOD and clamp are f16.
             let to_float = |l: &mut Self, x: V| {
                 if *a16 {
                     let f = l.s.t.f32;
@@ -14531,8 +14529,7 @@ impl<'a> Lower<'a> {
                     for (axis, slot) in len.iter_mut().enumerate() {
                         let mut sum = self.s.m.f32(0);
                         for k in 0..2 {
-                            let x = addr_packed(self, first + axis * deriv_regs, k)?;
-                            let x = to_float(self, x);
+                            let x = gradient(self, first + axis * deriv_regs + k)?;
                             let sq = self.s.m.bin(c, Bin::Mul, x, x);
                             sum = self.s.m.bin(c, Bin::Add, sum, sq);
                         }
@@ -14559,10 +14556,8 @@ impl<'a> Lower<'a> {
                 63 => {
                     let mut g = vec![fu; 6];
                     for k in 0..spatial {
-                        let x = addr_packed(self, first, k)?;
-                        g[k] = to_float(self, x);
-                        let y = addr_packed(self, first + deriv_regs, k)?;
-                        g[3 + k] = to_float(self, y);
+                        g[k] = gradient(self, first + k)?;
+                        g[3 + k] = gradient(self, first + deriv_regs + k)?;
                     }
                     args.extend(&os);
                     args.extend(g);
