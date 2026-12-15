@@ -4816,10 +4816,153 @@ struct CardRange {
     /// As declared (title addresses), for the statistics.
     declared: (usize, usize),
     span: crate::shadow::CardSpan,
-    /// Its first piece's dword in the compare's results.
+    /// Its first piece's dword in the compare's results (meaningless unless `compared`).
+    /// Ranges of one copy whose pieces meet share their dwords ([`compare_run`]).
     at: u32,
     /// Whether the card compares it; else every piece is fetched.
     compared: bool,
+}
+
+/// One dispatch of the compare (and of the fetch inside the flight): consecutive pieces of one
+/// copy, those of one or more [`CardRange`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompareRun {
+    /// The [`CardRange`] (index in the plan) whose copy the run reads.
+    range: usize,
+    /// Where the copy starts in its piece 0 (`CardSpan::skew`).
+    skew: u32,
+    /// Its first piece and pieces.
+    first: u32,
+    pieces: u32,
+    /// Its first piece's dword in the compare's results.
+    at: u32,
+}
+
+/// The dword in the compare's results of the first of `pieces` pieces from `first` on, of
+/// [`CardRange`] `range` (a copy with `skew`), and the dispatch that compares them: the run
+/// of the same copy last in `runs` (from `floor` on: the runs of this copy) where the pieces
+/// meet or touch it, grown to them, else a new run, its dwords from `next` on. `None` (nothing
+/// changed) where the results' `capacity` in dwords has no room for them: the range is then
+/// fetched whole, as before.
+///
+/// The declared ranges of a copy are joined where they overlap, but two that do not can
+/// still lie in the same 64 KiB piece, or in pieces side by side. Each was compared by a
+/// dispatch of its own: the shared piece hashed twice, and with the hashes stored behind the
+/// compare, the second dispatch raced the first's store, so it could find the piece unchanged
+/// and its range's bytes there were not fetched. One run hashes each piece once, the
+/// ranges reading its one dword, and a burst of small writes in one buffer costs one dispatch.
+#[allow(clippy::too_many_arguments)]
+fn compare_run(
+    runs: &mut Vec<CompareRun>,
+    floor: usize,
+    range: usize,
+    skew: u32,
+    first: u32,
+    pieces: u32,
+    next: &mut u32,
+    capacity: u64,
+) -> Option<u32> {
+    let end = first + pieces;
+    if runs.len() > floor
+        && let Some(last) = runs.last_mut()
+        && last.skew == skew
+        && first >= last.first
+        && first <= last.first + last.pieces
+    {
+        let grow = end.saturating_sub(last.first + last.pieces);
+        if u64::from(*next) + u64::from(grow) > capacity {
+            return None;
+        }
+        last.pieces += grow;
+        *next += grow;
+        return Some(last.at + (first - last.first));
+    }
+    if u64::from(*next) + u64::from(pieces) > capacity {
+        return None;
+    }
+    let at = *next;
+    runs.push(CompareRun { range, skew, first, pieces, at });
+    *next += pieces;
+    Some(at)
+}
+
+#[cfg(test)]
+mod compare_run_tests {
+    use super::{CompareRun, compare_run};
+
+    /// (range, first, pieces, at) of each run.
+    fn shape(runs: &[CompareRun]) -> Vec<(usize, u32, u32, u32)> {
+        runs.iter().map(|r| (r.range, r.first, r.pieces, r.at)).collect()
+    }
+
+    #[test]
+    fn ranges_of_one_copy_whose_pieces_meet_share_one_run() {
+        let mut runs = Vec::new();
+        let mut next = 5;
+        // Pieces 1-2; then 2-3 (piece 2 shared); then 4 (side by side): one run of 1-4.
+        assert_eq!(compare_run(&mut runs, 0, 0, 0, 1, 2, &mut next, 64), Some(5));
+        assert_eq!(compare_run(&mut runs, 0, 1, 0, 2, 2, &mut next, 64), Some(6));
+        assert_eq!(compare_run(&mut runs, 0, 2, 0, 4, 1, &mut next, 64), Some(8));
+        // Within the run: no dword more.
+        assert_eq!(compare_run(&mut runs, 0, 3, 0, 3, 1, &mut next, 64), Some(7));
+        // A gap: a run of its own.
+        assert_eq!(compare_run(&mut runs, 0, 4, 0, 9, 2, &mut next, 64), Some(9));
+        assert_eq!(next, 11);
+        assert_eq!(shape(&runs), [(0, 1, 4, 5), (4, 9, 2, 9)]);
+    }
+
+    #[test]
+    fn another_copy_or_skew_never_shares_a_run() {
+        let mut runs = Vec::new();
+        let mut next = 0;
+        assert_eq!(compare_run(&mut runs, 0, 0, 0, 3, 1, &mut next, 64), Some(0));
+        // The next copy's runs start at 1: its piece 3 is another buffer's.
+        assert_eq!(compare_run(&mut runs, 1, 1, 0, 3, 1, &mut next, 64), Some(1));
+        // Another skew (never within one copy): its own run, even where the pieces meet.
+        assert_eq!(compare_run(&mut runs, 1, 2, 16, 4, 1, &mut next, 64), Some(2));
+        assert_eq!(next, 3);
+        assert_eq!(shape(&runs), [(0, 3, 1, 0), (1, 3, 1, 1), (2, 4, 1, 2)]);
+    }
+
+    #[test]
+    fn a_range_with_no_room_is_not_compared_and_changes_nothing() {
+        let mut runs = Vec::new();
+        let mut next = 0;
+        assert_eq!(compare_run(&mut runs, 0, 0, 0, 0, 3, &mut next, 4), Some(0));
+        // Growing the run by two pieces needs 5 dwords: refused, the run as it was.
+        assert_eq!(compare_run(&mut runs, 0, 1, 0, 2, 3, &mut next, 4), None);
+        assert_eq!((next, shape(&runs)), (3, vec![(0, 0, 3, 0)]));
+        // A range inside the run needs none; one that grows it by one fits.
+        assert_eq!(compare_run(&mut runs, 0, 2, 0, 1, 1, &mut next, 4), Some(1));
+        assert_eq!(compare_run(&mut runs, 0, 3, 0, 2, 2, &mut next, 4), Some(2));
+        assert_eq!(next, 4);
+        // A new run with no room.
+        assert_eq!(compare_run(&mut runs, 0, 4, 0, 9, 1, &mut next, 4), None);
+        assert_eq!(shape(&runs), [(0, 0, 4, 0)]);
+    }
+
+    #[test]
+    fn every_piece_of_every_range_reads_the_dword_its_run_compares() {
+        // Spans of one copy, sorted and disjoint as the plan makes them, over pieces that meet.
+        let spans = [(0u32, 2u32), (1, 1), (1, 3), (6, 1), (6, 2), (8, 1)];
+        let mut runs = Vec::new();
+        let mut next = 0;
+        let ats: Vec<u32> = spans
+            .iter()
+            .enumerate()
+            .map(|(i, &(first, pieces))| compare_run(&mut runs, 0, i, 0, first, pieces, &mut next, 64).unwrap())
+            .collect();
+        for (&(first, pieces), &at) in spans.iter().zip(&ats) {
+            for p in 0..pieces {
+                let piece = first + p;
+                let run = runs.iter().find(|r| (r.first..r.first + r.pieces).contains(&piece)).unwrap();
+                assert_eq!(at + p, run.at + (piece - run.first));
+            }
+        }
+        // Each piece once: pieces 0-3 and 6-8.
+        assert_eq!(next, 7);
+        assert_eq!(runs.len(), 2);
+    }
 }
 
 /// What a submission does for copies in the card's memory.
@@ -9510,7 +9653,10 @@ impl Host {
         // Each byte once, as the copy-back joins the declared ranges. The
         // results go behind those of plans still in the air.
         let mut at = work.taken;
+        let mut runs: Vec<CompareRun> = Vec::new();
         for (shadow, ranges) in &declared {
+            // (the runs of this copy start here: no other copy's pieces join them)
+            let floor = runs.len();
             let mut sorted = ranges.clone();
             sorted.sort_unstable();
             let mut spans: Vec<(usize, usize)> = Vec::new();
@@ -9525,21 +9671,23 @@ impl Host {
                 let Some(span) = shadow.card_span(from, to) else {
                     continue;
                 };
-                let compared = twin && u64::from(at + span.pieces) * 4 <= work.differs.2;
+                let dword = if twin {
+                    let range = plan.ranges.len();
+                    compare_run(&mut runs, floor, range, span.skew, span.first, span.pieces, &mut at, work.differs.2 / 4)
+                } else {
+                    None
+                };
                 plan.ranges.push(CardRange {
                     shadow: shadow.clone(),
                     declared: (from, to),
                     span,
-                    at,
-                    compared,
+                    at: dword.unwrap_or(0),
+                    compared: dword.is_some(),
                 });
-                if compared {
-                    at += span.pieces;
-                }
             }
         }
         work.taken = at;
-        if plan.ranges.iter().any(|r| r.compared) {
+        if !runs.is_empty() {
             let Some(check) = work.check.pop().or_else(|| self.own_pair()) else {
                 fail(format_args!("no host list for the compare of host copies in the card's memory"));
             };
@@ -9565,16 +9713,17 @@ impl Host {
                     list.SetComputeRootSignature(&work.root);
                     list.SetPipelineState(&work.pso);
                     list.SetComputeRootUnorderedAccessView(3, work.differs.0.GetGPUVirtualAddress());
-                    for r in plan.ranges.iter().filter(|r| r.compared) {
+                    for run in &runs {
+                        let r = &plan.ranges[run.range];
                         let Some((_, Some(before), size)) = r.shadow.card_sides() else {
                             continue;
                         };
                         let store = flown;
-                        let constants = [r.span.first, r.span.skew, size as u32, r.span.pieces, r.at * 4, if store { 2 } else { 1 }];
+                        let constants = [run.first, run.skew, size as u32, run.pieces, run.at * 4, if store { 2 } else { 1 }];
                         list.SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
                         list.SetComputeRootShaderResourceView(1, r.shadow.buffer.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(2, before.GetGPUVirtualAddress());
-                        list.Dispatch(r.span.pieces, 1, 1);
+                        list.Dispatch(run.pieces, 1, 1);
                         CARD_PASSES[2].fetch_add(1, Ordering::Relaxed);
                     }
                     // The fetch inside the flight (`inflight_fetch`): behind
@@ -9596,14 +9745,15 @@ impl Host {
                         list.SetComputeRootUnorderedAccessView(3, inflight.table.0.GetGPUVirtualAddress());
                         list.SetComputeRootUnorderedAccessView(4, inflight.fetched.0.GetGPUVirtualAddress());
                         let mut every = true;
-                        for r in plan.ranges.iter().filter(|r| r.compared) {
+                        for run in &runs {
+                            let r = &plan.ranges[run.range];
                             let Some((_, Some(_), size)) = r.shadow.card_sides() else {
                                 every = false;
                                 continue;
                             };
-                            let groups = r.span.pieces.clamp(1, 65535);
+                            let groups = run.pieces.clamp(1, 65535);
                             let constants =
-                                [r.span.first, r.span.skew, size as u32, r.span.pieces, r.at * 4, inflight.landed, inflight.fetched.2, groups];
+                                [run.first, run.skew, size as u32, run.pieces, run.at * 4, inflight.landed, inflight.fetched.2, groups];
                             list.SetComputeRoot32BitConstants(0, 8, constants.as_ptr().cast(), 0);
                             list.SetComputeRootShaderResourceView(1, r.shadow.buffer.GetGPUVirtualAddress());
                             list.Dispatch(groups, 1, 1);
