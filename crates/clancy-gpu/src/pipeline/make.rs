@@ -1899,6 +1899,9 @@ pub fn holding_input() -> bool {
 
 const HOLD_EMPTY: Duration = Duration::from_secs(3);
 
+/// How long [`wait_until_all_made`] holds the title with no pipeline made before it lets it go.
+const HOLD_STUCK: Duration = Duration::from_secs(180);
+
 /// The title's render phases are built ([`wait_until_all_made`] returned):
 /// its creations from then are in play.
 static PHASES_DONE: AtomicBool = AtomicBool::new(false);
@@ -1929,7 +1932,26 @@ pub fn wait_until_all_made() {
     let waiting = counted.load(Ordering::Relaxed);
     feeder();
     AT_PHASES.store(true, Ordering::Relaxed);
-    while counted.load(Ordering::Relaxed) > 0 {
+    // The count not going down for [`HOLD_STUCK`]: the hold ends and says so, the rest made
+    // beside the world (a worker that never comes back holds no player on the loading screen).
+    let (mut last, mut since) = (counted.load(Ordering::Relaxed), Instant::now());
+    loop {
+        let now = counted.load(Ordering::Relaxed);
+        if now == 0 {
+            break;
+        }
+        if now < last {
+            (last, since) = (now, Instant::now());
+        } else if since.elapsed() >= HOLD_STUCK {
+            tracing::warn!(
+                left = now,
+                queued_at_its_start = waiting,
+                all_left = WAITING.load(Ordering::Relaxed),
+                s = HOLD_STUCK.as_secs(),
+                "pipelines: none was made for a while; the title is held no longer, the rest are made beside the world"
+            );
+            break;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
@@ -3151,9 +3173,34 @@ fn say_drained() {
 }
 
 /// Breakable-glass alpha prepass pixel shader that crashes AMD's `amdxc64`
-/// shader compiler on RX 9060 XT / 9070 XT (RDNA 3/4). Skipped automatically
-/// on AMD GPUs unless `CLANCY_AMD_GLASS_PREPASS=1`.
+/// shader compiler on RX 9060 XT / 9070 XT (RDNA 4). Left out there, and on an
+/// AMD card of a generation the table does not know ([`glass_left_out_on`]);
+/// `CLANCY_AMD_GLASS_PREPASS=1` keeps it on every AMD card, `0` leaves it out on
+/// every one. Left out, a car's glass shows black or flickers.
 const AMD_GLASS_PREPASS: &str = "cad3ecfdcdcf2a7d";
+
+/// Whether the glass prepass is left out on an AMD card of `generation`, `asked` being
+/// `CLANCY_AMD_GLASS_PREPASS`: kept on RX 6000 and RX 7000, whose compiler makes it.
+fn glass_left_out_on(generation: Option<crate::amdgen::AmdGen>, asked: Option<&str>) -> bool {
+    use crate::amdgen::AmdGen;
+    match asked.map(str::trim) {
+        Some("1") => false,
+        Some("0") => true,
+        _ => !matches!(generation, Some(AmdGen::Rdna2 | AmdGen::Rdna3)),
+    }
+}
+
+#[test]
+fn the_glass_prepass_is_kept_on_rx_6000_and_7000_only_unless_asked() {
+    use crate::amdgen::AmdGen;
+    assert!(!glass_left_out_on(Some(AmdGen::Rdna2), None));
+    assert!(!glass_left_out_on(Some(AmdGen::Rdna3), None));
+    assert!(glass_left_out_on(Some(AmdGen::Rdna4), None));
+    assert!(glass_left_out_on(Some(AmdGen::Rdna1), None));
+    assert!(glass_left_out_on(None, None));
+    assert!(!glass_left_out_on(Some(AmdGen::Rdna4), Some("1")));
+    assert!(glass_left_out_on(Some(AmdGen::Rdna3), Some(" 0 ")));
+}
 
 /// Parses `CLANCY_LEAVE_OUT` hashes (with an optional `0x` prefix) and invalid entries.
 fn parse_leave_out(value: Option<&str>) -> (Vec<String>, Vec<String>) {
@@ -3198,13 +3245,17 @@ fn leave_out() -> &'static [String] {
 }
 
 fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
-    static KEEP: OnceLock<bool> = OnceLock::new();
-    if *KEEP.get_or_init(|| std::env::var_os("CLANCY_AMD_GLASS_PREPASS").is_some_and(|v| v == "1")) {
-        return false;
-    }
-    static IS_AMD: OnceLock<bool> = OnceLock::new();
-    let is_amd = *IS_AMD.get_or_init(|| crate::host::host().is_some_and(|h| h.is_amd()));
-    is_amd && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
+    static OUT: OnceLock<bool> = OnceLock::new();
+    let out = *OUT.get_or_init(|| {
+        let is_amd = crate::host::host().is_some_and(|h| h.is_amd());
+        let asked = std::env::var("CLANCY_AMD_GLASS_PREPASS").ok();
+        let out = is_amd && glass_left_out_on(crate::amdgen::host(), asked.as_deref());
+        if is_amd {
+            tracing::info!(left_out = out, "pipelines: the breakable glass prepass on this AMD card (CLANCY_AMD_GLASS_PREPASS)");
+        }
+        out
+    });
+    out && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
 }
 
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
@@ -3212,7 +3263,7 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
         return Some("named in CLANCY_LEAVE_OUT");
     }
     if amd_glass_left_out(shaders) {
-        return Some("AMD amdxc64 breakable-glass prepass crash workaround (CLANCY_AMD_GLASS_PREPASS=1 keeps it)");
+        return Some("the AMD compiler's breakable-glass prepass crash (CLANCY_AMD_GLASS_PREPASS=1 keeps it)");
     }
     None
 }
@@ -3352,6 +3403,34 @@ fn has_strike(listed: &str, key: &str, fingerprint: &str) -> bool {
         let mut parts = line.trim_start().strip_prefix("# strike ").into_iter().flat_map(str::split_whitespace);
         parts.next() == Some(key) && parts.next() == Some(tag.as_str())
     })
+}
+
+/// Appends `line` to the list at `path` on a line of its own, in one write. A run that ended
+/// while it wrote may have left the last line without its end; the next entry joined onto it
+/// would be read as part of it and be no entry.
+fn append_line(path: &std::path::Path, line: &str) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(path)?;
+    let mut last = *b"\n";
+    if file.metadata()?.len() > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+    }
+    let start = if &last == b"\n" { "" } else { "\n" };
+    file.write_all(format!("{start}{line}\n").as_bytes())
+}
+
+#[test]
+fn a_line_cut_off_before_its_end_keeps_the_next_entry_on_its_own() {
+    let path = std::env::temp_dir().join(format!("clancy-append-line-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    append_line(&path, "first").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\n");
+    // A write cut off: no line end.
+    std::fs::OpenOptions::new().append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, b"cut")).unwrap();
+    append_line(&path, "next").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\ncut\nnext\n");
+    let _ = std::fs::remove_file(&path);
 }
 
 fn bad_keys<R>(f: impl FnOnce(&mut HashSet<String>) -> R) -> R {
@@ -3640,7 +3719,6 @@ fn lost(slot: usize) {
     if !known
         && let Some(dir) = super::blobs::dir()
     {
-        use std::io::Write;
         let path = dir.join(WARM_BAD_FILE);
         let fingerprint = warm_fingerprint();
         // These crashes depend on load and do not hit the same pipelines
@@ -3654,8 +3732,8 @@ fn lost(slot: usize) {
         } else {
             strike_line(&p.key, &fingerprint, &format!("{:?}", p.shaders))
         };
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(f, "{line}");
+        if let Err(e) = append_line(&path, &line) {
+            tracing::warn!(error = %e, path = %path.display(), "pipelines: the crash could not be noted for later runs");
         }
     }
     let _ = p.made.set(None);

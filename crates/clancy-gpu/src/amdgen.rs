@@ -33,6 +33,20 @@ impl AmdGen {
     }
 }
 
+/// The host card's generation, once the device is made (`None` before, or for a card the
+/// table does not know or not AMD's).
+static HOST: std::sync::OnceLock<Option<AmdGen>> = std::sync::OnceLock::new();
+
+/// Keeps the host card's generation ([`HOST`]); the first call wins.
+pub(crate) fn set_host(generation: Option<AmdGen>) {
+    let _ = HOST.set(generation);
+}
+
+/// The host card's generation ([`HOST`]).
+pub(crate) fn host() -> Option<AmdGen> {
+    HOST.get().copied().flatten()
+}
+
 /// The generation of the discrete AMD card with PCI device id `device_id`, if the table knows it.
 pub(crate) fn generation(device_id: u32) -> Option<AmdGen> {
     match device_id {

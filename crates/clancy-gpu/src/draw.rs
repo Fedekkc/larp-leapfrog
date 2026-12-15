@@ -2057,7 +2057,9 @@ fn look_at(
     index: u32,
 ) -> (bool, Option<Picked>) {
     let handle = heap.handle(index);
-    let view = handle.and_then(|handle| host.mirror(index, handle, true));
+    let view = handle.and_then(|handle| {
+        crate::descriptor::host::HostHeap::looking_at(index, || host.mirror(index, handle, true))
+    });
     let now = match (&view, handle) {
         // The copy the slot shows (`buffer_copy`), not the one
         // the view's range alone would find.

@@ -60,6 +60,11 @@ fn null_kind_buf_uav(view: &View) -> u8 {
     }
 }
 
+thread_local! {
+    /// The title slot the heap pass looks at on this thread ([`HostHeap::looking_at`]).
+    static LOOKING_AT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 pub(crate) struct HostHeap {
     pub(crate) heap: ID3D12DescriptorHeap,
     cpu: usize,
@@ -641,9 +646,10 @@ impl HostHeap {
         // A slot never written is undefined: shaders reading one (a slot
         // the title wrote in a way we do not know, or a table entry no
         // used-resource entry names) read a wild address. Every slot starts
-        // null instead.
+        // null instead: of a sampler heap, the title's slots only, past which
+        // the plain linear samplers written at its making stay.
         let started = std::time::Instant::now();
-        if let Err(e) = h.fill_null(kind, size) {
+        if let Err(e) = h.fill_null(kind, null_fill_count(sampler, count, size)) {
             tracing::warn!(error = %e, "host descriptor heap: its slots not made null");
         }
         tracing::debug!(ms = started.elapsed().as_millis(), "host descriptor heap: its slots made null");
@@ -661,14 +667,18 @@ impl HostHeap {
     /// Makes the first `total` slots null: one null slot in a CPU-side heap,
     /// doubled by copies to a block, the block copied over the heap.
     fn fill_null(&self, kind: D3D12_DESCRIPTOR_HEAP_TYPE, total: u32) -> windows::core::Result<()> {
-        const BLOCK: u32 = 1 << 16;
+        // The block of nulls copied over the heap: no larger than the slots filled.
+        let block_len = total.min(1 << 16);
+        if block_len == 0 {
+            return Ok(());
+        }
         let Some(host) = host() else { return Ok(()) };
         // SAFETY: plain heap creation and copies inside live heaps.
         unsafe {
             let block: ID3D12DescriptorHeap =
                 host.device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: kind,
-                    NumDescriptors: BLOCK,
+                    NumDescriptors: block_len,
                     ..Default::default()
                 })?;
             let start = block.GetCPUDescriptorHandleForHeapStart();
@@ -681,14 +691,14 @@ impl HostHeap {
                 null_view(start);
             }
             let mut filled = 1;
-            while filled < BLOCK {
-                let n = filled.min(BLOCK - filled);
+            while filled < block_len {
+                let n = filled.min(block_len - filled);
                 host.device.CopyDescriptorsSimple(n, at(filled), start, kind);
                 filled += n;
             }
             let mut done = 0;
             while done < total {
-                let n = BLOCK.min(total - done);
+                let n = block_len.min(total - done);
                 host.device.CopyDescriptorsSimple(n, self.cpu(done), start, kind);
                 done += n;
             }
@@ -701,6 +711,20 @@ impl HostHeap {
     fn null_sampler(&self, index: u32) {
         null_sampler(self.cpu(index));
     }
+}
+
+/// The first slots [`HostHeap::fill_null`] makes null in a new heap: a view heap's all, a sampler
+/// heap's title slots only (`count`; the plain linear samplers after them were written as it
+/// was made, and a fill to `size` made them point samplers).
+fn null_fill_count(sampler: bool, count: u32, size: u32) -> u32 {
+    if sampler { count } else { size }
+}
+
+#[test]
+fn a_sampler_heap_keeps_its_plain_samplers_past_the_titles_slots() {
+    assert_eq!(null_fill_count(true, 128, 2048), 128);
+    assert_eq!(null_fill_count(true, 0, 2048), 0);
+    assert_eq!(null_fill_count(false, 1024, 131_072), 131_072);
 }
 
 /// A plain point sampler at `at`.
@@ -1465,6 +1489,15 @@ impl HostHeap {
         self.buffers.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
+    /// Runs `f`, the heap pass's look at title slot `index`, with that slot's host slot made in
+    /// it not given to the next [`HostHeap::buffer_changes`]: the pass has it as `f` made it.
+    pub(crate) fn looking_at<T>(index: u32, f: impl FnOnce() -> T) -> T {
+        let before = LOOKING_AT.replace(Some(index));
+        let out = f();
+        LOOKING_AT.set(before);
+        out
+    }
+
     /// The title slots whose buffer view was written, or went, since the
     /// last call.
     pub(crate) fn buffer_changes(&self) -> Vec<u32> {
@@ -1558,7 +1591,10 @@ impl HostHeap {
             }
             buffers.remove(&index)
         };
-        if was {
+        // The heap pass's own look at this slot made its host slot: that pass has it as made, and
+        // giving it again to the next pass looked at it for nothing (about half of the slots each
+        // pass looked at).
+        if was && LOOKING_AT.get() != Some(index) {
             self.changed
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
