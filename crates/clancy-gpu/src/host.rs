@@ -3470,11 +3470,68 @@ struct Named {
     /// A command of the list writes it, or a barrier of the title's in the
     /// list takes it to a layout the title writes it in.
     write: bool,
+    /// Counts the list's writes of it (commands and barriers to a written
+    /// layout): unlike [`Named::last`], a read after the write leaves it as
+    /// it is, so a copy taken from the texture can tell it is out of date.
+    writes: u64,
+    /// When it is the texture of a view placed over another texture
+    /// (`crate::texture::alias`): what its last alias copy in the list was
+    /// taken from.
+    copied: AliasCopied,
 }
 
 impl Named {
     fn of(copy: &std::sync::Arc<crate::resource::HostTexture>) -> Named {
-        Named { _copy: copy.clone(), last: 0, seen: 0, write: false }
+        Named { _copy: copy.clone(), last: 0, seen: 0, write: false, writes: 0, copied: AliasCopied::default() }
+    }
+
+    /// Notes a write of the texture in the list.
+    fn wrote(&mut self) {
+        self.write = true;
+        self.writes = self.writes.wrapping_add(1);
+    }
+}
+
+/// The source of an alias copy and its write count ([`Named::writes`]) when
+/// the copy was recorded. The default matches no source: the first copy
+/// of the list is always due.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+struct AliasCopied {
+    source: usize,
+    writes: u64,
+}
+
+impl AliasCopied {
+    /// Whether a copy from `source`, now at write count `writes`, would
+    /// bring something new.
+    fn stale(self, source: usize, writes: u64) -> bool {
+        self != AliasCopied { source, writes }
+    }
+}
+
+#[cfg(test)]
+mod alias_copied_tests {
+    use super::AliasCopied;
+
+    #[test]
+    fn a_read_after_the_write_does_not_hide_it() {
+        // Write count 0 at the first copy, then a write: the count moves,
+        // and reads in between leave it where the write put it.
+        let mut copied = AliasCopied::default();
+        assert!(copied.stale(7, 0));
+        copied = AliasCopied { source: 7, writes: 0 };
+        assert!(!copied.stale(7, 0));
+        assert!(copied.stale(7, 1));
+        copied = AliasCopied { source: 7, writes: 1 };
+        assert!(!copied.stale(7, 1));
+        assert!(copied.stale(7, 2));
+    }
+
+    #[test]
+    fn another_source_is_due_too() {
+        let copied = AliasCopied { source: 7, writes: 3 };
+        assert!(copied.stale(8, 3));
+        assert!(AliasCopied::default().stale(7, 3));
     }
 }
 
@@ -12154,7 +12211,9 @@ impl HostList {
             }
             let new = n.seen & wanted != wanted || wanted == 0 && before != class;
             n.seen |= wanted;
-            n.write |= write;
+            if write {
+                n.wrote();
+            }
             (before, new)
         };
         // Diagnostics: what the title's barriers say of the texture where
@@ -12177,6 +12236,37 @@ impl HostList {
             self.texture_writes.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+
+    /// Whether `alias`, the host copy of a view placed over title texture
+    /// host copy `source` (`crate::texture::alias`), has missed a write of
+    /// `source` in the list since its last alias copy, or has none from
+    /// `source` yet; and `source`'s write count now, to hand to
+    /// [`HostList::alias_copied`] once the copy is recorded.
+    pub(crate) fn alias_due(
+        &self,
+        alias: &std::sync::Arc<crate::resource::HostTexture>,
+        source: &std::sync::Arc<crate::resource::HostTexture>,
+    ) -> (bool, u64) {
+        let source_key = std::sync::Arc::as_ptr(source) as usize;
+        let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        let writes = named.get(&source_key).map_or(0, |n| n.writes);
+        let n = named.entry(std::sync::Arc::as_ptr(alias) as usize).or_insert_with(|| Named::of(alias));
+        (n.copied.stale(source_key, writes), writes)
+    }
+
+    /// An alias copy from `source` into `alias` is recorded, with `source`
+    /// at write count `writes` ([`HostList::alias_due`]).
+    pub(crate) fn alias_copied(
+        &self,
+        alias: &std::sync::Arc<crate::resource::HostTexture>,
+        source: &std::sync::Arc<crate::resource::HostTexture>,
+        writes: u64,
+    ) {
+        let source = std::sync::Arc::as_ptr(source) as usize;
+        let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+        named.entry(std::sync::Arc::as_ptr(alias) as usize).or_insert_with(|| Named::of(alias)).copied =
+            AliasCopied { source, writes };
     }
 
     /// How often a texture the list names went from another use to one
@@ -12213,7 +12303,10 @@ impl HostList {
     pub(crate) fn stated(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, sub: [u32; 6], layout: u32, written: bool) {
         {
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
-            named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy)).write |= written;
+            let n = named.entry(std::sync::Arc::as_ptr(copy) as usize).or_insert_with(|| Named::of(copy));
+            if written {
+                n.wrote();
+            }
         }
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).push((copy.clone(), sub, layout));
     }
@@ -12343,7 +12436,7 @@ impl HostList {
         self.holds_twin(twin);
         if !colour {
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
-            named.entry(std::sync::Arc::as_ptr(depth) as usize).or_insert_with(|| Named::of(depth)).write = true;
+            named.entry(std::sync::Arc::as_ptr(depth) as usize).or_insert_with(|| Named::of(depth)).wrote();
         }
         crate::cardzones::own(self, "layer: depth textures and their twins");
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
