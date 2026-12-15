@@ -2766,17 +2766,19 @@ fn next(index: usize, workers: usize, slot: usize) -> Option<(Arc<Pending>, bool
 /// 24 / 2.06 = 11.7 compiles' worth at once. Offline, 32 threads made the
 /// 83,579 listed pipelines anew in 253 s.
 ///
-/// Fewer on a PC with less memory ([`default_workers_for`]), and more
-/// while the title is held at its menu ([`hold_workers_for`]): the second
-/// count, of which those past the first leave when the hold ends.
+/// Fewer on a PC with less memory ([`default_workers_for`]) and on a small
+/// processor ([`world_workers_for`]), and more while the title is held at
+/// its menu ([`hold_workers_for`]): the second count, of which those past
+/// the first leave when the hold ends. The processors are those the
+/// process may run on (`clancy_core::processors::usable`).
 /// On AMD the default is capped at 8: the driver's compiler (amdxc64)
 /// crashes under parallel load (clancy #208). An explicit
 /// `CLANCY_PRELOAD_THREADS` (or `CLANCY_PRELOAD_CPU`) value still wins:
 /// `low`, `medium`, `high`, `max` or a number.
 fn worker_count() -> (usize, usize) {
-    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let logical = clancy_core::processors::usable();
     let ram_gib = total_ram_gib();
-    let default = default_workers_for(logical, ram_gib);
+    let default = world_workers_for(logical, ram_gib);
     let env_val = std::env::var("CLANCY_PIPELINE_WORKERS")
         .or_else(|_| std::env::var("CLANCY_PRELOAD_THREADS"))
         .or_else(|_| std::env::var("CLANCY_PRELOAD_CPU"))
@@ -2834,6 +2836,20 @@ pub(crate) fn total_ram_gib() -> Option<u64> {
 fn default_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
     let cpu_target = (logical * 3 / 4).clamp(2, 24);
     cpu_target.min(memory_cap(ram_gib)).max(2)
+}
+
+/// Unset `CLANCY_PIPELINE_WORKERS`, the workers that stay once the title
+/// has its input on a small processor (12 logical processors or fewer):
+/// there each one compiling takes a core from the title's threads while it
+/// plays. The count while it is held at its menu is not limited by it
+/// ([`hold_workers_for`]).
+const SMALL_WORLD_WORKERS: usize = 3;
+
+/// The workers that stay once the title has its input: [`default_workers_for`],
+/// and [`SMALL_WORLD_WORKERS`] at most on a small processor.
+fn world_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
+    let workers = default_workers_for(logical, ram_gib);
+    if clancy_core::processors::is_small(logical) { workers.min(SMALL_WORLD_WORKERS) } else { workers }
 }
 
 /// The most workers a PC's memory lets compile at once.
@@ -4238,6 +4254,21 @@ mod tests {
         // Never fewer than 2, and memory never raises the count.
         assert_eq!(default_workers_for(1, Some(7)), 2);
         assert_eq!(default_workers_for(4, Some(127)), 3);
+    }
+
+    #[test]
+    fn a_small_processor_keeps_three_workers_in_the_world_and_its_hold_count() {
+        assert_eq!(world_workers_for(12, Some(31)), 3);
+        assert_eq!(world_workers_for(12, None), 3);
+        assert_eq!(world_workers_for(8, Some(15)), 3);
+        assert_eq!(world_workers_for(4, Some(31)), 3);
+        assert_eq!(world_workers_for(2, Some(31)), 2);
+        // The hold's count is not limited by it.
+        assert_eq!(hold_workers_for(12, Some(31)), 12);
+        // Past 12, as before.
+        assert_eq!(world_workers_for(13, Some(31)), default_workers_for(13, Some(31)));
+        assert_eq!(world_workers_for(20, Some(31)), 12);
+        assert_eq!(world_workers_for(32, Some(63)), 16);
     }
 
     /// A panic out of a pipeline's making answers it (not made) and wakes
