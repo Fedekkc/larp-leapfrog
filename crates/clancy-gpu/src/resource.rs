@@ -726,13 +726,27 @@ pub(crate) struct PlacedFootprint {
     row_pitch: u32,
 }
 
+/// The bytes of one stored block of `format` and its width and height in
+/// texels, for laying out rows in a buffer. As [`element`], but the two
+/// packed formats (`R8G8_B8G8_UNORM`, `G8R8_G8B8_UNORM`, 68 and 69) store
+/// two texels of a row in 4 bytes, sharing two of their components: a row
+/// is counted in pairs of texels, an odd width rounded up to a whole pair.
+fn texel_block(format: u32) -> Option<(u64, u64, u64)> {
+    if matches!(format, 68 | 69) {
+        return Some((4, 2, 1));
+    }
+    let (bytes, side) = element(format)?;
+    Some((bytes, side, side))
+}
+
 impl PlacedFootprint {
     /// The bytes it spans in a buffer: every row pitched but the last.
+    /// `None` if they do not fit in 64 bits.
     pub(crate) fn bytes(&self) -> Option<u64> {
-        let (element, block) = element(self.format)?;
-        let lines = u64::from(self.height).div_ceil(block) * u64::from(self.depth);
-        let last = u64::from(self.width).div_ceil(block) * element;
-        Some(u64::from(self.row_pitch) * lines.saturating_sub(1) + last)
+        let (element, wide, high) = texel_block(self.format)?;
+        let lines = u64::from(self.height).div_ceil(high) * u64::from(self.depth);
+        let last = u64::from(self.width).div_ceil(wide).checked_mul(element)?;
+        u64::from(self.row_pitch).checked_mul(lines.saturating_sub(1))?.checked_add(last)
     }
 
     /// For a read back through a host buffer: this footprint at offset 0
@@ -740,16 +754,16 @@ impl PlacedFootprint {
     /// bytes), then the bytes that buffer needs, the bytes of a row, the
     /// rows, and the title's own pitch.
     pub(crate) fn host_rows(&self) -> Option<(PlacedFootprint, [u64; 4])> {
-        let (element, block) = element(self.format)?;
-        let lines = (u64::from(self.height).div_ceil(block) * u64::from(self.depth)).max(1);
-        let row = u64::from(self.width).div_ceil(block) * element;
-        let pitch = row.max(1).next_multiple_of(256);
+        let (element, wide, high) = texel_block(self.format)?;
+        let lines = (u64::from(self.height).div_ceil(high) * u64::from(self.depth)).max(1);
+        let row = u64::from(self.width).div_ceil(wide).checked_mul(element)?;
+        let pitch = row.max(1).checked_next_multiple_of(256)?;
         let host = PlacedFootprint {
             offset: 0,
             row_pitch: u32::try_from(pitch).ok()?,
             ..*self
         };
-        Some((host, [pitch * lines, row, lines, u64::from(self.row_pitch)]))
+        Some((host, [pitch.checked_mul(lines)?, row, lines, u64::from(self.row_pitch)]))
     }
 }
 const _: () = assert!(size_of::<PlacedFootprint>() == 32);
@@ -763,8 +777,27 @@ const NO_FOOTPRINT: PlacedFootprint = PlacedFootprint {
     row_pitch: 0,
 };
 
+/// The format a plane of `format` is copied in and the alignment of its
+/// rows in a buffer; `None` past its planes. The depth-stencil formats
+/// with a stencil (DXGI 19-22, 44-47) have two planes, as on PC: the depth
+/// as `R32_TYPELESS` and the stencil as `R8_TYPELESS`, each with rows
+/// aligned to 512 bytes. Every other format has one plane, rows aligned to
+/// 256 bytes.
+fn copy_plane(format: u32, plane: u32) -> Option<(u32, u64)> {
+    const R32_TYPELESS: u32 = 39;
+    const R8_TYPELESS: u32 = 60;
+    match (matches!(format, 19..=22 | 44..=47), plane) {
+        (true, 0) => Some((R32_TYPELESS, 512)),
+        (true, 1) => Some((R8_TYPELESS, 512)),
+        (false, 0) => Some((format, 256)),
+        _ => None,
+    }
+}
+
 /// One subresource's size in an upload buffer: footprint (offset 0), rows
-/// and bytes per row. Planes of depth-stencil formats are not told apart.
+/// and bytes per row. Subresources are numbered as on PC: level fastest,
+/// then array slice, then plane ([`copy_plane`]). `None` past the last or
+/// for sizes that do not fit.
 fn subresource(desc: &ResourceDesc, index: u32) -> Option<(PlacedFootprint, u32, u64)> {
     const PITCH: u64 = 256;
     if desc.dimension == BUFFER {
@@ -774,7 +807,7 @@ fn subresource(desc: &ResourceDesc, index: u32) -> Option<(PlacedFootprint, u32,
             width: u32::try_from(desc.width).ok()?,
             height: 1,
             depth: 1,
-            row_pitch: u32::try_from(desc.width.next_multiple_of(PITCH)).ok()?,
+            row_pitch: u32::try_from(desc.width.checked_next_multiple_of(PITCH)?).ok()?,
         };
         return (index == 0).then_some((footprint, 1, desc.width));
     }
@@ -784,34 +817,49 @@ fn subresource(desc: &ResourceDesc, index: u32) -> Option<(PlacedFootprint, u32,
     } else {
         u32::from(desc.depth_or_array_size).max(1)
     };
-    let (mip, slice) = (index % mips, index / mips);
-    if slice >= slices {
-        return None;
-    }
-    let (element, block) = element(desc.format)?;
-    let width = (desc.width >> mip).max(1).next_multiple_of(block);
-    let height = (u64::from(desc.height) >> mip)
-        .max(1)
-        .next_multiple_of(block);
+    let (mip, plane) = (index % mips, index / mips / slices);
+    let (format, row_alignment) = copy_plane(desc.format, plane)?;
+    let (element, wide, high) = texel_block(format)?;
+    // (A level past the size's bits is one texel: no shift overflows.)
+    let width = desc.width.checked_shr(mip).unwrap_or(0).max(1).checked_next_multiple_of(wide)?;
+    let height = u64::from(desc.height).checked_shr(mip).unwrap_or(0).max(1).checked_next_multiple_of(high)?;
     let depth = if desc.dimension == TEXTURE_3D {
-        (u32::from(desc.depth_or_array_size) >> mip).max(1)
+        u32::from(desc.depth_or_array_size).checked_shr(mip).unwrap_or(0).max(1)
     } else {
         1
     };
-    let row_size = width / block * element;
+    let row_size = (width / wide).checked_mul(element)?;
     let footprint = PlacedFootprint {
         offset: 0,
-        format: desc.format,
+        format,
         width: u32::try_from(width).ok()?,
         height: u32::try_from(height).ok()?,
         depth,
-        row_pitch: u32::try_from(row_size.next_multiple_of(PITCH)).ok()?,
+        row_pitch: u32::try_from(row_size.checked_next_multiple_of(row_alignment)?).ok()?,
     };
-    Some((footprint, u32::try_from(height / block).ok()?, row_size))
+    Some((footprint, u32::try_from(height / high).ok()?, row_size))
+}
+
+/// Where subresource footprint `one` (offset 0, `rows` rows of
+/// `row_size` bytes) goes after `end` bytes of those before it, from
+/// buffer offset `base`: its offset, 512-byte aligned from `base` (not
+/// absolutely: `base` is the caller's), and the bytes up to its end from
+/// `base`. `None` if either does not fit in 64 bits.
+fn place_after(end: u64, base: u64, one: &PlacedFootprint, rows: u32, row_size: u64) -> Option<(u64, u64)> {
+    const PLACEMENT: u64 = 512;
+    let from_base = end.checked_next_multiple_of(PLACEMENT)?;
+    let lines = u64::from(rows).checked_mul(u64::from(one.depth))?;
+    let span = u64::from(one.row_pitch).checked_mul(lines.saturating_sub(1))?.checked_add(row_size)?;
+    let new_end = from_base.checked_add(span)?;
+    // The whole of it must be addressable from `base`.
+    base.checked_add(new_end)?;
+    Some((base + from_base, new_end))
 }
 
 /// Device method: where each subresource goes in an upload buffer, rows
-/// 256-byte and subresources 512-byte aligned, as on PC. Unknown sizes give
+/// 256-byte (512 for the planes of depth-stencil formats) and subresources
+/// 512-byte aligned from the caller's base offset, as on PC. Unknown sizes,
+/// sizes that overflow, and every subresource after the first such give
 /// the documented all-ones values.
 pub(crate) extern "system" fn copyable_footprints(
     _: This,
@@ -824,21 +872,21 @@ pub(crate) extern "system" fn copyable_footprints(
     row_sizes: *mut u64,
     total: *mut u64,
 ) {
-    const PLACEMENT: u64 = 512;
     // SAFETY: the title passes a description (null is tolerated).
     let desc = unsafe { desc.as_ref() };
-    let mut end = base;
+    // Bytes from `base` to the end of the last subresource placed.
+    let mut end = 0u64;
     let mut known = desc.is_some();
     for i in 0..count {
-        let one = desc.and_then(|d| subresource(d, first + i));
+        let one = desc.filter(|_| known).and_then(|d| {
+            let (mut footprint, row_count, row_size) = subresource(d, first.checked_add(i)?)?;
+            let (offset, new_end) = place_after(end, base, &footprint, row_count, row_size)?;
+            footprint.offset = offset;
+            end = new_end;
+            Some((footprint, row_count, row_size))
+        });
         let (layout, row_count, row_size) = match one {
-            Some((mut footprint, row_count, row_size)) => {
-                footprint.offset = end.next_multiple_of(PLACEMENT);
-                let pitch = u64::from(footprint.row_pitch);
-                let lines = u64::from(row_count) * u64::from(footprint.depth);
-                end = footprint.offset + pitch * lines.saturating_sub(1) + row_size;
-                (footprint, row_count, row_size)
-            }
+            Some(placed) => placed,
             None => {
                 known = false;
                 (NO_FOOTPRINT, u32::MAX, u64::MAX)
@@ -863,7 +911,7 @@ pub(crate) extern "system" fn copyable_footprints(
     }
     if !total.is_null() {
         // SAFETY: checked non-null.
-        unsafe { total.write(if known { end - base } else { u64::MAX }) };
+        unsafe { total.write(if known { end } else { u64::MAX }) };
     }
 }
 
@@ -4498,5 +4546,131 @@ mod resource_desc1_tests {
             );
             assert!(placed_out.is_null());
         }
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::*;
+
+    fn texture_2d(format: u32, width: u64, height: u32, mips: u16, layers: u16) -> ResourceDesc {
+        ResourceDesc {
+            dimension: 3,
+            alignment: 0,
+            width,
+            height,
+            depth_or_array_size: layers,
+            mip_levels: mips,
+            format,
+            sample_count: 1,
+            sample_quality: 0,
+            layout: 0,
+            flags: 0,
+        }
+    }
+
+    /// The outputs of [`copyable_footprints`] for `count` subresources.
+    fn footprints(
+        desc: &ResourceDesc,
+        first: u32,
+        count: usize,
+        base: u64,
+    ) -> (Vec<PlacedFootprint>, Vec<u32>, Vec<u64>, u64) {
+        let (mut layouts, mut rows, mut sizes, mut total) =
+            (vec![NO_FOOTPRINT; count], vec![0u32; count], vec![0u64; count], 0u64);
+        copyable_footprints(
+            std::ptr::null_mut(),
+            desc,
+            first,
+            count as u32,
+            base,
+            layouts.as_mut_ptr(),
+            rows.as_mut_ptr(),
+            sizes.as_mut_ptr(),
+            &mut total,
+        );
+        (layouts, rows, sizes, total)
+    }
+
+    #[test]
+    fn depth_and_stencil_are_two_planes_with_512_byte_rows() {
+        // D24_UNORM_S8_UINT, 16x8, one level, two slices: two depth
+        // subresources, then two stencil ones.
+        let desc = texture_2d(45, 16, 8, 1, 2);
+        let (layouts, rows, sizes, total) = footprints(&desc, 0, 4, 0);
+        assert_eq!(layouts.iter().map(|l| l.format).collect::<Vec<_>>(), [39, 39, 60, 60]);
+        assert!(layouts.iter().all(|l| l.row_pitch == 512));
+        assert_eq!(sizes, [64, 64, 16, 16]);
+        assert_eq!(rows, [8; 4]);
+        // Each 7 pitched rows and a last one: 3648 and 3600 bytes.
+        assert_eq!(layouts.iter().map(|l| l.offset).collect::<Vec<_>>(), [0, 4096, 8192, 12288]);
+        assert_eq!(total, 12288 + 7 * 512 + 16);
+        // No third plane, and a colour format has one.
+        assert!(subresource(&desc, 4).is_none());
+        assert!(subresource(&texture_2d(28, 16, 8, 1, 2), 2).is_none());
+        assert_eq!(subresource(&texture_2d(28, 16, 8, 1, 2), 1).map(|(f, ..)| (f.format, f.row_pitch)), Some((28, 256)));
+    }
+
+    #[test]
+    fn subresources_are_aligned_from_the_callers_base() {
+        // Two 1x1 RGBA8 slices from base 64: at 64 and 64 + 512, not at
+        // 512 and 1024; the total does not count the base.
+        let desc = texture_2d(28, 1, 1, 1, 2);
+        let (layouts, _, _, total) = footprints(&desc, 0, 2, 64);
+        assert_eq!((layouts[0].offset, layouts[1].offset), (64, 576));
+        assert_eq!(total, 516);
+        let (layouts, _, _, total) = footprints(&desc, 0, 2, 0);
+        assert_eq!((layouts[0].offset, layouts[1].offset, total), (0, 512, 516));
+    }
+
+    #[test]
+    fn packed_formats_store_two_texels_of_a_row_in_four_bytes() {
+        for format in [68, 69] {
+            for width in [6, 5] {
+                let (footprint, rows, row_size) = subresource(&texture_2d(format, width, 3, 1, 1), 0).unwrap();
+                assert_eq!((footprint.width, footprint.height, rows, row_size), (6, 3, 3, 12), "{format} {width}");
+                assert_eq!(footprint.row_pitch, 256);
+            }
+            let odd = PlacedFootprint { offset: 0, format, width: 5, height: 3, depth: 1, row_pitch: 256 };
+            assert_eq!(odd.bytes(), Some(2 * 256 + 12));
+            let (host, [bytes, row, lines, pitch]) = odd.host_rows().unwrap();
+            assert_eq!((host.row_pitch, bytes, row, lines, pitch), (256, 3 * 256, 12, 3, 256));
+        }
+    }
+
+    #[test]
+    fn sizes_past_64_bits_fail_closed_for_that_subresource_and_the_rest() {
+        let no = |layouts: &[PlacedFootprint], rows: &[u32], sizes: &[u64], from: usize| {
+            assert!(layouts[from..].iter().all(|l| *l == NO_FOOTPRINT));
+            assert!(rows[from..].iter().all(|&r| r == u32::MAX));
+            assert!(sizes[from..].iter().all(|&s| s == u64::MAX));
+        };
+        // The first fits just below the top; the second would wrap.
+        let small = texture_2d(28, 1, 1, 1, 3);
+        let (layouts, rows, sizes, total) = footprints(&small, 0, 3, u64::MAX - 255);
+        assert_eq!((layouts[0].offset, rows[0], sizes[0]), (u64::MAX - 255, 1, 4));
+        no(&layouts, &rows, &sizes, 1);
+        assert_eq!(total, u64::MAX);
+        // At the very top nothing fits.
+        let (layouts, rows, sizes, total) = footprints(&texture_2d(28, 1, 1, 1, 1), 0, 1, u64::MAX);
+        no(&layouts, &rows, &sizes, 0);
+        assert_eq!(total, u64::MAX);
+        // A volume whose first level's bytes overflow: its second level,
+        // which alone would fit, fails too.
+        let volume = ResourceDesc {
+            dimension: TEXTURE_3D,
+            width: 1 << 27,
+            height: 1 << 31,
+            depth_or_array_size: 32,
+            mip_levels: 2,
+            ..texture_2d(28, 0, 0, 0, 0)
+        };
+        let (layouts, rows, sizes, total) = footprints(&volume, 0, 2, 0);
+        no(&layouts, &rows, &sizes, 0);
+        assert_eq!(total, u64::MAX);
+        // A first index whose count wraps the subresource number.
+        let (layouts, rows, sizes, total) = footprints(&texture_2d(28, 1, 1, 1, 1), u32::MAX, 2, 0);
+        no(&layouts, &rows, &sizes, 0);
+        assert_eq!(total, u64::MAX);
     }
 }
