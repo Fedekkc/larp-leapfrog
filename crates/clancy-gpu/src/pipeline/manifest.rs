@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 82] = [
+const RUNTIME_ONLY: [&str; 83] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -114,6 +114,9 @@ const RUNTIME_ONLY: [&str; 82] = [
     // Whether our audio decoder threads flush denormal floats (`clancy_hle`'s
     // `audio`): no pipeline.
     "CLANCY_AUDIO_FTZ",
+    // Whether the title's game saves are written on a thread of ours
+    // (`clancy_hle`'s `xgamesave`): no pipeline.
+    "CLANCY_ASYNC_SAVES",
     "CLANCY_KEEP_DISPLAY_ON",
     "CLANCY_TITLE_GUARDS",
     // The input mapping and button prompts, and the mouse and driving knobs

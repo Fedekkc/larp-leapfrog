@@ -503,11 +503,15 @@ fn end() {
     // The cleanup on a thread of its own, for [`CLEANUP_DEADLINE`] at most: a step that waits
     // for ever (a lock a stuck thread keeps) no longer keeps the process alive; which step it
     // was is said.
-    let step = std::sync::Arc::new(Mutex::new("releasing the pads' triggers and rumble"));
+    let step = std::sync::Arc::new(Mutex::new("writing the game saves submitted last"));
     let at = step.clone();
     let (done, finished) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         clancy_tracy::thread_name("clancy: end cleanup");
+        // Updates the title submitted are written on a thread of ours
+        // (`CLANCY_ASYNC_SAVES`): written before the process ends.
+        super::xgamesave::wait_for_writes();
+        *at.lock().unwrap_or_else(|e| e.into_inner()) = "releasing the pads' triggers and rumble";
         // Release any stiff DualSense triggers and stop pad rumble before terminating.
         super::gameinput::shutdown();
         *at.lock().unwrap_or_else(|e| e.into_inner()) = "saving the pipeline cache";
