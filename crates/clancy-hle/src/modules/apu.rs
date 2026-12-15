@@ -195,7 +195,7 @@ unsafe impl Send for Job {}
 const DECODE_THREADS: usize = 4;
 
 /// `CLANCY_AUDIO_DECODE_THREAD=1`: commands (Opus decoding, rate conversion)
-/// run on [`DECODE_THREADS`] threads of ours (`THREAD_PRIORITY_HIGHEST`), not on
+/// run on [`DECODE_THREADS`] threads of ours ([`decode_priority`]), not on
 /// the title's mixer thread when it queues them; a stream's commands all go
 /// to one thread, in order, and results still come out in the order of
 /// their commands, "pending" until run, which the title polls for (or waits
@@ -230,22 +230,29 @@ fn decode_thread() -> bool {
     })
 }
 
+/// The decoder threads' priority: highest, above the title's ordinary
+/// threads like the hardware beside them; above normal on a `small`
+/// processor (`clancy_core::processors`), where four threads at highest
+/// took the few cores from the title's threads a frame waits on. The
+/// title's mixer, at time critical, still runs ahead of them.
+fn decode_priority(small: bool) -> i32 {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
+    if small { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_HIGHEST }
+}
+
 /// The decoder threads, started at the first command for them; none if
 /// none could be started.
 fn decoders() -> &'static [Sender<Job>] {
     static THREADS: OnceLock<Vec<Sender<Job>>> = OnceLock::new();
     THREADS.get_or_init(|| {
+        let priority = decode_priority(clancy_core::processors::small());
         (0..DECODE_THREADS)
             .filter_map(|i| {
                 let (send, receive) = channel::<Job>();
                 let spawned = std::thread::Builder::new().name(format!("clancy-apu-{i}")).spawn(move || {
-                    use windows_sys::Win32::System::Threading::{
-                        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
-                    };
-                    // Above the title's ordinary threads, like the
-                    // hardware beside them.
+                    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
                     // SAFETY: this thread's own pseudo handle.
-                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+                    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
                     for job in receive {
                         finish(job);
                     }
@@ -966,6 +973,12 @@ pub(crate) fn module() -> HleModule {
 mod tests {
     use super::*;
     use opus_pure::{Application, OpusEncoder};
+
+    #[test]
+    fn decoders_run_above_normal_on_a_small_processor_and_highest_elsewhere() {
+        assert_eq!(decode_priority(true), 1);
+        assert_eq!(decode_priority(false), 2);
+    }
 
     fn id(kind: u32, stream: u32) -> CommandId {
         CommandId {
