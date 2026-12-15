@@ -16205,7 +16205,9 @@ impl Host {
         }
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
-        let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
+        // A photo the title asked for (`capture::ask_photo`) is of this frame.
+        let photo = crate::capture::photo_due();
+        let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame) || photo;
         let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
         // The frame's colour without the interface (`crate::hudless`), taken once
         // per present so a copy is never left for a later frame. Shared between
@@ -16349,7 +16351,7 @@ impl Host {
                     crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
                 }
             }
-            let capture = crate::capture::wanted(frame)
+            let capture = (crate::capture::wanted(frame) || photo)
                 .then(|| {
                     if drawn {
                         to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -16395,7 +16397,12 @@ impl Host {
                 retire(panel);
             }
             if let Some((buffer, footprint)) = capture {
-                crate::capture::save_read_back(frame, &buffer, &footprint);
+                if photo {
+                    crate::capture::save_photo(&buffer, &footprint);
+                }
+                if crate::capture::wanted(frame) {
+                    crate::capture::save_read_back(frame, &buffer, &footprint);
+                }
             }
             {
                 let _zone = clancy_tracy::zone!("swap chain Present");

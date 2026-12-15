@@ -444,6 +444,106 @@ fn read_back_of(
     }
 }
 
+/// Photos the title asked for (its screenshot call: the photo mode's save), not yet taken.
+static PHOTOS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The title asked for a photo of the screen: the next presented frame is saved whole, as a PNG,
+/// in [`photo_folder`]. The folder, for the title's answer.
+pub fn ask_photo() -> PathBuf {
+    PHOTOS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    photo_folder()
+}
+
+/// Whether a photo is to be taken of the frame presented now (one asked for is taken).
+pub(crate) fn photo_due() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    PHOTOS.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_ok()
+}
+
+/// Where photos go: `CLANCY_PHOTOS`, else the user's Pictures\Clancy.
+pub fn photo_folder() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CLANCY_PHOTOS").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("."), PathBuf::from);
+    home.join("Pictures").join("Clancy")
+}
+
+/// The name of a photo taken now: the local date and time, then a count for photos of the same second.
+fn photo_path(folder: &std::path::Path) -> PathBuf {
+    let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+    // SAFETY: a plain query into a structure of ours.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    let stem = format!("Clancy {:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    (1..)
+        .map(|n| folder.join(if n == 1 { format!("{stem}.png") } else { format!("{stem} ({n}).png") }))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| folder.join(format!("{stem}.png")))
+}
+
+/// 8-bit RGB rows, each led by its filter byte, of `width` x `height` pixels of `rows` (`pitch`
+/// bytes apart) in `format`: 8-bit RGBA or BGRA, or 10-bit RGB (its top eight bits). `None` for
+/// another format.
+fn photo_rows(format: DXGI_FORMAT, width: u32, height: u32, pitch: usize, rows: &[u8]) -> Option<Vec<u8>> {
+    let pixel: fn(&[u8]) -> [u8; 3] = match format {
+        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => |p| [p[0], p[1], p[2]],
+        DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => |p| [p[2], p[1], p[0]],
+        DXGI_FORMAT_R10G10B10A2_UNORM => |p| {
+            let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+            [(v >> 2) as u8, (v >> 12) as u8, (v >> 22) as u8]
+        },
+        _ => return None,
+    };
+    let (w, h) = (width as usize, height as usize);
+    let mut raw = Vec::with_capacity((w * 3 + 1) * h);
+    for y in 0..h {
+        raw.push(0);
+        let row = &rows[y * pitch..][..w * 4];
+        for p in row.chunks_exact(4) {
+            raw.extend(pixel(p));
+        }
+    }
+    Some(raw)
+}
+
+/// Saves a photo read back by [`read_back`] whole, in [`photo_folder`], on a thread of its own.
+pub(crate) fn save_photo(buffer: &ID3D12Resource, footprint: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT) {
+    let f = footprint.Footprint;
+    let mut data = std::ptr::null_mut();
+    // SAFETY: the copy finished (every submission is waited for); the mapping spans the
+    // footprint's rows.
+    let raw = unsafe {
+        if buffer.Map(0, None, Some(&mut data)).is_err() {
+            tracing::warn!("photo: not saved; its copy could not be read");
+            return;
+        }
+        let rows = std::slice::from_raw_parts(data.cast::<u8>(), f.RowPitch as usize * f.Height as usize);
+        let raw = photo_rows(f.Format, f.Width, f.Height, f.RowPitch as usize, rows);
+        buffer.Unmap(0, None);
+        raw
+    };
+    let Some(raw) = raw else {
+        tracing::warn!(format = f.Format.0, "photo: not saved; the screen's format is not one a PNG is made of here");
+        return;
+    };
+    let (w, h) = (f.Width, f.Height);
+    let write = move || {
+        let folder = photo_folder();
+        if let Err(e) = std::fs::create_dir_all(&folder) {
+            tracing::warn!(error = %e, path = %folder.display(), "photo: not saved; the folder could not be made");
+            return;
+        }
+        let path = photo_path(&folder);
+        match std::fs::write(&path, png(w, h, &raw)) {
+            Ok(()) => tracing::info!(path = %path.display(), width = w, height = h, "photo: saved"),
+            Err(e) => tracing::warn!(error = %e, path = %path.display(), "photo: not saved"),
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("photo".into()).spawn(write) {
+        tracing::warn!(error = %e, "photo: not saved; no thread for it");
+    }
+}
+
 /// Saves a frame read back by [`read_back`] (8-bit color only).
 pub(crate) fn save_read_back(
     frame: u64,
@@ -1785,7 +1885,26 @@ mod probe_shape_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_capture_frames;
+    use super::*;
+
+    #[test]
+    fn a_photo_is_whole_rgb_rows_from_8_or_10_bit_pixels() {
+        // Two pixels a row, two rows, with padding after each row.
+        let rows = [10, 20, 30, 255, 40, 50, 60, 255, 0, 0, 1, 2, 3, 255, 4, 5, 6, 255, 0, 0];
+        let raw = photo_rows(DXGI_FORMAT_B8G8R8A8_UNORM, 2, 2, 10, &rows).unwrap();
+        assert_eq!(raw, [0, 30, 20, 10, 60, 50, 40, 0, 3, 2, 1, 6, 5, 4]);
+        let white = (1023u32 | 1023 << 10 | 1023 << 20 | 3 << 30).to_le_bytes();
+        assert_eq!(photo_rows(DXGI_FORMAT_R10G10B10A2_UNORM, 1, 1, 4, &white).unwrap(), [0, 255, 255, 255]);
+        assert!(photo_rows(DXGI_FORMAT_R16G16B16A16_FLOAT, 1, 1, 8, &[0; 8]).is_none());
+        let folder = std::env::temp_dir().join(format!("clancy-photo-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = photo_path(&folder);
+        std::fs::write(&first, b"x").unwrap();
+        let second = photo_path(&folder);
+        assert_ne!(first, second);
+        assert!(second.to_string_lossy().ends_with(" (2).png") || !second.to_string_lossy().contains(&*first.file_stem().unwrap().to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     #[test]
     fn parse_capture_frames_reads_a_padded_number_and_defaults_to_1() {

@@ -133,13 +133,28 @@ fn last_error() -> HRESULT {
     (0x8007_0000 | (code & 0xffff)) as i32
 }
 
-// shortcut: screenshots fail as if capture were unavailable. Taking one needs
-// a hook in the GPU side: the last presented frame read back as BGRA8 (size,
-// row pitch, bytes) on request, e.g. `clancy_gpu::last_frame() ->
-// Option<Frame>`, copied from the back buffer after `PresentX`.
-extern "system" fn take_screenshot(_: This, _user: *const c_void, _result: *mut c_void) -> HRESULT {
-    tracing::debug!("screenshot: not taken");
-    NOT_SUPPORTED
+/// The longest local id of a screenshot, its terminating zero included (`localId`, the first
+/// member of the result).
+const LOCAL_ID: usize = 250;
+
+/// The title's screenshot (the photo mode's save, as the console's capture would take it): the
+/// next presented frame is saved as a PNG in the photo folder (`clancy_gpu::capture`), on PC
+/// where the console keeps its captures. Before, the call failed and the title said the photo
+/// could not be saved. The result's local id names the photo; no format is said, so a title
+/// that would read the capture back finds none to open.
+extern "system" fn take_screenshot(_: This, _user: *const c_void, result: *mut c_void) -> HRESULT {
+    let folder = clancy_gpu::capture::ask_photo();
+    if !result.is_null() {
+        let id = b"clancy-photo";
+        // SAFETY: the title's result, whose first member is a `LOCAL_ID`-byte text.
+        unsafe {
+            let out = result.cast::<u8>();
+            std::ptr::write_bytes(out, 0, LOCAL_ID);
+            std::ptr::copy_nonoverlapping(id.as_ptr(), out, id.len());
+        }
+    }
+    tracing::info!(folder = %folder.display(), "screenshot: the title's photo is saved from the next frame");
+    0
 }
 
 static HDR_VTABLE: Methods<5> = Methods([
@@ -159,11 +174,23 @@ static SHELL_VTABLE: Methods<6> = Methods([
     close_deferral as *const (),   // 0x28
 ]);
 
-static CAPTURE_VTABLE: Methods<6> = Methods([
+// The methods after the screenshot (reading a capture back among them) answer as not there, so
+// a title that goes on to them after a photo is told so instead of calling past the table.
+static CAPTURE_VTABLE: Methods<16> = Methods([
     missing::<0> as *const (),
     add_ref as *const (),
     add_ref as *const (),
     missing::<3> as *const (),    // 0x18 diagnostic screenshot
     missing::<4> as *const (),    // 0x20 diagnostic clip
     take_screenshot as *const (), // 0x28
+    missing::<6> as *const (),
+    missing::<7> as *const (),
+    missing::<8> as *const (),
+    missing::<9> as *const (),
+    missing::<10> as *const (),
+    missing::<11> as *const (),
+    missing::<12> as *const (),
+    missing::<13> as *const (),
+    missing::<14> as *const (),
+    missing::<15> as *const (),
 ]);
