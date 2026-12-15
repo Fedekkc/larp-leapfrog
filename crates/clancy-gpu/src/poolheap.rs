@@ -365,6 +365,13 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
         });
         if wait {
             crate::host::settle_now(crate::host::WHY_SYNC);
+            // The memory of the targets the title let go of is freed once what used them has
+            // landed, a moment after the settle: a heap made before that is made over the
+            // budget, and the system puts it in the PC's memory, where it stays. An upscaler
+            // mode change at 12.5 of a 13.3 GB budget (RX 7800 XT, native to 0.77) made the new
+            // layout's 1.6 GB heap there: the frame went from 7 ms on the GPU to 60-78, 6 fps,
+            // for the rest of the run, with the card later at 11.4 GB of 15.4.
+            crate::cardmem::await_frees();
             if let Some(s) = state().as_mut() {
                 s.settled = placement;
             }
@@ -706,6 +713,8 @@ fn lay_out(
     };
     let mut heaps: Vec<ID3D12Heap> = Vec::new();
     let mut held = 0u64;
+    // Of `held`, the heaps made here (not spares).
+    let mut made_now = 0u64;
     for (n, there) in placed.iter().enumerate() {
         let top = there.iter().map(|p| p.1).max().unwrap_or(0).max(PAGE as u64).next_multiple_of(PAGE as u64);
         let alignment = there.iter().map(|p| ones[p.2].alignment).max().unwrap_or(PAGE as u64);
@@ -746,6 +755,20 @@ fn lay_out(
             );
             spares.clear();
         }
+        // Past the budget the system places the heap in the PC's memory and the frames wait for
+        // the card from then on ([`crate::cardmem::await_frees`] is what keeps a mode change
+        // under it): said, so a log with slow frames after a change shows why.
+        if let Some(f) = crate::cardmem::figures()
+            && f.used.saturating_add(made_now).saturating_add(desc.SizeInBytes) > f.budget
+        {
+            tracing::warn!(
+                used_mb = (f.used + made_now) >> 20,
+                budget_mb = f.budget >> 20,
+                need_mb = desc.SizeInBytes >> 20,
+                "alias pool: a heap made past the card's budget: the system may keep it in the PC's memory, and the \
+                 frames then wait for the card until the title is started again"
+            );
+        }
         let mut heap: Option<ID3D12Heap> = None;
         // SAFETY: plain creation.
         let made = unsafe { host.device.CreateHeap(&desc, &mut heap) };
@@ -768,6 +791,7 @@ fn lay_out(
         }
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
         held += desc.SizeInBytes;
+        made_now += desc.SizeInBytes;
         heaps.push(heap);
     }
     COUNT[LAID_OUT].fetch_add(1, Relaxed);

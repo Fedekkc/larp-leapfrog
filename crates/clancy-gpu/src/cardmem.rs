@@ -244,6 +244,63 @@ pub(crate) fn figures() -> Option<Figures> {
     look().0
 }
 
+/// How long [`await_frees`] waits at most.
+const FREES_MOST: Duration = Duration::from_millis(1500);
+/// Between two of [`await_frees`]'s readings.
+const FREES_STEP: Duration = Duration::from_millis(20);
+/// A fall smaller than this between two readings is the use standing.
+const FREES_STEADY: u64 = 16 << 20;
+/// The readings in a row the use stands for before [`await_frees`] stops.
+const FREES_STEADY_READS: usize = 3;
+
+/// After a settle at a change of the alias pool's layout (`crate::poolheap`): waits, up to
+/// [`FREES_MOST`], while the card's own memory in use still falls (the targets the title let go
+/// of, freed once what used them landed), then has the next [`figures`] look again, so what is
+/// made next is weighed and made with them gone. Says what it waited for when the use fell.
+pub(crate) fn await_frees() {
+    let Some(host) = crate::host::host_if_initialized() else {
+        return;
+    };
+    let start = Instant::now();
+    let most = (FREES_MOST.as_millis() / FREES_STEP.as_millis()) as usize;
+    let read = || host.video_memory().map(|[_, used, ..]| used);
+    let mut first = true;
+    let waited = settle_reads(
+        || {
+            if !std::mem::take(&mut first) {
+                std::thread::sleep(FREES_STEP);
+            }
+            read()
+        },
+        most,
+    );
+    LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).at = None;
+    if let Some((from, to, _)) = waited
+        && to.saturating_add(FREES_STEADY) < from
+    {
+        tracing::info!(
+            from_mb = from >> 20,
+            to_mb = to >> 20,
+            ms = start.elapsed().as_millis() as u64,
+            "card memory: waited at a change of the alias pool's layout for the targets let go of to be freed"
+        );
+    }
+}
+
+/// Reads the use with `read` (up to `most` readings) until it stands for [`FREES_STEADY_READS`]
+/// readings in a row: the first reading, the last and the readings taken. `None`: no figures.
+fn settle_reads(mut read: impl FnMut() -> Option<u64>, most: usize) -> Option<(u64, u64, usize)> {
+    let first = read()?;
+    let (mut last, mut reads, mut standing) = (first, 1, 0);
+    while reads < most.max(1) && standing < FREES_STEADY_READS {
+        let Some(now) = read() else { break };
+        reads += 1;
+        standing = if now.saturating_add(FREES_STEADY) < last { 0 } else { standing + 1 };
+        last = now;
+    }
+    Some((first, last, reads))
+}
+
 /// The texture detail the player asked for (`clancy_game` `settings.rs`
 /// `Target::TextureDetail`): how many levels below the title's choice every
 /// streamed texture is asked for, 0 to 2. The title's own band choice is
@@ -695,6 +752,25 @@ pub(crate) fn apart_fits(bytes: u64) -> bool {
 
 fn fits_apart(f: Figures, bytes: u64, stream_left: u64) -> bool {
     f.used.saturating_add(bytes).saturating_add(stream_left).saturating_add(APART_SLACK) <= f.target()
+}
+
+#[test]
+fn the_wait_for_frees_ends_when_the_use_stands_or_at_its_most() {
+    const MB: u64 = 1 << 20;
+    let run = |seq: &[u64], most: usize| {
+        let mut it = seq.iter().map(|&mb| mb * MB);
+        settle_reads(|| it.next(), most).map(|(a, b, n)| (a / MB, b / MB, n))
+    };
+    // The old targets freed over three readings, then the use stands three in a row.
+    assert_eq!(run(&[12555, 11800, 10400, 9400, 9405, 9398, 9401, 9000], 75), Some((12555, 9401, 7)));
+    // Standing from the start: four readings.
+    assert_eq!(run(&[9000, 9000, 9000, 9000, 1], 75), Some((9000, 9000, 4)));
+    // Still falling at the most.
+    assert_eq!(run(&[9000, 8000, 7000, 6000, 5000], 3), Some((9000, 7000, 3)));
+    // The readings end: what was read.
+    assert_eq!(run(&[9000, 8000], 75), Some((9000, 8000, 2)));
+    // No figures.
+    assert_eq!(run(&[], 75), None);
 }
 
 #[test]
