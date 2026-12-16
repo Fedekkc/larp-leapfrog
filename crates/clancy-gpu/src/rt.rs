@@ -2948,8 +2948,9 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
         };
         // The destination was placed for the size read above, under another lock: a source
         // built again since (another size, or no longer compactable) would have the card write
-        // its own compacted size past it.
-        if compact.is_some() && (!from.compactable || from.compacted_size() != compact) {
+        // its own compacted size past it. A smaller size still fits the range: an update landing
+        // between the two reads may shrink it, and that structure is kept.
+        if compact.is_some() && (!from.compactable || from.compacted_size().map_or(true, |n| Some(n) > compact)) {
             C[C_COMPACT_CHANGED].fetch_add(1, Ordering::Relaxed);
             gone(m, dest);
             return;
