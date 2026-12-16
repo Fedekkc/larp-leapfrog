@@ -93,6 +93,36 @@ struct Place {
     desc: D3D12_RESOURCE_DESC,
 }
 
+/// What a layout's heaps wait for before a layout of a later placement is laid out in them
+/// ([`reuse`]): the members laid out in them that have not ended yet (address and object), and
+/// the last serial of the order of lists (`crate::descriptor::stage::list_watermark`) when the
+/// last of the others ended ([`gone`]). A list made live at or before that serial may have named
+/// a member before it ended and not have run yet; one made live after cannot (the title had let
+/// the member go), so it does not hold the heaps back.
+#[derive(Clone, Default)]
+struct LetGo {
+    left: HashMap<usize, usize>,
+    stamp: u64,
+}
+
+impl LetGo {
+    /// `object` at `address` ended at serial `serial`: whether it was one of [`LetGo::left`].
+    fn ended(&mut self, address: usize, object: usize, serial: u64) -> bool {
+        if self.left.get(&address) != Some(&object) {
+            return false;
+        }
+        self.left.remove(&address);
+        self.stamp = self.stamp.max(serial);
+        true
+    }
+
+    /// Whether the heaps may be laid out in now, the oldest live list's serial `oldest`: every
+    /// member ended, and no list live when the last one did is live still ([`free_of_lists`]).
+    fn free(&self, oldest: u64) -> bool {
+        self.left.is_empty() && free_of_lists(self.stamp, oldest)
+    }
+}
+
 /// A reservation's layout.
 struct Layout {
     /// Each member with memory of its own (the automatic way chose it: no heaps, no places).
@@ -103,6 +133,8 @@ struct Layout {
     placement: u64,
     heaps: Vec<ID3D12Heap>,
     places: HashMap<usize, Place>,
+    /// What its heaps wait for as spares.
+    let_go: LetGo,
 }
 
 #[derive(Default)]
@@ -115,10 +147,8 @@ struct State {
     refused: Vec<(usize, usize, u64)>,
     /// The heaps of layouts the title let go, newest last, at most
     /// [`SPARES`], for the next layout to be laid out in ([`reuse`]), each
-    /// with the last serial of the order of lists when it became one
-    /// (`crate::descriptor::stage::list_watermark`): taken only once no
-    /// list live then is live still ([`free_of_lists`]).
-    spares: Vec<(ID3D12Heap, u64)>,
+    /// with what it waits for ([`LetGo`]).
+    spares: Vec<(ID3D12Heap, LetGo)>,
     /// The placement the card was last waited for before a spare was taken.
     settled: u64,
 }
@@ -148,8 +178,8 @@ const REFUSED: usize = 7;
 /// before one was ([`reuse`]).
 const REUSED: usize = 8;
 const SETTLED: usize = 9;
-/// Layouts that found a spare large enough that a list live when it
-/// became one was live still: not laid out in it ([`free_of_lists`]).
+/// Heaps of a layout that found a spare large enough that still waited
+/// ([`LetGo::free`]): made anew.
 const HELD_BACK: usize = 10;
 const COUNTS: usize = 11;
 static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
@@ -193,8 +223,8 @@ fn keeps_apart(own: u64, most: u64, used: u64, budget: u64) -> bool {
 /// the old objects are the title's no more, and the card is waited for
 /// once before a spare is taken, so nothing in flight still reads them;
 /// a list recorded before and not submitted yet could, so a spare is taken
-/// only once no list live when it became one is live still
-/// ([`free_of_lists`]), else a heap is made anew for that layout.
+/// only once its members have ended and no list live when the last one did
+/// is live still ([`LetGo`]), else a heap is made anew for that heap.
 /// Measured (reuse1): four mode changes held the pool at 1.1 GB (the
 /// first native heap taken each time) and the frame came back to 22-26
 /// fps after each, where without it native came back at 4 fps.
@@ -261,12 +291,13 @@ pub(crate) fn take_to_init() -> Vec<(windows::Win32::Graphics::Direct3D12::ID3D1
 /// placements (a mode and back finds the heap of the size it needs).
 const SPARES: usize = 3;
 
-/// Whether a spare that became one at serial `stamp` of the order of lists may be laid out in
-/// now, the oldest live list's serial `oldest` (`crate::descriptor::stage::list_watermark`): no
-/// list live then is live still. Such a list, recorded before the title let the old layout go
-/// and not run yet (or running), may still name its objects, which a new layout's would
-/// overlap: the card waited for once ([`place`]) runs only what was submitted. As the staged
-/// views' order (`crate::descriptor::stage`, what ended at or after a live list's serial waits).
+/// Whether a spare whose members' last ended at serial `stamp` of the order of lists may be
+/// laid out in now, the oldest live list's serial `oldest`
+/// (`crate::descriptor::stage::list_watermark`): no list live then is live still. Such a list,
+/// recorded before the title let the old members go and not run yet (or running), may still
+/// name them, and a new layout's would overlap them: the card waited for once ([`place`]) runs
+/// only what was submitted. As the staged views' order (`crate::descriptor::stage`, what ended
+/// at or after a live list's serial waits).
 fn free_of_lists(stamp: u64, oldest: u64) -> bool {
     stamp < oldest
 }
@@ -304,11 +335,26 @@ pub(crate) fn alive() -> [usize; 4] {
 }
 
 /// `object` at `address` ended.
+///
+/// The layouts and spares it was laid out in take the serial of the order of lists now
+/// ([`LetGo`]), read under the pool's lock (the order of lists' lock is taken inside it, never
+/// the other way round): a list made live after this read cannot have named the object, which
+/// the title has let go already.
 pub(crate) fn gone(object: usize, address: usize) {
     let mut g = state();
     let Some(s) = g.as_mut() else { return };
     if s.members.get(&address).is_some_and(|m| m.object == object) {
         s.members.remove(&address);
+    }
+    let named = |l: &LetGo| l.left.get(&address) == Some(&object);
+    if s.layouts.iter().any(|l| named(&l.let_go)) || s.spares.iter().any(|(_, l)| named(l)) {
+        let (serial, _) = crate::descriptor::stage::list_watermark();
+        for l in &mut s.layouts {
+            l.let_go.ended(address, object, serial);
+        }
+        for (_, l) in &mut s.spares {
+            l.ended(address, object, serial);
+        }
     }
 }
 
@@ -416,10 +462,11 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
             COUNT[SETTLED].fetch_add(1, Relaxed);
         }
     }
-    // (Read before the pool's lock: the order of lists has a lock of its own.)
-    let (serial, oldest) = if reuse() { crate::descriptor::stage::list_watermark() } else { (0, 0) };
     let mut g = state();
     let s = g.as_mut()?;
+    // (Under the pool's lock, as [`gone`] reads it: no member ends between this read and the
+    // spares' look.)
+    let oldest = if reuse() { crate::descriptor::stage::list_watermark().1 } else { 0 };
     if !s.layouts.iter().any(|l| l.range == range && l.placement == placement) {
         // The layouts of placements before this one go, and of reservations
         // the title freed: their heaps stay with what is still placed in
@@ -429,7 +476,10 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
             std::mem::take(&mut s.layouts).into_iter().partition(|l| l.placement == placement && live.contains(&l.range));
         s.layouts = keep;
         if reuse() {
-            s.spares.extend(gone.into_iter().flat_map(|l| l.heaps).map(|h| (h, serial)));
+            s.spares.extend(gone.into_iter().flat_map(|l| {
+                let let_go = l.let_go;
+                l.heaps.into_iter().map(move |h| (h, let_go.clone()))
+            }));
             let extra = s.spares.len().saturating_sub(SPARES);
             s.spares.drain(..extra);
         }
@@ -527,7 +577,7 @@ fn lay_out(
     members: &BTreeMap<usize, Member>,
     range: (usize, usize),
     placement: u64,
-    spares: &mut Vec<(ID3D12Heap, u64)>,
+    spares: &mut Vec<(ID3D12Heap, LetGo)>,
     oldest: u64,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
@@ -750,7 +800,14 @@ fn lay_out(
             crate::cardmem::figures().map_or(crate::cardmem::APART_SLACK, crate::cardmem::apart_slack) >> 20,
         );
         if apart {
-            return Ok(Layout { apart: true, range, placement, heaps: Vec::new(), places: HashMap::new() });
+            return Ok(Layout {
+                apart: true,
+                range,
+                placement,
+                heaps: Vec::new(),
+                places: HashMap::new(),
+                let_go: LetGo::default(),
+            });
         }
     }
     let flags: [D3D12_HEAP_FLAGS; 3] = if one_heap {
@@ -782,15 +839,19 @@ fn lay_out(
                 (d.SizeInBytes, d.Alignment, d.Flags)
             })
             .collect();
-        let free: Vec<usize> = (0..spares.len()).filter(|&i| free_of_lists(spares[i].1, oldest)).collect();
+        let free: Vec<usize> = (0..spares.len()).filter(|&i| spares[i].1.free(oldest)).collect();
         let taken = best_spare(&free.iter().map(|&i| of_spares[i]).collect::<Vec<_>>(), &desc).map(|j| free[j]);
         if taken.is_none() && best_spare(&of_spares, &desc).is_some() {
             COUNT[HELD_BACK].fetch_add(1, Relaxed);
-            tracing::info!(
-                need_mb = desc.SizeInBytes >> 20,
-                "alias pool: a spare heap large enough is held back, a list recorded before its layout was let go \
-                 has not run yet: a heap is made for this layout"
-            );
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                tracing::info!(
+                    need_mb = desc.SizeInBytes >> 20,
+                    "alias pool: a spare heap large enough is held back, a member of its layout has not ended \
+                     or a list live when the last one did has not run yet: a heap is made for this layout (said \
+                     once; counted in the diagnostics line)"
+                )
+            });
         }
         if let Some(i) = taken {
             let (heap, _) = spares.remove(i);
@@ -800,18 +861,22 @@ fn lay_out(
             heaps.push(heap);
             continue;
         }
-        // No spare is large enough: the spares go before a heap is made (they are let go once
-        // nothing placed in them is left). Kept beside the new heap, a mode change from a small
-        // layout to a larger one (an upscaler mode to native, RX 7800 XT) held both, and the frame
-        // stayed at 4-5 fps on the new one, also when it was taken again later (26-27 fps with
-        // `CLANCY_ALIAS_REUSE=0`, which never keeps them).
-        if !spares.is_empty() {
+        // No spare of this heap's kind is large enough, or free: those go before a heap is made
+        // (they are let go once nothing placed in them is left). Kept beside the new heap, a mode
+        // change from a small layout to a larger one (an upscaler mode to native, RX 7800 XT) held
+        // both, and the frame stayed at 4-5 fps on the new one, also when it was taken again
+        // later (26-27 fps with `CLANCY_ALIAS_REUSE=0`, which never keeps them). Spares of the
+        // other kinds stay for this layout's other heaps.
+        let mine = of_spares.iter().filter(|d| d.2 == desc.Flags).count();
+        if mine > 0 {
             tracing::info!(
-                spares = spares.len(),
+                spares = mine,
                 need_mb = desc.SizeInBytes >> 20,
-                "alias pool: no spare heap is large enough for this layout: the spares are let go before one is made"
+                "alias pool: no spare heap of its kind is large enough and free for this layout: they are let go \
+                 before one is made"
             );
-            spares.clear();
+            let mut kinds = of_spares.iter().map(|d| d.2);
+            spares.retain(|_| kinds.next() != Some(desc.Flags));
         }
         // Past the budget the system places the heap in the PC's memory and the frames wait for
         // the card from then on ([`crate::cardmem::await_frees`] is what keeps a mode change
@@ -872,7 +937,11 @@ fn lay_out(
         .enumerate()
         .map(|(i, o)| (o.address, Place { heap: o.heap, offset: offsets[i], desc: o.desc }))
         .collect();
-    Ok(Layout { apart: false, range, placement, heaps, places })
+    let let_go = LetGo {
+        left: ones.iter().filter_map(|o| members.get(&o.address).map(|m| (o.address, m.object))).collect(),
+        stamp: 0,
+    };
+    Ok(Layout { apart: false, range, placement, heaps, places, let_go })
 }
 
 /// The part of the smaller one's pages two members of the pool must share on
@@ -1063,14 +1132,34 @@ mod tests {
     }
 
     #[test]
-    fn a_spare_waits_for_the_lists_live_when_it_became_one() {
-        // Became a spare at serial 40: a list made live at 40 or before may still name its old
-        // objects.
+    fn a_spare_waits_for_the_lists_live_when_its_members_ended() {
+        // Ended at serial 40: a list made live at 40 or before may still name it.
         assert!(!free_of_lists(40, 40));
         assert!(!free_of_lists(40, 12));
         // Only lists made live after it are live (or none is: `u64::MAX`).
         assert!(free_of_lists(40, 41));
         assert!(free_of_lists(40, u64::MAX));
+    }
+
+    #[test]
+    fn a_spare_is_taken_while_a_list_recorded_after_the_let_go_is_live() {
+        // A layout of two members (address, object).
+        let mut l = LetGo { left: HashMap::from([(0x1000, 7), (0x2000, 8)]), stamp: 0 };
+        // A member still the title's: not free, whatever the lists.
+        assert!(!l.free(u64::MAX));
+        // Another object at an address ends: not one of the layout's.
+        assert!(!l.ended(0x1000, 9, 30));
+        assert!(l.ended(0x1000, 7, 30));
+        assert!(!l.free(u64::MAX));
+        // The last member ends with list 40 the last made live.
+        assert!(l.ended(0x2000, 8, 40));
+        assert!(!l.ended(0x2000, 8, 50));
+        assert_eq!(l.stamp, 40);
+        // List 40 (recorded before the let-go) still live: held.
+        assert!(!l.free(40));
+        // It has run; list 41, recorded after the let-go, is live (the title recording its
+        // next frame at the mode change): taken.
+        assert!(l.free(41));
     }
 }
 
