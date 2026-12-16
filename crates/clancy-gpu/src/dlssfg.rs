@@ -1663,7 +1663,7 @@ impl Presenting {
 
     /// Shows one of our pictures: put into the swap chain's buffer on a
     /// list of ours, with the planes over it, then presented.
-    fn show(&mut self, host: &Host, shown: Shown) {
+    fn show(&mut self, host: &Host, shown: Shown, reflex: Option<&mut crate::reflex::Present>) {
         let Some(pictures) = self.pictures.clone() else { return };
         let source = match shown {
             Shown::Kept => &pictures.kept,
@@ -1734,7 +1734,7 @@ impl Presenting {
             self.retire(Box::new(panel));
         }
         if ran {
-            self.present();
+            self.present(reflex);
             // The first generated picture is counted when the card has made it
             // (`ShownMeter::anchored`), where the pacer waits for that.
             if !(shown == Shown::Generated(0) && pace_from_made()) {
@@ -1743,10 +1743,19 @@ impl Presenting {
         }
     }
 
-    fn present(&self) {
+    fn present(&self, mut reflex: Option<&mut crate::reflex::Present>) {
         let _zone = clancy_tracy::zone!("frame generation: swap chain Present");
+        if let Some(r) = reflex.as_deref_mut() {
+            r.swap_start();
+        }
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        if crate::host::presented(unsafe { self.swap_chain.Present(crate::host::present_interval(), crate::host::present_flags()) }) {
+        let ok = crate::host::presented(unsafe {
+            self.swap_chain.Present(crate::host::present_interval(), crate::host::present_flags())
+        });
+        if let Some(r) = reflex {
+            r.swap_end();
+        }
+        if ok {
             PRESENTED.fetch_add(1, Relaxed);
         }
     }
@@ -1763,7 +1772,7 @@ impl Presenting {
                 }
                 Shown::Kept => {
                     LATE.fetch_add(1, Relaxed);
-                    self.show(host, Shown::Kept);
+                    self.show(host, Shown::Kept, None);
                 }
             }
         }
@@ -2353,6 +2362,7 @@ pub(crate) fn present(
     window: [u32; 2],
     format: DXGI_FORMAT,
     plain: bool,
+    reflex: &mut crate::reflex::Present,
 ) -> bool {
     if crate::xefg::presents() {
         // Intel's swap chain generates (`crate::xefg`): one generator at a time.
@@ -2635,6 +2645,9 @@ pub(crate) fn present(
         );
         return aside(p, failed);
     }
+    if reflex.is_active() {
+        reflex.submit_end();
+    }
     if feature.is_none() || failure.is_some() {
         failed.fetch_add(1, Relaxed);
         if let Some(why) = failure {
@@ -2663,7 +2676,7 @@ pub(crate) fn present(
         // The title's picture is in ours: shown from there, once.
         p.anew = true;
         p.earlier = None;
-        p.show(host, Shown::Kept);
+        p.show(host, Shown::Kept, reflex.is_active().then_some(reflex));
         return true;
     }
     p.failures = 0;
@@ -2675,12 +2688,12 @@ pub(crate) fn present(
     // generated and shown by it, paced by its own thread: the title's own
     // picture is presented now and nothing waits for the pacer.
     if generator == Generator::Fsr && crate::fsrfg::proxy() {
-        p.show(host, Shown::Kept);
+        p.show(host, Shown::Kept, None);
         return true;
     }
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
-    p.show(host, Shown::Generated(0));
+    p.show(host, Shown::Generated(0), reflex.is_active().then_some(reflex));
     // The steps start when the card has made that picture (`pacer`).
     p.anchor = pace_from_made().then_some((p.sent, now));
     let step = p.interval / (each + 1);
@@ -2952,7 +2965,7 @@ fn pacer() {
                         if skipped != 0 { DROPPED.fetch_add(skipped, Relaxed); }
                         let _zone = clancy_tracy::zone!("frame generation: show a waiting picture");
                         p.meter.skipped += skipped;
-                        p.show(host, shown);
+                        p.show(host, shown, None);
                     }
                     presenting
                 }

@@ -17092,6 +17092,7 @@ impl Host {
         shown: &crate::resource::HostTexture,
         over: &[std::sync::Arc<crate::resource::HostTexture>],
         frame: u64,
+        reflex: &mut crate::reflex::Present,
     ) -> Option<bool> {
         let _zone = clancy_tracy::zone!("present: copy and Present");
         let texture = &shown.texture;
@@ -17238,6 +17239,7 @@ impl Host {
                 [width, height],
                 format,
                 read_now,
+                reflex,
             )
         {
             p.meter.frame(p.hwnd);
@@ -17401,6 +17403,9 @@ impl Host {
                     0
                 }
             };
+            if reflex.is_active() {
+                reflex.submit_end();
+            }
             #[cfg(feature = "diagnostics")]
             crate::passrec::rows_sent(rows, flown);
             if let Some(panel) = overlay {
@@ -17422,7 +17427,13 @@ impl Host {
                     crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
                 }
                 crate::xefg::before_present();
+                if reflex.is_active() {
+                    reflex.swap_start();
+                }
                 presented(p.swap_chain.Present(present_interval(), present_flags()));
+                if reflex.is_active() {
+                    reflex.swap_end();
+                }
                 crate::xefg::after_present();
                 if streamline {
                     crate::slfg::after_present();
