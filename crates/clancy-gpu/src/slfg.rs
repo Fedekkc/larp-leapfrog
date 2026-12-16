@@ -1011,6 +1011,12 @@ fn kept_limit(swapchain_buffers: u32) -> usize {
     (swapchain_buffers as usize).saturating_add(2)
 }
 
+/// Whether a Streamline DLSS-G call succeeded or returned the non-fatal
+/// out-of-VRAM warning (`RESULT_WARN_OUT_OF_VRAM`).
+fn dlssg_accepted(code: i32) -> bool {
+    code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM
+}
+
 fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size: [u32; 2]) {
     let Some(set_options) = functions.dlssg_set_options else { return };
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
@@ -1025,7 +1031,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         // SAFETY: a structure to fill, options informing the estimate.
         let code = functions.dlssg_get_state.map_or(-1, |get| unsafe { get(&viewport, &mut s, &options) });
         crate::mfg::try_unlock_loaded_providers();
-        let native_most = if code == 0 { s.num_frames_to_generate_max.clamp(1, 5) } else { 1 };
+        let native_most = if dlssg_accepted(code) { s.num_frames_to_generate_max.clamp(1, 5) } else { 1 };
         state.native_most = native_most;
         state.most = crate::mfg::effective_max_generated(native_most).clamp(1, 5);
         tracing::info!(most = state.most, native_most, code, "Streamline: DLSS Frame Generation: most frames generated to each on this card");
@@ -1056,7 +1062,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
     let was_on = state.on;
     let code = try_set(on, generated);
     tracing::info!(on, times = if on { generated + 1 } else { 1 }, code, result = abi::result_name(code), "Streamline: DLSS Frame Generation switched");
-    if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+    if dlssg_accepted(code) {
         if on && !was_on {
             crate::mfg::try_unlock_loaded_providers();
         }
@@ -1095,7 +1101,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
                 result = abi::result_name(code),
                 "Streamline: slDLSSGSetOptions stepped down generated frames"
             );
-            if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+            if dlssg_accepted(code) {
                 state.on = true;
                 state.generated = fallback;
                 state.most = state.most.min(fallback);
@@ -1126,7 +1132,7 @@ pub(crate) fn after_present() {
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
     // SAFETY: a structure to fill, no options.
     let code = unsafe { get_state(&viewport, &mut state, std::ptr::null()) };
-    if code != 0 {
+    if !dlssg_accepted(code) {
         return;
     }
     FG_PER.store(state.num_frames_actually_presented.max(1), Relaxed);
@@ -1321,5 +1327,13 @@ mod tests {
         assert!(!is_wine_rsync_mfg_noise(
             "sl.dlss_g: DLSS Frame Generation present failed"
         ));
+    }
+
+    #[test]
+    fn dlssg_accepted_allows_ok_and_vram_warning_only() {
+        assert!(dlssg_accepted(abi::RESULT_OK));
+        assert!(dlssg_accepted(abi::RESULT_WARN_OUT_OF_VRAM));
+        assert!(!dlssg_accepted(-1));
+        assert!(!dlssg_accepted(1));
     }
 }
