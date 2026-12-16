@@ -782,6 +782,11 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
+    /// Loop headers (of [`Self::counters`]) whose loop holds a whole-wave section
+    /// (`super::wave::sections`): a waterfall over the wave's values, which ends once each value
+    /// is served, at most once a value. [`Self::iteration_limit`] gives these the compute limit
+    /// in every stage.
+    wave_loops: HashSet<usize>,
     /// `CLANCY_LOOP_EXIT` ([`super::loop_exit`]): latches (IR blocks that only jump back to a
     /// counted header) whose one predecessor counted the iteration and folded the limit into
     /// its own exit branch ([`Self::folded_latch`]), with the count they carry back.
@@ -932,6 +937,25 @@ struct Span {
     /// What the loads wrote, with what a wave that did not run them holds instead: the
     /// register's old value for a VGPR (its lanes keep it), zero for a scalar.
     written: Vec<(Value, V)>,
+}
+
+/// The blocks of the natural loop of `header`: the header and every block that reaches one
+/// of its back edges' sources (`back(q)`: `q` is a predecessor of `header` behind it) without
+/// passing the header. Blocks `reachable` does not take are left out.
+fn loop_body(
+    blocks: &[crate::ir::Block],
+    header: usize,
+    back: impl Fn(usize) -> bool,
+    reachable: impl Fn(usize) -> bool,
+) -> HashSet<usize> {
+    let mut body = HashSet::from([header]);
+    let mut work: Vec<usize> = blocks[header].preds.iter().copied().filter(|&q| back(q)).collect();
+    while let Some(b) = work.pop() {
+        if reachable(b) && body.insert(b) {
+            work.extend(blocks[b].preds.iter().copied());
+        }
+    }
+    body
 }
 
 /// Iterations after which a loop is left (per entry into it), unless
@@ -3806,6 +3830,7 @@ impl<'a> Lower<'a> {
             section_out: HashSet::new(),
             code_table: None,
             counters: HashMap::new(),
+            wave_loops: HashSet::new(),
             latch_next: HashMap::new(),
             abort: None,
             rules: super::by_hash::current(),
@@ -4518,6 +4543,17 @@ impl<'a> Lower<'a> {
         }
         self.cur = self.s.entry;
         self.find_sections();
+        // loops that hold a whole-wave section (`wave_loops`), by the sections found once above
+        if !self.sections.is_empty() {
+            let headers: Vec<usize> = self.counters.keys().copied().collect();
+            for b in headers {
+                let back = |q: usize| self.block[q].is_some() && self.rpo[b] <= self.rpo[q];
+                let reachable = |q: usize| self.block[q].is_some();
+                if loop_body(&p.blocks, b, back, reachable).iter().any(|q| self.sections.contains_key(q)) {
+                    self.wave_loops.insert(b);
+                }
+            }
+        }
         self.inputs()?;
         if self.s.pixel && QUAD_MASK.get() {
             let position = self.s.inputs.iter().position(|e| e.kind == 3).expect("declared in `Lower::new`");
@@ -16216,7 +16252,7 @@ impl<'a> Lower<'a> {
                 let cond = if let Some(h) = self.folded_latch(b, taken, not_taken) {
                     let (ok, next) = self.count_ahead(h, pred::IULT);
                     if super::loop_report() {
-                        let over = self.over_limit(next);
+                        let over = self.over_limit(h, next);
                         let no = self.s.m.bool(false);
                         let stop = self.s.m.select(self.cur, cond, over, no);
                         self.report_limit(h, stop);
@@ -16292,7 +16328,7 @@ impl<'a> Lower<'a> {
     fn count_iteration(&mut self, to: usize, p: u8) -> V {
         let (over, next) = self.count_ahead(to, p);
         if super::loop_report() {
-            let stop = if p == pred::IUGE { over } else { self.over_limit(next) };
+            let stop = if p == pred::IUGE { over } else { self.over_limit(to, next) };
             self.report_limit(to, stop);
         }
         self.counters
@@ -16350,8 +16386,8 @@ impl<'a> Lower<'a> {
     }
 
     /// Whether count `next` is at or above the iteration limit, in the current block.
-    fn over_limit(&mut self, next: V) -> V {
-        let limit = self.iteration_limit();
+    fn over_limit(&mut self, to: usize, next: V) -> V {
+        let limit = self.iteration_limit(to);
         self.s.m.cmp(self.cur, pred::IUGE, next, limit)
     }
 
@@ -16362,13 +16398,13 @@ impl<'a> Lower<'a> {
         let (phi, _) = self.counters[&to];
         let one = self.s.m.i32(1);
         let next = self.s.m.bin(c, Bin::Add, phi, one);
-        let limit = self.iteration_limit();
+        let limit = self.iteration_limit(to);
         let over = self.s.m.cmp(c, p, next, limit);
         (over, next)
     }
 
-    /// The iteration limit of this program's loops, as a constant.
-    fn iteration_limit(&mut self) -> V {
+    /// The iteration limit of the loop headed by IR block `to`, as a constant.
+    fn iteration_limit(&mut self, to: usize) -> V {
         // Per stage unless the switch names one: a loop that never meets its
         // exit (a count read from a buffer the host has not got yet, say)
         // runs to the limit in every lane. A million iterations a pixel
@@ -16380,7 +16416,15 @@ impl<'a> Lower<'a> {
         // 14-25 frames in, in a minimap or shadow mesh draw; with every
         // loop cut at 64 it ran 90 frames. Raise them again once shaders
         // stop reading data that is not there yet.)
+        // A vertex or mesh lane the limit stops leaves without writing its vertex: the triangles
+        // that use it take a corner from nowhere (long slabs across the screen from distant
+        // burning trees, `MS_VS_OctaSLODWindFire` 63083c777948927a: a fire-heat waterfall of a
+        // round per fire record of the wave's cells, past 256 where many fires burn); a pixel
+        // lane is discarded (`PS_MapFires` 4af5fbd951bb410a, past 128 in a big fire: holes in
+        // its map). A loop holding a whole-wave section ends by its lanes' own values, so it
+        // gets the compute limit in every stage.
         let limit = match super::loop_limit() {
+            LOOP_LIMIT if self.wave_loops.contains(&to) => 1 << 12,
             LOOP_LIMIT if self.s.pixel => 1 << 7,
             LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
             LOOP_LIMIT => 1 << 12,
@@ -18705,5 +18749,26 @@ mod cube_least_level_tests {
                 "the least level picked (v14) reaches the sample, wave64 {wave64}:\n{high_listing}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod loop_body_tests {
+    use super::loop_body;
+    use crate::ir::{Block, Exit};
+
+    fn block(preds: &[usize]) -> Block {
+        Block { offset: 0, preds: preds.to_vec(), phis: Vec::new(), insts: Vec::new(), exit: Exit::End }
+    }
+
+    /// 0 -> 1 (header) -> 2 -> {3, 4}; 3 -> 1 (back edge); 4 leaves; 5 is
+    /// unreachable but jumps into the body: the loop is {1, 2, 3}.
+    #[test]
+    fn a_loop_is_its_header_and_what_reaches_its_back_edge() {
+        let blocks = [block(&[]), block(&[0, 3]), block(&[1, 5]), block(&[2]), block(&[2]), block(&[])];
+        let body = loop_body(&blocks, 1, |q| q == 3, |q| q != 5);
+        let mut got: Vec<usize> = body.into_iter().collect();
+        got.sort();
+        assert_eq!(got, [1, 2, 3]);
     }
 }
