@@ -88,6 +88,9 @@ pub(crate) struct Pending {
     used: AtomicU64,
     /// Queued in the first lane and not finished ([`FIRST_WAITING`]).
     first: AtomicBool,
+    /// One of its shaders draws the title's shadows, by its name
+    /// ([`Pending::draws_shadows`]); found at the first look.
+    shadow: OnceLock<bool>,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
@@ -143,6 +146,7 @@ impl Pending {
             base: None,
             used: AtomicU64::new(0),
             first: AtomicBool::new(false),
+            shadow: OnceLock::new(),
         }
     }
 
@@ -166,6 +170,7 @@ impl Pending {
             base: Some(base.clone()),
             used: AtomicU64::new(0),
             first: AtomicBool::new(false),
+            shadow: OnceLock::new(),
         }
     }
 
@@ -435,10 +440,21 @@ impl Pending {
     /// Whether what a draw or dispatch with it would have written can be
     /// lost for good when it is dropped ([`wait_lasting`]): a dispatch's
     /// results are read by later passes and frames, and the title's
-    /// decoration bake draws its characters' skin once, while it loads.
+    /// decoration bake draws its characters' skin once, while it loads, and
+    /// a far shadow cascade is drawn once and kept, so a caster skipped
+    /// there stays missing until the cascade is drawn again
+    /// ([`shadow_wait`]). A quad mask variant of a shadow pipeline is not:
+    /// its draw falls back to the base pipeline meanwhile.
     fn lasting(&self) -> bool {
         self.computes()
             || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+            || (self.base.is_none() && shadow_wait() && self.draws_shadows())
+    }
+
+    /// Whether one of its shaders draws the title's shadows: its name
+    /// ([`entry_name`]) has `Shadow` in it. Found once, at the first look.
+    fn draws_shadows(&self) -> bool {
+        *self.shadow.get_or_init(|| self.shaders.iter().any(|s| shadow_named(&s.container)))
     }
 
     /// Its shaders with the title's names for them, from their containers
@@ -554,9 +570,37 @@ pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, grap
     key_of_described(shaders, described.as_deref().unwrap_or(""))
 }
 
+/// Whether the title's name of the shader in `container` ([`entry_name`])
+/// says it draws shadows: cascaded, cached, local and tiled
+/// (`MS_VS_CascadeShadows_draw`, ...). From vodka-rdna 35afbfb.
+fn shadow_named(container: &[u8]) -> bool {
+    entry_name(container).is_some_and(|n| n.contains("Shadow"))
+}
+
+/// `CLANCY_SHADOW_WAIT` (on; `0` or `off` turns it off): a draw of the
+/// title's shadows ([`shadow_named`]) whose pipeline is still being made
+/// waits for it as a dispatch does ([`Pending::lasting`]), instead of being
+/// skipped. The far shadow cascades are drawn once and kept: a caster
+/// skipped there stayed missing until the cascade was drawn again (on an
+/// RX 7900 XT, 209 draws dropped, `MS_VS_CascadeShadows_draw` among them).
+/// The cost: a short hitch the first time such a pipeline is not ready.
+/// After vodka-rdna 35afbfb (VGLALALA's `LARP_SHADOW_WAIT`).
+fn shadow_wait() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = shadow_wait_for(std::env::var("CLANCY_SHADOW_WAIT").ok().as_deref());
+        tracing::info!(on, "pipelines: shadow draws wait for their pipeline, never skipped while it is made (CLANCY_SHADOW_WAIT)");
+        on
+    })
+}
+
+/// [`shadow_wait`] by `CLANCY_SHADOW_WAIT`: on unless `0` or `off`.
+fn shadow_wait_for(asked: Option<&str>) -> bool {
+    !matches!(asked.map(str::trim), Some("0" | "off"))
+}
+
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
-/// container holds it (diagnostics).
-#[cfg(feature = "diagnostics")]
+/// container holds it.
 fn entry_name(container: &[u8]) -> Option<&str> {
     const END: &[u8] = b"_Wrapped";
     let end = container.windows(END.len()).position(|w| w == END)? + END.len();
@@ -4284,6 +4328,20 @@ fn flushed(queued: u64, waited: Duration, limit: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shadow programs are found by the title's name in the container, and the switch reads
+    /// as `CLANCY_SHADOW_WAIT` says.
+    #[test]
+    fn shadow_programs_by_name_and_switch() {
+        assert!(shadow_named(b"\0\x07MS_VS_CascadeShadows_draw_0123456789abcdef_Wrapped\0rest"));
+        assert!(shadow_named(b"PS_LocalShadowTiles_0123_Wrapped"));
+        assert!(!shadow_named(b"\0PS_DeferredLighting_0123_Wrapped\0Shadow"));
+        assert!(!shadow_named(b"no name here: Shadow"));
+        assert!(shadow_wait_for(None));
+        assert!(shadow_wait_for(Some("1")));
+        assert!(!shadow_wait_for(Some(" 0 ")));
+        assert!(!shadow_wait_for(Some("off")));
+    }
 
     /// A kept description keys as [`key_of_described`] does for names and texts of every
     /// length around the chunk and subtree edges, the first time and with its kept values.

@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 102] = [
+const RUNTIME_ONLY: [&str; 103] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -251,6 +251,10 @@ const RUNTIME_ONLY: [&str; 102] = [
     // ray-traced gathers' dispatches (`crate::rt`): barriers on the list,
     // not how a pipeline is made.
     "CLANCY_RT_GATHER_BARRIER",
+    // Whether a shadow draw waits for its pipeline being made instead of
+    // being skipped (`pipeline::make`): when a draw runs, not how a
+    // pipeline is made.
+    "CLANCY_SHADOW_WAIT",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];

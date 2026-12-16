@@ -207,6 +207,12 @@ code came from:
   on AMD cards a global UAV barrier before and after the dispatches of the
   ray-traced gathers 3592426e3e9142d8 and b58eb3ca6ee46427
   (crates/clancy-gpu/src/rt.rs and draw.rs, CLANCY_RT_GATHER_BARRIER).
+- vodka-rdna (https://github.com/VGLALALA/vodka-rdna), commit 35afbfb by
+  VGLALALA, after SousaTrashBin's larp 908203b (cuddlyblanket's
+  larp-frontier 803d9a4), GPL-3.0-or-later, in 1.9.4: a draw of the title's
+  shadows, by its program's name, waits for its pipeline being made instead
+  of being skipped (crates/clancy-gpu/src/pipeline/make.rs,
+  CLANCY_SHADOW_WAIT).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
