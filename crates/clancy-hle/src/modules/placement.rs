@@ -574,11 +574,14 @@ const ABOVE_NORMAL: i32 = 1;
 const TIME_CRITICAL: i32 = 15;
 
 /// A title image's priority for a thread, held at above normal at most
-/// ([`capped`]) unless `CLANCY_TITLE_PRIORITY_CAP=0`. The title lifts some of
+/// ([`capped`]) on a small processor ([`priority_cap`]). The title lifts some of
 /// its threads to highest; on the console each has cores set apart for it,
 /// but on a PC of few cores they take the processor from the threads the
 /// title waits on in a frame, and the frame waits on threads that cannot run
 /// (on a 6-core PC, 13 to 28 % of frames over 50 ms; 2 % with the cap).
+/// With more processors the title's highest threads have room, and holding
+/// them below the threads that record its lists (raised to highest) cost a
+/// processor-bound PC of 16 threads its frames, so there they pass as asked.
 /// Time critical passes as asked: it is the level of the title's audio mixer
 /// (`apu`), which must not run late, and a thread cannot be told for the
 /// title's audio at the call (it names its threads, if at all, apart).
@@ -595,26 +598,34 @@ fn capped(priority: i32) -> i32 {
     if priority > ABOVE_NORMAL && priority < TIME_CRITICAL { ABOVE_NORMAL } else { priority }
 }
 
-/// `CLANCY_TITLE_PRIORITY_CAP`, read at the title's first call.
+/// `CLANCY_TITLE_PRIORITY_CAP`, read at the title's first call: as asked, or
+/// on a small processor only (`clancy_core::processors::small`).
 fn priority_cap() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = parse_priority_cap(std::env::var_os("CLANCY_TITLE_PRIORITY_CAP").as_deref());
+        let asked = parse_priority_cap(std::env::var_os("CLANCY_TITLE_PRIORITY_CAP").as_deref());
+        let on = asked.unwrap_or_else(clancy_core::processors::small);
         if on {
             tracing::info!(
                 "thread priority: the title's threads run at above normal at most (time critical kept, for its \
                  audio); CLANCY_TITLE_PRIORITY_CAP=0 passes its priorities on as asked"
+            );
+        } else {
+            tracing::info!(
+                "thread priority: the title's threads run as it asks (CLANCY_TITLE_PRIORITY_CAP=1 holds them at \
+                 above normal)"
             );
         }
         on
     })
 }
 
-/// On unless `0` / `off` (or another off word).
-fn parse_priority_cap(value: Option<&std::ffi::OsStr>) -> bool {
+/// `Some(false)` for `0` / `off` (or another off word), `Some(true)` for an on
+/// word, `None` (by the processor) unset or for another word.
+fn parse_priority_cap(value: Option<&std::ffi::OsStr>) -> Option<bool> {
     let off = ["0", "off", "false", "no"];
     let words = ["0", "off", "false", "no", "1", "on", "true", "yes"];
-    !clancy_core::switch::word_in("CLANCY_TITLE_PRIORITY_CAP", value, &words).is_some_and(|w| off.contains(&w))
+    clancy_core::switch::word_in("CLANCY_TITLE_PRIORITY_CAP", value, &words).map(|w| !off.contains(&w))
 }
 
 pub(crate) fn module() -> HleModule {
@@ -656,14 +667,17 @@ mod tests {
     }
 
     #[test]
-    fn the_priority_cap_is_on_unless_turned_off() {
+    fn the_priority_cap_is_as_asked_or_left_to_the_processor() {
         let cap = |v: &str| parse_priority_cap(Some(OsStr::new(v)));
-        assert!(parse_priority_cap(None), "unset");
-        for on in ["1", "on", " TRUE ", "", "x"] {
-            assert!(cap(on), "{on:?}");
+        assert_eq!(parse_priority_cap(None), None, "unset");
+        for on in ["1", "on", " TRUE ", "yes"] {
+            assert_eq!(cap(on), Some(true), "{on:?}");
         }
         for off in ["0", "off", " Off\r", "false", "no"] {
-            assert!(!cap(off), "{off:?}");
+            assert_eq!(cap(off), Some(false), "{off:?}");
+        }
+        for other in ["", "x"] {
+            assert_eq!(cap(other), None, "{other:?}");
         }
     }
 
