@@ -171,6 +171,58 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 /// renamed it (the file's old key is read as this one,
 /// `clancy_game::settings`).
 const LOD_KEY: &str = "object_detail_distance";
+
+/// The texture distance of all textures (`tex_lod_scale_global`).
+const TEXTURE_DISTANCE_KEY: &str = "texture_distance_all";
+
+/// The texture distance an AMD card with at least 11 GB (11,264 MB) of its own memory takes when
+/// the option is at the game's default or 1: 1.5, textures detailed further away, for more of the
+/// card's memory. `CLANCY_AMD_TEXTURE_DISTANCE=0` (or `off`) leaves the option as it is. `None`
+/// on other cards, before the device is made, or switched off. After VIctory Bogdy v2.4.0's
+/// default for AMD cards of 11 GB and more.
+fn raised_texture_distance() -> Option<f64> {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let off = *OFF.get_or_init(|| texture_distance_off(std::env::var("CLANCY_AMD_TEXTURE_DISTANCE").ok().as_deref()));
+    let raised = texture_distance_for(clancy_gpu::host_card(), off)?;
+    if !SAID.swap(true, Ordering::Relaxed) {
+        tracing::info!(
+            raised,
+            "settings: texture distance, all, at {raised} on this AMD card of 11 GB or more (CLANCY_AMD_TEXTURE_DISTANCE=0 leaves it)"
+        );
+    }
+    Some(raised)
+}
+
+/// Whether `CLANCY_AMD_TEXTURE_DISTANCE`'s text switches the raise off.
+fn texture_distance_off(text: Option<&str>) -> bool {
+    text.is_some_and(|t| matches!(t.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// [`raised_texture_distance`] for a card (AMD's, its memory in bytes).
+fn texture_distance_for(card: Option<(bool, u64)>, off: bool) -> Option<f64> {
+    const LEAST: u64 = 11_264 << 20;
+    let (amd, memory) = card?;
+    (!off && amd && memory >= LEAST).then_some(1.5)
+}
+
+#[test]
+fn texture_distance_is_raised_on_amd_cards_of_11_gb_and_more_only() {
+    const GB: u64 = 1 << 30;
+    assert_eq!(texture_distance_for(Some((true, 12 * GB)), false), Some(1.5));
+    assert_eq!(texture_distance_for(Some((true, 11 * GB)), false), Some(1.5));
+    assert_eq!(texture_distance_for(Some((true, 10 * GB)), false), None);
+    assert_eq!(texture_distance_for(Some((true, 8 * GB)), false), None);
+    assert_eq!(texture_distance_for(Some((false, 16 * GB)), false), None);
+    assert_eq!(texture_distance_for(Some((true, 16 * GB)), true), None);
+    assert_eq!(texture_distance_for(None, false), None);
+    for off in ["0", "off", " OFF ", "no", "false"] {
+        assert!(texture_distance_off(Some(off)), "{off}");
+    }
+    for on in [None, Some("1"), Some("on"), Some("")] {
+        assert!(!texture_distance_off(on), "{on:?}");
+    }
+}
 /// The world LOD scale the [`LOD_KEY`] option asked for, as f32 bits (`0` =
 /// nothing asked): the title's LOD start-up stores 1.0 over it and a
 /// subsystem init 0.0, and its per-frame consumer divides by it, so
@@ -1300,7 +1352,10 @@ pub unsafe fn applying(block: *mut u8) {
         if first {
             own.push((o.def.key, o.number(was)));
         }
-        let effective = o.written();
+        let mut effective = o.written();
+        if o.def.key == TEXTURE_DISTANCE_KEY && o.env.is_none() && effective.is_none_or(|v| v == 1.0) {
+            effective = raised_texture_distance().or(effective);
+        }
         if o.def.key == "frame_rate" {
             // The cap the block takes: the frame clock follows it (120 and
             // 240 need a faster clock than the 60 Hz the title asks for).

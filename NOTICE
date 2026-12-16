@@ -95,6 +95,8 @@ code came from:
   aqu1nex's BOGDY #533, Nerr's bogdy-nerr f73e22b and sov87's
   bogdy-rt-ultra): the preset's three empty ranges take the Medium ones
   in the loader's copy of the image (apps/clancy/src/gi_ultra.rs).
+  And ByBogdy's texture distance of 1.5 on AMD cards of 11 GB and more
+  (crates/clancy-hle/src/settings.rs, CLANCY_AMD_TEXTURE_DISTANCE).
 - PS5 Pro Preset (https://git.gtahub.st/mmc/PS5-Pro-Preset, by mmc),
   GPL-3.0, after Feroz's graphics preset: the game's options of the
   launcher's PS5 Pro profile (apps/clancy-launcher/src/system.rs, PS5_PRO),
