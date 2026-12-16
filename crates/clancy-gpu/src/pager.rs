@@ -787,7 +787,9 @@ impl Locked {
         if lowered == 0 {
             return Pause::Off;
         }
-        self.fork_categories(lowered);
+        // [fork] The category budgets follow the governor's pool budget only, never the budget
+        // guard's cap (`crate::forkguard`): the title's fit is left as the title set it.
+        self.fork_categories(guard_lowered(LOWERED.load(Relaxed), FORK_POOL.load(Relaxed) & !0xFFFF, 0));
         let budget = self.budget();
         let mb = |b: u64| b >> 20;
         if !self.streaming_pause() {
