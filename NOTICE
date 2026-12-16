@@ -312,6 +312,12 @@ code came from:
   AMD cards a texture's size query takes a handle of its own, not uniform,
   as a buffer's already did (crates/clancy-shader/src/emit/lower.rs,
   size_view_handle).
+- GimzzyLarp (https://git.gtahub.st/gimzzy/GimzzyLarp), commit efeb417 by
+  obeyarevival (its author line reads "local"), GPL-3.0-or-later, in 1.9.5:
+  a buffer object of the uploaded class leaves it when a view shaders may
+  write is made of it or a root view a shader writes is bound at it
+  (crates/clancy-gpu/src/bufobj.rs, CLANCY_BUFOBJ_WRITE_EARLY). Follows its
+  source closely.
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog

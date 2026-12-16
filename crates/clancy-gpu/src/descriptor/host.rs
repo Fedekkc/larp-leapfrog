@@ -3522,6 +3522,10 @@ fn buffer_uav(
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
     use buffer_null as w;
+    // Shaders may write through it: a buffer object of the uploaded class
+    // there leaves it now, so the view shows the copy later readers find
+    // (`crate::bufobj::shader_writable`).
+    crate::bufobj::shader_writable(address as usize, len as usize);
     let Some(shadow) = (if copy_memo() {
         find_in_list(address, len).map(crate::shadow::Found::Shared)
     } else {
