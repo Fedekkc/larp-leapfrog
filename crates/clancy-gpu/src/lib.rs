@@ -195,8 +195,9 @@ pub use host::{dred_after_crash,
 pub use output_mode::{set_default_present_cap, set_present_size};
 pub use hostmem::title_wc_heap;
 /// The host card once the device is made: whether it is AMD's, and its dedicated memory in bytes.
+/// None before then: asking never makes the device.
 pub fn host_card() -> Option<(bool, u64)> {
-    host::host().map(|h| (h.is_amd(), h.adapter_memory()))
+    host::host_if_initialized().map(|h| (h.is_amd(), h.adapter_memory()))
 }
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`clancy-hle` xmem): `f`, a call
