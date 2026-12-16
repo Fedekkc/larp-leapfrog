@@ -161,6 +161,10 @@ code came from:
   on the card up to the target by the use at the reset
   (crates/clancy-gpu/src/cardmem.rs, CLANCY_PLACE_AT_RESET) follows its reset
   grace closely, in 1.9.4.
+- larp-swizz (https://git.gtahub.st/McNapster/larp-swizz), commit bb33cff by
+  swizz, GPL-3.0-or-later: the depth-plane pass's pipelines made ahead on a
+  thread of their own (crates/clancy-gpu/src/host.rs, warm_plane_pipelines)
+  follow its thread closely, in 1.9.4.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
