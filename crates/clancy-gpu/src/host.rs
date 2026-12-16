@@ -2295,7 +2295,11 @@ pub(crate) fn creation_lost(e: &windows::core::Error, what: &str) -> bool {
         return false;
     }
     if !LOST.swap(true, Ordering::AcqRel) {
-        fail(format_args!("host GPU failure: {what} on a removed device: {e}"));
+        // The report is made on a thread of its own: the caller may hold a lock of its own
+        // (a heap of views being made, a list's upload), and it lets go of it on the way back
+        // with nothing made. Everything gated on `lost()` makes nothing more meanwhile.
+        let text = format!("host GPU failure: {what} on a removed device: {e}");
+        let _ = std::thread::Builder::new().name("clancy-device-lost".into()).spawn(move || fail(format_args!("{text}")));
     }
     true
 }
