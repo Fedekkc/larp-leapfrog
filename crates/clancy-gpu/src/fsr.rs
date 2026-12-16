@@ -196,12 +196,20 @@ pub fn version(library: ffx::Library) -> Option<String> {
     })
 }
 
-/// The upscaler version asked for when `CLANCY_FSR_VERSION` is not set: FSR 3
-/// on an AMD card of RDNA 1 (`amd`: AMD's runtime on an AMD host), else none
-/// (the newest the runtime offers, FSR 4 on RX 6000 cards too).
+/// The upscaler version asked for when `CLANCY_FSR_VERSION` is not set (`amd`: AMD's runtime on
+/// an AMD host): FSR 3 on an RDNA 1 card; FSR 4 on RDNA 2 and RDNA 3 (RX 6000, RX 7000), where the
+/// runtime offers it but does not pick it by itself; else none (the newest the runtime offers,
+/// FSR 4 on RX 9000). A version the runtime does not offer leaves its newest.
 fn default_version(amd: bool, generation: Option<crate::amdgen::AmdGen>) -> Option<&'static str> {
     use crate::amdgen::AmdGen;
-    (amd && matches!(generation, Some(AmdGen::Rdna1))).then_some("3")
+    if !amd {
+        return None;
+    }
+    match generation {
+        Some(AmdGen::Rdna1) => Some("3"),
+        Some(AmdGen::Rdna2 | AmdGen::Rdna3) => Some("4"),
+        _ => None,
+    }
 }
 
 /// The runtime's context. Destroyed when the last share goes: the title's
@@ -369,9 +377,10 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     let version = title_version(desc);
     let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
     let asked = std::env::var("CLANCY_FSR_VERSION").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-    // Not asked: on an RX 5000 card the newest FSR 3. RX 6000 cards take the
-    // newest the runtime offers, FSR 4, as RX 7000 and RX 9000 do; on an 8 GB one
-    // the launcher's FSR 3.1 (or CLANCY_FSR_VERSION=3) costs less card memory (#987).
+    // Not asked: on an RX 5000 card the newest FSR 3; on RX 6000 and RX 7000 cards FSR 4, asked
+    // for by name (the runtime offers it there but picks it by itself only on RX 9000). On an
+    // 8 GB card the launcher's FSR 3.1 (or CLANCY_FSR_VERSION=3) costs less card memory (#987).
+    let by_default = asked.is_none();
     let asked = asked.or_else(|| {
         let default = default_version(
             library == ffx::Library::Amd && clancy_shader::emit::host_is_amd_now(),
@@ -379,7 +388,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         )?;
         tracing::info!(
             version = default,
-            "FSR: FSR 3 on an RX 5000 card, not the newest the runtime offers (CLANCY_FSR_VERSION=4 asks for it)"
+            "FSR: the version asked for this card by default (CLANCY_FSR_VERSION sets another)"
         );
         Some(default.to_owned())
     });
@@ -426,7 +435,24 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     memory("right before the upscaler's FidelityFX context is made");
     // SAFETY: the runtime's call with a chain of our descriptions, alive
     // for the call.
-    let result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    let mut result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    // A version asked for by default that the runtime will not make on this card: once more
+    // with none asked, its own pick, before FSR is refused. A version the user asked for is not
+    // second-guessed.
+    if by_default && override_desc.is_some() && (result != ffx::OK || context.is_null()) {
+        tracing::warn!(?result, "FSR: the runtime refused the version asked for by default; making its own pick");
+        // The chain is read by the runtime through the pointers above: written through them too.
+        let tail = if version.is_some() {
+            std::ptr::addr_of_mut!(version_desc.header.next)
+        } else {
+            std::ptr::addr_of_mut!(backend.header.next)
+        };
+        // SAFETY: a field of a description alive for the call, nothing borrowed from it.
+        unsafe { tail.write(std::ptr::null_mut()) };
+        context = std::ptr::null_mut();
+        // SAFETY: as above, the same chain without the override.
+        result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+    }
     memory("right after the upscaler's FidelityFX context is made");
     if result != ffx::OK || context.is_null() {
         return refused("the runtime refused it", result);
@@ -785,11 +811,10 @@ mod tests {
     }
 
     #[test]
-    fn fsr_3_by_default_on_rdna_1_only() {
-        // RX 6000 takes the newest the runtime offers (FSR 4).
-        assert_eq!(default_version(true, Some(AmdGen::Rdna2)), None);
+    fn fsr_3_on_rdna_1_and_fsr_4_asked_for_on_rdna_2_and_3() {
+        assert_eq!(default_version(true, Some(AmdGen::Rdna2)), Some("4"));
         assert_eq!(default_version(true, Some(AmdGen::Rdna1)), Some("3"));
-        assert_eq!(default_version(true, Some(AmdGen::Rdna3)), None);
+        assert_eq!(default_version(true, Some(AmdGen::Rdna3)), Some("4"));
         assert_eq!(default_version(true, Some(AmdGen::Rdna4)), None);
         assert_eq!(default_version(true, None), None);
         // Not AMD's runtime on an AMD host (NVIDIA, Intel, DittoSR): untouched.
