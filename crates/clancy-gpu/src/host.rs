@@ -1335,15 +1335,20 @@ fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<Releas
 fn bury(finished: u64) {
     // What waited for lists that have all run now waits for the submissions
     // running (or the next one).
-    {
+    // Lock order: `RETIRED_LISTS` (then the staged views' `ORDER`) is let
+    // go before `RETIRED` is taken; no path holds two of the three
+    // `RETIRED*` locks at once.
+    let promoted: Vec<(u64, Retired)> = {
         let mut lists = RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut promoted = Vec::new();
         if !lists.is_empty() {
+            // Read under the lock of `RETIRED_LISTS`: an entry pushed after
+            // this read carries a stamp at or above a list live then.
             let (_, oldest) = crate::descriptor::stage::list_watermark();
             let at = retire_at().unwrap_or(STARTED.load(Ordering::Acquire) + 1);
-            let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
             while lists.front().is_some_and(|(stamp, _)| *stamp < oldest) {
                 if let Some((_, object)) = lists.pop_front() {
-                    retired.push((at, object));
+                    promoted.push((at, object));
                 }
             }
             // (A list that stays live holds back everything let go after
@@ -1358,6 +1363,10 @@ fn bury(finished: u64) {
                 });
             }
         }
+        promoted
+    };
+    if !promoted.is_empty() {
+        RETIRED.lock().unwrap_or_else(|e| e.into_inner()).extend(promoted);
     }
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
@@ -1446,9 +1455,11 @@ static RETIREMENTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atom
 /// For the memory line (`crate::shadow::memory_line`): the objects that
 /// wait for a submission to finish now ([`RETIRED`], [`RETIRED_RELEASE`]).
 pub(crate) fn retired_waiting() -> usize {
-    let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner()).len()
-        + RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner()).len();
-    retired + RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner()).len()
+    // One lock at a time (the order `bury` keeps).
+    let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let lists = RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let release = RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner()).len();
+    retired + lists + release
 }
 
 /// What the layer did to the host's objects lately, newest last (sweeps
@@ -20518,5 +20529,47 @@ mod fault_address_tests {
         assert!(fault_in(raw, source).ends_with("below its source)"));
         let va = sign_extended_fault(raw).unwrap_or(raw);
         assert_eq!(fault_in(va, source), " (fault at source +0x40000)");
+    }
+}
+
+#[cfg(test)]
+mod retired_lock_order_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    /// The memory line (`retired_waiting`, on the frame thread) and `bury`
+    /// (on the submitting and the landing threads) both take `RETIRED` and
+    /// `RETIRED_LISTS`: with one taken inside the other in opposite orders,
+    /// they hang each other.
+    #[test]
+    fn retired_waiting_and_bury_do_not_hang_each_other() {
+        const ROUNDS: usize = 200_000;
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let (reader_stop, reader_tx) = (stop.clone(), tx.clone());
+        std::thread::spawn(move || {
+            let mut seen = 0usize;
+            while !reader_stop.load(Ordering::Relaxed) {
+                seen = seen.wrapping_add(retired_waiting());
+            }
+            std::hint::black_box(seen);
+            let _ = reader_tx.send(());
+        });
+        std::thread::spawn(move || {
+            for _ in 0..ROUNDS {
+                RETIRED_LISTS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_back((0, Retired(Box::new(0u8))));
+                bury(u64::MAX);
+            }
+            stop.store(true, Ordering::Relaxed);
+            let _ = tx.send(());
+        });
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(30))
+                .expect("retired_waiting and bury hung each other (RETIRED / RETIRED_LISTS lock order)");
+        }
     }
 }
