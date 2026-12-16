@@ -232,6 +232,14 @@ code came from:
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
   (GPL-3.0-or-later, ported by maxdoorman); the story flags and their seasons
   from VI-Patch's Weather fix (ZiZc3, TaPiOn-, idarius).
+- M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
+  project): in 1.9.3, the lock-order deadlock between the retired objects and
+  the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
+  limit checked every second instead of at each minute's end (52d92aa,
+  measured on an RTX 5080 with stalls of 4, 35 and 100 s), the small-processor
+  default of CLANCY_TITLE_PRIORITY_CAP (dd4a19d, 31e1334, as in his 7c7c12c),
+  and the A/B of 1.9.2 against 1.9.3 on an RTX 5080; in 1.9.4, CLAMP_HDR
+  (his commit, by its author line) and the NVIDIA checks of each change.
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
