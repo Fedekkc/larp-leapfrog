@@ -1216,15 +1216,29 @@ pub(crate) fn shown_after_let_go(texture: &ID3D12Resource, slot: u32, by: &str) 
     }
 }
 
-/// Drops `object` once every submission running now has finished: at once
-/// if none is.
-pub(crate) fn retire<T: 'static>(object: T) {
+/// The submission what is let go of now waits for: the last one started
+/// while one runs; with none running, the next one to start
+/// ([`crate::perf_flags::retire_hold`]), as a list recorded but not
+/// submitted yet can still name it, or `None` to drop at once as before.
+fn retire_at() -> Option<u64> {
     let started = STARTED.load(Ordering::Acquire);
-    if started <= FINISHED.load(Ordering::Acquire) {
+    if started > FINISHED.load(Ordering::Acquire) {
+        Some(started)
+    } else if crate::perf_flags::retire_hold() {
+        Some(started + 1)
+    } else {
+        None
+    }
+}
+
+/// Drops `object` once every submission running now has finished; with none
+/// running, once the next one has (at once with `CLANCY_RETIRE_HOLD=0`).
+pub(crate) fn retire<T: 'static>(object: T) {
+    let Some(started) = retire_at() else {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
         drop(object);
         return;
-    }
+    };
     RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
     RETIRED
         .lock()
@@ -1243,18 +1257,21 @@ static REAPER_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 const REAPER_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 
 pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
-    retire_release_after(STARTED.load(Ordering::Acquire), bytes, object);
+    retire_release_after(retire_at().unwrap_or(0), bytes, object);
 }
 
 /// [`retire_release`] until submission `number` has finished (one not started yet, for
 /// what goes to the card ahead of it).
 fn retire_release_after<T: Send + 'static>(number: u64, bytes: usize, object: T) {
-    let started = number;
-    if started <= FINISHED.load(Ordering::Acquire) {
+    let started = if number > FINISHED.load(Ordering::Acquire) {
+        number
+    } else if let Some(at) = retire_at() {
+        at
+    } else {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
         drop(object);
         return;
-    }
+    };
     RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
     RETIRED_RELEASE
         .lock()
