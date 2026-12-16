@@ -110,6 +110,11 @@ const RUNTIME_ONLY: [&str; 101] = [
     // How high the title's own threads may run (`clancy_hle`'s `placement`):
     // thread priorities, not the title's pipelines.
     "CLANCY_TITLE_PRIORITY_CAP",
+    // The 16-bit depth bias at the host's scale: no translation reads it (no `clancy_shader`
+    // switch), and the rasterizer state it changes is not in a pipeline's description; a pipeline
+    // it changes has a blob name of its own
+    // (`GraphicsState::host_changes`), so switching keeps the list of pipelines kept between runs
+    // and makes those pipelines anew when it is read, not a blob made under the other value.
     "CLANCY_D16_BIAS",
     "CLANCY_SECOND_LOD_BIAS",
     "CLANCY_AUDIO_LOCK",
