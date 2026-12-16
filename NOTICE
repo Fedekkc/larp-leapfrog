@@ -41,6 +41,11 @@ code came from:
   heaps compacted, CLANCY_TEXHEAP_COMPACT, and the streaming pool's elastic
   budget, by MrHumanRebel, with IdoSoIam's fix of the pressure that stayed up
   and Gevroska's fix of a piece's last release). GPL-3.0-or-later.
+- VODKA (https://github.com/skuza-oss/vodka), by skuza, GPL-3.0-or-later: the
+  background CPU-speed opt-out (EcoQoS, CLANCY_ECOQOS), the streamed textures'
+  heaps kept apart by size (CLANCY_TEXHEAP_SIZED) and the idle spare card heap
+  released (CLANCY_SPARE_TRIM); larp's pull requests #3531, #3828 and #2458
+  above were carried here from it.
 - Changes from larp's main (https://github.com/larpcity/larp, v1.4-rc.1),
   carried here: #6282 (an integrated GPU's pool budget by its memory budget,
   by ExzoTikStyle), #6164 (the sun shadow tile count replacement, by
