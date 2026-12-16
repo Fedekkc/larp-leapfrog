@@ -2143,12 +2143,12 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         if exposure_res.is_none() {
             NO_EXPOSURE.fetch_add(1, Relaxed);
         }
+        let reactive_res = input_resource(list, reactive);
         let auto_exposure = ctx.flags & FFX_AUTO_EXPOSURE != 0 || exposure_res.is_none();
         let planes = [read(desc, 0x19C), read(desc, 0x1A0)];
         let fov = read(desc, 0x1A4);
 
         if crate::dlssd::active() {
-            let title_reactive_res = input_resource(list, reactive);
             if let Some(rr_reset) = try_eval_rr(
                 ctx,
                 list,
@@ -2158,7 +2158,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
                 depth_res,
                 vectors_res,
                 exposure_res,
-                title_reactive_res,
+                reactive_res,
                 out_res,
                 render,
                 upscale,
@@ -2210,6 +2210,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         let vectors = vectors_res.as_raw();
         let out = out_res.as_raw();
         let exposure = exposure_res.map(ID3D12Resource::as_raw);
+        let reactive = reactive_res.map(ID3D12Resource::as_raw);
         let raw = list.list.as_raw();
         let wanted_render = feature_render_size(ctx.max_render, render, upscale);
         // The feature for these sizes, made on this list if it is not yet.
@@ -2276,6 +2277,10 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
             map.set_resource(c"Depth", depth);
             map.set_resource(c"MotionVectors", vectors);
             map.set_resource(c"ExposureTexture", exposure.unwrap_or(std::ptr::null_mut()));
+            map.set_resource(
+                c"DLSS.Input.Bias.Current.Color.Mask",
+                reactive.unwrap_or(std::ptr::null_mut()),
+            );
             map.set_f32(c"Jitter.Offset.X", jitter[0]);
             map.set_f32(c"Jitter.Offset.Y", jitter[1]);
             map.set_f32(c"MV.Scale.X", if scale[0] == 0.0 { 1.0 } else { scale[0] });
