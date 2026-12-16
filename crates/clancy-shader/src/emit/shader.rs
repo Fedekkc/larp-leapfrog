@@ -911,6 +911,11 @@ impl Shader {
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
             self.m.optimise(passes);
+            // On AMD's RDNA 3 the skinning program dd24ff46af3ae6ee took the wrong way at a
+            // count test repeated after its record search, and stored nothing.
+            if super::lower::host_is_amd() && super::by_hash::current_hash() == 0xdd24_ff46_af3a_e6ee && self.m.fold_repeated_count_test() {
+                self.m.optimise(passes);
+            }
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),

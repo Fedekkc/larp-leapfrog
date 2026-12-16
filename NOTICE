@@ -47,7 +47,9 @@ code came from:
   released (CLANCY_SPARE_TRIM); larp's pull requests #3531, #3828 and #2458
   above were carried here from it. In 1.9.3, from its 0.7.1: the constant
   buffer views' mark in the table of strides on AMD cards, and the heap's
-  buffer reads it guards, after lemonteaau's pull request #209 to larp-amd.
+  buffer reads it guards, after lemonteaau's pull request #209 to larp-amd;
+  and the skinning program's repeated count test folded on AMD cards, after
+  hodenbaer's pull request #1489 to it and LeagueRaINi's #1026 to larp-amd.
 - Changes from larp's main (https://github.com/larpcity/larp, v1.4-rc.1),
   carried here: #6282 (an integrated GPU's pool budget by its memory budget,
   by ExzoTikStyle), #6164 (the sun shadow tile count replacement, by

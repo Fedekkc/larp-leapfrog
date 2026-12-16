@@ -333,6 +333,9 @@ enum UsageCall {
 struct Tree {
     order: Vec<usize>,
     children: Vec<Vec<usize>>,
+    /// Per block: its immediate dominator (the entry its own; `usize::MAX`
+    /// for a block not reached).
+    idom: Vec<usize>,
     /// Per block: the reached blocks that branch to it, once per edge.
     preds: Vec<Vec<usize>>,
 }
@@ -456,6 +459,111 @@ pub(super) fn effect(f: &Func) -> Effect {
         // none: they read the other lanes' values.
         _ if name.starts_with("wave") || name.starts_with("quad") => Effect::Lanes,
         _ => Effect::Writes,
+    }
+}
+
+impl Module {
+    /// A repeated count test after a search for a record: `count == 0`
+    /// skips the search with "not found" (-1), the join asks whether the
+    /// record is -1, and the side that found one tests `count == 0` again.
+    /// A record other than -1 proves the search ran, so that second test is
+    /// known; folded, as AMD's RDNA 3 compiler took the wrong way at it and
+    /// the skinning program dd24ff46af3ae6ee stored nothing (`Shader::finish`,
+    /// which names it). Only that branch changes: the skip's edge into the
+    /// join stays. Whether a branch was folded.
+    pub(crate) fn fold_repeated_count_test(&mut self) -> bool {
+        if self.blocks.is_empty() {
+            return false;
+        }
+        let tree = self.dominator_tree();
+        let dominates = |a: usize, mut b: usize| loop {
+            if b == a {
+                return true;
+            }
+            if b == 0 || b == usize::MAX {
+                return false;
+            }
+            b = tree.idom[b];
+        };
+        let common = |a: usize, b: usize| {
+            let mut x = a;
+            loop {
+                if dominates(x, b) {
+                    return x;
+                }
+                if x == 0 || x == usize::MAX {
+                    return 0;
+                }
+                x = tree.idom[x];
+            }
+        };
+        // `(other, is_equal)` where `test` compares `other` with `k` (32 bits).
+        let compare = |m: &Self, test: V, k: u32| {
+            let V::Inst(i) = test else { return None };
+            let Op::Cmp(p, a, b) = m.insts[i as usize].op else {
+                return None;
+            };
+            if !matches!(p, pred::EQ | pred::NE) {
+                return None;
+            }
+            let k = Some((32, u64::from(k)));
+            if m.int_k(a) == k {
+                Some((b, p == pred::EQ))
+            } else if m.int_k(b) == k {
+                Some((a, p == pred::EQ))
+            } else {
+                None
+            }
+        };
+        let missing = |m: &Self, v: V| m.int_k(v) == Some((32, u64::from(u32::MAX)));
+        for &join in &tree.order {
+            let Some(Term::CondBr(test, yes, no)) = self.blocks[join].term else {
+                continue;
+            };
+            let Some((V::Inst(phi), equal)) = compare(self, test, u32::MAX) else {
+                continue;
+            };
+            let found = if equal { no } else { yes };
+            if yes == no || found == 0 || tree.preds[found][..] != [join] || !self.blocks[join].phis.contains(&phi) {
+                continue;
+            }
+            let Op::Phi(incoming) = &self.insts[phi as usize].op else {
+                continue;
+            };
+            let preds = &tree.preds[join];
+            if !incoming.iter().any(|&(v, _)| missing(self, v))
+                || incoming.len() != preds.len()
+                || incoming.iter().any(|&(_, from)| !preds.contains(&from))
+                || preds.iter().any(|p| !incoming.iter().any(|(_, from)| from == p))
+            {
+                continue;
+            }
+            // Every incoming edge that may give a record lies on the side of
+            // one count test that searched: found among its dominators.
+            let Some(mut arm) = incoming.iter().filter_map(|&(v, from)| (!missing(self, v)).then_some(from)).reduce(|a, b| common(a, b)) else {
+                continue;
+            };
+            while arm != 0 && arm != usize::MAX {
+                if let [first] = tree.preds[arm][..]
+                    && dominates(first, join)
+                    && !dominates(arm, join)
+                    && let Some(Term::CondBr(c, t, f)) = self.blocks[first].term
+                    && t != f
+                    && let Some((V::Inst(_), empty)) = compare(self, c, 0)
+                    && arm == (if empty { f } else { t })
+                    && let Some((again, t2, f2)) = tree.order.iter().find_map(|&b| match self.blocks[b].term {
+                        Some(Term::CondBr(test, t2, f2)) if test == c && t2 != f2 && dominates(found, b) => Some((b, t2, f2)),
+                        _ => None,
+                    })
+                {
+                    let known = self.bool(!empty);
+                    self.blocks[again].term = Some(Term::CondBr(known, t2, f2));
+                    return true;
+                }
+                arm = tree.idom[arm];
+            }
+        }
+        false
     }
 }
 
@@ -614,6 +722,7 @@ impl Module {
         Tree {
             order,
             children,
+            idom,
             preds,
         }
     }
@@ -4229,5 +4338,51 @@ mod tests {
             consts_before,
             "failed select-bitcast fold must not leak first-arm f32 constant"
         );
+    }
+}
+
+#[cfg(test)]
+mod repeated_count_test_tests {
+    use super::*;
+
+    /// The record searches' shape: `count == 0` skips the first search with
+    /// -1, the join asks whether the record is -1, and the side that found
+    /// one tests `count == 0` again (`same`) or another value.
+    fn searches(same: bool) -> (Module, usize) {
+        let mut m = Module::default();
+        let i32t = m.int(32);
+        let tid_ty = m.func_ty(i32t, vec![i32t, i32t]);
+        let tid = m.function("dx.op.threadId.i32", tid_ty, Some(Attr::ReadNone), false);
+        let [entry, skip, search, join, body, skip2, work, exit] = [(); 8].map(|_| m.new_block());
+        let (op, zero, one, seven, none) = (m.i32(93), m.i32(0), m.i32(1), m.i32(7), m.i32(u32::MAX));
+        let count = m.call(entry, tid, vec![op, zero]);
+        let empty = m.cmp(entry, pred::EQ, count, zero);
+        m.terminate(entry, Term::CondBr(empty, skip, search));
+        m.terminate(skip, Term::Br(join));
+        let found = m.bin(search, Bin::Add, count, one);
+        m.terminate(search, Term::Br(join));
+        let record = m.phi(join, i32t);
+        m.set_phi(record, vec![(none, skip), (found, search)]);
+        let some = m.cmp(join, pred::NE, none, record);
+        m.terminate(join, Term::CondBr(some, body, exit));
+        let again = if same { empty } else { m.cmp(body, pred::EQ, count, seven) };
+        m.terminate(body, Term::CondBr(again, skip2, work));
+        m.terminate(skip2, Term::Br(exit));
+        m.terminate(work, Term::Br(exit));
+        m.terminate(exit, Term::Ret);
+        (m, body)
+    }
+
+    #[test]
+    fn a_count_test_repeated_after_a_found_record_is_known() {
+        let (mut m, body) = searches(true);
+        assert!(m.fold_repeated_count_test());
+        // Found a record: the count was not 0, so the second test is false.
+        let Some(Term::CondBr(c, ..)) = m.blocks[body].term else { panic!("a branch") };
+        assert_eq!(m.int_k(c), Some((1, 0)));
+        assert!(!m.fold_repeated_count_test());
+        // Another test there is left as it is.
+        let (mut m, _) = searches(false);
+        assert!(!m.fold_repeated_count_test());
     }
 }
