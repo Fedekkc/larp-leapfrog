@@ -4907,6 +4907,11 @@ impl State {
         if fenced {
             crate::rt::gather_fence(list);
         }
+        if is_native_nvidia_blackwell()
+            && p.stages.first().is_some_and(|s| s.shader.hash.as_str() == BLACKWELL_DOF_RESOLVE_HASH)
+        {
+            crate::barriers::wait(list, crate::barriers::Wait::BlackwellDofAfter);
+        }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
@@ -8737,6 +8742,24 @@ mod fixed_state_tests {
     }
 }
 
+/// `CS_SceneColorTemporalResolveDualOutputDOFAware` (`crate::dof`).
+const BLACKWELL_DOF_RESOLVE_HASH: &str = "c89f7bd38af4f529";
+
+fn needs_blackwell_dof_barrier_for(is_blackwell: bool, on_wine: bool, hash: &str) -> bool {
+    is_blackwell && !on_wine && hash == BLACKWELL_DOF_RESOLVE_HASH
+}
+
+fn is_native_nvidia_blackwell() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        needs_blackwell_dof_barrier_for(
+            crate::host::host().is_some_and(|h| h.is_nvidia_blackwell()),
+            crate::host::on_wine(),
+            BLACKWELL_DOF_RESOLVE_HASH,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8900,6 +8923,14 @@ mod tests {
         assert!(picks.contains_key(&kept), "another heap's picks must stay");
         drop(guard);
         forget_heap_at(kept);
+    }
+
+    #[test]
+    fn blackwell_dof_barrier_predicate_requires_native_windows_blackwell_and_hash() {
+        assert!(needs_blackwell_dof_barrier_for(true, false, BLACKWELL_DOF_RESOLVE_HASH));
+        assert!(!needs_blackwell_dof_barrier_for(true, true, BLACKWELL_DOF_RESOLVE_HASH));
+        assert!(!needs_blackwell_dof_barrier_for(false, false, BLACKWELL_DOF_RESOLVE_HASH));
+        assert!(!needs_blackwell_dof_barrier_for(true, false, "0000000000000000"));
     }
 }
 
