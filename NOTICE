@@ -353,6 +353,15 @@ code came from:
   the heaps of the alias pool's layouts let go of are evicted
   (crates/clancy-gpu/src/poolheap.rs, CLANCY_ALIAS_EVICT); adapted to the
   spare heaps and their waits, and evicted only once nothing can read them.
+- mothercore (https://github.com/motherforge/mothercore), commit 4e6f5f3 by
+  rick (ERROR890), and VIne-xmem (https://git.gtahub.st/Matimmio/VIne-xmem),
+  commits 349e79f and c85a199 by Tim-van-Oudheusden, GPL-3.0-or-later, in
+  1.9.5: a list's constants on the card and its indirect arguments go back to
+  bounded spares when it is cleared, for the next list that asks
+  (crates/clancy-gpu/src/host.rs, after mothercore closely); each
+  DirectStorage worker keeps its source and inflate buffers, up to 16 MiB,
+  from one request to the next (crates/clancy-hle/src/modules/dstorage.rs,
+  after VIne-xmem's idea, written anew).
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
