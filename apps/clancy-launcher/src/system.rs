@@ -601,7 +601,70 @@ pub enum Profile {
     Balanced,
     /// A sharper picture and farther detail, for a strong PC.
     High,
+    /// The look of the console's PS5 Pro version: its graphics options
+    /// ([`PS5_PRO`]) at 60 FPS, the upscaler at quality.
+    Ps5Pro,
 }
+
+/// The game's own options of the PS5 Pro profile: the PS5 Pro version's look
+/// as a community preset of the title's options gives it (credited in
+/// NOTICE). Only the options it sets; the others stay as they are.
+pub const PS5_PRO: &[(&str, &str)] = &[
+    ("motion_blur", "off"),
+    ("bvh_quality", "ultra"),
+    ("rt_directional_shadows", "low"),
+    ("rt_lod_light_shadows", "on"),
+    ("rt_dynamic_shadows", "on"),
+    ("global_illumination_quality", "high"),
+    ("reflection_quality", "high"),
+    ("mirror_quality", "high"),
+    ("directional_shadow_quality", "medium"),
+    ("local_shadow_quality", "low"),
+    ("shadow_soft_shadows", "low"),
+    ("directional_screen_space_shadow_quality", "2"),
+    ("desired_fps", "60"),
+    ("graphics_quality_preset", "3"),
+    ("lighting_quality", "high"),
+    ("particle_quality", "high"),
+    ("subsurface_scatter_quality", "high"),
+    ("tessellation", "high"),
+    ("texture_quality", "high"),
+    ("volumetrics_quality", "medium"),
+    ("water_quality", "high"),
+    ("async_compute_enabled", "on"),
+    ("damage_models_enabled", "on"),
+    ("decal_quality", "high"),
+    ("decoration_texture_shift", "0"),
+    ("deepsurface_quality", "high"),
+    ("fur_display_quality", "high"),
+    ("hair_gpu_memory_budget", "high"),
+    ("hair_simulation_quality", "high"),
+    ("texture_streaming_quality", "medium"),
+    ("people_texture_limit", "high"),
+    ("people_props_texture_limit", "high"),
+    ("pom_quality", "high"),
+    ("shadow_alpha_shadow_quality", "high"),
+    ("shadow_alpha_tinted_shadows", "on"),
+    ("shadow_grass_shadows", "high"),
+    ("shadow_long_shadows", "on"),
+    ("shadow_particle_shadows", "on"),
+    ("tree_tessellation_enabled", "on"),
+    ("vehicle_texture_limit", "ultra"),
+    ("vehicle_hd_count", "2"),
+    ("volumetrics_lighting_quality", "medium"),
+    ("volumetrics_raymarch_resolution_unclamped", "on"),
+    ("water_lighting_quality", "high"),
+    ("water_simulation_quality", "high"),
+    ("water_surface_wave_sim_quality", "high"),
+    ("weapon_texture_limit", "medium"),
+    ("map_msaa", "on"),
+    ("vrs_enabled", "on"),
+    ("timecycle_quality", "medium"),
+];
+
+/// The key a profile's change of every [`PS5_PRO`] option goes by, as one
+/// line of its dialog; written as the options themselves.
+pub const PS5_PRO_KEY: &str = "ps5_pro_options";
 
 /// The launcher's choices of `profile` for `hw`, then the game's own options (its
 /// `settings.ini`, live while it runs). The recommendation for this PC is the fourth way.
@@ -635,6 +698,7 @@ pub fn profile(hw: &Hardware, profile: Profile) -> (Choices, Choices) {
             "series-x",
             false,
         ),
+        Profile::Ps5Pro => ("quality", "60", if known && v < 9.0 { "1 level down" } else { "full" }, "series-x", false),
     };
     let mut ours = vec![
         ("upscaler", format!("{by} {upscaler}")),
@@ -650,14 +714,18 @@ pub fn profile(hw: &Hardware, profile: Profile) -> (Choices, Choices) {
         Profile::Light => ("0.75", "0.5", "0.75", "50%"),
         Profile::Balanced => ("1", "1", "1", "100%"),
         Profile::High => ("1.5", "1", "1", "100%"),
+        Profile::Ps5Pro => ("1", "1", "1", "100%"),
     };
-    let game = vec![
+    let mut game = vec![
         ("object_detail_distance", render.to_owned()),
         ("grass_lod", grass.to_owned()),
         ("texture_distance_all", textures.to_owned()),
         ("crowd_density", people.to_owned()),
         ("traffic_density", people.to_owned()),
     ];
+    if profile == Profile::Ps5Pro {
+        game.push((PS5_PRO_KEY, String::new()));
+    }
     (ours, game)
 }
 
@@ -922,6 +990,26 @@ mod tests {
         let (ours, _) = profile(&hw("NVIDIA GeForce RTX 3050", 6.0, 1920, 1080, 60), Profile::Light);
         assert_eq!(get(&ours, "upscaler").unwrap(), "dlss performance");
         assert_eq!(get(&ours, "texture_detail").unwrap(), "2 levels down");
+    }
+
+    #[test]
+    fn the_ps5_pro_profile_takes_the_preset_at_60_fps() {
+        let get = |list: &[(&str, String)], k: &str| list.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+        let (ours, game) = profile(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 144), Profile::Ps5Pro);
+        assert_eq!(get(&ours, "upscaler").unwrap(), "fsr quality");
+        assert_eq!(get(&ours, "frame_rate").unwrap(), "60");
+        assert_eq!(get(&ours, "console").unwrap(), "series-x");
+        assert_eq!(get(&ours, "texture_detail").unwrap(), "full");
+        assert_eq!(get(&ours, "quality_ultra"), None);
+        assert!(get(&game, PS5_PRO_KEY).is_some());
+        let (ours, _) = profile(&hw("NVIDIA GeForce RTX 4060", 8.0, 1920, 1080, 60), Profile::Ps5Pro);
+        assert_eq!(get(&ours, "upscaler").unwrap(), "dlss quality");
+        assert_eq!(get(&ours, "texture_detail").unwrap(), "1 level down");
+        // Each option once.
+        let mut keys: Vec<&str> = PS5_PRO.iter().map(|(k, _)| *k).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), PS5_PRO.len());
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {

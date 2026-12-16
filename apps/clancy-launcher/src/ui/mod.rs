@@ -456,6 +456,17 @@ impl App {
                 self.write_game_options(&game);
             }
             Then::Profile(changes, game) => {
+                // The PS5 Pro profile's one line stands for all its options.
+                let game: Vec<(&'static str, String)> = game
+                    .into_iter()
+                    .flat_map(|(k, v)| {
+                        if k == system::PS5_PRO_KEY {
+                            system::PS5_PRO.iter().map(|(k, v)| (*k, (*v).to_owned())).collect()
+                        } else {
+                            vec![(k, v)]
+                        }
+                    })
+                    .collect();
                 // Ultra turned off puts the game's options back, as its switch does.
                 let was_ultra = self.s.on("quality_ultra");
                 for (k, v) in changes {
@@ -883,6 +894,14 @@ impl App {
         }
         let mut options = Vec::new();
         for (key, want) in game {
+            if key == system::PS5_PRO_KEY {
+                let differ = system::PS5_PRO.iter().filter(|(k, v)| self.game_option(k, "default") != *v).count();
+                if differ > 0 {
+                    lines.push(fmt(self.t("prof_ps5pro_options"), &[&differ.to_string()]));
+                    options.push((key, want));
+                }
+                continue;
+            }
             let default = if key.ends_with("_density") { "100%" } else { "1" };
             let now = self.game_option(key, default);
             if now != want {
@@ -902,6 +921,7 @@ impl App {
             system::Profile::Light => "prof_light",
             system::Profile::Balanced => "prof_balanced",
             system::Profile::High => "prof_high",
+            system::Profile::Ps5Pro => "prof_ps5pro",
         });
         if lines.is_empty() {
             self.say(fmt(self.t("m_profile_same"), &[name]), Kind::Info);

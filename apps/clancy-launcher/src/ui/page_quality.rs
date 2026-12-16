@@ -8,10 +8,10 @@ impl App {
     pub(super) fn profile_card(&mut self, ui: &mut egui::Ui) {
         let has_hw = self.hw.is_some();
         let mut picked = None;
-        let names = [self.t("prof_light"), self.t("prof_balanced"), self.t("prof_high"), self.t("prof_reco")];
+        let names = [self.t("prof_light"), self.t("prof_balanced"), self.t("prof_high"), self.t("prof_ps5pro"), self.t("prof_reco")];
         card(ui, self.t("prof_title"), self.t("prof_note"), has_hw, |ui| {
             for (n, name) in names.iter().enumerate().rev() {
-                if button(ui, name, n == 3, 0.0, 32.0).clicked() {
+                if button(ui, name, n == 4, 0.0, 32.0).clicked() {
                     picked = Some(n);
                 }
             }
@@ -20,6 +20,7 @@ impl App {
             Some(0) => self.profile(system::Profile::Light),
             Some(1) => self.profile(system::Profile::Balanced),
             Some(2) => self.profile(system::Profile::High),
+            Some(3) => self.profile(system::Profile::Ps5Pro),
             Some(_) => self.recommend(false, false),
             None => {}
         }
