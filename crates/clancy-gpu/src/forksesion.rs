@@ -34,6 +34,15 @@ const WORLD_DRAWS: f64 = 1000.0;
 /// Seconds between two probe lines.
 const EVERY: f64 = 60.0;
 
+/// [fork] Whether the last second drew the world ([`WORLD_DRAWS`] a frame or more).
+static IN_WORLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [fork] Whether the last second drew the world (not a menu, a load or the pause), for the
+/// budget guard (`crate::forkguard`); kept whatever the probe's switch.
+pub(crate) fn in_world() -> bool {
+    IN_WORLD.load(Relaxed)
+}
+
 /// The title's barrier calls' barriers since the last probe line.
 static BARRIERS: AtomicU64 = AtomicU64::new(0);
 /// Presents held by the cap, and their ms, since the last probe line (and in all).
@@ -250,6 +259,8 @@ fn process() -> [u64; 3] {
 /// Once a second, from the frame line (`crate::host`): its seconds, frames, ms a frame waiting for
 /// the card and draws a frame.
 pub(crate) fn second(secs: f64, frames: f64, gpu_ms: f64, draws: f64) {
+    // [fork] For the budget guard (`crate::forkguard`): whether this second drew the world.
+    IN_WORLD.store(draws >= WORLD_DRAWS, Relaxed);
     if !probe_on() {
         return;
     }
@@ -301,7 +312,9 @@ pub(crate) fn second(secs: f64, frames: f64, gpu_ms: f64, draws: f64) {
     // [fork] H1 (`crate::forkh1`, docs/H1.md): copies of title memory by place and VidMM's figures,
     // gathered with no lock of the probe held.
     let h1 = crate::forkh1::probe_part(frames);
-    tracing::info!("{text}; {h1}");
+    // [fork] The budget guard's state and what each lever gave back (empty while it is off).
+    let guard = crate::forkguard::probe_part();
+    tracing::info!("{text}; {h1}{guard}");
 }
 
 #[cfg(test)]

@@ -34,6 +34,9 @@ pub const SWITCHES: &[(&str, &str)] = &[
     ("CLANCY_FORK_PLACE_LIMIT", "80"),
     ("CLANCY_FORK_PROMOTE", "0"),
     ("CLANCY_FORK_HEAP_NOT_ZEROED", "0"),
+    // [2.6.0] The budget guard (docs/GUARD.md): off; its margin under the DXGI budget.
+    ("CLANCY_FORK_BUDGET_GUARD", "0"),
+    ("CLANCY_FORK_BUDGET_GUARD_MARGIN_MB", "256"),
 ];
 
 /// The one opt-in shader replacement of `shaders/replace-fork` the page's switch names

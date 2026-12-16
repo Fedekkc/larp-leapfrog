@@ -102,6 +102,10 @@ lf_fg_pace = Frame generation pacing
 lf_fg_pace_note = Only with FSR frame generation 2x (Intel XeSS paces itself): spaces the generated frames evenly. Adds latency
 lf_file = bin\\clancy-fork.env
 lf_file_none = Not there yet: it is written when a switch changes, and before PLAY (with the overlap off)
+lf_guard = VRAM budget guard
+lf_guard_margin = Guard margin (MB)
+lf_guard_margin_note = How far under Windows' budget the VRAM must stay: 256 is recommended; if the probe still shows demoted memory, try 384 or 512 (more margin = far textures blurrier sooner)
+lf_guard_note = Keeps the game's VRAM under Windows' budget less a margin, before the system starts moving memory to the PC's RAM (what drops the FPS after an hour). It lets the layer's caches go first, then lowers far textures' detail one level at a time, with hysteresis; it never touches the game's category budgets and lets the pool's cap go as soon as the game asks for something that does not fit. To test it keep the long session probe on too
 lf_heap_nz = Card heaps not zeroed
 lf_heap_nz_note = Makes the VRAM buffer heaps without Windows filling them with zeros (every piece is written before it is read): less work when they are made. If Windows refuses it, it goes back to as before by itself
 lf_intro = These switches go into bin\\clancy-fork.env, which the fork's clancy.exe reads when the game starts: they take effect at the next PLAY.

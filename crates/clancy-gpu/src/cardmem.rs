@@ -293,7 +293,10 @@ const FORK_MOST_TEXTURE_DROP: u32 = 3;
 /// bands only when it looks at a texture again, which may be seldom.
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    // [fork] The budget guard's floor (`crate::forkguard`, `CLANCY_FORK_BUDGET_GUARD=1`; 0 while
+    // it is off or calm): the same thinning by distance, from a lower use than the target.
+    let level = (PRESSURE_LEVEL.load(Relaxed) as u32).max(crate::forkguard::pressure_floor());
+    texture_drop().max(adaptive_drop(level, band))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.

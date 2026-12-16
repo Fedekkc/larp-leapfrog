@@ -195,11 +195,45 @@ static FORK_CATS_DONE: AtomicU64 = AtomicU64::new(0);
 static ORIG_CATS: [AtomicU64; CATEGORIES] = [const { AtomicU64::new(0) }; CATEGORIES];
 
 /// [fork] The budget the pool goes back to outside the streaming pause: [`LOWERED`], or the
-/// VRAM governor's where it asks for less.
+/// VRAM governor's or the budget guard's (`crate::forkguard`) where they ask for less.
 fn lowered_now() -> u64 {
-    let lowered = LOWERED.load(Relaxed);
-    let fork = FORK_POOL.load(Relaxed) & !0xFFFF;
-    if lowered != 0 && fork != 0 { lowered.min(fork) } else { lowered }
+    guard_lowered(LOWERED.load(Relaxed), FORK_POOL.load(Relaxed) & !0xFFFF, GUARD_POOL.load(Relaxed) & !0xFFFF)
+}
+
+/// [fork] [`lowered_now`] from its parts: the budget set at the start (`lowered`, 0: none set,
+/// nothing is lowered then), the governor's (`fork`) and the guard's (`guard`), 0 each for none.
+fn guard_lowered(lowered: u64, fork: u64, guard: u64) -> u64 {
+    if lowered == 0 {
+        return 0;
+    }
+    [fork, guard].into_iter().filter(|&b| b != 0).fold(lowered, u64::min)
+}
+
+/// [fork] The budget guard's cap on the pool's budget (`crate::forkguard`, `CLANCY_FORK_BUDGET_GUARD=1`),
+/// in bytes; 0: none. Unlike the old governor's ([`FORK_POOL`]) it never touches the title's
+/// category budgets (the title's fit is left as the title set it), a settle never takes the
+/// budget under the pool's use ([`repaid`]), the guard sets it with room over the use, and the
+/// first hand-out refused for the budget while it is set lets it go at once ([`refuse`]): the
+/// title's retry then finds the budget set at the start again.
+static GUARD_POOL: AtomicU64 = AtomicU64::new(0);
+/// [fork] Times a refusal for the budget let the guard's cap go ([`refuse`]).
+static GUARD_YIELDS: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] The guard's cap on the pool's budget (0: none); taken at the next hand-out or release
+/// ([`Locked::settle`]). Nothing where no budget was set at the start.
+pub(crate) fn fork_guard_pool(bytes: u64) {
+    GUARD_POOL.store(bytes & !0xFFFF, Relaxed);
+}
+
+/// [fork] For the guard (`crate::forkguard`): the budget set at the start (0: none, the title's
+/// stands), the title's pool use and budget now, and the guard's yields so far; `None` before
+/// the arena is open.
+pub(crate) fn fork_guard_pool_state() -> Option<(u64, u64, u64, u64)> {
+    if ARENA[1].load(Relaxed) == 0 || TITLE.get().is_none() {
+        return None;
+    }
+    let (used, budget) = title_use();
+    Some((LOWERED.load(Relaxed), used, budget, GUARD_YIELDS.load(Relaxed)))
 }
 
 /// [fork] The pool budget set at the start (0: the title's own stands, nothing to govern).
@@ -1615,6 +1649,12 @@ fn add(i: usize, n: u64) {
 /// A hand-out of `bytes` refused for the reason `i` ([`REFUSED_BUDGET`] or
 /// [`REFUSED_ROOM`]): counted, and its bytes summed.
 fn refuse(i: usize, bytes: u64) {
+    // [fork] A hand-out refused for the budget while the budget guard's cap is set: the cap goes
+    // at once (`crate::forkguard`), so the title's retry is not refused for it again. The cap
+    // never held what the title waits for past one refusal.
+    if i == REFUSED_BUDGET && GUARD_POOL.swap(0, Relaxed) != 0 {
+        GUARD_YIELDS.fetch_add(1, Relaxed);
+    }
     add(i, 1);
     REFUSED_TOTAL.fetch_add(1, Relaxed);
     if i == REFUSED_BUDGET {
@@ -2178,6 +2218,19 @@ fn loan_past_room() -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_guards_cap_lowers_only_a_budget_set_at_the_start_and_only_down() {
+        const MB: u64 = 1 << 20;
+        assert_eq!(guard_lowered(0, 0, 2500 * MB), 0, "the title's own budget stands");
+        assert_eq!(guard_lowered(3000 * MB, 0, 0), 3000 * MB);
+        assert_eq!(guard_lowered(3000 * MB, 0, 2600 * MB), 2600 * MB);
+        assert_eq!(guard_lowered(3000 * MB, 0, 3200 * MB), 3000 * MB, "never up");
+        assert_eq!(guard_lowered(3000 * MB, 2800 * MB, 2600 * MB), 2600 * MB);
+        assert_eq!(guard_lowered(3000 * MB, 2500 * MB, 2600 * MB), 2500 * MB);
+        // A settle never takes the budget under the use, whatever was asked.
+        assert_eq!(repaid(3000 * MB, guard_lowered(3000 * MB, 0, 2000 * MB), 2400 * MB), 2400 * MB);
+    }
 
     #[test]
     fn a_small_category_keeps_the_titles_budget() {

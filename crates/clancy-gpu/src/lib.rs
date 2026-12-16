@@ -133,6 +133,8 @@ mod forksesion;
 mod forkh1;
 // [fork] Lead VRAM: tile heaps' priority and cold streamed-texture heaps (`CLANCY_FORK_TILES_PRIO`, `CLANCY_FORK_STREAM_COLD`).
 mod forkstream;
+/// [fork] The budget guard: the card's use kept under the system's budget less a margin before VidMM demotes (`CLANCY_FORK_BUDGET_GUARD=1`, docs/GUARD.md).
+mod forkguard;
 pub mod resource;
 pub mod root;
 pub mod rootsize;

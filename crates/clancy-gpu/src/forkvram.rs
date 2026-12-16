@@ -168,6 +168,8 @@ fn plan(level: u32, user: u32, max_drop: u32, base: u64, floor: u64, step: u64) 
 /// called with every frame line (about every 5 s, `crate::host`).
 pub(crate) fn tick(used: u64, budget: u64) {
     vram2_line(used, budget);
+    // [fork] The budget guard (`CLANCY_FORK_BUDGET_GUARD=1`, `crate::forkguard`): its own switch.
+    crate::forkguard::tick(used, budget);
     // [fork] Lead VRAM (`crate::forkstream`): its own switches, whatever the governor's.
     crate::forkstream::tick(used, budget);
     // [fork] With the liberador on (`crate::forkfree`), the governor only lets go of the layer's

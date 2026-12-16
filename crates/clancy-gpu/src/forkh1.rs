@@ -605,6 +605,27 @@ pub(crate) mod vidmm {
         t
     }
 
+    /// [fork] The process's local segment group now (`crate::forkguard`, every few seconds): one
+    /// query, no adapter figures; `None` without an adapter or where the query gives nothing.
+    pub(crate) fn local_now() -> Option<Group> {
+        let luid = crate::host::host().and_then(|h| h.adapter_luid())?;
+        let process = {
+            let mut slot = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            slot.get_or_insert_with(|| State { said: [false; 4], last: None, process: open_self() }).process
+        };
+        let res = query(D3DKMT_QUERYSTATISTICS_PROCESS_SEGMENT_GROUP, luid, process, |q| {
+            q.Anonymous.QueryProcessSegmentGroup = D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL;
+        })?;
+        // SAFETY: the member the type asked for.
+        let g = unsafe { res.ProcessSegmentGroupInformation };
+        Some(Group {
+            budget: g.Budget,
+            requested: g.Requested,
+            usage: g.Usage,
+            demoted: g.Demoted.iter().fold(0u64, |a, &b| a.saturating_add(b)),
+        })
+    }
+
     /// A handle of our own process the kernel's process queries take (kept for the run).
     fn open_self() -> usize {
         use windows_sys::Win32::System::Threading::{

@@ -114,6 +114,10 @@ lf_fg_pace = Ritmo de la generación de frames
 lf_fg_pace_note = Solo con la generación de frames FSR 2x (Intel XeSS lleva su propio ritmo): reparte parejo los frames generados. Suma latencia
 lf_file = bin\\clancy-fork.env
 lf_file_none = Todavía no está: se escribe al cambiar un interruptor, y antes de JUGAR (con el adelanto apagado)
+lf_guard = Guardián del presupuesto de VRAM
+lf_guard_margin = Margen del guardián (MB)
+lf_guard_margin_note = Cuánto por debajo del presupuesto de Windows tiene que quedar la VRAM: 256 es lo recomendado; si igual ves memoria degradada en la sonda, probá 384 o 512 (más margen = texturas lejanas más borrosas antes)
+lf_guard_note = Mantiene la VRAM que usa el juego por debajo del presupuesto de Windows menos un margen, antes de que el sistema empiece a mandar memoria a la RAM (eso es lo que hace caer los FPS después de una hora). Primero suelta cachés del layer y después baja de a un nivel el detalle de las texturas lejanas, con histéresis; no toca los presupuestos de categorías del juego y suelta el tope del pool apenas el juego pide algo que no entra. Para probarlo dejá prendida también la sonda de sesión larga
 lf_heap_nz = Heaps de la placa sin poner en cero
 lf_heap_nz_note = Crea los heaps de buffers de la VRAM sin que Windows los llene de ceros (cada pieza se escribe antes de leerse): menos trabajo al crearlos. Si Windows no lo acepta, vuelve solo a lo de siempre
 lf_intro = Estos interruptores van a bin\\clancy-fork.env, que el clancy.exe del fork lee cuando arranca el juego: valen desde el próximo JUGAR.

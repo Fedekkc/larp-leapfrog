@@ -197,6 +197,12 @@ static REFUSED: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 static MAPS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 static UNMAPS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 
+/// [fork] Bytes of chunks with memory of `class`'s buffers now (every build), for the budget
+/// guard's line (`crate::forkguard`).
+pub(crate) fn fork_held(class: Class) -> u64 {
+    HELD[class as usize].load(Ordering::Relaxed)
+}
+
 /// Whether `CLANCY_WINE_NO_SPARSE`'s value `value` asks for no reserved
 /// buffers: any value other than `0` (the only off word this variable
 /// documents) once its surrounding whitespace is gone -- which cmd keeps,

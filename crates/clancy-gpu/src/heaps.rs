@@ -575,7 +575,11 @@ pub(crate) fn let_go_quiet_spares() {
     if !quiet_spares_go() {
         return;
     }
-    let tight = crate::cardmem::figures().is_some_and(|f| f.used >= f.target());
+    let at_target = crate::cardmem::figures().is_some_and(|f| f.used >= f.target());
+    // [fork] The budget guard (`crate::forkguard`, `CLANCY_FORK_BUDGET_GUARD=1`) asks for the
+    // quiet spares before the target is reached: the same release, only sooner.
+    let guard = crate::forkguard::let_go_spares();
+    let tight = at_target || guard;
     let low_ram = crate::lowram::on();
     for kind in [Kind::Card, Kind::CardTiles, Kind::CardLong, Kind::Upload, Kind::ReadBack, Kind::Shared] {
         let Some(goes) = spare_may_go(kind, tight, low_ram) else { continue };
@@ -594,6 +598,13 @@ pub(crate) fn let_go_quiet_spares() {
             }
             pick.filter(|_| goes).and_then(|i| pools[kind].heaps[i].take())
         };
+        if let Some(h) = gone.as_ref()
+            && on_card
+            && guard
+            && !at_target
+        {
+            FORK_GUARD_SPARES.fetch_add(h.size, Ordering::Relaxed);
+        }
         if gone.is_some() {
             let n = QUIET_SPARES_GONE.fetch_add(1, Ordering::Relaxed) + 1;
             if on_card {
@@ -624,6 +635,15 @@ fn spare_may_go(kind: Kind, card_tight: bool, low_ram: bool) -> Option<bool> {
 /// Heaps [`let_go_quiet_spares`] let go (the card's, and with the low-RAM
 /// mode those in the PC's memory).
 static QUIET_SPARES_GONE: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] Bytes of card heaps [`let_go_quiet_spares`] let go for the budget guard alone (the
+/// card under the layer's target then): what the guard recovered there.
+static FORK_GUARD_SPARES: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] [`FORK_GUARD_SPARES`] since the start.
+pub(crate) fn fork_guard_spares() -> u64 {
+    FORK_GUARD_SPARES.load(Ordering::Relaxed)
+}
 
 /// The piece a placed buffer lies in, given back when the host destroys the
 /// buffer: private data of the buffer, a minimal COM object (its first

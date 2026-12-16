@@ -323,8 +323,10 @@ impl App {
             // [2.5.0] The fork's governor and far texture pressure are Clancy 1.9.0's own now
             // (streaming pressure on by default under 10 GB, the elastic pool): one note, no
             // switches (CLANCY_FORK_VRAM / CLANCY_FORK_PRESSURE are no-ops, FORK.md).
-            let _ = has;
             row(ui, self.t("lf_pressure_up"), self.t("lf_pressure_up_note"), true, |_| {});
+            // [2.6.0] The budget guard (`CLANCY_FORK_BUDGET_GUARD`, docs/GUARD.md): off by default.
+            let guard = self.env_toggle_row(ui, "CLANCY_FORK_BUDGET_GUARD", "lf_guard", "lf_guard_note", has);
+            self.env_choice_row(ui, "CLANCY_FORK_BUDGET_GUARD_MARGIN_MB", "lf_guard_margin", "lf_guard_margin_note", &["256", "384", "512"], has && guard);
             self.picker_row(ui, "texture_detail", "texture", "texture_note", true);
             self.picker_row(ui, "stream_budget", "budget", "budget_note", true);
             self.picker_row(ui, "texture_upgrades", "upgrades", "upgrades_note", true);

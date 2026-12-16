@@ -1809,8 +1809,14 @@ impl Store {
             return;
         };
         // [fork] The VRAM governor over the target lets the kept mips go (`crate::forkvram`).
-        self.limit = if crate::forkvram::shed_caches() { 0 } else { kept_limit(Some(f.target()), kept_cap()) };
+        // [fork] So does the budget guard while it acts (`crate::forkguard`, `CLANCY_FORK_BUDGET_GUARD=1`).
+        let guard = crate::forkguard::shed_caches();
+        self.limit = if crate::forkvram::shed_caches() || guard { 0 } else { kept_limit(Some(f.target()), kept_cap()) };
+        let before = self.kept_bytes;
         self.trim_to_limit(frame);
+        if guard {
+            crate::forkguard::kept_shed(before.saturating_sub(self.kept_bytes));
+        }
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
         if asked == 0 {
@@ -2045,7 +2051,9 @@ fn compact(m: &mut Mips) {
     // (`crate::cardmem`): space stranded in the heaps is then worth moving
     // for even where it is a small share of them.
     let card_over = crate::cardmem::figures().is_some_and(|f| f.used > f.target());
-    if !crate::texheap::compaction_wanted(pooled, taken, crate::texheap::block(), card_over) {
+    // [fork] The budget guard (`crate::forkguard`) asks for it as past the target, sooner.
+    let guard = !card_over && crate::forkguard::compact();
+    if !crate::texheap::compaction_wanted(pooled, taken, crate::texheap::block(), card_over || guard) {
         return;
     }
     let Some((sparse, free)) = crate::texheap::sparse(SPARSE_MILLI, COMPACT_HEAPS) else { return };
@@ -2133,6 +2141,9 @@ fn compact(m: &mut Mips) {
     }
     COMPACTED[0].fetch_add(moved as u64, Relaxed);
     COMPACTED[1].fetch_add(bytes, Relaxed);
+    if guard {
+        crate::forkguard::compacted(bytes);
+    }
 }
 
 /// The compaction since the start (the budget's line, `crate::cardmem`):
