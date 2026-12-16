@@ -569,6 +569,14 @@ impl Locked {
         // from the pool, `xmem_pool_reserve_q`, take the same lock).
         unsafe { (self.0.budget as *mut u64).write_volatile(v) }
     }
+    /// Whether the title is known to be outside its streaming pause
+    /// ([`STREAMING_PAUSE`]): false where its pause byte is not known. Not
+    /// gone by `CLANCY_STREAM_LOAN`, which is the loan's switch alone.
+    fn outside_streaming_pause(&self) -> bool {
+        // SAFETY: as in `streaming_pause`.
+        self.0.pause != 0 && unsafe { (self.0.pause as *const u8).read_volatile() } & STREAMING_PAUSE == 0
+    }
+
     /// Whether the title holds its streaming pause ([`STREAMING_PAUSE`]);
     /// never with `CLANCY_STREAM_LOAN=0` ([`stream_loan_on`]), which leaves
     /// the lowered budget as before the loan.
@@ -1073,12 +1081,20 @@ impl State {
         let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
         if done.is_null() {
-            tracing::error!(
-                at = format_args!("{at:#x}"),
-                len = format_args!("{len:#x}"),
-                error = std::io::Error::last_os_error().to_string(),
-                "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
-            );
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_COMMITMENT_LIMIT) {
+                COMMIT_LIMIT_REFUSALS.fetch_add(1, Relaxed);
+            }
+            // Said in full the first times: at the system's commit limit the
+            // title tries again and again, and each try was an error line.
+            if COMMIT_REFUSALS_SAID.fetch_add(1, Relaxed) < COMMIT_REFUSALS_SAY {
+                tracing::error!(
+                    at = format_args!("{at:#x}"),
+                    len = format_args!("{len:#x}"),
+                    error = error.to_string(),
+                    "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
+                );
+            }
             return false;
         }
         add(COMMITS, 1);
@@ -1398,6 +1414,8 @@ unsafe fn alloc_map_locked(t: &Locked, map: *mut u8) -> bool {
         breach(format_args!("a resource map's hand-out before the arena was opened; it is refused"));
         return false;
     };
+    // Every commit of the arena is made under the state's lock, held here.
+    let limit_refusals = COMMIT_LIMIT_REFUSALS.load(Relaxed);
     let mut done = 0;
     for i in 0..count {
         let s = size(i);
@@ -1431,6 +1449,15 @@ unsafe fn alloc_map_locked(t: &Locked, map: *mut u8) -> bool {
         // out of it (`settle` keeps a loan through the pause).
         t.unlend(before);
         add(REFUSED_MAPS, 1);
+        if starves_for_commit(COMMIT_LIMIT_REFUSALS.load(Relaxed) != limit_refusals, t.outside_streaming_pause()) {
+            t.starve();
+            if !COMMIT_STARVED_SAID.swap(true, Relaxed) {
+                tracing::warn!(
+                    "streamed memory: Windows' commit limit refused the arena's pages; the title's pool is told it is \
+                     short, as at its budget, so its streaming gives memory back (said once)"
+                );
+            }
+        }
         return false;
     }
     for i in 0..count {
@@ -1612,6 +1639,28 @@ static COMMITTED: AtomicU64 = AtomicU64::new(0);
 
 fn add(i: usize, n: u64) {
     FRAME[i].fetch_add(n, Relaxed);
+}
+
+/// `ERROR_COMMITMENT_LIMIT`: the system's commit limit refused a commit.
+const ERROR_COMMITMENT_LIMIT: i32 = 1455;
+/// Commits of the arena the system's commit limit refused, since the start.
+static COMMIT_LIMIT_REFUSALS: AtomicU64 = AtomicU64::new(0);
+/// Refused commits of the arena said so far, and how many are said in full.
+static COMMIT_REFUSALS_SAID: AtomicU64 = AtomicU64::new(0);
+const COMMIT_REFUSALS_SAY: u64 = 8;
+/// Whether a map refused for the commit limit starved the title's pool yet.
+static COMMIT_STARVED_SAID: AtomicBool = AtomicBool::new(false);
+
+/// Whether a refused map tells the title its pool is starved for the commit:
+/// the system's commit limit refused one of its commits (`at_limit`), and the
+/// title is known to be outside its streaming pause (`outside_pause`). The
+/// arena counted such a refusal as one for room only, with nothing said to
+/// the title: its streaming never gave memory back, so the commit never came
+/// back either. Starved, it gives back as at its budget. Never in the pause,
+/// where a starved pool with nothing to give back is what the title takes for
+/// a deadlock and breaks on (`STREAMING_PAUSE`, #1523).
+fn starves_for_commit(at_limit: bool, outside_pause: bool) -> bool {
+    at_limit && outside_pause
 }
 
 /// A hand-out of `bytes` refused for the reason `i` ([`REFUSED_BUDGET`] or
@@ -2239,6 +2288,13 @@ fn loan_past_room() -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_map_refused_at_the_commit_limit_starves_the_pool_outside_the_pause_only() {
+        assert!(super::starves_for_commit(true, true));
+        assert!(!super::starves_for_commit(true, false), "in the pause, or with the pause unknown");
+        assert!(!super::starves_for_commit(false, true), "refused for room in the arena: as before");
+    }
 
     #[test]
     fn a_small_category_keeps_the_titles_budget() {

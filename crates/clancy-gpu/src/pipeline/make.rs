@@ -681,6 +681,7 @@ fn refresh_drawn_commit_guard() {
             tracing::warn!(
                 used_mib = commit.used >> 20,
                 limit_mib = commit.limit >> 20,
+                growth_mib = commit.growth >> 20,
                 headroom_mib = commit.headroom() >> 20,
                 floor_mib = DRAWN_LOW_COMMIT_HEADROOM_BYTES >> 20,
                 "pipelines: Windows commit headroom fell below 4 GiB; pausing drawn-pipeline and quad mask variant retention to avoid OOM"
@@ -891,7 +892,55 @@ fn kept_under_commit_guard(wanted: bool, commit_low: bool) -> bool {
 }
 
 fn keep_drawn_pipeline(key: &str) -> bool {
-    keep_drawn_pipelines_enabled() && !DRAWN_COMMIT_LOW.load(Ordering::Relaxed) && drawn_before(key)
+    keep_drawn_pipelines_enabled() && !DRAWN_COMMIT_LOW.load(Ordering::Relaxed) && drawn_before(key) && !drawn_card_full()
+}
+
+/// The card's use, in tenths of its budget, past which the drawn pipelines
+/// made while the title is held at its menu are no longer kept: the rest are
+/// made at their first draw. The drawn list grows with every session (one
+/// player's went from 12 to 3,804 entries after 2.5 h, in vodka-rdna's
+/// report), and a kept pipeline's code lies in the card's memory, which no
+/// guard of the PC's commit sees: kept at the warm start, they took the room
+/// the world's copies of title memory are placed in (`crate::cardmem`
+/// `may_place`, under four fifths of the budget), and with frame
+/// generation's context made on top an 8-12 GB card was lost (0x887A0006).
+/// Six tenths leaves the copies a fifth of the budget under their own line.
+const DRAWN_CARD_TENTHS: u64 = 6;
+
+/// The card's memory stopped the drawn pipelines being kept in the hold
+/// ([`drawn_card_full`]), said once.
+static DRAWN_CARD_STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the card's `(budget, used)` leaves room to keep another drawn
+/// pipeline ([`DRAWN_CARD_TENTHS`]). With no figures, it does.
+fn card_allows_drawn(card: Option<(u64, u64)>) -> bool {
+    card.is_none_or(|(budget, used)| used <= budget / 10 * DRAWN_CARD_TENTHS)
+}
+
+/// Whether the card is past [`DRAWN_CARD_TENTHS`] of its budget while the
+/// title is held at its menu, asked on a pipeline worker only (a title
+/// thread making a pipeline it waits for does not look at the card). Out of
+/// the hold the world's own use is past it on most cards and says nothing of
+/// the pipelines kept, so it is not asked.
+fn drawn_card_full() -> bool {
+    if !on_worker() || !holding_input() {
+        return false;
+    }
+    let card = crate::cardmem::figures().map(|f| (f.budget, f.used));
+    if card_allows_drawn(card) {
+        return false;
+    }
+    if !DRAWN_CARD_STOPPED.swap(true, Ordering::Relaxed) {
+        let (budget_mb, used_mb) = card.map_or((0, 0), |(b, u)| (b >> 20, u >> 20));
+        tracing::info!(
+            card_used_mb = used_mb,
+            card_budget_mb = budget_mb,
+            ceiling_mb = budget_mb / 10 * DRAWN_CARD_TENTHS,
+            "pipelines: the card's memory reached the drawn pipelines' ceiling in the hold; the rest are made at their \
+             first draw"
+        );
+    }
+    true
 }
 
 /// Sets the startup policy before any host pipelines are created.
@@ -914,47 +963,56 @@ fn keep_graphics_pipelines() -> bool {
 }
 
 /// Windows' system commit: what the processes have committed and what it
-/// may reach (the PC's memory and the page file), in bytes. Also asked by
-/// the low-RAM mode (`crate::lowram`).
+/// may reach (the PC's memory and the page file), in bytes, and what the
+/// page files can still grow by (`crate::pagefile`). Also asked by the
+/// low-RAM mode (`crate::lowram`).
 pub(crate) struct SystemCommit {
     used: u64,
     limit: u64,
+    growth: u64,
 }
 
 impl SystemCommit {
+    /// Asked of `GlobalMemoryStatusEx`, not `K32GetPerformanceInfo`: the
+    /// latter also counts every process, thread and handle of the system, and
+    /// a guard that asked it at each pipeline the title created in its
+    /// world's load held the load (larp's report: about 1 min 50 s of black
+    /// screen on a PC with 378 processes).
     pub(crate) fn sample() -> Option<Self> {
-        use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
-        let size = size_of::<PERFORMANCE_INFORMATION>() as u32;
-        let mut info = PERFORMANCE_INFORMATION {
-            cb: size,
-            ..Default::default()
-        };
-        // SAFETY: the buffer and its size describe a writable PERFORMANCE_INFORMATION.
-        if unsafe { K32GetPerformanceInfo(&mut info, size) } == 0 || info.PageSize == 0 || info.CommitLimit == 0 {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: plain data the call fills in.
+        let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: a sized, writable MEMORYSTATUSEX.
+        if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 || m.ullTotalPageFile == 0 {
             return None;
         }
         Some(Self {
-            used: (info.CommitTotal as u64).saturating_mul(info.PageSize as u64),
-            limit: (info.CommitLimit as u64).saturating_mul(info.PageSize as u64),
+            used: m.ullTotalPageFile.saturating_sub(m.ullAvailPageFile),
+            limit: m.ullTotalPageFile,
+            growth: crate::pagefile::growth(m.ullTotalPhys, m.ullTotalPageFile),
         })
     }
 
+    /// The commit left: under today's limit, and what the page files can
+    /// still grow by (`CLANCY_COMMIT_GROWTH`, `crate::pagefile`).
     pub(crate) fn headroom(&self) -> u64 {
-        self.limit.saturating_sub(self.used)
+        self.limit.saturating_sub(self.used).saturating_add(self.growth)
     }
 
     fn report(&self, threshold: u64, phase: &str) {
         let used_mib = self.used >> 20;
         let limit_mib = self.limit >> 20;
         let headroom_mib = self.headroom() >> 20;
+        let growth_mib = self.growth >> 20;
         if self.headroom() < threshold {
             tracing::warn!(
-                phase, used_mib, limit_mib, headroom_mib,
+                phase, used_mib, limit_mib, growth_mib, headroom_mib,
                 warning_below_mib = threshold >> 20,
                 "resident graphics pipelines: Windows commit headroom is low. Close other apps, check the Windows page file, or disable pipeline retention and restart."
             );
         } else {
-            tracing::info!(phase, used_mib, limit_mib, headroom_mib, "resident graphics pipelines: Windows system commit");
+            tracing::info!(phase, used_mib, limit_mib, growth_mib, headroom_mib, "resident graphics pipelines: Windows system commit");
         }
     }
 }
@@ -1828,13 +1886,23 @@ fn world_load_admits(p: &Pending) -> bool {
     }
     let cap = WORLD_LOAD_CAP.load(Ordering::Relaxed);
     let marked = WORLD_LOAD_MARKED.load(Ordering::Relaxed);
-    if marked.is_multiple_of(DRAWN_COMMIT_CHECK_STRIDE) {
+    if commit_check_due(marked, cap) {
         refresh_drawn_commit_guard();
     }
     if !world_load_may_mark(marked, cap, DRAWN_COMMIT_LOW.load(Ordering::Relaxed)) {
         return false;
     }
     take_world_load_place(&WORLD_LOAD_MARKED, cap)
+}
+
+/// Whether the commit headroom is due a fresh look at `marked` creations of
+/// the world's load: on each stride's boundary ([`DRAWN_COMMIT_CHECK_STRIDE`]),
+/// but not once the load is full. Every cap falls on a boundary, so without
+/// the second test a full load would look again at each creation after it,
+/// though it marks nothing more.
+fn commit_check_due(marked: u64, cap: usize) -> bool {
+    let on_boundary = marked % DRAWN_COMMIT_CHECK_STRIDE == 0;
+    on_boundary && under_world_load_cap(marked, cap)
 }
 
 /// Counts one more creation in `marked` if that leaves it within `cap`,
@@ -3212,6 +3280,78 @@ impl Drop for Making<'_> {
     }
 }
 
+/// The first worker index the commit brake holds ([`wait_for_commit_headroom`]):
+/// workers 0 and 1 always go on, so the hold always ends.
+const BRAKE_FROM: usize = 2;
+/// The brake holds workers from [`BRAKE_FROM`] on once Windows' commit
+/// headroom is under the first, until it is back at the second.
+const BRAKE_LOW: u64 = 4 << 30;
+const BRAKE_RESUME: u64 = 6 << 30;
+/// Out of the brake, the headroom is asked at one pipeline in this many.
+const BRAKE_STRIDE: u64 = 16;
+static BRAKE_CHECKS: AtomicU64 = AtomicU64::new(0);
+static BRAKED: AtomicBool = AtomicBool::new(false);
+static BRAKE_SAID: AtomicBool = AtomicBool::new(false);
+
+/// Whether worker `index` is one the commit brake may hold: from
+/// [`BRAKE_FROM`] on, while the title is held at its menu (`holding`), where
+/// every worker compiles at once and each holds its compiler's memory.
+fn brakes(index: usize, holding: bool) -> bool {
+    holding && index >= BRAKE_FROM
+}
+
+/// Whether the brake holds with `left` bytes of commit headroom, `braked`
+/// already or not: under [`BRAKE_LOW`] it begins, under [`BRAKE_RESUME`] it
+/// goes on.
+fn brake_holds(braked: bool, left: u64) -> bool {
+    left < if braked { BRAKE_RESUME } else { BRAKE_LOW }
+}
+
+/// The commit brake: while the title is held at its menu for the first
+/// compilation, workers from [`BRAKE_FROM`] on wait here, before they take a
+/// pipeline, while Windows' commit headroom is low ([`brake_holds`]). Each
+/// compiling worker adds about half a GB to the process, and the whole list
+/// made at once on a PC with many processors filled Windows' commit (the
+/// driver's compiler then fails with out of memory, or the process does).
+/// Workers 0 and 1 go on, so the list is still made, more slowly.
+fn wait_for_commit_headroom(index: usize) {
+    if !brakes(index, holding_input()) {
+        return;
+    }
+    let braked = BRAKED.load(Ordering::Relaxed);
+    if !braked && !BRAKE_CHECKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(BRAKE_STRIDE) {
+        return;
+    }
+    let Some(mut left) = SystemCommit::sample().map(|c| c.headroom()) else { return };
+    if !brake_holds(braked, left) {
+        return;
+    }
+    BRAKED.store(true, Ordering::Relaxed);
+    if !BRAKE_SAID.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            headroom_mib = left >> 20,
+            low_mib = BRAKE_LOW >> 20,
+            resume_mib = BRAKE_RESUME >> 20,
+            "host pipeline workers: Windows commit headroom is low; only two workers compile until it is back"
+        );
+    }
+    let began = Instant::now();
+    while brake_holds(true, left) && holding_input() {
+        std::thread::sleep(Duration::from_millis(100));
+        match SystemCommit::sample() {
+            Some(c) => left = c.headroom(),
+            None => break,
+        }
+    }
+    BRAKED.store(false, Ordering::Relaxed);
+    tracing::debug!(
+        worker = index,
+        headroom_mib = left >> 20,
+        ms = began.elapsed().as_millis() as u64,
+        "host pipeline workers: one held by the commit brake goes on"
+    );
+}
+
 /// Starts one pipeline worker. A worker the driver's compiler crashes under
 /// never returns (see [`guard_start`]): `lost` replaces it with one of
 /// these.
@@ -3244,6 +3384,11 @@ fn spawn_worker_slot(hold_role: Option<(usize, usize)>) -> bool {
                 QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(slot);
                 WORKERS.fetch_sub(1, Ordering::Relaxed);
                 return;
+            }
+            // Before a pipeline is taken: a worker held here holds none that
+            // a draw may wait for. A replacement worker is never held.
+            if let Some((index, _)) = hold_role {
+                wait_for_commit_headroom(index);
             }
             let asked = Instant::now();
             let Some((p, of_rest)) = next(index, steady, slot) else {
@@ -4237,6 +4382,51 @@ mod tests {
     }
 
     #[test]
+    fn drawn_pipelines_are_kept_up_to_six_tenths_of_the_card_budget() {
+        const GIB: u64 = 1 << 30;
+        // An 8 GB card's budget, as the system gives it.
+        let budget = 71 * GIB / 10;
+        let ceiling = budget / 10 * DRAWN_CARD_TENTHS;
+        assert!(card_allows_drawn(Some((budget, 2 * GIB))));
+        assert!(card_allows_drawn(Some((budget, ceiling))));
+        assert!(!card_allows_drawn(Some((budget, ceiling + 1))));
+        assert!(!card_allows_drawn(Some((budget, budget))));
+        // The world's copies keep a fifth of the budget under their own line.
+        assert_eq!(budget / 10 * 8 - ceiling, budget / 10 * 2);
+        assert!(card_allows_drawn(None), "no figures: the commit guard alone decides");
+        // A test thread is no pipeline worker: never asked there.
+        assert!(!drawn_card_full());
+    }
+
+    #[test]
+    fn the_commit_brake_holds_the_third_worker_on_in_the_hold_only() {
+        assert!(!brakes(0, true));
+        assert!(!brakes(1, true));
+        assert!(brakes(2, true));
+        assert!(brakes(7, true));
+        assert!(!brakes(7, false), "after the hold no worker is held");
+        // Under 4 GiB it begins; it lets go only at 6 GiB.
+        assert!(brake_holds(false, BRAKE_LOW - 1));
+        assert!(!brake_holds(false, BRAKE_LOW));
+        assert!(brake_holds(true, BRAKE_LOW));
+        assert!(brake_holds(true, BRAKE_RESUME - 1));
+        assert!(!brake_holds(true, BRAKE_RESUME));
+    }
+
+    #[test]
+    fn a_full_world_load_asks_no_more_for_the_commit() {
+        let stride = DRAWN_COMMIT_CHECK_STRIDE;
+        assert!(commit_check_due(0, 256));
+        assert!(!commit_check_due(1, 256));
+        assert!(commit_check_due(stride, 256));
+        // At the cap (a multiple of the stride), never again.
+        for cap in [256usize, 512, 1024] {
+            assert!(!commit_check_due(cap as u64, cap));
+            assert!(!commit_check_due(cap as u64 + stride, cap));
+        }
+    }
+
+    #[test]
     fn world_load_cap_scales_with_commit_headroom() {
         const GIB: u64 = 1 << 30;
         assert_eq!(world_load_cap(None), 256, "unread: the floor");
@@ -4353,10 +4543,14 @@ mod tests {
 
     #[test]
     fn commit_headroom_saturates_at_zero() {
-        let commit = SystemCommit { used: 60 << 30, limit: 64 << 30 };
+        let commit = SystemCommit { used: 60 << 30, limit: 64 << 30, growth: 0 };
         assert_eq!(commit.headroom(), 4 << 30);
         let over_limit = SystemCommit { used: 65 << 30, ..commit };
         assert_eq!(over_limit.headroom(), 0);
+        // What the page files can still grow by counts on top, past the limit too.
+        let growing = SystemCommit { growth: 8 << 30, ..over_limit };
+        assert_eq!(growing.headroom(), 8 << 30);
+        assert_eq!(SystemCommit { growth: 8 << 30, ..commit }.headroom(), 12 << 30);
     }
 
     #[test]

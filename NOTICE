@@ -165,6 +165,27 @@ code came from:
   swizz, GPL-3.0-or-later: the depth-plane pass's pipelines made ahead on a
   thread of their own (crates/clancy-gpu/src/host.rs, warm_plane_pipelines)
   follow its thread closely, in 1.9.4.
+- Pipeline and commit guards, in 1.9.4, all GPL-3.0-or-later: vodka-rdna
+  (https://github.com/VGLALALA/vodka-rdna, by VGLALALA), commit f48ed06: the
+  drawn pipelines are no longer kept in the menu's hold past six tenths of
+  the card's budget (crates/clancy-gpu/src/pipeline/make.rs,
+  drawn_card_full); VIctory-MA (https://github.com/MahanYTT/VIctory-MA, by
+  MahanYTT), commit 23b77851: the pipeline workers past the first two wait
+  in the hold while Windows' commit headroom is under 4 GiB, until 6 GiB
+  (make.rs, wait_for_commit_headroom); ReVIctory
+  (https://git.gtahub.st/github/ReTerryDavis--ReVIctory), commit 8446de9 by
+  SovietBearz0r, after ReVictory-RDNA3's c7325fa: the commit headroom counts
+  how far the page files can still grow, read with GlobalMemoryStatusEx
+  (crates/clancy-gpu/src/pagefile.rs, CLANCY_COMMIT_GROWTH). Each follows its
+  source closely.
+- Ideas read in larp (https://git.larpcity.xyz/larpcity/larp), GPL-3.0, and
+  written anew here in 1.9.4, no code taken: commit 8f9c7e96 by
+  gamingwithhomie (with Sergey Aksenov): Windows' commit read with
+  GlobalMemoryStatusEx rather than K32GetPerformanceInfo, and not read again
+  at each pipeline once the world's load has marked all it may; commit
+  9704be8d by Dr.Jumbled: a commit of the streamed memory arena refused at
+  the system's commit limit tells the title its pool is short, outside its
+  streaming pause (crates/clancy-gpu/src/pager.rs).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
