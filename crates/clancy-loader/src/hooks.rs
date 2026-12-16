@@ -109,8 +109,8 @@ const KNOWN_ENDS: &[KnownEnd] = &[
     },
     KnownEnd {
         rvas: &[0x2215c35, WATCHDOG_TRAP],
-        cause: "the title's 30-second watchdog ended the run because its main loop stood still (usually pipelines compiling for the first time, or a slow disk)",
-        what_helps: "start again: the pipelines compiled so far are kept. CLANCY_STACKS_AT_KILL=1 shows what stood still; CLANCY_TITLE_WATCHDOG=0 tells the watchdog to quit",
+        cause: "the game stood still for 30 s and its own watchdog closed it: while loading for the first time it is pipelines being compiled; during play it is usually the graphics card that stopped answering",
+        what_helps: "while loading for the first time, start again: the pipelines compiled so far are kept. During play: keep Windows' default GPU timeout (the launcher's Support page), try textures one level lower and update the graphics driver. If it happens every time, send the report. CLANCY_STACKS_AT_KILL=1 shows what stood still; CLANCY_TITLE_WATCHDOG=0 tells the watchdog to quit",
     },
 ];
 
@@ -150,6 +150,40 @@ mod tests {
         assert!(boot.what_helps.contains("compare size first, then SHA-256"));
         // Windows hands the file name back as the disk has it.
         assert!(known_end("CLANCY-IMAGE-B99F876B74D4A77F.DLL", WATCHDOG_TRAP).is_some());
+    }
+
+    #[test]
+    fn the_watchdog_end_says_what_the_launcher_says() {
+        // The launcher's hint for this end (`hint_load_crash`, texts/en.txt) names the same
+        // causes and steps: first-load pipelines, a card that stopped answering during play,
+        // Windows' GPU timeout, textures, the driver.
+        for rva in [0x2215c35, WATCHDOG_TRAP] {
+            let end = known_end(IMAGE, rva).expect("the watchdog");
+            assert!(end.cause.contains("stood still for 30 s and its own watchdog closed it"));
+            assert!(end.cause.contains("pipelines being compiled"));
+            assert!(end.cause.contains("graphics card that stopped answering"));
+            assert!(!end.cause.contains("slow disk"));
+            assert!(end.what_helps.contains("start again"));
+            assert!(end.what_helps.contains("Windows' default GPU timeout"));
+            assert!(end.what_helps.contains("textures one level lower"));
+            assert!(end.what_helps.contains("update the graphics driver"));
+            assert!(end.what_helps.contains("send the report"));
+        }
+        let hint = include_str!("../../../apps/clancy-launcher/texts/en.txt")
+            .lines()
+            .find_map(|l| l.strip_prefix("hint_load_crash = "))
+            .expect("the launcher's hint");
+        for words in [
+            "stood still for 30 s and its own watchdog closed it",
+            "pipelines being compiled",
+            "graphics card that stopped answering",
+            "Windows' default GPU timeout",
+            "textures one level lower",
+            "update the graphics driver",
+            "send the report",
+        ] {
+            assert!(hint.contains(words), "the launcher's hint_load_crash no longer says {words:?}");
+        }
     }
 
     #[test]
