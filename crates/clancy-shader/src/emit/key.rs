@@ -98,6 +98,9 @@ pub fn host_settings() -> String {
     if lower::ps_keep_waterfall() {
         put("ps_keep_waterfall", &1);
     }
+    if lower::clamp_hdr_enabled() {
+        put("clamp_hdr", &1);
+    }
     let nonuniform: Vec<String> = lower::heap_nonuniform_programs().iter().map(|h| format!("{h:016x}")).collect();
     put("heap_nonuniform", &nonuniform.join(","));
     put("no_live_quads", &super::no_live_quads_key().unwrap_or_default());

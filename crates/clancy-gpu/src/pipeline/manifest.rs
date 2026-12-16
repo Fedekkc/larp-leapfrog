@@ -666,6 +666,11 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     if clancy_shader::emit::ps_keep_waterfall() {
         hash.update(b"ps_keep_waterfall");
     }
+    // HDR NaN/clamp on pixel exports and float image stores (NVIDIA by default), only where on so
+    // other hosts' identities stay as they were.
+    if clancy_shader::emit::clamp_hdr_enabled() {
+        hash.update(b"clamp_hdr");
+    }
     // Functions returning from one block (under Wine), as the shader cache hashes it.
     hash.update(&[u8::from(clancy_shader::emit::single_return())]);
     hash.update(&clancy_shader::emit::shader_opt().to_le_bytes());

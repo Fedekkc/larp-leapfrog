@@ -95,6 +95,7 @@ pub(crate) fn stand_in_for(p: &HostProfile) {
 /// at its default, as players run.
 fn translation_variables() -> impl Iterator<Item = &'static str> {
     clancy_shader::SWITCHES.iter().copied().chain([
+        "CLANCY_CLAMP_HDR",
         "CLANCY_NO_LIVE_QUADS",
         "CLANCY_RT_OMM",
         "CLANCY_RT_OMM_REPLACE",

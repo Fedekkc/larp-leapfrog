@@ -2487,17 +2487,32 @@ pub(super) fn host_is_amd() -> bool {
 /// RX 7800 XT the first start after a translation change made some 1,500 of
 /// 94,000 pipelines in 10 minutes with it, the whole set in about 5 without.
 /// The variable is read once.
-/// `CLANCY_CLAMP_HDR=1` (off by default): replaces arithmetic `NaN` with `0.0`
-/// on float `image_store`s and pixel colour exports, and clamps pixel colour
-/// exports and `d16` float `image_store`s to `[-60000.0, 60000.0]` so they
-/// never overflow `R11G11B10_FLOAT`.
+/// `CLANCY_CLAMP_HDR`: on by default on NVIDIA hosts ([`host_nvidia`]), off on other GPUs;
+/// `CLANCY_CLAMP_HDR=1|on|true` or `0|off|false` overrides (read once; any other value keeps
+/// the host default). On pixel colour exports and `d16` float `image_store`s, replaces `NaN`
+/// with `0.0` and clamps to `[-60000.0, 60000.0]` so `R11G11B10_FLOAT` never overflows; on
+/// uncompressed float `image_store`s, scrubs arithmetic `NaN` to `0.0` and clamps `±Inf` to
+/// `±FLT_MAX` while preserving `0xFFFF_FFFF` (`-1`) and `0x7FFF_FFFF` (`i32::MAX`) sentinels.
 pub fn clamp_hdr_enabled() -> bool {
     #[cfg(test)]
     if let Some(on) = TEST_CLAMP_HDR.get() {
         return on;
     }
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CLANCY_CLAMP_HDR").is_some_and(|v| v == "1"))
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| clamp_hdr_asked(std::env::var("CLANCY_CLAMP_HDR").ok().as_deref()));
+    asked.unwrap_or_else(host_nvidia)
+}
+
+/// `CLANCY_CLAMP_HDR` as an override: `None` (the host's default) unset or unread.
+fn clamp_hdr_asked(value: Option<&str>) -> Option<bool> {
+    let value = value?.trim();
+    if ["1", "on", "true"].iter().any(|v| value.eq_ignore_ascii_case(v)) {
+        Some(true)
+    } else if ["0", "off", "false"].iter().any(|v| value.eq_ignore_ascii_case(v)) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -6200,9 +6215,10 @@ impl<'a> Lower<'a> {
         self.s.m.cmp(c, pred::IUGT, abs, inf)
     }
 
-    /// Whether an f32 value is an arithmetic `NaN` rather than an all-ones
-    /// integer sentinel (`0xFFFF_FFFF` `-1` or `0x7FFF_FFFF` `i32::MAX`).
-    fn is_arith_nan_f32(&mut self, f: V) -> V {
+    /// Classifies an f32 value for uncompressed float UAV `image_store` scrubbing:
+    /// returns `(is_arith_nan, is_inf, signed_flt_max)` where `0xFFFF_FFFF` (`-1`)
+    /// and `0x7FFF_FFFF` (`i32::MAX`) sentinels return `(false, false, _)`.
+    fn classify_uav_f32(&mut self, f: V) -> (V, V, V) {
         let c = self.cur;
         let bits = self.as_int(f);
         let mask = self.s.m.i32(0x7FFF_FFFF);
@@ -6210,35 +6226,45 @@ impl<'a> Lower<'a> {
         let inf = self.s.m.i32(0x7F80_0000);
         let is_nan = self.s.m.cmp(c, pred::IUGT, abs, inf);
         let not_sentinel = self.s.m.cmp(c, pred::NE, abs, mask);
-        self.s.m.bin(c, Bin::And, is_nan, not_sentinel)
+        let is_arith_nan = self.s.m.bin(c, Bin::And, is_nan, not_sentinel);
+        let is_inf = self.s.m.cmp(c, pred::EQ, abs, inf);
+        let sign_mask = self.s.m.i32(0x8000_0000);
+        let sign = self.s.m.bin(c, Bin::And, bits, sign_mask);
+        let flt_max_abs = self.s.m.i32(0x7F7F_FFFF);
+        let flt_max_bits = self.s.m.bin(c, Bin::Or, sign, flt_max_abs);
+        let flt_max = self.as_float(flt_max_bits);
+        (is_arith_nan, is_inf, flt_max)
     }
 
-    /// `CLANCY_CLAMP_HDR=1`: replaces arithmetic `NaN` with `0.0` on float
-    /// `image_store`s and pixel colour exports (keeping `0xFFFF_FFFF` /
-    /// `0x7FFF_FFFF` sentinels intact on uncompressed UAV stores), and when
-    /// `clamp_fp16` is set clamps to `[-60000.0, 60000.0]` so `R11G11B10_FLOAT`
-    /// never overflows.
+    /// `CLANCY_CLAMP_HDR` (on by default on NVIDIA hosts, off elsewhere):
+    /// - When `clamp_fp16` is true (pixel colour exports and `d16` float `image_store`s):
+    ///   replaces any `NaN` with `0.0` and clamps to `[-60000.0, 60000.0]` so
+    ///   `R11G11B10_FLOAT` never overflows.
+    /// - When `clamp_fp16` is false (uncompressed float `image_store`s):
+    ///   replaces `±Inf` with `±FLT_MAX` (`0x7F7F_FFFF` keeping sign) and arithmetic
+    ///   `NaN` with `0.0`, while keeping `0xFFFF_FFFF` / `0x7FFF_FFFF` sentinels intact.
+    ///   Note: 32-bit `image_store`s (`*d16 == false`) targeting `R16F`/`R11G11B10F` UAVs
+    ///   still convert `±FLT_MAX` to `Inf` on UAV write (left unclamped to FP16 so
+    ///   `R32_FLOAT` UAV range is preserved).
     fn sanitize_hdr_f32(&mut self, x: V, clamp_fp16: bool) -> V {
         if !clamp_hdr_enabled() {
             return x;
         }
         let c = self.cur;
-        let nan = if clamp_fp16 {
-            self.is_nan_f32(x)
-        } else {
-            self.is_arith_nan_f32(x)
-        };
         let zero = self.s.m.f32(0);
-        let mut x = self.s.m.select(c, nan, zero, x);
-        if clamp_fp16 {
-            let lo = self.s.m.f32((-60000.0f32).to_bits());
-            let hi = self.s.m.f32(60000.0f32.to_bits());
-            let under = self.s.m.cmp(c, pred::OLT, x, lo);
-            x = self.s.m.select(c, under, lo, x);
-            let over = self.s.m.cmp(c, pred::OGT, x, hi);
-            x = self.s.m.select(c, over, hi, x);
+        if !clamp_fp16 {
+            let (is_arith_nan, is_inf, flt_max) = self.classify_uav_f32(x);
+            let clamped = self.s.m.select(c, is_inf, flt_max, x);
+            return self.s.m.select(c, is_arith_nan, zero, clamped);
         }
-        x
+        let nan = self.is_nan_f32(x);
+        let mut x = self.s.m.select(c, nan, zero, x);
+        let lo = self.s.m.f32((-60000.0f32).to_bits());
+        let hi = self.s.m.f32(60000.0f32.to_bits());
+        let under = self.s.m.cmp(c, pred::OLT, x, lo);
+        x = self.s.m.select(c, under, lo, x);
+        let over = self.s.m.cmp(c, pred::OGT, x, hi);
+        self.s.m.select(c, over, hi, x)
     }
 
     /// The median of three. With a NaN among them the hardware gives the
@@ -14374,8 +14400,9 @@ impl<'a> Lower<'a> {
                     self.sanitize_hdr_f32(f, true)
                 } else if self.floats.contains_key(&v) {
                     // Uncompressed float `image_store`s feed HDR/RT/post-FX UAVs:
-                    // scrub arithmetic `NaN`s while preserving `0xFFFF_FFFF` /
-                    // `0x7FFF_FFFF` sentinels and `+Inf`. Integer/bitmask stores stay exact.
+                    // scrub arithmetic `NaN`s (`-> 0.0`) and clamp `±Inf` (`-> ±FLT_MAX`)
+                    // while preserving `0xFFFF_FFFF` / `0x7FFF_FFFF` sentinels. Integer/bitmask
+                    // stores stay exact.
                     let f = self.float_of(v)?;
                     self.sanitize_hdr_f32(f, false)
                 } else {
@@ -18057,6 +18084,107 @@ mod int_image_load_tests {
         assert!(has_float(&on, (-60000.0f32).to_bits()), "on path should emit -60000 clamp");
     }
 
+    fn lower_uav_image_store_cs(prelude: &[u32]) -> Vec<u8> {
+        let mut words = vec![s_mov_b32(5, 0x80)];
+        words.extend_from_slice(&s_load_dwordx8(8, 4));
+        for i in 0..4u8 {
+            words.push(vop1(0x001, i + 1, i as u16));
+        }
+        words.extend_from_slice(prelude);
+        // image_store v[5:8], v[1:2], s[8:15] dmask:0xf dim:2d
+        words.extend_from_slice(&[
+            0x3C << 26 | 8 << 18 | 0xF << 8 | 1 << 3,
+            (8u32 >> 2) << 16 | 5 << 8 | 1,
+            S_ENDPGM,
+        ]);
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 12,
+            layout: vec![
+                RootParam {
+                    root: RootType::Constants,
+                    table_offset_dwords: 0,
+                    sgprs: 4,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                },
+                RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 4,
+                    slot: 1,
+                },
+            ],
+            used: vec![UsedResource {
+                kind: ResourceType::Uav,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 8,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 7 << 1,
+                threads: [1, 1, 1],
+            }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let stage_io = io::raise(&p, &native).expect("io::raise");
+        let l = super::lower(&super::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &stage_io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            prims: Vec::new(),
+            mesh_stride: 0,
+        })
+        .expect("lower");
+        l.dxil
+    }
+
+    #[test]
+    fn clamp_hdr_scrubs_nan_and_clamps_inf_on_uncompressed_float_uav_store() {
+        struct RestoreClampHdr(Option<bool>);
+        impl Drop for RestoreClampHdr {
+            fn drop(&mut self) {
+                super::TEST_CLAMP_HDR.set(self.0);
+            }
+        }
+        // Float-tracked v[5:8]: v_add_f32 v{5..8}, v1, v2
+        let float_prelude: [u32; 4] = std::array::from_fn(|i| vop2(0x03, 5 + i as u8, 2, 256 + 1));
+        let _restore = RestoreClampHdr(super::TEST_CLAMP_HDR.replace(Some(false)));
+        let off = lower_uav_image_store_cs(&float_prelude);
+        super::TEST_CLAMP_HDR.set(Some(true));
+        let on = lower_uav_image_store_cs(&float_prelude);
+        // Integer/bitmask v[5:8]: v_and_b32 v{5..8}, v1, v2 (not in self.floats -> untouched)
+        let int_prelude: [u32; 4] = std::array::from_fn(|i| vop2(0x1b, 5 + i as u8, 2, 256 + 1));
+        let int_on = lower_uav_image_store_cs(&int_prelude);
+        drop(_restore);
+
+        let on_consts = dxil_int_constants(&on);
+        let off_consts = dxil_int_constants(&off);
+        let int_consts = dxil_int_constants(&int_on);
+        for c in [0x7F80_0000u32, 0x7FFF_FFFF, 0x8000_0000, 0x7F7F_FFFF] {
+            assert!(on_consts.contains(&c), "missing {c:#x} in {on_consts:x?}");
+            assert!(!off_consts.contains(&c), "unexpected {c:#x} with clamp_hdr off");
+            assert!(!int_consts.contains(&c), "unexpected {c:#x} on integer store");
+        }
+        assert!(!on_consts.contains(&60000.0f32.to_bits()), "uncompressed UAV must not clamp to +-60000");
+        assert!(on.len() > off.len(), "on should emit NaN/Inf scrub ops: {} vs {}", on.len(), off.len());
+    }
+
     #[test]
     fn interp_p2_f16_op_sel_writes_the_high_half_and_keeps_the_low() {
         // op_sel[3] of `v_interp_p2_f16` puts the f16 result in the destination's high
@@ -18419,6 +18547,20 @@ mod signed_scalar_scc_tests {
                 u8::from(overflow)
             );
         }
+    }
+
+    #[test]
+    fn clamp_hdr_asked_parses_overrides() {
+        for raw in ["1", "on", "ON", "true", " TRUE ", " 1 "] {
+            assert_eq!(super::clamp_hdr_asked(Some(raw)), Some(true), "{raw:?}");
+        }
+        for raw in ["0", "off", "OFF", "false", " FALSE ", " 0 "] {
+            assert_eq!(super::clamp_hdr_asked(Some(raw)), Some(false), "{raw:?}");
+        }
+        for raw in ["", "   ", "maybe", "2", "no"] {
+            assert_eq!(super::clamp_hdr_asked(Some(raw)), None, "{raw:?}");
+        }
+        assert_eq!(super::clamp_hdr_asked(None), None);
     }
 }
 
