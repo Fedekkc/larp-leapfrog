@@ -929,6 +929,25 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
     Ok(with)
 }
 
+/// The replacements an AMD card leaves to the translation when `CLANCY_AMD_REPLACE_EXCLUDE` does not
+/// say: `a1bf269d5b19f025` (CS_SortRayTiles, the scattering chain's radix sort), whose replacement
+/// costs more on AMD cards than the translation, which runs there in the console's waves of 64.
+/// After the Kelvaroq contributors' 0.3.1-test.46.
+const AMD_EXCLUDED: &[&str] = &["a1bf269d5b19f025"];
+
+/// Whether the replacement of program `hash` of `stage` is left out on this card (`amd`):
+/// on AMD cards those of `CLANCY_AMD_REPLACE_EXCLUDE` (`asked`; hashes, separated by spaces or
+/// commas; set but empty leaves none out) or, unset, [`AMD_EXCLUDED`]'s; on other cards none.
+fn amd_excluded(hash: &str, stage: &str, amd: bool, asked: Option<&str>) -> bool {
+    if !amd || stage != "compute" {
+        return false;
+    }
+    match asked {
+        Some(list) => list.split([' ', ',', ';', '\t']).any(|h| h.trim().eq_ignore_ascii_case(hash)),
+        None => AMD_EXCLUDED.contains(&hash),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NvidiaShadowPolicy {
     UseO3,
@@ -981,6 +1000,15 @@ fn nvidia_shadow_policy(
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let base = entry(hash, stage)?;
+    let asked = std::env::var("CLANCY_AMD_REPLACE_EXCLUDE").ok();
+    if amd_excluded(hash, stage, clancy_shader::emit::host_is_amd_now(), asked.as_deref()) {
+        tracing::info!(
+            hash,
+            stage,
+            "shader replacement left out on this AMD card: the translation is used (CLANCY_AMD_REPLACE_EXCLUDE)"
+        );
+        return None;
+    }
     let o3_variant = pick_heap_variant(hash, stage, base);
     let od_variant = base.od.as_deref().and_then(|f| pick_heap_variant(hash, stage, f));
     let env = std::env::var("CLANCY_NVIDIA_SHADOW_REPLACE").ok();
@@ -1269,7 +1297,21 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::{NvidiaShadowPolicy, nvidia_shadow_policy};
+    use super::{NvidiaShadowPolicy, amd_excluded, nvidia_shadow_policy};
+
+    #[test]
+    fn the_sort_of_ray_tiles_is_left_to_the_translation_on_amd_only() {
+        const H: &str = "a1bf269d5b19f025";
+        assert!(amd_excluded(H, "compute", true, None));
+        assert!(!amd_excluded(H, "compute", false, None));
+        assert!(!amd_excluded(H, "pixel", true, None));
+        assert!(!amd_excluded("191ecaed66eea3b1", "compute", true, None));
+        // Set: its list instead; empty leaves none out.
+        assert!(!amd_excluded(H, "compute", true, Some("")));
+        assert!(amd_excluded("191ecaed66eea3b1", "compute", true, Some("191ecaed66eea3b1, a1bf269d5b19f025")));
+        assert!(amd_excluded(H, "compute", true, Some("191ecaed66eea3b1, a1bf269d5b19f025")));
+        assert!(!amd_excluded(H, "compute", false, Some(H)));
+    }
 
     #[test]
     fn replacement_folder_is_looked_for_beside_the_exe_then_in_both_build_tree_layouts() {

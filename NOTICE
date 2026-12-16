@@ -194,6 +194,16 @@ code came from:
   9704be8d by Dr.Jumbled: a commit of the streamed memory arena refused at
   the system's commit limit tells the title its pool is short, outside its
   streaming pause (crates/clancy-gpu/src/pager.rs).
+- VIne-xmem (https://git.gtahub.st/Matimmio/VIne-xmem), commit 0eb13b2 by
+  Tim-van-Oudheusden, after PR #669 of larp's old main (delacor),
+  GPL-3.0-or-later, in 1.9.4: the 30 shadow programs whose tile list, and the
+  tiled cascades' view, are R32_UINT read and write them as unsigned integers
+  (crates/clancy-shader/src/emit/by_hash.rs).
+- Kelvaroq (https://kelvaroq.eu), by the Kelvaroq contributors, release
+  0.3.1-test.46 (source package, no public history), GPL-3.0-or-later, in
+  1.9.4: on AMD cards the sort of the scattering's ray tiles
+  (a1bf269d5b19f025) runs its translation, not its replacement shader
+  (crates/clancy-gpu/src/shader_replace.rs, CLANCY_AMD_REPLACE_EXCLUDE).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
