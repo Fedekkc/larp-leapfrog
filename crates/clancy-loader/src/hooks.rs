@@ -108,6 +108,16 @@ const KNOWN_ENDS: &[KnownEnd] = &[
         what_helps: "if the drive stopped answering, check its cable or USB port and its health, or move the game to another drive; if a file is damaged, restore it from a complete game package, and test the PC's memory if it comes back",
     },
     KnownEnd {
+        rvas: &[0x31f50, 0x3202c],
+        cause: "the title's own assertion: a per-frame graphics pool ran out of room, at its top (+0x31f50) or at its bottom (+0x3202c); r12 is the pool, r14 its bottom (its top in the high half), r15 (top) or rsi (bottom) the side asked for",
+        what_helps: "no known fix: send the report with play.log, naming the scene, the render size and the card's memory",
+    },
+    KnownEnd {
+        rvas: &[0x5248f91],
+        cause: "the title's own assertion: a pool of the objects its worker threads take was full; its allocator (+0x5248d70) reaches it when the free list's head is the empty mark 0x1fffe or the pool has no storage; rcx is the pool, eax the head",
+        what_helps: "no known fix: send the report with play.log and how long the session ran",
+    },
+    KnownEnd {
         rvas: &[0x2215c35, WATCHDOG_TRAP],
         cause: "the game stood still for 30 s and its own watchdog closed it: while loading for the first time it is pipelines being compiled; during play it is usually the graphics card that stopped answering",
         what_helps: "while loading for the first time, start again: the pipelines compiled so far are kept. During play: keep Windows' default GPU timeout (the launcher's Support page), try textures one level lower and update the graphics driver. If it happens every time, send the report. CLANCY_STACKS_AT_KILL=1 shows what stood still; CLANCY_TITLE_WATCHDOG=0 tells the watchdog to quit",

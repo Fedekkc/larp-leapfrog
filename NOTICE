@@ -285,6 +285,12 @@ code came from:
   that panics leaves its texture with no copy instead of marked as read for
   ever, and a drain waits for a worker's read in one-second beats and says a
   wait past 2 s (crates/clancy-gpu/src/texevents.rs).
+- ravana (https://github.com/iamsandakelum/ravana), commit 9c7fadae1 by
+  Sandakelum Senevirathna, GPL-3.0-or-later, in 1.9.5: the crash report names
+  three more of the title's own assertions, a per-frame graphics pool out of
+  room (+0x31f50, +0x3202c) and a full pool of the worker threads' objects
+  (+0x5248f91), with their registers (crates/clancy-loader/src/hooks.rs and
+  docs/troubleshooting-and-crashes.md); the wording is Clancy's.
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
