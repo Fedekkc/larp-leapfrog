@@ -129,7 +129,7 @@ code came from:
   card's memory outside a diagnostics build (crates/clancy-gpu/src/rt.rs,
   CLANCY_RT_COUNTS) follow its counters buffer in card memory, in 1.9.4. The
   same idea is in larp's pull request #2335 (by SteamEngineAmur, merged as
-  4bb32aac), GPL-3.0; no code was taken from it.
+  4bb32aac), GPL-3.0-or-later; no code was taken from it.
 - vodka-AMD (https://github.com/fabiocosta2907/vodka-AMD, commit 80ed268 by
   hombx), GPL-3.0-or-later: the hold of AMD's frame generation on AMD cards
   for the first frames after the start and a loading screen
@@ -165,7 +165,7 @@ code came from:
   made with ALLOW_DEPTH_STENCIL is given to the FidelityFX runtime as a depth
   target (crates/clancy-gpu/src/ffx.rs, FSR and its frame generation).
 - Idea from VODKA (https://github.com/skuza-oss/vodka), commit 19c68e6 by
-  skuzadev, after DevilRange's #2375 to larp (GPL-3.0), in 1.9.4: under Wine,
+  skuzadev, after DevilRange's #2375 to larp (GPL-3.0-or-later), in 1.9.4: under Wine,
   a command allocator is dropped after many resets, one a frame at most
   (crates/clancy-gpu/src/allocators.rs, CLANCY_ALLOCATOR_RESETS); written
   anew, no code taken.
@@ -212,7 +212,7 @@ code came from:
   (https://github.com/VGLALALA/vodka-rdna, by VGLALALA), commit 9cd83d0: the
   owned copies' heaps keep 16 MiB of slack on a card under 10 GB, not 64
   (crates/clancy-gpu/src/ownedslab.rs). Both follow their source closely.
-- Ideas read in larp (https://git.larpcity.xyz/larpcity/larp), GPL-3.0, and
+- Ideas read in larp (https://git.larpcity.xyz/larpcity/larp), GPL-3.0-or-later, and
   written anew here in 1.9.4, no code taken: commit 8f9c7e96 by
   gamingwithhomie (with Sergey Aksenov): Windows' commit read with
   GlobalMemoryStatusEx rather than K32GetPerformanceInfo, and not read again
