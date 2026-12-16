@@ -1000,7 +1000,9 @@ fn nvidia_shadow_policy(
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let base = entry(hash, stage)?;
-    let asked = std::env::var("CLANCY_AMD_REPLACE_EXCLUDE").ok();
+    // (read once: the variable does not change in a run)
+    static ASKED: OnceLock<Option<String>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| std::env::var("CLANCY_AMD_REPLACE_EXCLUDE").ok());
     if amd_excluded(hash, stage, clancy_shader::emit::host_is_amd_now(), asked.as_deref()) {
         tracing::info!(
             hash,
