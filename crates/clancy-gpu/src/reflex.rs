@@ -60,7 +60,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
@@ -165,7 +165,36 @@ pub fn status() -> String {
     }
 }
 
-fn effective_mode(wanted: u8, is_nvidia: bool, streamline_fg: bool, ngx_fg: bool) -> u8 {
+/// Consecutive pre-tick sleeps longer than `SLEEP_GUARD_LONG_US` trip the
+/// session sleep guard after `SLEEP_GUARD_LIMIT` ticks.
+const SLEEP_GUARD_LONG_US: u64 = 250_000;
+const SLEEP_GUARD_LIMIT: u32 = 3;
+static LONG_SLEEP_STREAK: AtomicU32 = AtomicU32::new(0);
+static SLEEP_GUARD_TRIPPED: AtomicBool = AtomicBool::new(false);
+
+fn sleep_guard_step(streak: u32, us: u64) -> (u32, bool) {
+    if us > SLEEP_GUARD_LONG_US {
+        let next = streak.saturating_add(1);
+        (next, next >= SLEEP_GUARD_LIMIT)
+    } else {
+        (0, false)
+    }
+}
+
+fn effective_mode(
+    wanted: u8,
+    is_nvidia: bool,
+    streamline_fg: bool,
+    ngx_fg: bool,
+    guard_tripped: bool,
+) -> u8 {
+    if guard_tripped {
+        return if is_nvidia && streamline_fg {
+            if wanted == Mode::Off as u8 { Mode::On as u8 } else { wanted }
+        } else {
+            Mode::Off as u8
+        };
+    }
     if wanted == Mode::Off as u8 && is_nvidia && (streamline_fg || ngx_fg) {
         Mode::On as u8
     } else {
@@ -181,7 +210,8 @@ fn wanted_now() -> u8 {
     let is_nvidia = crate::host::host().is_some_and(|h| h.is_nvidia());
     let streamline_fg = crate::slfg::live() && crate::dlssfg::asked_count() != 0;
     let ngx_fg = crate::dlssfg::ngx_fg_active();
-    effective_mode(WANTED.load(Relaxed), is_nvidia, streamline_fg, ngx_fg)
+    let guard_tripped = SLEEP_GUARD_TRIPPED.load(Relaxed);
+    effective_mode(WANTED.load(Relaxed), is_nvidia, streamline_fg, ngx_fg, guard_tripped)
 }
 
 fn api() -> Option<&'static Api> {
@@ -400,7 +430,7 @@ fn sleep_enabled() -> bool {
 pub fn tick_begin() {
     let Some(api) = api() else { return };
     let frame = number();
-    if sleep_enabled() {
+    if sleep_enabled() && !SLEEP_GUARD_TRIPPED.load(Relaxed) {
         let _zone = clancy_tracy::zone!("Reflex: the driver's sleep before the game tick");
         let before = Instant::now();
         let refused = if api.streamline {
@@ -412,7 +442,19 @@ pub fn tick_begin() {
         if refused {
             REFUSED.fetch_add(1, Relaxed);
         }
-        slept(before.elapsed().as_micros() as u64);
+        let us = before.elapsed().as_micros() as u64;
+        slept(us);
+        let prev = LONG_SLEEP_STREAK.load(Relaxed);
+        let (next, trip) = sleep_guard_step(prev, us);
+        LONG_SLEEP_STREAK.store(next, Relaxed);
+        if trip && !SLEEP_GUARD_TRIPPED.swap(true, Relaxed) {
+            tracing::warn!(
+                streak = next,
+                last_ms = us / 1000,
+                streamline_fg = crate::slfg::live(),
+                "Reflex: pre-tick sleep exceeded 250 ms 3 times in a row; disabling Reflex sleep for this session"
+            );
+        }
     }
     TICK.store(frame, Relaxed);
     mark(api, frame, Kind::SimulationStart);
@@ -579,7 +621,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, effective_mode, parse_sleep_enabled};
+    use super::{Mode, SLEEP_GUARD_LONG_US, effective_mode, parse_sleep_enabled, sleep_guard_step};
 
     #[test]
     fn reflex_sleep_defaults_on_and_honors_disable_values() {
@@ -598,10 +640,29 @@ mod tests {
         let off = Mode::Off as u8;
         let on = Mode::On as u8;
         let boost = Mode::Boost as u8;
-        assert_eq!(effective_mode(off, true, true, false), on);
-        assert_eq!(effective_mode(off, true, false, true), on);
-        assert_eq!(effective_mode(off, true, false, false), off);
-        assert_eq!(effective_mode(off, false, true, true), off);
-        assert_eq!(effective_mode(boost, true, false, true), boost);
+        assert_eq!(effective_mode(off, true, true, false, false), on);
+        assert_eq!(effective_mode(off, true, false, true, false), on);
+        assert_eq!(effective_mode(off, true, false, false, false), off);
+        assert_eq!(effective_mode(off, false, true, true, false), off);
+        assert_eq!(effective_mode(boost, true, false, true, false), boost);
+        // Once the sleep guard trips, disable Reflex unless Streamline FG still
+        // needs PCL markers active (pre-tick sleep stays skipped by the guard).
+        assert_eq!(effective_mode(on, true, false, false, true), off);
+        assert_eq!(effective_mode(boost, true, false, true, true), off);
+        assert_eq!(effective_mode(off, true, true, false, true), on);
+        assert_eq!(effective_mode(boost, true, true, false, true), boost);
+    }
+
+    #[test]
+    fn sleep_guard_trips_only_on_three_consecutive_long_sleeps() {
+        assert_eq!(sleep_guard_step(0, SLEEP_GUARD_LONG_US), (0, false));
+        let (s1, t1) = sleep_guard_step(0, SLEEP_GUARD_LONG_US + 1);
+        assert_eq!((s1, t1), (1, false));
+        let (s2, t2) = sleep_guard_step(s1, SLEEP_GUARD_LONG_US + 1);
+        assert_eq!((s2, t2), (2, false));
+        // A normal sleep resets the streak.
+        assert_eq!(sleep_guard_step(s2, SLEEP_GUARD_LONG_US), (0, false));
+        // Three in a row trips the guard.
+        assert_eq!(sleep_guard_step(s2, SLEEP_GUARD_LONG_US + 1), (3, true));
     }
 }
