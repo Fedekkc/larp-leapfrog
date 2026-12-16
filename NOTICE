@@ -92,7 +92,12 @@ code came from:
 - Ideas read in other GPL-3.0-or-later trees and written anew here in 1.9.4,
   no code taken: jaxe (https://github.com/MrEikka/jaxe, by MrEikka, commit
   a11cc8d): a barrier between the bottom and top level structure builds of
-  one call.
+  one call; vodka-rdna (https://github.com/VGLALALA/vodka-rdna, by VGLALALA,
+  commit aa1e59c): no rays traced on AMD cards in the first frames of the
+  world and after a loading screen (CLANCY_RT_HOLD_FRAMES); vodka-AMD
+  (https://github.com/fabiocosta2907/vodka-AMD, by fabiocosta2907, commit
+  80ed268): AMD's frame generation held on AMD cards for the first frames
+  after the start and a loading screen (CLANCY_FSR_FG_HOLD_FRAMES).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix

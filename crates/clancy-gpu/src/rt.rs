@@ -1423,6 +1423,10 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
         });
         return None;
     };
+    if rt_held() {
+        count(hash, P_DROPPED);
+        return None;
+    }
     list.note_rt_read();
     let pool = ready.copies.gpu;
     if let Some(title) = title
@@ -1484,6 +1488,112 @@ fn skip_unbuilt() -> bool {
         tracing::info!(on, amd, "host ray tracing: dispatches over structures not built are dropped (CLANCY_SKIP_UNBUILT_RT)");
         on
     })
+}
+
+/// Frames with no trace asked after which the next trace starts the hold again
+/// ([`rt_held`]): a loading screen, or the way into the world.
+const RT_HOLD_GAP: u64 = 30;
+
+/// The frames traces are held for on AMD cards when `CLANCY_RT_HOLD_FRAMES` does not say
+/// ([`rt_hold_frames_for`]).
+const RT_HOLD_FRAMES_AMD: u64 = 60;
+
+/// The frames traces are held for at the start of the world and after each loading screen
+/// ([`rt_held`]): `CLANCY_RT_HOLD_FRAMES` (`0` none) on any card; unset, 60 on an AMD card, none
+/// on the others.
+fn rt_hold_frames_for(amd: bool, asked: Option<&str>) -> u64 {
+    match asked.map(str::trim).and_then(|v| v.parse::<u64>().ok()) {
+        Some(frames) => frames,
+        None if amd => RT_HOLD_FRAMES_AMD,
+        None => 0,
+    }
+}
+
+/// One trace asked in the title's frame `now`, given the frame of the trace asked last
+/// (`last`) and the frame the hold started (`start`), both updated: whether it is held, with
+/// `frames` frames held after a gap of more than [`RT_HOLD_GAP`] frames with no trace asked
+/// (the first trace's gap is from frame 0); and whether this one starts a hold.
+fn rt_hold_step(last: &AtomicU64, start: &AtomicU64, now: u64, frames: u64) -> (bool, bool) {
+    let before = last.swap(now, Ordering::Relaxed);
+    let starts = now.saturating_sub(before) > RT_HOLD_GAP;
+    if starts {
+        start.store(now, Ordering::Relaxed);
+    }
+    (now.saturating_sub(start.load(Ordering::Relaxed)) < frames, starts)
+}
+
+/// Whether a dispatch that traces rays is dropped now: on AMD cards, in the first 60 of the
+/// title's frames that trace after the world is entered or a loading screen (more than
+/// [`RT_HOLD_GAP`] frames with no trace) — the device was seen removed (0x887A0006) there on
+/// RX 6000, 7000 and 9000 cards, the structures being built for the first time; what is not
+/// traced in those frames is about a second of ray-traced light and shadow. Other cards are not
+/// held. `CLANCY_RT_HOLD_FRAMES` says the frames on any card (`0` none). After vodka-rdna's
+/// RT_HOLD_FRAMES (aa1e59c).
+fn rt_held() -> bool {
+    static FRAMES: OnceLock<u64> = OnceLock::new();
+    let frames = *FRAMES.get_or_init(|| {
+        let amd = clancy_shader::emit::host_is_amd_now();
+        let frames = rt_hold_frames_for(amd, std::env::var("CLANCY_RT_HOLD_FRAMES").ok().as_deref());
+        if frames != 0 {
+            tracing::info!(
+                frames,
+                amd,
+                "host ray tracing: no rays traced in the first {frames} frames of the world and after each loading \
+                 screen (CLANCY_RT_HOLD_FRAMES=0 traces them)"
+            );
+        }
+        frames
+    });
+    if frames == 0 {
+        return false;
+    }
+    // The title's frames begun: 0 until it waits for its first, and then nothing is held (a
+    // count that never moved would hold every trace).
+    let now = crate::frame::current();
+    if now == 0 {
+        return false;
+    }
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static START: AtomicU64 = AtomicU64::new(0);
+    let (held, starts) = rt_hold_step(&LAST, &START, now, frames);
+    if starts {
+        tracing::info!(frame = now, frames, "host ray tracing: traces held for {frames} frames (world entered or loaded)");
+    }
+    held
+}
+
+#[test]
+fn rt_hold_frames_by_card_and_switch() {
+    assert_eq!(rt_hold_frames_for(true, None), 60);
+    assert_eq!(rt_hold_frames_for(false, None), 0);
+    assert_eq!(rt_hold_frames_for(true, Some(" 0 ")), 0);
+    assert_eq!(rt_hold_frames_for(false, Some("90")), 90);
+    // Not a number: the card's default.
+    assert_eq!(rt_hold_frames_for(true, Some("on")), 60);
+    assert_eq!(rt_hold_frames_for(false, Some("on")), 0);
+}
+
+#[test]
+fn rt_hold_holds_after_the_world_is_entered_and_after_a_gap() {
+    let (last, start) = (AtomicU64::new(0), AtomicU64::new(0));
+    // The first trace, at frame 500: held from there for 60 frames, traced every frame.
+    assert_eq!(rt_hold_step(&last, &start, 500, 60), (true, true));
+    assert_eq!(rt_hold_step(&last, &start, 500, 60), (true, false));
+    for now in 501..560 {
+        assert_eq!(rt_hold_step(&last, &start, now, 60), (true, false), "frame {now}");
+    }
+    assert_eq!(rt_hold_step(&last, &start, 560, 60), (false, false));
+    // A gap of 30 frames is no loading screen.
+    assert_eq!(rt_hold_step(&last, &start, 590, 60), (false, false));
+    // A gap of more than 30 is: held again for 60 frames.
+    assert_eq!(rt_hold_step(&last, &start, 621, 60), (true, true));
+    for now in 622..681 {
+        assert_eq!(rt_hold_step(&last, &start, now, 60), (true, false), "frame {now}");
+    }
+    assert_eq!(rt_hold_step(&last, &start, 681, 60), (false, false));
+    // No frames: never held.
+    let (last, start) = (AtomicU64::new(0), AtomicU64::new(0));
+    assert!(!rt_hold_step(&last, &start, 500, 0).0);
 }
 
 /// Whether the prebuilt structures the layer builds for a rehydrate are compacted
@@ -2335,7 +2445,7 @@ impl Drop for Remake {
 /// (an in-place rebuild changes what a top level holds). False before [`Ready`] is made: the
 /// dispatch is dropped (counted for `hash`).
 pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
-    if made().is_none() {
+    if made().is_none() || rt_held() {
         count(hash, P_DROPPED);
         return false;
     }

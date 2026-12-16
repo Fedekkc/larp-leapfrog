@@ -395,6 +395,90 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Presents with no inputs after which the next frame with inputs starts the hold again
+/// ([`fsr_held`]): a loading screen.
+const FSR_HOLD_GAP: u32 = 30;
+
+/// The frames AMD's frame generation is held for on AMD cards when
+/// `CLANCY_FSR_FG_HOLD_FRAMES` does not say ([`fsr_hold_frames_for`]).
+const FSR_HOLD_FRAMES_AMD: u32 = 120;
+
+/// Where the hold of AMD's frame generation stands ([`fsr_held`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StartHold {
+    /// Presents with no inputs in a row.
+    gap: u32,
+    /// Frames with inputs still held.
+    left: u32,
+}
+
+impl StartHold {
+    /// At the start: the first `frames` frames with inputs are held.
+    const fn new(frames: u32) -> Self {
+        Self { gap: 0, left: frames }
+    }
+
+    /// One present, with the title's inputs or not: whether its frame is held. After more than
+    /// [`FSR_HOLD_GAP`] presents with no inputs, the next `frames` frames with inputs are.
+    fn step(&mut self, inputs: bool, frames: u32) -> bool {
+        if !inputs {
+            self.gap = self.gap.saturating_add(1);
+            if self.gap > FSR_HOLD_GAP {
+                self.left = frames;
+            }
+            return false;
+        }
+        self.gap = 0;
+        if self.left > 0 {
+            self.left -= 1;
+            return true;
+        }
+        false
+    }
+}
+
+/// The frames AMD's frame generation is held for at the start and after each loading screen:
+/// `CLANCY_FSR_FG_HOLD_FRAMES` (`0` none) on any card; unset, 120 on an AMD card, none on the
+/// others.
+fn fsr_hold_frames_for(amd: bool, asked: Option<&str>) -> u32 {
+    match asked.map(str::trim).and_then(|v| v.parse::<u32>().ok()) {
+        Some(frames) => frames,
+        None if amd => FSR_HOLD_FRAMES_AMD,
+        None => 0,
+    }
+}
+
+/// Whether a present of `generator`, with the title's inputs or not, is held: AMD's frame
+/// generation makes no context and generates nothing on AMD cards in the first 120 frames with
+/// inputs after the start or a loading screen (more than [`FSR_HOLD_GAP`] presents with none) —
+/// the device was seen hung about 40 ms after the world's first frame with it on RX 6000 and
+/// RX 9000 cards. Other generators, and other cards, are not held. `CLANCY_FSR_FG_HOLD_FRAMES`
+/// says the frames on any card (`0` none). After vodka-AMD's FSR_FG_HOLD_FRAMES (80ed268).
+fn fsr_held(generator: Generator, inputs: bool) -> bool {
+    if generator != Generator::Fsr {
+        return false;
+    }
+    static FRAMES: OnceLock<u32> = OnceLock::new();
+    let frames = *FRAMES.get_or_init(|| {
+        let amd = clancy_shader::emit::host_is_amd_now();
+        let frames = fsr_hold_frames_for(amd, std::env::var("CLANCY_FSR_FG_HOLD_FRAMES").ok().as_deref());
+        if frames != 0 {
+            tracing::info!(
+                frames,
+                amd,
+                "FSR frame generation: held for the first {frames} frames of the world and after each loading \
+                 screen (CLANCY_FSR_FG_HOLD_FRAMES=0 does not hold it)"
+            );
+        }
+        frames
+    });
+    if frames == 0 {
+        return false;
+    }
+    static HOLD: Mutex<Option<StartHold>> = Mutex::new(None);
+    held(&HOLD).get_or_insert(StartHold::new(frames)).step(inputs, frames)
+}
+
 /// The title's camera for the frame it is drawing: its camera matrix (rows
 /// right, up, back and position in the world; a point of the camera's
 /// space times the matrix is the point in the world) and its projection's
@@ -872,6 +956,8 @@ static FAILED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
+/// Frames with inputs presented as they are while AMD's frame generation is held ([`fsr_held`]).
+static HELD_AT_START: AtomicU64 = AtomicU64::new(0);
 static RESETS: AtomicU64 = AtomicU64::new(0);
 static LATE: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -2302,6 +2388,9 @@ pub(crate) fn present(
     if plain {
         return aside(p, &STEPPED_ASIDE);
     }
+    if fsr_held(generator, inputs.is_some()) {
+        return aside(p, &HELD_AT_START);
+    }
     let Some(inputs) = inputs else { return aside(p, &NO_INPUTS) };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
         static SAID: AtomicBool = AtomicBool::new(false);
@@ -2911,6 +3000,13 @@ pub(crate) fn report(frames: f64) {
         FEATURES[fsr].load(Relaxed),
         COPIES_MADE.load(Relaxed),
     );
+    let held_at_start = take(&HELD_AT_START);
+    if held_at_start > 0.0 {
+        tracing::debug!(
+            "  frame generation: {held_at_start} frames with inputs presented as they are, FSR frame generation held \
+             after the start or a loading screen (CLANCY_FSR_FG_HOLD_FRAMES)"
+        );
+    }
 }
 
 
@@ -3231,6 +3327,44 @@ mod pacing_tests {
         assert_eq!(anchor_wait_cap(Duration::from_millis(34), 1), Duration::from_millis(16));
         // At 4x (each=3), cap stays below 1/4 interval so 4x never overflows the next present.
         assert_eq!(anchor_wait_cap(Duration::from_millis(64), 3), Duration::from_millis(15));
+    }
+}
+
+#[cfg(test)]
+mod start_hold_tests {
+    use super::{StartHold, fsr_hold_frames_for};
+
+    #[test]
+    fn fsr_hold_frames_by_card_and_switch() {
+        assert_eq!(fsr_hold_frames_for(true, None), 120);
+        assert_eq!(fsr_hold_frames_for(false, None), 0);
+        assert_eq!(fsr_hold_frames_for(true, Some("0")), 0);
+        assert_eq!(fsr_hold_frames_for(false, Some(" 30 ")), 30);
+        assert_eq!(fsr_hold_frames_for(false, Some("yes")), 0);
+    }
+
+    #[test]
+    fn fsr_held_for_the_first_frames_and_after_a_loading_screen() {
+        let mut hold = StartHold::new(3);
+        // Presents with no inputs are never held, and the start's hold waits for inputs.
+        assert!(!hold.step(false, 3));
+        assert!(hold.step(true, 3));
+        assert!(hold.step(true, 3));
+        assert!(hold.step(true, 3));
+        assert!(!hold.step(true, 3));
+        // 30 presents with no inputs: no loading screen.
+        for _ in 0..30 {
+            assert!(!hold.step(false, 3));
+        }
+        assert!(!hold.step(true, 3));
+        // 31: held again.
+        for _ in 0..31 {
+            assert!(!hold.step(false, 3));
+        }
+        assert!(hold.step(true, 3));
+        // No frames: never held.
+        let mut none = StartHold::new(0);
+        assert!(!none.step(true, 0));
     }
 }
 
