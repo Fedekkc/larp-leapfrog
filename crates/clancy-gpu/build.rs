@@ -25,6 +25,13 @@ fn main() {
     // taken by a guard stays taken. GCC and Clang unwind by default.
     if build.get_compiler().is_like_msvc() {
         build.flag("/EHsc");
+        // The allocator's std::mutex built at run time, as the Visual C++
+        // runtime of before 14.40 (msvcp140.dll) expects: a newer compiler
+        // builds it constant, and an older runtime installed on the PC then
+        // reads a null where it looks for the lock's table at the first
+        // lock (MSVCP140.dll+0x18c34 at the start). Microsoft's own switch
+        // for this; a newer runtime takes either form.
+        build.define("_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR", None);
     }
     build.compile("clancy_d3d12ma");
     cc::Build::new()
