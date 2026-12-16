@@ -431,6 +431,14 @@ impl Order {
     }
 }
 
+/// The last serial given and the oldest live list's serial (`u64::MAX`:
+/// none), read under one lock: for `crate::host::retire`, whose objects a
+/// list recorded but not run yet may name as a staged view's may be.
+pub(crate) fn list_watermark() -> (u64, u64) {
+    let order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+    (order.serial, order.live.first().copied().unwrap_or(u64::MAX))
+}
+
 /// What ended and waits ([`retire`]): a kept view (its staged slot and host
 /// resource go when it is dropped, [`Staged`]), or a set of views of
 /// per-frame memory with its slots and resources. Dropped when the last

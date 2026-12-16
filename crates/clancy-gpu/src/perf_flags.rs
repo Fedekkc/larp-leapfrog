@@ -84,13 +84,15 @@ pub(crate) fn opt_list_reuse() -> bool {
     env_bool(&ON, "CLANCY_OPT_LIST_REUSE", "command-list reset/recycle fast path")
 }
 
-/// What the title lets go of while no submission runs waits for the next
-/// submission to finish, in place of going at once (`CLANCY_RETIRE_HOLD`,
-/// on by default, `=0` drops at once as before; `crate::host::retire`). A
-/// list the title recorded but has not submitted yet can still name the
-/// object: freed at once, the card reads a freed texture or heap when that
-/// list runs (the page faults in freed placed textures and heaps that the
-/// removal dumps of the 8 GB cards named). Holds a few MB more at peaks.
+/// What the title lets go of waits for every list live then to have run
+/// (the staged views' order of lists), then for the submissions running
+/// (the next one if none is), in place of only the submissions running
+/// then (`CLANCY_RETIRE_HOLD`, on by default, `=0` as before;
+/// `crate::host::retire`). A list the title recorded but has not submitted
+/// yet can still name the object, idle card or busy: freed sooner, the card
+/// reads a freed texture or heap when that list runs (the page faults in
+/// freed placed textures and heaps that the removal dumps of the 8 GB cards
+/// named). Holds more memory at peaks.
 #[inline]
 pub(crate) fn retire_hold() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

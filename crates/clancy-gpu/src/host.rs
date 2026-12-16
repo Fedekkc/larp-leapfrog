@@ -1231,9 +1231,29 @@ fn retire_at() -> Option<u64> {
     }
 }
 
-/// Drops `object` once every submission running now has finished; with none
-/// running, once the next one has (at once with `CLANCY_RETIRE_HOLD=0`).
+/// What [`retire`] let go while a list made live at or before its stamp
+/// (`crate::descriptor::stage::list_watermark`) had not run yet: such a list
+/// may name it and be submitted later, out of the order of submissions. Moved
+/// to [`RETIRED`] by [`bury`] once no such list is live.
+static RETIRED_LISTS: Mutex<std::collections::VecDeque<(u64, Retired)>> =
+    Mutex::new(std::collections::VecDeque::new());
+
+/// Drops `object` once every list that may name it has run: every list
+/// live now ([`RETIRED_LISTS`]), then every submission running then; with
+/// none running, once the next one has. With `CLANCY_RETIRE_HOLD=0`, once
+/// the submissions running now have finished, at once if none is.
 pub(crate) fn retire<T: 'static>(object: T) {
+    if crate::perf_flags::retire_hold() {
+        let (stamp, oldest) = crate::descriptor::stage::list_watermark();
+        if oldest <= stamp {
+            RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
+            RETIRED_LISTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_back((stamp, Retired(Box::new(object))));
+            return;
+        }
+    }
     let Some(started) = retire_at() else {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
         drop(object);
@@ -1313,6 +1333,32 @@ fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<Releas
 /// uploads/shadows) is handed to the bounded `clancy-reaper` worker when enabled
 /// and within `REAPER_BYTE_BUDGET`, falling back to inline drop otherwise.
 fn bury(finished: u64) {
+    // What waited for lists that have all run now waits for the submissions
+    // running (or the next one).
+    {
+        let mut lists = RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        if !lists.is_empty() {
+            let (_, oldest) = crate::descriptor::stage::list_watermark();
+            let at = retire_at().unwrap_or(STARTED.load(Ordering::Acquire) + 1);
+            let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+            while lists.front().is_some_and(|(stamp, _)| *stamp < oldest) {
+                if let Some((_, object)) = lists.pop_front() {
+                    retired.push((at, object));
+                }
+            }
+            // (A list that stays live holds back everything let go after
+            // it: said once.)
+            if lists.len() > 1 << 14 {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    tracing::warn!(
+                        waiting = lists.len(),
+                        "retired objects wait for a list made live long ago (CLANCY_RETIRE_HOLD=0 frees them sooner)"
+                    )
+                });
+            }
+        }
+    }
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
         if retired.is_empty() {
@@ -1400,7 +1446,8 @@ static RETIREMENTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atom
 /// For the memory line (`crate::shadow::memory_line`): the objects that
 /// wait for a submission to finish now ([`RETIRED`], [`RETIRED_RELEASE`]).
 pub(crate) fn retired_waiting() -> usize {
-    let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner()).len()
+        + RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner()).len();
     retired + RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 
@@ -10685,7 +10732,7 @@ impl Host {
             }
         }
         if last > 0 {
-            FINISHED.store(last, Ordering::Release);
+            FINISHED.fetch_max(last, Ordering::AcqRel);
             presents_landed(last);
         }
         self.log_messages();
@@ -12200,7 +12247,7 @@ impl Host {
         }
         let _ = &firsts;
         crate::cardzones::layers_unread();
-        FINISHED.store(this_submission, Ordering::Release);
+        FINISHED.fetch_max(this_submission, Ordering::AcqRel);
         let gpu = prepared.elapsed();
         SUBMISSION_US[0].fetch_add((prepared - started).as_micros() as u64, Ordering::Relaxed);
         SUBMISSION_US[1].fetch_add(gpu.as_micros() as u64, Ordering::Relaxed);
