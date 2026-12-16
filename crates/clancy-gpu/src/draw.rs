@@ -6680,7 +6680,12 @@ impl State {
             let view = self.single(heap_key, host)?;
             // SAFETY: a live buffer.
             let width = unsafe { buffer.GetDesc() }.Width;
-            host.raw_at(view, &buffer, 0, width);
+            if !host.raw_at(view, &buffer, 0, width) {
+                // Refused: a null view, not kept for the chunk's later
+                // lists, which would read no table through it.
+                once!("draw: dropped, the view of a stage's table lists in scratch memory was refused");
+                return None;
+            }
             self.list_views.insert((heap_key, chunk), view);
         }
         Some((chunk, offset, to.cast()))

@@ -324,6 +324,13 @@ code came from:
   times (crates/clancy-gpu/src/pipeline.rs), and each mips thread keeps its
   last 32 texture footprints (crates/clancy-gpu/src/mips.rs). Follows its
   source closely.
+- Idea from larp (https://git.larpcity.xyz/larpcity/larp), commit 93e415ba
+  by ExzoTikStyle (#6858), GPL-3.0-or-later, in 1.9.5: a buffer view the
+  runtime refuses by byte offset makes its slot a null view instead of
+  leaving what it showed before; the heap view of the fed constants is then
+  not given, and a refused view of a stage's table lists drops the draw
+  (crates/clancy-gpu/src/byteviews.rs, descriptor/host.rs, draw.rs); written
+  anew, no code taken.
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
