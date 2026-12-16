@@ -35,6 +35,7 @@ mod copyback;
 #[cfg(windows)]
 mod fetch;
 mod fgtools;
+mod gi_ultra;
 mod header;
 mod heap_events;
 mod hooks;
