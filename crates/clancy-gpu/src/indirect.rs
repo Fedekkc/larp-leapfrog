@@ -402,6 +402,33 @@ mod parts_tests {
     }
 }
 
+#[cfg(test)]
+mod guarded_tests {
+    use super::*;
+
+    #[test]
+    fn guarded_is_in_order_for_its_search_and_every_one_is_found() {
+        assert!(GUARDED.windows(2).all(|w| w[0] < w[1]));
+        assert!(GUARDED.iter().all(|h| guarded(h)));
+        assert!(!guarded("0000000000000000"));
+    }
+
+    #[test]
+    fn a_guarded_program_otherwise_runs_as_made_not_in_parts() {
+        // The guard is for programs `bounded` runs as made; one of `OVER` is split already.
+        assert!(GUARDED.iter().all(|h| bounded(h).is_some()));
+    }
+
+    #[test]
+    fn a_guarded_layout_keeps_its_padding_and_checks_its_offsets() {
+        assert_eq!(validate_layout((2, 12, 1), 0, None), Some(12));
+        assert_eq!(validate_layout((2, 16, 3), 4, Some(8)), Some(48));
+        assert_eq!(validate_layout((2, 8, 1), 0, None), None);
+        assert_eq!(validate_layout((2, 12, 1), 0, Some(2)), None);
+        assert_eq!(validate_layout((2, 16, u32::MAX), 0, None), None);
+    }
+}
+
 /// The clamp compiled from `source`.
 fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp> {
     let mut code: Option<ID3DBlob> = None;
@@ -656,6 +683,80 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("fc5e66f8f873d3bb", Bound::Cpu), // BatchCullMeshlets_Prev
     ("ff6fdf23ce0b9048", Bound::Screen), // SpatialFilter
 ];
+
+/// The ray-traced lighting programs whose indirect dispatches are clamped
+/// with `CLANCY_GUARD_RT_DISPATCH=1` ([`guard_rt_dispatch`]), which by
+/// default run as the title made them ([`bounded`]): the ones a card that
+/// stopped was found in (RayBinning, GatherVBuffer, ScreenProbes_TraceRays)
+/// and their kin. After vodka-rdna's (lalatarkas) `GUARDED`, from
+/// shadow9owo's larp-amd #873. By hash, in order.
+const GUARDED: &[&str] = &[
+    "08e50a381bf0a55d", // RaytraceVBuffer_RayBinning_ShaderBinning_Shared
+    "0f9382de73901605", // ScreenProbes_TraceRays_BVH_Shared_ShaderBinning
+    "0fa0a1fcb90a8d21", // RaytraceVBuffer_ShaderBinning
+    "117143a278e9a631", // ScreenSpaceBentConesCheckerboard
+    "306e8053bb5c7b83", // ScreenProbes_TraceRays_RayBinning_BVH_Shared_ShaderBinning_WithFar
+    "3592426e3e9142d8", // Primary_GatherVBuffer_WithFar
+    "36f04a4ed0ad1d9b", // GatherAlphaVBuffer_WithFar
+    "381ef16494cc782d", // RaytraceVBuffer_ShaderBinning_WithFar
+    "3adb6fc86da11a5b", // ScreenProbes_TraceRays_RayBinning_BVH_Shared_ShaderBinning
+    "3d121c93c7f9a057", // GatherAlphaVBuffer
+    "41d9434155880e8a", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed
+    "6d7fe7745ab9c6d8", // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar
+    "8e5d070d8d4793ea", // RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar
+    "9ac4b1d124bf5473", // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning
+    "a74a0746279f960d", // IrradianceCache_GatherVBuffer
+    "aeb93e0888250bd3", // Primary_GatherVBuffer
+    "b58eb3ca6ee46427", // IrradianceCache_GatherVBuffer_WithFar
+    "ca91c1392fd098a4", // ScreenProbes_TraceRays_BVH_Shared_ShaderBinning_WithFar
+    "d5f6125b52723fc9", // ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning_WithFar
+    "f22a76fcb967ee59", // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar
+    "f76abe011ea678b3", // ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning
+];
+
+/// `CLANCY_GUARD_RT_DISPATCH=1` (off by default): the indirect dispatches of
+/// the programs of [`GUARDED`] are clamped as other records are
+/// ([`bound_guarded`]): more than 65,535 groups in a dimension, more than
+/// 2^20 in all or past the list's budget, a record runs empty. A test for a
+/// card that stops in ray-traced lighting: an extra compute pass and a
+/// barrier before each, and work the title asked for may be cut.
+pub(crate) fn guard_rt_dispatch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_GUARD_RT_DISPATCH");
+        if on {
+            tracing::warn!(
+                "indirect: the ray-traced lighting programs' dispatches are clamped (CLANCY_GUARD_RT_DISPATCH): a test"
+            );
+        }
+        on
+    })
+}
+
+/// Whether program `hash` is one of [`GUARDED`].
+pub(crate) fn guarded(hash: &str) -> bool {
+    GUARDED.binary_search(&hash).is_ok()
+}
+
+/// Records, in `list`, the clamp of the `records` dispatch records of
+/// `stride` bytes at `src` (bounded by the count at `count`, if given) into
+/// a place of the list's scratch buffer, the records' padding copied
+/// ([`clamp_into_at`]). The scratch buffer, and where in it the records
+/// are; `None`, with nothing recorded, if the layout or the clamp is not
+/// there.
+pub(crate) fn bound_guarded(
+    list: &HostList,
+    src: (&ID3D12Resource, u64),
+    stride: u32,
+    records: u32,
+    count: Option<(&ID3D12Resource, u64)>,
+) -> Option<(ID3D12Resource, u64)> {
+    let spec = (2, stride, records);
+    let bytes = validate_layout(spec, src.1, count.map(|(_, off)| off))?;
+    let (c, budget) = (clamp()?, list.budget()?);
+    let (dst, at) = list.indirect_slot(bytes)?;
+    clamp_into_at(list, c, (&dst, at), budget, src, count, spec, 0).then_some((dst, at))
+}
 
 /// Whether an indirect dispatch of program `hash` is executed as the title
 /// made it, and why: every program but those of [`OVER`].

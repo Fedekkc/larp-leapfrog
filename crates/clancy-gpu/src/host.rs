@@ -2177,7 +2177,25 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
             // submitting thread does. Collect DRED here too, or that first
             // failure loses the fault address and command-list breadcrumbs.
             if dred_on() && !has_dred_report(&text) {
-                text.push_str(&host.removal_data(&[]));
+                // The lists of the flights still in the line are the ones the card may have
+                // stopped in: given, the breadcrumbs map to them and the program each draw or
+                // dispatch ran there is said, as where a submitting thread finds the removal.
+                // Not waited for if another thread holds the line; let go before
+                // `log_removal_context` takes it.
+                let line = match LINE.try_lock() {
+                    Ok(line) => Some(line),
+                    Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+                    Err(std::sync::TryLockError::WouldBlock) => None,
+                };
+                let runs: Vec<&HostList> = line
+                    .as_deref()
+                    .map(|l| {
+                        flights_of(l).into_iter().flat_map(|f| f.order.iter().map(|&i| f.lists[i].host())).collect()
+                    })
+                    .unwrap_or_default();
+                text.push_str(&host.removal_data(&runs));
+                drop(runs);
+                drop(line);
             }
             log_removal_context();
         }

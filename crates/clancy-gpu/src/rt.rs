@@ -322,6 +322,46 @@ fn no_hits() -> bool {
     })
 }
 
+/// D3D12's build flags `PREFER_FAST_TRACE`, `PREFER_FAST_BUILD` and `PERFORM_UPDATE`.
+const PREFER_FAST_TRACE: u32 = 0x4;
+const PREFER_FAST_BUILD: u32 = 0x8;
+const PERFORM_UPDATE: u32 = 0x20;
+
+/// Two tests for a card that stops in ray tracing, both off by default, applied to the flags
+/// of every build as its inputs are read ([`header`]), so its sizes and its build agree:
+/// `CLANCY_RT_NO_UPDATE=1` builds every structure whole where the title updates one in place
+/// (`PERFORM_UPDATE` dropped; if the stops go, an update in place is what stops the card), and
+/// `CLANCY_RT_FAST_BUILD=1` asks the driver for `PREFER_FAST_BUILD` in place of
+/// `PREFER_FAST_TRACE`. After jaxe's (MrEikka) `JAXE_RT_NO_UPDATE` and `JAXE_RT_FAST_BUILD`.
+fn test_flags(flags: u32) -> u32 {
+    static ON: OnceLock<(bool, bool)> = OnceLock::new();
+    let (no_update, fast_build) = *ON.get_or_init(|| {
+        let both = (clancy_core::switch::on("CLANCY_RT_NO_UPDATE"), clancy_core::switch::on("CLANCY_RT_FAST_BUILD"));
+        if both.0 {
+            tracing::warn!("host ray tracing: every structure update is a whole build (CLANCY_RT_NO_UPDATE): a test");
+        }
+        if both.1 {
+            tracing::warn!(
+                "host ray tracing: structures built for a fast build, not a fast trace (CLANCY_RT_FAST_BUILD): a test"
+            );
+        }
+        both
+    });
+    tested_flags(flags, no_update, fast_build)
+}
+
+/// [`test_flags`] with its switches given.
+fn tested_flags(flags: u32, no_update: bool, fast_build: bool) -> u32 {
+    let mut f = flags;
+    if no_update {
+        f &= !PERFORM_UPDATE;
+    }
+    if fast_build {
+        f = (f & !PREFER_FAST_TRACE) | PREFER_FAST_BUILD;
+    }
+    f
+}
+
 /// [`INSTANCES`], with its `NO_HITS` defined or not.
 fn instances_source(no_hits: bool) -> String {
     format!("{}{INSTANCES}", if no_hits { "#define NO_HITS 1\n" } else { "" })
@@ -3290,7 +3330,7 @@ fn header(at: u64) -> Result<Header, Refusal> {
     if count > 0 && layout != 0 {
         return Err(Refusal::Layout);
     }
-    Ok(Header { top: kind == 0, flags: flags & 0x3F, count, descs })
+    Ok(Header { top: kind == 0, flags: test_flags(flags & 0x3F), count, descs })
 }
 
 /// A geometry description as the host builds it, from its 56 bytes alone ([`describe`]), and
@@ -7057,6 +7097,24 @@ mod copy_overlap_tests {
         assert!(!disjoint_copy(0x1000, 0x100, 0x2000, 0));
         assert!(!disjoint_copy(u64::MAX - 1, 2, 0x10, 0x10));
         assert!(!disjoint_copy(0x10, 0x10, u64::MAX, 2));
+    }
+}
+
+#[cfg(test)]
+mod test_flags_tests {
+    use super::*;
+
+    #[test]
+    fn the_tests_change_only_the_flags_they_name() {
+        // ALLOW_UPDATE | ALLOW_COMPACTION | PREFER_FAST_TRACE | PERFORM_UPDATE.
+        let flags = 0x1 | 0x2 | PREFER_FAST_TRACE | PERFORM_UPDATE;
+        assert_eq!(tested_flags(flags, false, false), flags);
+        // An update built whole: still updatable afterwards.
+        assert_eq!(tested_flags(flags, true, false), 0x1 | 0x2 | PREFER_FAST_TRACE);
+        assert_eq!(tested_flags(flags, false, true), 0x1 | 0x2 | PREFER_FAST_BUILD | PERFORM_UPDATE);
+        assert_eq!(tested_flags(flags, true, true), 0x1 | 0x2 | PREFER_FAST_BUILD);
+        // Never both preferences; MINIMIZE_MEMORY kept.
+        assert_eq!(tested_flags(0x10, false, true), 0x10 | PREFER_FAST_BUILD);
     }
 }
 

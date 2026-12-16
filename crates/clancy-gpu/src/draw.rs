@@ -7645,7 +7645,9 @@ impl State {
         let parts = based
             .filter(|_| exempt.is_none())
             .zip(host_signature(DISPATCH, crate::indirect::PART_BYTES as u32));
-        let (bounded, at) = {
+        // (Whether it was clamped: read by a diagnostics build's capture.)
+        #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
+        let (bounded, at, unclamped) = {
             args.refresh(list, arguments, len, Ask::sized(Who::Indirect, len));
             if let Some((s, at)) = &counter {
                 s.refresh(list, *at, 4, Ask::sized(Who::Indirect, 4));
@@ -7662,9 +7664,27 @@ impl State {
             // apply to it. Records executed in parts are clamped: a clamp
             // binds a compute pipeline of its own and copies clamped active
             // records into a place of a scratch buffer.
-            let unclamped = parts.is_none();
+            // With `CLANCY_GUARD_RT_DISPATCH=1`, a dispatch of a ray-traced lighting program
+            // (`crate::indirect::GUARDED`) is clamped too, its count kept; as made if the clamp
+            // cannot take its record.
+            let guarded = (parts.is_none()
+                && kind == DISPATCH
+                && max != 0
+                && crate::indirect::guard_rt_dispatch()
+                && p.stages.first().is_some_and(|s| crate::indirect::guarded(s.shader.hash.as_str())))
+            .then(|| {
+                let count = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
+                crate::indirect::bound_guarded(list, (&args.buffer, offset), stride, max, count)
+            })
+            .flatten();
+            if guarded.is_some() {
+                once!("indirect: a ray-traced lighting program's dispatch clamped (CLANCY_GUARD_RT_DISPATCH)");
+            }
+            let unclamped = parts.is_none() && guarded.is_none();
             let bounded = if parts.is_some() {
                 crate::indirect::bound_split(list, (&args.buffer, offset))
+            } else if guarded.is_some() {
+                guarded
             } else {
                 Some((args.buffer.clone(), offset))
             };
@@ -7690,7 +7710,7 @@ impl State {
             }
             // Where the record is in what the execution reads: in the
             // scratch buffer, or in the host copy itself.
-            (bounded, at)
+            (bounded, at, unclamped)
         };
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
@@ -7719,8 +7739,8 @@ impl State {
                 address: arguments,
                 len,
                 note: format!("kind {kind}, {max} record(s) of {stride} bytes, as the execution reads them"),
-                host: if parts.is_some() {
-                    Err("clamped into the scratch buffer in parts: not read".to_owned())
+                host: if !unclamped {
+                    Err("clamped into the scratch buffer: not read".to_owned())
                 } else {
                     Ok((bounded.clone(), at, format!("copy {} {}", args.id(), args.placement()), len))
                 },

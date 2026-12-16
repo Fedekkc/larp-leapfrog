@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 96] = [
+const RUNTIME_ONLY: [&str; 99] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -228,6 +228,13 @@ const RUNTIME_ONLY: [&str; 96] = [
     // Where the ray-tracing counters lie (`crate::rt`): the buffer's memory,
     // not how a pipeline is made.
     "CLANCY_RT_COUNTS",
+    // Tests for a card that stops in ray tracing: the flags ray tracing
+    // structures are built with (`crate::rt`) and a clamp of the ray-traced
+    // lighting programs' indirect dispatches by the layer's own pass
+    // (`crate::indirect`): no pipeline of the title's changes.
+    "CLANCY_RT_NO_UPDATE",
+    "CLANCY_RT_FAST_BUILD",
+    "CLANCY_GUARD_RT_DISPATCH",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];

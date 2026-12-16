@@ -142,6 +142,18 @@ code came from:
   29bf1873, GPL-3.0-or-later, in 1.9.4: the ray binning's two waterfall
   loops over the wave's bins are one WaveMatch a bin (shaders/replace
   6d7fe7745ab9c6d8).
+- Tests for a card that stops in ray tracing, off by default, in 1.9.4:
+  vodka-rdna (https://github.com/VGLALALA/vodka-rdna), commit 0ae437d by
+  lalatarkas, after shadow9owo's larp-amd #873: the clamp of the ray-traced
+  lighting programs' indirect dispatches and their list
+  (crates/clancy-gpu/src/indirect.rs, CLANCY_GUARD_RT_DISPATCH); jaxe
+  (https://git.gtahub.st/MrEikka/jaxe, by MrEikka), commit c3a9cd2: every
+  update built whole and the fast build asked for (crates/clancy-gpu/src/rt.rs,
+  CLANCY_RT_NO_UPDATE, CLANCY_RT_FAST_BUILD); Darner
+  (https://git.gtahub.st/TrustNo1/Darner), commit 41f42dcc by trustno1-coder:
+  the device-removed data of a removal found off the submitting thread given
+  the lists still on the card (crates/clancy-gpu/src/host.rs). All
+  GPL-3.0-or-later.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
