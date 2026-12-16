@@ -414,6 +414,18 @@ pub fn hardware(layer: Option<&Layer>) -> Hardware {
     Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, omm, spoofed, hdr }
 }
 
+/// Whether the Graphics page offers "Sharper distant textures": on an AMD card with 11 GB
+/// (11,264 MB) or more, the layer's own gate (`clancy_hle`'s settings), and wherever the card is
+/// not known (no answer yet, no name, no memory read), where the note says what it needs.
+pub fn offers_amd_texture_distance(hw: Option<&Hardware>) -> bool {
+    let Some(hw) = hw else { return true };
+    let name = hw.gpu.trim();
+    if name.is_empty() || name == "?" || hw.vram_gb <= 0.0 {
+        return true;
+    }
+    maker(name) == Some("AMD") && hw.vram_gb >= 11.0
+}
+
 /// The maker a card's name says: NVIDIA, AMD or Intel; `None` for another.
 fn maker(name: &str) -> Option<&'static str> {
     let n = name.to_ascii_uppercase();
@@ -969,6 +981,21 @@ mod tests {
         assert_eq!(cpu_short("Intel(R) Xeon(R) CPU E5-2670 v3 @ 2.30GHz"), "Intel Xeon E5-2670 v3");
         // An RX 6600 is of the entry tier: the Light distances too (1.9).
         assert_eq!(recommendation_game(&with("AMD Ryzen 5 5600 6-Core Processor", 12)).len(), 5);
+    }
+
+    #[test]
+    fn sharper_distant_textures_are_offered_on_amd_cards_of_11_gb_or_more_or_an_unknown_card() {
+        assert!(offers_amd_texture_distance(Some(&hw("AMD Radeon RX 7800 XT", 15.98, 2560, 1440, 144))));
+        assert!(offers_amd_texture_distance(Some(&hw("AMD Radeon RX 6700 XT", 11.98, 2560, 1440, 144))));
+        assert!(offers_amd_texture_distance(Some(&hw("AMD Radeon RX 9070", 11.0, 2560, 1440, 144))));
+        assert!(!offers_amd_texture_distance(Some(&hw("AMD Radeon RX 7600", 7.98, 1920, 1080, 60))));
+        assert!(!offers_amd_texture_distance(Some(&hw("AMD Radeon RX 6700", 9.98, 1920, 1080, 60))));
+        assert!(!offers_amd_texture_distance(Some(&hw("NVIDIA GeForce RTX 4080", 15.99, 2560, 1440, 144))));
+        assert!(!offers_amd_texture_distance(Some(&hw("Intel(R) Arc(TM) B580", 11.87, 1920, 1080, 60))));
+        // Not known: shown, its note says what it needs.
+        assert!(offers_amd_texture_distance(None));
+        assert!(offers_amd_texture_distance(Some(&hw("?", 0.0, 1920, 1080, 60))));
+        assert!(offers_amd_texture_distance(Some(&hw("AMD Radeon RX 7900 XTX", 0.0, 1920, 1080, 60))));
     }
 
     #[test]

@@ -36,6 +36,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("upscaler", "fsr native"),
     ("fsr_version", "newest"),
     ("dlss_version", "newest"),
+    ("anisotropy", "off"),
+    ("amd_texture_distance", "off"),
     ("sharpening", "default"),
     ("frame_generation", "off"),
     ("fg_backend", "ngx"),
@@ -199,6 +201,16 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_anisotropy_and_texture_distance_switches_are_off_by_default_and_kept() {
+        let s = Settings::default();
+        assert_eq!(s.get("anisotropy"), "off");
+        assert_eq!(s.get("amd_texture_distance"), "off");
+        let s = Settings::parse("anisotropy = on\namd_texture_distance = on\n");
+        assert!(s.on("anisotropy") && s.on("amd_texture_distance"));
+        assert_eq!(Settings::parse(&s.text()), s);
+    }
 
     #[test]
     fn known_keys_are_read_unknown_ones_dropped_and_missing_ones_defaulted() {

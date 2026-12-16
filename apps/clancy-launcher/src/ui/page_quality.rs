@@ -113,6 +113,12 @@ impl App {
         if self.s.get("frame_generation") != "off" && self.hw.as_ref().is_some_and(|h| h.vram_gb > 0.0 && h.vram_gb < 9.0) {
             banner(ui, self.t("fg_small_card"), true);
         }
+        // Off by default, each a little of the card's time (`play::environment`'s variables).
+        self.toggle_card(ui, "anisotropy", "aniso", "aniso_note", true);
+        // Only on an AMD card of 11 GB or more, where the layer gives it, or a card not known.
+        if system::offers_amd_texture_distance(self.hw.as_ref()) {
+            self.toggle_card(ui, "amd_texture_distance", "tex_distance", "tex_distance_note", true);
+        }
         head(ui, self.t("grp_memory"), false);
         self.picker_card(ui, "texture_detail", "texture", "texture_note", true);
         self.picker_card(ui, "stream_budget", "budget", "budget_note", true);

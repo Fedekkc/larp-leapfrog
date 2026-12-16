@@ -659,6 +659,15 @@ pub fn environment(s: &Settings, layer: &Layer, files_written: bool, stamp: &str
             set(&mut e, "CLANCY_FSR_VERSION", "3".into());
         }
     }
+    // Off by default in the layer, asked for on the Graphics page: a 16x anisotropy floor for the
+    // game's anisotropic samplers, and texture distance 1.5 (the layer gives it only on AMD cards
+    // of 11 GB or more).
+    if s.on("anisotropy") {
+        set(&mut e, "CLANCY_ANISOTROPY", "16".into());
+    }
+    if s.on("amd_texture_distance") {
+        set(&mut e, "CLANCY_AMD_TEXTURE_DISTANCE", "1".into());
+    }
     if !files_written {
         // No title id to find the game's files by: the choices as variables.
         let (file, menu) = menu_choices(s, Some(layer));
@@ -1327,6 +1336,23 @@ mod tests {
         s.set("weather_fix", "on");
         let e = environment(&s, &layer_in(&d, false, false), true, "20260101-000000");
         assert!(e.iter().any(|(n, v)| n == "CLANCY_WEATHER_FIX" && v == "1"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn anisotropy_and_amd_texture_distance_are_asked_for_only_when_turned_on() {
+        let d = scratch("aniso");
+        let mut s = Settings::default();
+        assert_eq!((s.get("anisotropy"), s.get("amd_texture_distance")), ("off", "off"));
+        let e = environment(&s, &layer_in(&d, false, false), true, "20260101-000000");
+        assert!(!e.iter().any(|(n, _)| n == "CLANCY_ANISOTROPY" || n == "CLANCY_AMD_TEXTURE_DISTANCE"));
+        s.set("anisotropy", "on");
+        let e = environment(&s, &layer_in(&d, false, false), true, "20260101-000000");
+        assert!(e.iter().any(|(n, v)| n == "CLANCY_ANISOTROPY" && v == "16"));
+        assert!(!e.iter().any(|(n, _)| n == "CLANCY_AMD_TEXTURE_DISTANCE"));
+        s.set("amd_texture_distance", "on");
+        let e = environment(&s, &layer_in(&d, false, false), true, "20260101-000000");
+        assert!(e.iter().any(|(n, v)| n == "CLANCY_AMD_TEXTURE_DISTANCE" && v == "1"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
