@@ -1917,6 +1917,36 @@ fn copy_global_barriers_for(asked: Option<&str>, amd: bool) -> bool {
     }
 }
 
+/// Which pieces' copies the copy queue runs behind the lists already sent to
+/// the host queues (`CLANCY_PIECES_COPY_ORDER`, [`Host::pieces_behind_queues`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PiecesOrder {
+    /// A send that writes a live piece's bytes again (a vertex copy's fill).
+    Fills,
+    /// Every send with a piece's bytes.
+    All,
+    /// None: the copies run beside the host queues' work.
+    Off,
+}
+
+fn pieces_order_for(asked: Option<&str>) -> PiecesOrder {
+    match asked.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("all") => PiecesOrder::All,
+        Some("0" | "off" | "false" | "no") => PiecesOrder::Off,
+        _ => PiecesOrder::Fills,
+    }
+}
+
+#[test]
+fn the_pieces_copies_wait_for_the_host_queues_only_ahead_of_fills_unless_asked() {
+    assert_eq!(pieces_order_for(None), PiecesOrder::Fills);
+    assert_eq!(pieces_order_for(Some("fills")), PiecesOrder::Fills);
+    assert_eq!(pieces_order_for(Some("")), PiecesOrder::Fills);
+    assert_eq!(pieces_order_for(Some(" ALL ")), PiecesOrder::All);
+    assert_eq!(pieces_order_for(Some("off")), PiecesOrder::Off);
+    assert_eq!(pieces_order_for(Some("0")), PiecesOrder::Off);
+}
+
 #[test]
 fn the_copy_queue_barriers_are_off_on_amd_unless_asked() {
     assert!(copy_global_barriers_for(None, false));
@@ -8659,7 +8689,7 @@ impl Host {
     /// `copy_send_refs` submission with zero per-copy COM clones and batched retirement.
     fn small_and_heap_send(&self, number: u64) {
         let _zone = clancy_tracy::zone!("small_and_heap_send");
-        let pieces = crate::pieces::take();
+        let crate::pieces::Taken { copies: pieces, refills } = crate::pieces::take();
         let owned_all = if crate::shadow::owned_sends_waiting() {
             crate::shadow::owned_sends(number)
         } else {
@@ -8678,6 +8708,7 @@ impl Host {
             if !pieces.is_empty() {
                 crate::sparse::send(self);
                 self.copies_behind_tiles();
+                self.pieces_behind_queues(refills);
             }
             let mut copies: Vec<CopyRef<'_>> = Vec::with_capacity(total);
             for c in &pieces {
@@ -9162,12 +9193,13 @@ impl Host {
     /// queue goes behind them ([`Host::copies_behind_tiles`]).
     fn pieces_send(&self, number: u64) {
         let _zone = clancy_tracy::zone!("pieces_send");
-        let copies = crate::pieces::take();
+        let crate::pieces::Taken { copies, refills } = crate::pieces::take();
         if copies.is_empty() {
             return;
         }
         crate::sparse::send(self);
         self.copies_behind_tiles();
+        self.pieces_behind_queues(refills);
         self.copy_send(number, &copies);
         crate::pieces::sent(&copies);
         // Until this submission has finished (it is counted started), whose
@@ -11284,6 +11316,60 @@ impl Host {
             fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
         }
         crate::pieces::copies_waited();
+    }
+
+    /// Ahead of a send with pieces' bytes: where `refills` (a copy writes a
+    /// live piece's bytes again, `crate::pieces::Taken`), the copy queue runs
+    /// nothing sent to it from here on before each host queue has run the
+    /// lists sent to it so far, which may read those bytes: a wait on the copy
+    /// queue for the queue's own fence at the value last signalled, unless it
+    /// waits for that much already or the fence has reached it. Otherwise the
+    /// copy may land while a list still reads the piece (a vertex buffer a
+    /// draw or a structure build reads half old and half new). A piece's first
+    /// bytes, and every other class of copy, go into memory no list sent
+    /// before reads (`crate::pieces::Taken`; [`Host::small_and_heap_send`]),
+    /// and run beside the host queues as before, so streaming is not held
+    /// behind the frame. `CLANCY_PIECES_COPY_ORDER`: `all` waits ahead of
+    /// every send with pieces' bytes, `off` never.
+    ///
+    /// Under the submission lock, as the sends and every signal of the host
+    /// queues' fences are: the value waited for is already on its queue, and a
+    /// host queue waits only for copy signals sent before this, so no queue
+    /// waits for one behind its own wait.
+    fn pieces_behind_queues(&self, refills: bool) {
+        static ORDER: OnceLock<PiecesOrder> = OnceLock::new();
+        static WAITED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+        let order = *ORDER.get_or_init(|| {
+            let order = pieces_order_for(std::env::var("CLANCY_PIECES_COPY_ORDER").ok().as_deref());
+            tracing::info!(
+                ?order,
+                "copy queue: the pieces' copies wait for the host queues' lists ahead of them (CLANCY_PIECES_COPY_ORDER: \
+                 fills by default, all, off)"
+            );
+            order
+        });
+        match order {
+            PiecesOrder::Off => return,
+            PiecesOrder::Fills if !refills => return,
+            PiecesOrder::Fills | PiecesOrder::All => {}
+        }
+        for queue in [crate::queues::GRAPHICS, crate::queues::COMPUTE] {
+            let value = self.signalled[queue].load(Ordering::Acquire);
+            if value <= WAITED[queue].load(Ordering::Relaxed) {
+                continue;
+            }
+            WAITED[queue].store(value, Ordering::Relaxed);
+            // SAFETY: a plain query.
+            if unsafe { self.fences[queue].GetCompletedValue() } >= value {
+                continue;
+            }
+            // SAFETY: the copy queue and a host queue's fence, at a value
+            // whose signal is on that queue.
+            if let Err(e) = unsafe { self.copy_queue.Wait(&self.fences[queue], value) } {
+                fail(format_args!("the copy queue could not be told to wait for a host queue ({e})"));
+            }
+            crate::pieces::host_queue_waited();
+        }
     }
 
     /// The title's waits put a submission to host queue `queue` behind the
