@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 101] = [
+const RUNTIME_ONLY: [&str; 102] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -247,6 +247,10 @@ const RUNTIME_ONLY: [&str; 101] = [
     // Whether Windows' commit headroom counts the page files' growth
     // (`crate::pagefile`): which pipelines are kept, not how one is made.
     "CLANCY_COMMIT_GROWTH",
+    // Whether AMD cards put a global UAV barrier before and after the
+    // ray-traced gathers' dispatches (`crate::rt`): barriers on the list,
+    // not how a pipeline is made.
+    "CLANCY_RT_GATHER_BARRIER",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];

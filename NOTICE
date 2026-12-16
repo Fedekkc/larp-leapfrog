@@ -203,7 +203,10 @@ code came from:
   0.3.1-test.46 (source package, no public history), GPL-3.0-or-later, in
   1.9.4: on AMD cards the sort of the scattering's ray tiles
   (a1bf269d5b19f025) runs its translation, not its replacement shader
-  (crates/clancy-gpu/src/shader_replace.rs, CLANCY_AMD_REPLACE_EXCLUDE).
+  (crates/clancy-gpu/src/shader_replace.rs, CLANCY_AMD_REPLACE_EXCLUDE); and
+  on AMD cards a global UAV barrier before and after the dispatches of the
+  ray-traced gathers 3592426e3e9142d8 and b58eb3ca6ee46427
+  (crates/clancy-gpu/src/rt.rs and draw.rs, CLANCY_RT_GATHER_BARRIER).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix

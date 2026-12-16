@@ -4880,6 +4880,11 @@ impl State {
         list.note_program(|| self.program_text("dispatch"));
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
+        // A ray-traced gather on an AMD card: a global UAV barrier before and after it.
+        let fenced = p.stages.first().is_some_and(|s| crate::rt::gather_barrier(s.shader.hash.as_str()));
+        if fenced {
+            crate::rt::gather_fence(list);
+        }
         match group_base(p) {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -4898,6 +4903,9 @@ impl State {
             }
             // SAFETY: an open list with everything set.
             _ => unsafe { list.list.Dispatch(x, y, z) },
+        }
+        if fenced {
+            crate::rt::gather_fence(list);
         }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
@@ -7752,6 +7760,11 @@ impl State {
         let recorded = self.record_before(list, kind == DISPATCH, || {
             format!("indirect kind {kind} max {max} stride {stride} at {arguments:#x}{}", if parts.is_some() { " in parts" } else { "" })
         });
+        // A ray-traced gather on an AMD card: a global UAV barrier before and after it.
+        let fenced = kind == DISPATCH && p.stages.first().is_some_and(|s| crate::rt::gather_barrier(s.shader.hash.as_str()));
+        if fenced {
+            crate::rt::gather_fence(list);
+        }
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {
@@ -7774,6 +7787,9 @@ impl State {
                 )
             }
         };
+        if fenced {
+            crate::rt::gather_fence(list);
+        }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]

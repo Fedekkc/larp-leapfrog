@@ -1694,6 +1694,62 @@ fn rt_hold_holds_after_the_world_is_entered_and_after_a_gap() {
     assert!(!rt_hold_step(&last, &start, 500, 0).0);
 }
 
+/// The ray-traced gathers whose dispatches a global UAV barrier comes before and after on AMD
+/// cards ([`gather_barrier`]): Primary_GatherVBuffer_WithFar and
+/// IrradianceCache_GatherVBuffer_WithFar.
+const RT_GATHERS: [&str; 2] = ["3592426e3e9142d8", "b58eb3ca6ee46427"];
+
+/// Whether a dispatch of the compute program `hash` has a global UAV barrier before and after
+/// it (`crate::draw`): one of [`RT_GATHERS`], on an AMD card, unless `CLANCY_RT_GATHER_BARRIER=0`.
+/// Every write of the passes before is done when a gather starts, and its writes when the
+/// passes after it start. On AMD cards the device was seen removed (0x887A0006) on the way into
+/// the world, after the structures were first built (an RX 7900 GRE). This acts after the hold
+/// ([`rt_held`], `CLANCY_RT_HOLD_FRAMES`), whose dispatches never reach the card, and each can be
+/// turned off on its own. Other cards: never, `CLANCY_RT_GATHER_BARRIER` is not read. After the
+/// Kelvaroq contributors' 0.3.1-test.46.
+pub(crate) fn gather_barrier(hash: &str) -> bool {
+    RT_GATHERS.contains(&hash) && gather_barrier_on()
+}
+
+/// [`gather_barrier`]'s switch, read once, at the first gather.
+fn gather_barrier_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let amd = clancy_shader::emit::host_is_amd_now();
+        let on = amd && gather_barrier_for(std::env::var("CLANCY_RT_GATHER_BARRIER").ok().as_deref());
+        if amd {
+            tracing::info!(
+                on,
+                "host ray tracing: a global UAV barrier before and after the ray-traced gathers' dispatches \
+                 (CLANCY_RT_GATHER_BARRIER=0 leaves them out)"
+            );
+        }
+        on
+    })
+}
+
+/// [`gather_barrier_on`] on an AMD card, by `CLANCY_RT_GATHER_BARRIER`: on unless `0` or `off`.
+fn gather_barrier_for(asked: Option<&str>) -> bool {
+    !matches!(asked.map(str::trim), Some("0" | "off"))
+}
+
+/// A global UAV barrier on `list` ([`gather_barrier`]).
+pub(crate) fn gather_fence(list: &HostList) {
+    // SAFETY: an open list; a UAV barrier that names no resource.
+    unsafe { list.list.ResourceBarrier(&[uav_barrier()]) };
+}
+
+#[test]
+fn rt_gather_barrier_by_program_and_switch() {
+    assert!(gather_barrier_for(None));
+    assert!(gather_barrier_for(Some("1")));
+    assert!(!gather_barrier_for(Some(" 0 ")));
+    assert!(!gather_barrier_for(Some("off")));
+    // Only the two gathers, not their kin without the far field.
+    assert!(RT_GATHERS.contains(&"3592426e3e9142d8") && RT_GATHERS.contains(&"b58eb3ca6ee46427"));
+    assert!(!RT_GATHERS.contains(&"aeb93e0888250bd3") && !RT_GATHERS.contains(&"a74a0746279f960d"));
+}
+
 /// Whether the prebuilt structures the layer builds for a rehydrate are compacted
 /// ([`compact_prebuilt`]): built with `ALLOW_COMPACTION` when the title does not update them,
 /// and copied in the compacting mode into a range of their compacted size once the card has
