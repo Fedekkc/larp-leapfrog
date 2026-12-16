@@ -118,8 +118,18 @@ pub enum GameExe {
     Missing,
 }
 
-pub fn game_exe(dir: &str) -> GameExe {
+/// Whether `file` is only in the cloud (OneDrive and the like): not on this PC.
+fn in_cloud(file: &Path) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+    // SAFETY: a terminated path.
+    let attributes = unsafe { GetFileAttributesW(wide_path(file).as_ptr()) };
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x40000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
+    attributes != INVALID_FILE_ATTRIBUTES && attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
+pub fn game_exe(dir: &str) -> GameExe {
     let dir = dir.trim();
     if dir.is_empty() {
         return GameExe::Missing;
@@ -129,18 +139,59 @@ pub fn game_exe(dir: &str) -> GameExe {
     if !meta.is_file() {
         return GameExe::Missing;
     }
-    // SAFETY: a terminated path.
-    let attributes = unsafe { GetFileAttributesW(wide_path(&exe).as_ptr()) };
-    const OFFLINE: u32 = 0x1000;
-    const RECALL_ON_OPEN: u32 = 0x40000;
-    const RECALL_ON_DATA_ACCESS: u32 = 0x400000;
-    if attributes != INVALID_FILE_ATTRIBUTES && attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0 {
+    if in_cloud(&exe) {
         return GameExe::Cloud;
     }
     if meta.len() < 1 << 20 {
         return GameExe::Empty(meta.len());
     }
     GameExe::Ok
+}
+
+/// What is wrong with the game's `.rpf` packages in `dir`, where the game's executable is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RpfProblem {
+    /// No `appdata0.rpf` here or one folder down.
+    Missing,
+    /// `appdata0.rpf` is under another name (a copy that added `(1)`): the name found.
+    Renamed(String),
+    /// `appdata0.rpf` is in this subfolder, not beside the executable.
+    Elsewhere(String),
+    /// A package here holds nothing, or is only in the cloud: the name.
+    Empty(String),
+}
+
+/// The first problem with the `.rpf` files of the game folder `dir` (`None` where they look
+/// right). Only what is sure is said: the game stops within a second of starting without its
+/// `appdata0.rpf` beside the executable, and a package of 0 bytes or one left in the cloud
+/// cannot be read. A package cut short is not found here (its size is not known).
+pub fn rpf_problem(dir: &str) -> Option<RpfProblem> {
+    let dir = Path::new(dir.trim());
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.to_ascii_lowercase().ends_with(".rpf"))
+        .collect();
+    names.sort();
+    if !names.iter().any(|n| n.eq_ignore_ascii_case("appdata0.rpf")) {
+        if let Some(n) = names.iter().find(|n| n.to_ascii_lowercase().starts_with("appdata0")) {
+            return Some(RpfProblem::Renamed(n.clone()));
+        }
+        let below = std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).find(|e| e.path().join("appdata0.rpf").is_file());
+        return Some(match below {
+            Some(e) => RpfProblem::Elsewhere(e.file_name().to_string_lossy().into_owned()),
+            None => RpfProblem::Missing,
+        });
+    }
+    names
+        .into_iter()
+        .find(|n| {
+            let f = dir.join(n);
+            std::fs::metadata(&f).is_ok_and(|m| m.len() == 0) || in_cloud(&f)
+        })
+        .map(RpfProblem::Empty)
 }
 
 /// `"N bytes"` under 1 KB, else `"N KB"` with thousands separators.
@@ -527,6 +578,30 @@ mod tests {
         assert_eq!(format_bytes(512), "512 bytes");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5,120 KB");
         assert_eq!(thousands(1234567, '.'), "1.234.567");
+    }
+
+    #[test]
+    fn the_rpf_packages_are_found_where_the_game_wants_them() {
+        let dir = std::env::temp_dir().join(format!("clancy-launcher-rpf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Game")).unwrap();
+        let d = dir.to_string_lossy().to_string();
+        // Nothing, then the packages one folder down, then a renamed copy, then the right name.
+        assert_eq!(rpf_problem(&d), Some(RpfProblem::Missing));
+        std::fs::write(dir.join("Game").join("appdata0.rpf"), b"x").unwrap();
+        assert_eq!(rpf_problem(&d), Some(RpfProblem::Elsewhere("Game".into())));
+        std::fs::write(dir.join("appdata0 (1).rpf"), b"x").unwrap();
+        assert_eq!(rpf_problem(&d), Some(RpfProblem::Renamed("appdata0 (1).rpf".into())));
+        std::fs::write(dir.join("appdata0.rpf"), b"x").unwrap();
+        assert_eq!(rpf_problem(&d), None);
+        // A package of 0 bytes is said by its name; one with data is not.
+        std::fs::write(dir.join("levels.rpf"), b"").unwrap();
+        assert_eq!(rpf_problem(&d), Some(RpfProblem::Empty("levels.rpf".into())));
+        std::fs::write(dir.join("levels.rpf"), b"data").unwrap();
+        assert_eq!(rpf_problem(&d), None);
+        // A folder that cannot be read says nothing.
+        assert_eq!(rpf_problem(&dir.join("none").to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1124,6 +1124,18 @@ impl App {
                     return;
                 }
             }
+            // The packages the game opens first, misplaced, renamed or empty: said before the
+            // start, which goes on from a Yes (without them it stops within a second).
+            if let Some(problem) = paths::rpf_problem(self.s.get("game_dir")) {
+                let msg = match problem {
+                    paths::RpfProblem::Missing => self.t("m_rpf_missing").to_owned(),
+                    paths::RpfProblem::Renamed(n) => fmt(self.t("m_rpf_renamed"), &[&n]),
+                    paths::RpfProblem::Elsewhere(n) => fmt(self.t("m_rpf_elsewhere"), &[&n]),
+                    paths::RpfProblem::Empty(n) => fmt(self.t("m_rpf_empty"), &[&n]),
+                };
+                self.ask(msg, Kind::Warning, Then::Play(1));
+                return;
+            }
         }
         if from <= 1
             && self.s.on("memory_check")

@@ -42,6 +42,11 @@ pub fn crash_hint(what: &str) -> &'static str {
     } else if w.contains("+0x4da6315") {
         // (the report's line on the read, which `newest_in` adds)
         if w.contains("the drive stopped answering") { "hint_drive_gone" } else { "hint_game_file" }
+    } else if w.contains("+0x2237178") || w.contains("+0x2237320") {
+        // The packages could not be mounted: `appdata0.rpf` missing, renamed or not beside the exe.
+        "hint_rpf_mount"
+    } else if w.contains("+0x1ce6e13") || w.contains("+0x29defb1") {
+        "hint_game_file"
     } else if w.contains("+0x2219650") {
         "hint_series_s_native"
     } else if w.contains("msvcp140") || w.contains("vcruntime140") {
@@ -291,6 +296,8 @@ mod hint_tests {
         assert_eq!(crash_hint("clancy: host GPU failure: a host command list did not reset (The GPU device instance has been suspended. (0x887A0005)); device removed:"), "hint_device_removed");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x23cf683 (write 0x0: nothing mapped there)"), "hint_load_crash");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x2219650"), "hint_series_s_native");
+        assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image-b99f876b74d4a77f.dll+0x2237178"), "hint_rpf_mount");
+        assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x1ce6e13"), "hint_game_file");
         assert_eq!(crash_hint("allocation failed: E_OUTOFMEMORY"), "hint_memory");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image.dll+0x1234567"), "hint_generic");
         assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315"), "hint_game_file");
