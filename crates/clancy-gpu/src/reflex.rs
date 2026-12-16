@@ -165,13 +165,23 @@ pub fn status() -> String {
     }
 }
 
+fn effective_mode(wanted: u8, is_nvidia: bool, streamline_fg: bool, ngx_fg: bool) -> u8 {
+    if wanted == Mode::Off as u8 && is_nvidia && (streamline_fg || ngx_fg) {
+        Mode::On as u8
+    } else {
+        wanted
+    }
+}
+
 /// The calls while the mode is on. A change of what is asked for is given
 /// to the driver first.
-/// The mode asked for; at least on while Streamline generates frames,
-/// which needs Reflex.
+/// The mode asked for; at least on while NVIDIA frame generation (Streamline
+/// or direct NGX DLSS-G) generates frames, which needs Reflex.
 fn wanted_now() -> u8 {
-    let wanted = WANTED.load(Relaxed);
-    if wanted == Mode::Off as u8 && crate::slfg::live() && crate::dlssfg::asked_count() != 0 { Mode::On as u8 } else { wanted }
+    let is_nvidia = crate::host::host().is_some_and(|h| h.is_nvidia());
+    let streamline_fg = crate::slfg::live() && crate::dlssfg::asked_count() != 0;
+    let ngx_fg = crate::dlssfg::ngx_fg_active();
+    effective_mode(WANTED.load(Relaxed), is_nvidia, streamline_fg, ngx_fg)
 }
 
 fn api() -> Option<&'static Api> {
@@ -242,6 +252,9 @@ fn give(wanted: u8) {
 fn load() -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let host = crate::host::host().ok_or("no host device")?;
+    if !host.is_nvidia() {
+        return Err("host adapter is not NVIDIA".into());
+    }
     if crate::slfg::reflex_ready() {
         unsafe extern "C" fn unused_mode(_: *mut c_void, _: *mut SleepMode) -> i32 {
             -1
@@ -566,7 +579,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_sleep_enabled;
+    use super::{Mode, effective_mode, parse_sleep_enabled};
 
     #[test]
     fn reflex_sleep_defaults_on_and_honors_disable_values() {
@@ -578,5 +591,17 @@ mod tests {
         assert!(!parse_sleep_enabled(Some("off")));
         assert!(!parse_sleep_enabled(Some("FALSE")));
         assert!(!parse_sleep_enabled(Some(" no ")));
+    }
+
+    #[test]
+    fn effective_mode_promotes_reflex_for_nvidia_streamline_and_ngx_fg() {
+        let off = Mode::Off as u8;
+        let on = Mode::On as u8;
+        let boost = Mode::Boost as u8;
+        assert_eq!(effective_mode(off, true, true, false), on);
+        assert_eq!(effective_mode(off, true, false, true), on);
+        assert_eq!(effective_mode(off, true, false, false), off);
+        assert_eq!(effective_mode(off, false, true, true), off);
+        assert_eq!(effective_mode(boost, true, false, true), boost);
     }
 }

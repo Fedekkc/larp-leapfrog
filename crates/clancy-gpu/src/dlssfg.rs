@@ -391,6 +391,18 @@ pub fn running() -> Option<Generator> {
     Generator::ALL.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
 }
 
+/// Whether direct NGX DLSS Frame Generation is running or selected with
+/// generated frames requested (for NVIDIA Reflex promotion in `crate::reflex`).
+pub(crate) fn ngx_fg_active() -> bool {
+    if crate::xefg::presents() || crate::slfg::live() {
+        return false;
+    }
+    if running() == Some(Generator::Dlss) {
+        return true;
+    }
+    asked() != 0 && matches!(wanted(), (Generator::Dlss, n) if n != 0)
+}
+
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
