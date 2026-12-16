@@ -4235,7 +4235,18 @@ impl<'a> Lower<'a> {
         } else {
             r
         };
-        Ok(if float { self.as_int(r) } else { r })
+        let r = if float { self.as_int(r) } else { r };
+        // [after LarpRTX 7493619 and funk-larp d996b82] A pixel program's helper lane takes the
+        // reduction over its own (masked) value, as `helper_reads_own` does for
+        // `v_readfirstlane_b32`: the host's wave operations leave helper lanes out, so the
+        // console compiler's "next distinct value" loop (a MIN, then the lanes that hold it)
+        // never lets a helper lane leave and runs to [`LOOP_LIMIT`]. Only for the operations
+        // a lane's own value is a fixed point of; a helper lane's result only feeds derivatives.
+        let idempotent = matches!(
+            op,
+            Op::MinU | Op::MaxU | Op::MinI | Op::MaxI | Op::MinF | Op::MaxF | Op::Or | Op::And
+        );
+        Ok(if prefix.is_none() && idempotent { self.helper_reads_own(x, r) } else { r })
     }
 
     /// `WaveActiveSum` of 64-bit floats (`f64(lo, hi)` in active lanes, `+0.0` elsewhere),
@@ -12374,6 +12385,8 @@ impl<'a> Lower<'a> {
                     return int(self, r);
                 }
                 let r = self.read_lane(a, lane);
+                // [after LarpRTX 7493619] a helper lane reads its own value (see `helper_reads_own`)
+                let r = self.helper_reads_own(a, r);
                 int(self, r)
             }
             "v_writelane_b32" => {

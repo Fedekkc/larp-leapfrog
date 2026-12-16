@@ -100,6 +100,11 @@ code came from:
   for the first frames after the start and a loading screen
   (crates/clancy-gpu/src/dlssfg.rs, CLANCY_FSR_FG_HOLD_FRAMES) follows its
   frame-generation hold closely, in 1.9.4.
+- LarpRTX (https://git.gtahub.st/cixx/LarpRTX, by cixx), commit 7493619, and
+  funk-larp (https://github.com/funkyraptorzz/funk-larp, by funkyraptorzz),
+  commit d996b82, GPL-3.0-or-later, in 1.9.4: a pixel program's helper lane
+  takes a wave reduction (minimum, maximum, AND, OR) and v_readlane_b32 over
+  its own value, as it already did for v_readfirstlane_b32.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
