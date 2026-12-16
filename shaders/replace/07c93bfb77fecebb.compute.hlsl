@@ -16,7 +16,11 @@
 //   are not read, so the interface (.interface) is user data 4 (slot 0), 5 (slot 1) and 7 (group base);
 // - after X, the walk's cap flag (v53, which X counts as a hit when all ones) is the candidate loop's, all
 //   ones where it stopped at the walk's cap (the include's stop);
-// - code that only fed what is gone is removed.
+// - code that only fed what is gone is removed;
+// - [1.9.4] the tile's cross-lane code after X (the ballot whether a lane's _13667 is all ones, the
+//   visibility and occluder codes compared with the first lane's, their minimum, the two sums and the
+//   nearest occluder) is over the console wave's 64 lanes, both host waves of 32, through group-shared
+//   memory and a meeting of the two waves where each wave saw only its 32 (after Nerr 9be64da).
 // Departures from the console code: the include's (the t range, the stop counting candidates where the
 // walk counts the wave's passes) and a heap slot past
 // the title's area, which is not traced.
@@ -42,6 +46,12 @@ struct SPIRV_Cross_Input
 };
 
 groupshared uint _79[1155];
+// [1.9.4: both host waves] per host wave (index _150 >> 5): whether a lane has _13667 all ones; the
+// two codes' minimums and maximums; the two visibility sums and the nearest occluder. Each exchange has its
+// own words, so the faster wave cannot overwrite what the other has yet to read.
+groupshared uint tile_any[2];
+groupshared uint4 tile_ranges[2];
+groupshared float3 tile_sums[2];
 
 #include "trace_shadow_rays.hlsli"
 
@@ -3480,10 +3490,16 @@ void comp_main()
         {
             _13667 = (asuint(table_cbv(asuint(asfloat(_54.Load<uint>((min((((_119 + 5824u) >> 5u) << 2u), 2147483584u) >> 2u) * 4 + 0))), 13u)).y != 0u) ? 4294967295u : 0u;
         }
-        uint4 _13674 = WaveActiveBallot(4294967295u == _13667);
-        uint _13675 = _13674.x;
         bool _13676 = _150 >= 32u;
-        bool _13684 = uint((countbits(_13676 ? 0u : _13675) + countbits(_13676 ? _13675 : 0u)) != 0u) != 0u;
+        // [1.9.4: both host waves] the console's ballot is over the wave's 64 lanes: any lane of either wave.
+        uint tile_wave = _150 >> 5u;
+        bool tile_wave_any = WaveActiveAnyTrue(4294967295u == _13667);
+        if (WaveIsFirstLane())
+        {
+            tile_any[tile_wave] = tile_wave_any ? 1u : 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        bool _13684 = (tile_any[0u] | tile_any[1u]) != 0u;
         uint _13690 = min(asuint(asfloat(_54.Load<uint>((_180 >> 2u) * 4 + 0))), NULL_SLOT);
         uint _13697 = min(asuint(asfloat(_54.Load<uint>((_254 >> 2u) * 4 + 0))), NULL_SLOT);
         uint _13703 = (_13636 >> 21u) & 1u;
@@ -3908,36 +3924,33 @@ void comp_main()
         }
         float _14769 = asfloat(_14768);
         precise float _14770 = 255.0f * _14769;
-        uint4 _14775 = WaveActiveBallot(true);
-        uint _14776 = _14775.x;
-        uint _14777 = _13676 ? 0u : _14776;
-        uint _14778 = _13676 ? _14776 : 0u;
-        uint _14780 = firstbitlow(_14778);
+        // [1.9.4: both host waves] the tile's reductions are over the console wave's 64 lanes: each wave
+        // publishes its partials (the two codes' minimum and maximum, the two sums, the nearest occluder) and
+        // both read the combination after the meeting. A code equal to the first lane's in every lane is a
+        // code whose minimum and maximum agree; the last ballot's operand is the same in every lane.
         precise float _14786 = _14769 * _14769;
         precise float _14789 = 0.5f + _14770;
         uint _14790 = uint(_14789);
-        uint _14791 = ((_14777 != 0u) ? firstbitlow(_14777) : ((_14778 == 0u) ? _14780 : (_14780 + 32u))) & 31u;
-        uint _14792 = WaveReadLaneAt(_14790, _14791);
-        uint4 _14795 = WaveActiveBallot(!(_14792 == _14790));
-        uint _14796 = _14795.x;
-        uint _14803 = ((countbits(_13676 ? 0u : _14796) + countbits(_13676 ? _14796 : 0u)) != 0u) ? 0u : 1u;
-        bool _14804 = _14803 != 0u;
-        uint _14805 = WaveReadLaneAt(_14767, _14791);
-        bool _14806 = _14805 == _14767;
-        uint4 _14808 = WaveActiveBallot(!_14806);
-        uint _14809 = _14808.x;
-        bool _14818 = (((countbits(_13676 ? 0u : _14809) + countbits(_13676 ? _14809 : 0u)) != 0u) ? 0u : 1u) != 0u;
-        uint _14819 = WaveActiveMin(_14767);
-        float _14820 = WaveActiveSum(_14769);
-        float _14821 = WaveActiveSum((_14769 == 0.0f) ? 0.0f : _14786);
         precise float _14822 = 1.0f / _13642;
         precise float _14827 = _13625 * _14822;
-        float _14836 = WaveActiveMin(asfloat((((-1000.0f) < _13599) || ((-1000.0f) > _13599)) ? asuint(((_13625 == 0.0f) || (_14822 == 0.0f)) ? 0.0f : _14827) : 1176256512u));
+        uint4 tile_wave_ranges = uint4(WaveActiveMin(_14790), WaveActiveMax(_14790), WaveActiveMin(_14767), WaveActiveMax(_14767));
+        float3 tile_wave_sums = float3(WaveActiveSum(_14769), WaveActiveSum((_14769 == 0.0f) ? 0.0f : _14786), WaveActiveMin(asfloat((((-1000.0f) < _13599) || ((-1000.0f) > _13599)) ? asuint(((_13625 == 0.0f) || (_14822 == 0.0f)) ? 0.0f : _14827) : 1176256512u)));
+        if (WaveIsFirstLane())
+        {
+            tile_ranges[tile_wave] = tile_wave_ranges;
+            tile_sums[tile_wave] = tile_wave_sums;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        bool _14804 = min(tile_ranges[0u].x, tile_ranges[1u].x) == max(tile_ranges[0u].y, tile_ranges[1u].y);
+        uint _14803 = _14804 ? 1u : 0u;
+        bool _14818 = min(tile_ranges[0u].z, tile_ranges[1u].z) == max(tile_ranges[0u].w, tile_ranges[1u].w);
+        uint _14819 = min(tile_ranges[0u].z, tile_ranges[1u].z);
+        float _14820 = tile_sums[0u].x + tile_sums[1u].x;
+        float _14821 = tile_sums[0u].y + tile_sums[1u].y;
+        float _14836 = min(tile_sums[0u].z, tile_sums[1u].z);
         uint _14842 = ((10000.0f < _14836) || (10000.0f > _14836)) ? asuint(_14836) : 0u;
         float _14843 = asfloat(_14842);
-        uint4 _14849 = WaveActiveBallot((_14803 == 0u) && (4.0f < float(uint(_14843))));
-        uint _14850 = _14849.x;
-        bool _14858 = uint((countbits(_13676 ? 0u : _14850) + countbits(_13676 ? _14850 : 0u)) != 0u) != 0u;
+        bool _14858 = (_14803 == 0u) && (4.0f < float(uint(_14843)));
         precise float _14873 = 1.0f / float((_14819 > 1u) ? _14819 : 1u);
         float _14874 = asfloat(_13684 ? asuint((((1069547520u | _14842) & 2147483647u) == 0u) ? asfloat(1069547520u & _14842) : max(1.5f, _14843)) : _14842);
         precise float _14875 = _14873 * _14874;

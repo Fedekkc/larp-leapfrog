@@ -128,6 +128,16 @@ code came from:
   commit d996b82, GPL-3.0-or-later, in 1.9.4: a pixel program's helper lane
   takes a wave reduction (minimum, maximum, AND, OR) and v_readlane_b32 over
   its own value, as it already did for v_readfirstlane_b32.
+- larp-nerr (https://git.gtahub.st/Nerr/larp-nerr, by Nerr), commit 9be64da
+  (after Darner #1033), GimzzyLarp (https://git.gtahub.st/gimzzy/GimzzyLarp,
+  by gimzzy), commits 39dd3c0 and b64ac7a, and funk-larp
+  (https://github.com/funkyraptorzz/funk-larp, by funkyraptorzz), commit
+  e22008b, GPL-3.0-or-later, in 1.9.4: the local shadow tiles' cross-lane
+  code over both host waves of 32 of the console's wave of 64, and the read
+  of group-shared dword 0 (shaders/replace 4e816e1ef600ddcf and
+  07c93bfb77fecebb), and the tile entry read across the wave in the four
+  shadow programs of 32 lanes (002e93a6cc2aa355, dbdbf36298727135,
+  0e64f14fae060d04, 96ccb14ef981fd85).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
