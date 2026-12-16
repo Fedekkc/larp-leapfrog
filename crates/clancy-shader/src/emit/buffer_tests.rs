@@ -399,6 +399,30 @@ mod gpu {
         }
     }
 
+    #[test]
+    fn scalar_uint_table_srv_emits_integer_load() {
+        use super::super::by_hash::{Lowering, enter_lowering};
+
+        let _lowering = enter_lowering(Lowering {
+            uint_srv: Some((4, 40)),
+            ..Lowering::default()
+        });
+        for (dword, format, ty) in [(40, 0x105, "i32"), (44, 0x409, "f32")] {
+            let mut body = vec![vop1(0x001, 5, 128)]; // element 0
+            let mut descriptor = s_load_dwordx4(12, 4);
+            descriptor[1] |= dword * 4;
+            body.extend(descriptor);
+            body.extend(mubuf(0x00, 0, 5, 12, true, 0));
+            build_cs_with_table_entry(&body, false, Some((40, ResourceType::Srv)), |lowered| {
+                assert_eq!(
+                    lowered.typed_buffer_accesses,
+                    [(format!("dx.op.bufferLoad.{ty}"), [0x000a, format], None)],
+                    "table dword {dword}"
+                );
+            });
+        }
+    }
+
     /// One GPU test at a time (several at once on WARP have hung or
     /// crashed the test process in cool_fox's runs).
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
