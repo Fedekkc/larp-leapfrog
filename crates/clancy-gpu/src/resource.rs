@@ -2824,6 +2824,10 @@ impl Drop for Resource {
         // The views of it first: their kept views hold its host copy, which
         // then goes with the lists that hold it alone.
         crate::descriptor::forget(std::ptr::from_ref::<Resource>(self) as usize);
+        // Its readback buffer, and a first copy into it still waiting, go
+        // before its host copy is retired: no later submission starts a
+        // copy of a texture the title has let go.
+        crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
         let made = self
             .host
             .made
@@ -2871,7 +2875,6 @@ impl Drop for Resource {
             crate::poolheap::gone(std::ptr::from_ref::<Resource>(self) as usize, at as usize);
         }
         crate::texture::forget(std::ptr::from_ref::<Resource>(self) as usize);
-        crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
         if self.desc.dimension == BUFFER {
             crate::shadow::unregister(
                 std::ptr::from_ref::<Resource>(self) as usize,
