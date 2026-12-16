@@ -24,7 +24,7 @@ code came from:
   heap and the other AMD fixes, the mouse and keyboard port); its later
   commits up to 122dec1d (2026.12.07-amd-4.6), among them FSR frame
   generation through AMD's swap chain.
-- jaxe (https://github.com/MrEikka/jaxe), by MrEikka, GPL-3.0: Intel XeSS
+- jaxe (https://github.com/MrEikka/jaxe), by MrEikka, GPL-3.0-or-later: Intel XeSS
   frame generation (crates/clancy-gpu/src/xefg.rs), carried by larp-amd.
 - Darner (https://github.com/tyr0nsur/Darner) and its contributors,
   GPL-3.0-or-later: DualSense input, button prompts, NVIDIA profile, HDR10,
