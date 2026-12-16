@@ -42,6 +42,26 @@ const LARGEST: u64 = 1 << 20;
 const ALIGN: u64 = 1 << 16;
 /// What the heaps kept may hold past twice the copies alive.
 const SLACK: u64 = 64 << 20;
+/// [`SLACK`] on an AMD card under 10 GB ([`slack`]): a heap made is one
+/// pinned in the card's memory until the last copy in it goes, and an 8 GB
+/// card has little to spare.
+const SMALL_AMD_SLACK: u64 = 16 << 20;
+
+/// The slack the heaps kept may hold ([`may_grow`]): [`SMALL_AMD_SLACK`] on
+/// an AMD card under 10 GB (`crate::cardmem::small_card`, a `--card-budget`
+/// under it counts), [`SLACK`] on any other, and until the card is known.
+fn slack() -> u64 {
+    static SMALL_AMD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(&small_amd) = SMALL_AMD.get() {
+        return slack_for(small_amd);
+    }
+    let Some(small) = crate::cardmem::small_card() else { return SLACK };
+    slack_for(*SMALL_AMD.get_or_init(|| small && clancy_shader::emit::host_is_amd_now()))
+}
+
+fn slack_for(small_amd: bool) -> u64 {
+    if small_amd { SMALL_AMD_SLACK } else { SLACK }
+}
 
 /// The bytes of copies placed and alive, and of the heaps that hold them
 /// (with the one placed in now).
@@ -91,13 +111,14 @@ fn fit(next: u64, size: u64) -> Option<(u64, u64)> {
 }
 
 /// Whether one more heap may be made for a copy of `size` bytes, with
-/// `live` bytes of copies alive and `kept` bytes of heaps kept.
-fn may_grow(live: u64, kept: u64, size: u64) -> bool {
+/// `live` bytes of copies alive, `kept` bytes of heaps kept and `slack`
+/// ([`slack`]).
+fn may_grow(live: u64, kept: u64, size: u64, slack: u64) -> bool {
     kept.saturating_add(HEAP)
         <= live
             .saturating_add(size)
             .saturating_mul(2)
-            .saturating_add(SLACK)
+            .saturating_add(slack)
 }
 
 /// The heap placed in now, and its next free offset.
@@ -121,14 +142,20 @@ impl<H: Clone> Slabs<H> {
     #[cfg(test)]
     fn place(&mut self, size: u64, make: impl FnOnce() -> Option<H>) -> Option<(H, u64, Placed)> {
         let mut gone = None;
-        self.place_keeping(size, make, &mut gone)
+        self.place_keeping(size, SLACK, make, &mut gone)
     }
 
     /// [`Slabs::place`], the heap placed in before put in `gone` when it is
     /// let go for a new one: the caller drops it once the slabs' lock is let
     /// go, as it may be the heap's last reference, and its release waits in
     /// the driver while other placements would wait on the lock.
-    fn place_keeping(&mut self, size: u64, make: impl FnOnce() -> Option<H>, gone: &mut Option<H>) -> Option<(H, u64, Placed)> {
+    fn place_keeping(
+        &mut self,
+        size: u64,
+        slack: u64,
+        make: impl FnOnce() -> Option<H>,
+        gone: &mut Option<H>,
+    ) -> Option<(H, u64, Placed)> {
         if size == 0 || size > LARGEST {
             return None;
         }
@@ -148,7 +175,7 @@ impl<H: Clone> Slabs<H> {
         // The last heap is let go here (the copies in it hold it): its book
         // now, the heap itself by the caller, after the lock.
         *gone = self.now.take().map(|n| n.heap);
-        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes) {
+        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes, slack) {
             return None;
         }
         let heap = make()?;
@@ -180,7 +207,9 @@ static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs {
 /// commit on its own.
 pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
     let mut gone = None;
-    let placed = SLABS.lock().unwrap_or_else(|e| e.into_inner()).place_keeping(size, make, &mut gone);
+    // Asked before the lock: the card's size is asked of the host.
+    let slack = slack();
+    let placed = SLABS.lock().unwrap_or_else(|e| e.into_inner()).place_keeping(size, slack, make, &mut gone);
     // The heap let go, dropped with the lock let go (its release may wait in the driver).
     drop(gone);
     placed
@@ -337,5 +366,18 @@ mod tests {
             placed > 0 && committed > 0,
             "placed {placed} committed {committed}"
         );
+    }
+
+    /// An AMD card under 10 GB keeps 16 MiB of slack past twice the copies
+    /// alive, any other card 64 MiB.
+    #[test]
+    fn a_small_amd_card_keeps_less_slack() {
+        assert_eq!(slack_for(true), 16 << 20);
+        assert_eq!(slack_for(false), SLACK);
+        // No copy alive: one heap fits in the slack of either.
+        assert!(may_grow(0, 0, LARGEST, slack_for(true)));
+        // Three heaps kept for 1 MiB alive: room in 64 MiB of slack, not in 16.
+        assert!(may_grow(LARGEST, 3 * HEAP, LARGEST, slack_for(false)));
+        assert!(!may_grow(LARGEST, 3 * HEAP, LARGEST, slack_for(true)));
     }
 }

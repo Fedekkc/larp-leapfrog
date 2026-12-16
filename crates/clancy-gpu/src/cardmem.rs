@@ -232,7 +232,7 @@ fn look() -> (Option<Figures>, u64) {
     PLACED_SINCE.store(0, Relaxed);
     (l.frame, l.at) = (frame, Some(Instant::now()));
     add(LOOKS, 1);
-    if l.figures.is_some_and(|f| f.used > f.target()) {
+    if pressure_figures(l.figures, clancy_shader::emit::host_is_amd_now()).is_some_and(|f| f.used > f.target()) {
         add(LOOKS_OVER, 1);
     }
     (l.figures, l.heaps)
@@ -598,7 +598,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     let refused = refused_total[0].saturating_sub(seen[0]);
     let for_budget = refused_total[1].saturating_sub(seen[1]);
     *seen = refused_total;
-    let f = figures();
+    let f = pressure_figures(figures(), clancy_shader::emit::host_is_amd_now());
     let card_most = card_most(f);
     // The elastic budget follows the pool's use down, so against the budget
     // alone the pool reads as full for good and the level never comes back
@@ -627,7 +627,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     drop(g);
     // The pool's budget follows a new scene's demand while the card has room
     // (`crate::pager` "The elastic budget"), outside the pressure's lock.
-    if let Some(f) = figures() {
+    if let Some(f) = pressure_figures(figures(), clancy_shader::emit::host_is_amd_now()) {
         crate::pager::elastic_tick(f.used, texture_heap_room(), f.target());
     }
 }
@@ -812,10 +812,33 @@ pub fn texture_drop_status() -> String {
 /// Whether the streamed textures' heaps may grow by `bytes`: the use, with
 /// what those heaps grew by since the frame's look, stays at or under the
 /// target. With no figures, they may.
+///
+/// On AMD cards the copies of title memory allowed on the card since the
+/// look ([`may_place`], [`PLACED_SINCE`]) count with them: the use is the
+/// system's figure at the look, and a load makes many copies between two
+/// looks, so the heaps grew past the target by them (8 GB cards). Other
+/// cards go by the use and the heaps alone, as before.
 pub(crate) fn may_grow(bytes: u64) -> bool {
     let (Some(f), at_look) = look() else { return true };
     let grown = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps.saturating_sub(at_look));
-    f.used + grown + bytes <= f.target()
+    let placed = if clancy_shader::emit::host_is_amd_now() { PLACED_SINCE.load(Relaxed) } else { 0 };
+    stays_under(f.target(), [f.used, placed, grown, bytes])
+}
+
+/// Whether the parts together (the use, the copies placed and the heaps grown
+/// since the look, and the bytes asked for) come to no more than `target`. A
+/// total that does not fit in 64 bits is past any target.
+fn stays_under(target: u64, parts: [u64; 4]) -> bool {
+    parts.iter().try_fold(0u64, |total, &part| total.checked_add(part)).is_some_and(|total| total <= target)
+}
+
+/// The figures the streaming pressure and the elastic budget go by: on AMD
+/// cards none where the system gave a budget of 0 (a reading some drivers
+/// give at times), which read as a card past its budget and raised the
+/// pressure to its top for nothing. The other readers keep the figures as
+/// they are. Other cards keep them in every case, as before.
+fn pressure_figures(f: Option<Figures>, amd: bool) -> Option<Figures> {
+    if amd { f.filter(|f| f.budget != 0) } else { f }
 }
 
 /// Whether a copy of title memory of `bytes` may be made in the card's
@@ -1304,6 +1327,28 @@ mod placement_budget_tests {
         assert_eq!(f(4096 << 20).target(), (4096 - 160) << 20);
         // A large one a thirty-second.
         assert_eq!(f(16 << 30).target(), (16 << 30) - (512 << 20));
+    }
+
+    #[test]
+    fn heap_growth_counts_the_copies_placed_since_the_look() {
+        assert!(stays_under(100, [70, 10, 15, 5]));
+        assert!(!stays_under(100, [70, 10, 15, 6]));
+        assert!(stays_under(100, [70, 0, 15, 6]));
+        // No sum wraps.
+        assert!(!stays_under(u64::MAX, [u64::MAX, 1, 0, 1]));
+        assert!(!stays_under(100, [u64::MAX, u64::MAX, u64::MAX, u64::MAX]));
+    }
+
+    #[test]
+    fn a_zero_budget_gives_no_pressure_on_amd_cards_only() {
+        let zero = Figures { budget: 0, system: 0, used: 4 << 30 };
+        assert!(pressure_figures(Some(zero), true).is_none());
+        // Elsewhere as before: past its budget, every level.
+        assert_eq!(card_most(pressure_figures(Some(zero), false)), MOST_PRESSURE);
+        assert_eq!(card_most(pressure_figures(Some(zero), true)), 0);
+        let real = Figures { budget: 3 << 30, system: 3 << 30, ..zero };
+        assert!(pressure_figures(Some(real), true).is_some_and(|f| f.used > f.target()));
+        assert!(pressure_figures(None, true).is_none());
     }
 
     #[test]

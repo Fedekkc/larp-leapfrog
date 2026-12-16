@@ -178,6 +178,14 @@ code came from:
   how far the page files can still grow, read with GlobalMemoryStatusEx
   (crates/clancy-gpu/src/pagefile.rs, CLANCY_COMMIT_GROWTH). Each follows its
   source closely.
+- On AMD cards, in 1.9.4, GPL-3.0-or-later: VODKA
+  (https://github.com/skuza-oss/vodka), commit 19c68e6 by skuzadev: the
+  growth of the streamed textures' heaps counts the copies placed on the
+  card since the last look at it, and a budget of 0 gives the streaming
+  pressure no reading (crates/clancy-gpu/src/cardmem.rs); vodka-rdna
+  (https://github.com/VGLALALA/vodka-rdna, by VGLALALA), commit 9cd83d0: the
+  owned copies' heaps keep 16 MiB of slack on a card under 10 GB, not 64
+  (crates/clancy-gpu/src/ownedslab.rs). Both follow their source closely.
 - Ideas read in larp (https://git.larpcity.xyz/larpcity/larp), GPL-3.0, and
   written anew here in 1.9.4, no code taken: commit 8f9c7e96 by
   gamingwithhomie (with Sergey Aksenov): Windows' commit read with
