@@ -1406,6 +1406,9 @@ pub(crate) struct HostTexture {
     /// Placed in the alias pool's heap (`crate::poolheap::in_heap`): its
     /// memory may hold what another member wrote ([`HostTexture::pooled`]).
     pooled: bool,
+    /// Placed there: the heap is no spare to lay out in while this lives
+    /// (`crate::poolheap::PoolToken`). After `texture`, so it goes after it.
+    pool_token: Option<crate::poolheap::PoolToken>,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -1836,7 +1839,7 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             Backing::Address(at) if !r.host.placed.load(Relaxed) => at as usize,
             _ => 0,
         };
-        let Some((texture, casts)) = host_texture(&r.desc, layout, clear, Some(&r.host.casts), at) else {
+        let Some((texture, casts, pool_token)) = host_texture(&r.desc, layout, clear, Some(&r.host.casts), at) else {
             r.host.refused.store(true, Relaxed);
             return None;
         };
@@ -1867,6 +1870,7 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         let mut host = HostTexture::new(texture, layout);
         host.filled = fills(&r.desc);
         host.pooled = crate::poolheap::in_heap(&host.texture);
+        host.pool_token = pool_token;
         if !casts.is_empty() {
             use crate::formatviews::{N, add};
             add(N::Made, 1);
@@ -2174,6 +2178,7 @@ impl HostTexture {
             cast_viewed: std::sync::atomic::AtomicBool::new(false),
             rest: None,
             pooled: false,
+            pool_token: None,
         }
     }
 
@@ -2499,7 +2504,7 @@ fn host_texture(
     clear: *const c_void,
     title: Option<&[u32]>,
     at: usize,
-) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Box<[u32]>)> {
+) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Box<[u32]>, Option<crate::poolheap::PoolToken>)> {
     // (The description it is made with: [`host_desc`].)
     use windows::Win32::Graphics::Direct3D12::*;
     if desc.dimension == BUFFER {
@@ -2552,7 +2557,7 @@ fn host_texture(
         let texture = crate::texheap::texture(host, (&raw const d).cast(), state)?;
         name(&texture, false);
         crate::host::note_texture(what, &texture);
-        return Some((texture, Box::default()));
+        return Some((texture, Box::default(), None));
     };
     let device = host.device10()?;
     let mut casts = crate::formatviews::casts_for(d.format, d.flags, d.sample_count, title);
@@ -2577,7 +2582,13 @@ fn host_texture(
         SamplerFeedbackMipRegion: D3D12_MIP_REGION::default(),
     };
     let pooled = std::cell::Cell::new(false);
-    let in_pool = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
+    // The place, and the token the host copy holds while it lives where it is placed there
+    // (dropped here where it is not).
+    let placed = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
+    let (in_pool, pool_token) = match placed {
+        Some((heap, offset, token)) => (Some((heap, offset)), Some(token)),
+        None => (None, None),
+    };
     let make = |casts: &[u32]| {
         let formats: Vec<windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT> =
             casts.iter().map(|&f| windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32)).collect();
@@ -2665,7 +2676,7 @@ fn host_texture(
             }
             name(&t, !casts.is_empty());
             crate::host::note_texture(what, &t);
-            Some((t, casts.into_boxed_slice()))
+            Some((t, casts.into_boxed_slice(), pool_token.filter(|_| pooled.get())))
         }
         made => {
             tracing::warn!(error = ?made.err(), desc = ?d, layout = state, "no host texture");
@@ -3394,7 +3405,7 @@ pub(crate) fn placed_host_texture(desc: &[u32; 14]) -> Option<windows::Win32::Gr
     const COPY_DEST: u32 = 0x400;
     // SAFETY: 56 bytes in the description's layout.
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
-    host_texture(&d, COPY_DEST, std::ptr::null(), None, 0).map(|(t, _)| t)
+    host_texture(&d, COPY_DEST, std::ptr::null(), None, 0).map(|(t, ..)| t)
 }
 
 /// Textures the title placed in its own memory and views without a

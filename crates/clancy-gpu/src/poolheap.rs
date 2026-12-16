@@ -101,10 +101,17 @@ struct Place {
 /// the member go), so it does not hold the heaps back.
 /// An object placed in the heaps later at an address of the layout (the title made another at
 /// it since) is added when its host copy is placed ([`LetGo::placed`]), beside the one before.
+///
+/// The heaps also wait for every host copy placed in them to be let go by the layer
+/// ([`LetGo::live`], [`PoolToken`]): a member's copy outlives its end while the retired queue,
+/// a list or a view still holds it, and a list submitted later may read it.
 #[derive(Clone, Default)]
 struct LetGo {
     left: std::collections::HashSet<(usize, usize)>,
     stamp: u64,
+    /// Host copies placed in the heaps that the layer still holds: one [`PoolToken`] each,
+    /// held by the copy itself. Shared by every clone (the layout's heaps as spares).
+    live: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl LetGo {
@@ -123,9 +130,41 @@ impl LetGo {
     }
 
     /// Whether the heaps may be laid out in now, the oldest live list's serial `oldest`: every
-    /// member ended, and no list live when the last one did is live still ([`free_of_lists`]).
+    /// member ended, no list live when the last one did is live still ([`free_of_lists`]), and
+    /// no host copy placed in them is still held by the layer ([`LetGo::live`]).
     fn free(&self, oldest: u64) -> bool {
-        self.left.is_empty() && free_of_lists(self.stamp, oldest)
+        self.left.is_empty()
+            && free_of_lists(self.stamp, oldest)
+            && self.live.load(std::sync::atomic::Ordering::Acquire) == 0
+    }
+
+    /// A token for a host copy placed in the heaps ([`PoolToken`]).
+    fn token(&self) -> PoolToken {
+        PoolToken::of(&self.live)
+    }
+}
+
+/// A host copy placed in a heap of the pool's, held by the copy (`crate::resource`
+/// `HostTexture`, `crate::shadow` `Shadow`, a field after the resource itself, so it is let go
+/// after the resource): while it lives the heap is no spare to lay out in ([`LetGo::free`]).
+/// Made at the placement and dropped with the copy, or at once where the placement fails.
+///
+/// It counts the layer's references, not the COM object's last release: clones of the
+/// resource held elsewhere (lists, views, the initialisation queue's [`to_init`]) may still
+/// hold the resource after the copy is let go. A defence in depth over the members' ends and
+/// the lists' order, not an exact count of the heap's users.
+pub(crate) struct PoolToken(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+impl PoolToken {
+    fn of(live: &std::sync::Arc<std::sync::atomic::AtomicU32>) -> PoolToken {
+        live.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        PoolToken(live.clone())
+    }
+}
+
+impl Drop for PoolToken {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -367,7 +406,7 @@ pub(crate) fn gone(object: usize, address: usize) {
 /// Where the host copy of the texture at `address`, of host description
 /// `desc`, is placed: the heap and the offset. `None`: it is made with
 /// memory of its own.
-pub(crate) fn texture(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)> {
+pub(crate) fn texture(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64, PoolToken)> {
     let found = place(address, desc);
     if found.is_some() {
         COUNT[PLACED_TEXTURES].fetch_add(1, Relaxed);
@@ -377,7 +416,7 @@ pub(crate) fn texture(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3
 
 /// As [`texture`], for the host copy of the buffer at `address` of `size`
 /// bytes (on 64 KiB).
-pub(crate) fn buffer(address: usize, size: u64) -> Option<(ID3D12Heap, u64)> {
+pub(crate) fn buffer(address: usize, size: u64) -> Option<(ID3D12Heap, u64, PoolToken)> {
     let found = place(address, &buffer_desc(size));
     if found.is_some() {
         COUNT[PLACED_BUFFERS].fetch_add(1, Relaxed);
@@ -441,7 +480,7 @@ fn same(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
         == (b.Dimension, b.Width, b.Height, b.DepthOrArraySize, b.MipLevels, b.Format, b.SampleDesc.Count, b.SampleDesc.Quality, b.Flags)
 }
 
-fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)> {
+fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64, PoolToken)> {
     let range = crate::regions::pool_range_of(address)?;
     if !crate::cardmem::share_pool() {
         return None;
@@ -524,7 +563,7 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
     if let Some(object) = object {
         layout.let_go.placed(address, object);
     }
-    Some((layout.heaps[place.heap].clone(), place.offset))
+    Some((layout.heaps[place.heap].clone(), place.offset, layout.let_go.token()))
 }
 
 enum Why {
@@ -859,9 +898,9 @@ fn lay_out(
             ONCE.call_once(|| {
                 tracing::info!(
                     need_mb = desc.SizeInBytes >> 20,
-                    "alias pool: a spare heap large enough is held back, a member of its layout has not ended \
-                     or a list live when the last one did has not run yet: a heap is made for this layout (said \
-                     once; counted in the diagnostics line)"
+                    "alias pool: a spare heap large enough is held back, a member of its layout has not ended, \
+                     a list live when the last one did has not run yet, or a host copy placed in it is still alive: \
+                     a heap is made for this layout (said once; counted in the diagnostics line)"
                 )
             });
         }
@@ -952,6 +991,7 @@ fn lay_out(
     let let_go = LetGo {
         left: ones.iter().filter_map(|o| members.get(&o.address).map(|m| (o.address, m.object))).collect(),
         stamp: 0,
+        live: Default::default(),
     };
     Ok(Layout { apart: false, range, placement, heaps, places, let_go })
 }
@@ -1156,7 +1196,7 @@ mod tests {
     #[test]
     fn a_spare_is_taken_while_a_list_recorded_after_the_let_go_is_live() {
         // A layout of two members (address, object).
-        let mut l = LetGo { left: [(0x1000, 7), (0x2000, 8)].into(), stamp: 0 };
+        let mut l = LetGo { left: [(0x1000, 7), (0x2000, 8)].into(), stamp: 0, ..Default::default() };
         // A member still the title's: not free, whatever the lists.
         assert!(!l.free(u64::MAX));
         // Another object at an address ends: not one of the layout's.
@@ -1176,7 +1216,7 @@ mod tests {
 
     #[test]
     fn an_object_placed_later_at_an_address_of_the_layout_holds_it_until_its_end() {
-        let mut l = LetGo { left: [(0x1000, 7)].into(), stamp: 0 };
+        let mut l = LetGo { left: [(0x1000, 7)].into(), stamp: 0, ..Default::default() };
         // The title made object 9 at 0x1000 after the layout; its host copy is placed there.
         l.placed(0x1000, 9);
         // Placed again: no second entry.
@@ -1188,6 +1228,60 @@ mod tests {
         assert!(l.ended(0x1000, 9, 45));
         assert!(!l.free(45));
         assert!(l.free(46));
+    }
+
+    /// A host copy placed in a layout's heaps holds them back while it lives, in the layout
+    /// and in each spare its heaps became (clones sharing the count).
+    #[test]
+    fn a_spare_waits_for_every_host_copy_placed_in_it() {
+        let mut l = LetGo { left: [(0x1000, 7)].into(), stamp: 0, ..Default::default() };
+        l.placed(0x1000, 7);
+        let token = l.token();
+        // Its two heaps as spares.
+        let (mut a, mut b) = (l.clone(), l.clone());
+        for s in [&mut a, &mut b] {
+            assert!(s.ended(0x1000, 7, 5));
+        }
+        // Ended, and list 5 has run; the copy still held: neither is free.
+        assert!(!a.free(6) && !b.free(6));
+        drop(token);
+        assert!(a.free(6) && b.free(6));
+        // A placement that fails drops its token at once: balanced.
+        drop(a.token());
+        assert!(a.free(6) && b.free(6));
+    }
+
+    /// The token is a field of the copy, after the resource: it goes when the copy's last
+    /// reference goes, after the resource, whatever holds that reference (the retired queue,
+    /// a list, a view).
+    #[test]
+    fn a_token_in_a_shared_copy_goes_with_its_last_reference_after_the_resource() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        struct Resource(std::sync::Arc<AtomicU32>);
+        impl Drop for Resource {
+            fn drop(&mut self) {
+                // Let go of while the token still counts.
+                assert_eq!(self.0.load(Ordering::Acquire), 1);
+            }
+        }
+        struct HostCopy {
+            _resource: Resource,
+            _token: PoolToken,
+        }
+        let l = LetGo { stamp: 0, ..Default::default() };
+        let copy = std::sync::Arc::new(HostCopy { _resource: Resource(l.live.clone()), _token: l.token() });
+        // One reference to the retired queue, another kept by a view.
+        let retired = copy.clone();
+        drop(copy);
+        drop(retired);
+        assert!(l.free(u64::MAX));
+        // The last reference falls outside the retired queue: the same.
+        let copy = std::sync::Arc::new(HostCopy { _resource: Resource(l.live.clone()), _token: l.token() });
+        let view = copy.clone();
+        drop(copy);
+        assert!(!l.free(u64::MAX));
+        std::thread::spawn(move || drop(view)).join().unwrap();
+        assert!(l.free(u64::MAX));
     }
 }
 
