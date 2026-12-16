@@ -64,9 +64,12 @@ fn append_to_log(text: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    // One write of the whole report: `write!` on the file wrote each piece
+    // apart, and two threads failing at once interleaved them (#987).
+    let report = format!("unix time {now}, process {}\n{text}\n", std::process::id());
     let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
     if let Ok(mut f) = opened {
-        let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
+        let _ = f.write_all(report.as_bytes());
     }
 }
 
