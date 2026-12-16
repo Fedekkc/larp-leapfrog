@@ -215,6 +215,28 @@ struct Runtime {
     context: Mutex<ffx::Context>,
     /// A dispatch since the last one recorded did not reach the runtime.
     gap: Gap,
+    /// The render and output sizes the context was made for.
+    max_render: [u32; 2],
+    max_upscale: [u32; 2],
+}
+
+/// The largest side of a 2D texture D3D12 makes
+/// (`D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION`): no input or output of the
+/// runtime's can be larger.
+const MAX_SIDE: u32 = 16384;
+
+/// Whether a context of these sizes, or a dispatch of them, can be given
+/// to the runtime: no side is zero ([`crate::dlss::sizes_usable`]) and
+/// none is past D3D12's limit. Else it is refused with the FidelityFX API's
+/// answer to a bad parameter ([`ffx::PARAMETER`]), as the title handles.
+fn sizes_fit(render: [u32; 2], upscale: [u32; 2]) -> bool {
+    crate::dlss::sizes_usable(render, upscale) && render.iter().chain(&upscale).all(|&side| side <= MAX_SIDE)
+}
+
+/// Whether a dispatch's sizes are past those its context was made for.
+/// Not refused: whether the runtime takes them is its own to say. Said.
+fn past_maxima(render: [u32; 2], upscale: [u32; 2], max_render: [u32; 2], max_upscale: [u32; 2]) -> bool {
+    (0..2).any(|i| render[i] > max_render[i] || upscale[i] > max_upscale[i])
 }
 
 /// Whether the context's history misses a frame: a dispatch of the title's
@@ -333,6 +355,15 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         );
         (Context { runtime: None }, if result == ffx::OK { ffx::ERROR } else { result })
     };
+    if !sizes_fit(title.max_render, title.max_upscale) {
+        return refused(
+            &format!(
+                "its maxima, render {}x{} and output {}x{}, have a side of zero or past {MAX_SIDE}",
+                title.max_render[0], title.max_render[1], title.max_upscale[0], title.max_upscale[1]
+            ),
+            ffx::PARAMETER,
+        );
+    }
     let Some(api) = ffx::api(library) else { return refused("no FidelityFX runtime", ffx::ERROR) };
     let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
     let version = title_version(desc);
@@ -418,7 +449,13 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         "{name}: the title's upscaler context made"
     );
     *RUNNING[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = running;
-    (Context { runtime: Some(Arc::new(Runtime { library, context: Mutex::new(context), gap: Gap::default() })) }, ffx::OK)
+    (Context { runtime: Some(Arc::new(Runtime {
+            library,
+            context: Mutex::new(context),
+            gap: Gap::default(),
+            max_render: title.max_render,
+            max_upscale: title.max_upscale,
+        })) }, ffx::OK)
 }
 
 /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
@@ -502,6 +539,25 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         runtime.gap.missed();
         return ffx::ERROR;
     };
+    if !sizes_fit(title.render, title.upscale) {
+        runtime.gap.missed();
+        SKIPPED.fetch_add(1, Relaxed);
+        crate::dlss::refuse_sizes(runtime.library.name(), title.render, title.upscale);
+        return ffx::PARAMETER;
+    }
+    if past_maxima(title.render, title.upscale, runtime.max_render, runtime.max_upscale) {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(
+                render = format_args!("{}x{}", title.render[0], title.render[1]),
+                upscale = format_args!("{}x{}", title.upscale[0], title.upscale[1]),
+                max_render = format_args!("{}x{}", runtime.max_render[0], runtime.max_render[1]),
+                max_upscale = format_args!("{}x{}", runtime.max_upscale[0], runtime.max_upscale[1]),
+                "upscaler (FidelityFX): a dispatch asks for more than its context was made for; given to the runtime as \
+                 it is (said once)"
+            );
+        }
+    }
     let mut code = ffx::ERROR;
     let mut ran = false;
     crate::list::with_state(title_list, |list, state| {
@@ -663,7 +719,7 @@ pub(crate) fn report(frames: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Gap, default_version, parse_pre_exposure, parse_without_auto_exposure};
+    use super::{Gap, default_version, past_maxima, sizes_fit, parse_pre_exposure, parse_without_auto_exposure};
     use crate::amdgen::AmdGen;
     use crate::ffx;
 
@@ -692,6 +748,28 @@ mod tests {
             ffx::OK
         });
         assert_eq!(told, Some(true));
+    }
+
+    #[test]
+    fn a_size_of_zero_or_past_d3d12s_limit_is_refused() {
+        assert!(sizes_fit([1920, 1080], [3840, 2160]));
+        assert!(sizes_fit([1, 1], [1, 1]));
+        assert!(sizes_fit([16384, 16384], [16384, 16384]));
+        assert!(!sizes_fit([0, 720], [2560, 1440]));
+        assert!(!sizes_fit([1280, 0], [2560, 1440]));
+        assert!(!sizes_fit([1280, 720], [0, 1440]));
+        assert!(!sizes_fit([1280, 720], [2560, 0]));
+        assert!(!sizes_fit([16385, 720], [2560, 1440]));
+        assert!(!sizes_fit([1280, 720], [2560, 16385]));
+        // Past the context's own maxima: said, not refused.
+        let (max_render, max_upscale) = ([1920, 1080], [3840, 2160]);
+        assert!(!past_maxima([1920, 1080], [3840, 2160], max_render, max_upscale));
+        assert!(past_maxima([1921, 1080], [3840, 2160], max_render, max_upscale));
+        assert!(past_maxima([1920, 1080], [3840, 2161], max_render, max_upscale));
+        // DLSS refuses only a side of zero (its feature is made again larger).
+        assert!(crate::dlss::sizes_usable([16385, 8640], [16385, 8640]));
+        assert!(!crate::dlss::sizes_usable([0, 0], [3840, 2160]));
+        assert!(!crate::dlss::sizes_usable([1280, 720], [3840, 0]));
     }
 
     #[test]

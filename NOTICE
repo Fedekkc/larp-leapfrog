@@ -242,6 +242,12 @@ code came from:
   nothing or that the runtime refused, the next one it records restarts the
   upscaler's history (crates/clancy-gpu/src/fsr.rs, Gap). Follows its source
   closely, in a form of its own.
+- Idea from VIctory Bogdy (https://git.gtahub.st/ByBogdy/victory-bogdy, by
+  ByBogdy and its contributors), v2.4.0, commit c04aca8, GPL-3.0-or-later,
+  in 1.9.4: an upscaler dispatch with a render or output side of zero is
+  left out before anything is recorded, in FSR and DLSS, and FSR also leaves
+  out sizes past D3D12's 16384 (crates/clancy-gpu/src/fsr.rs and dlss.rs);
+  written anew, no code taken.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix

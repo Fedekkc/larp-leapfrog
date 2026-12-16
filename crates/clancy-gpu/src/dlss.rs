@@ -1732,6 +1732,30 @@ fn make_feature(
     })
 }
 
+/// Whether an upscaler can be given a dispatch of these sizes: none of the
+/// render or output sides is zero. (A dispatch with one records nothing:
+/// the runtimes' answer to it is not known, and nothing comes of it.)
+pub(crate) fn sizes_usable(render: [u32; 2], upscale: [u32; 2]) -> bool {
+    !render.contains(&0) && !upscale.contains(&0)
+}
+
+/// A dispatch left out for its sizes ([`sizes_usable`], `crate::fsr`'s
+/// maxima), said once; the caller counts it with those that recorded
+/// nothing. The output keeps what it had, as for a dispatch whose resources
+/// have no host copy.
+pub(crate) fn refuse_sizes(upscaler: &str, render: [u32; 2], upscale: [u32; 2]) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        tracing::warn!(
+            upscaler,
+            render = format_args!("{}x{}", render[0], render[1]),
+            upscale = format_args!("{}x{}", upscale[0], upscale[1]),
+            "upscaler: a dispatch of sizes the upscaler cannot take recorded nothing, and the output keeps what it had \
+             (said once; counted)"
+        );
+    }
+}
+
 /// The title's pre-exposure as an upscaler takes it: one that is not a
 /// finite number above zero (NaN, infinite, zero, negative) is 1.0, no
 /// exposure applied. The upscaler divides the colour by it.
@@ -2059,6 +2083,18 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     }
     let Some(ngx) = NGX.get() else { return FFX_ERROR };
     let dispatch = ctx.dispatches.fetch_add(1, Relaxed).wrapping_add(1);
+    // Counted as a dispatch above: the next one that reaches NGX restarts
+    // the history (`History::skipped`). Before anything is recorded into
+    // the list and before the feature is looked for: a size of zero (the
+    // render size is the evaluation's subrect, for super resolution and
+    // ray reconstruction alike) refuses this dispatch only, not the sizes
+    // (`Context::refused`). Answered as the FidelityFX API answers a bad
+    // parameter, as the title handles.
+    if !sizes_usable(render, upscale) {
+        SKIPPED.fetch_add(1, Relaxed);
+        refuse_sizes("DLSS", render, upscale);
+        return FFX_PARAMETER;
+    }
     let mut code = FFX_ERROR;
     let mut ran = false;
     let (title_color, title_depth, title_vectors) = (color, depth, vectors);
