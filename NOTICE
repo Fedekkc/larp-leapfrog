@@ -138,6 +138,10 @@ code came from:
   07c93bfb77fecebb), and the tile entry read across the wave in the four
   shadow programs of 32 lanes (002e93a6cc2aa355, dbdbf36298727135,
   0e64f14fae060d04, 96ccb14ef981fd85).
+- Darner (https://git.gtahub.st/TrustNo1/Darner), commits 290b088b and
+  29bf1873, GPL-3.0-or-later, in 1.9.4: the ray binning's two waterfall
+  loops over the wave's bins are one WaveMatch a bin (shaders/replace
+  6d7fe7745ab9c6d8).
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
