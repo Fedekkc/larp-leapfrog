@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 106] = [
+const RUNTIME_ONLY: [&str; 107] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -117,6 +117,8 @@ const RUNTIME_ONLY: [&str; 106] = [
     // and makes those pipelines anew when it is read, not a blob made under the other value.
     "CLANCY_D16_BIAS",
     "CLANCY_SECOND_LOD_BIAS",
+    // The least anisotropy of the title's sampler descriptors: no pipeline holds them.
+    "CLANCY_ANISOTROPY",
     "CLANCY_AUDIO_LOCK",
     // Whether our audio decoder threads flush denormal floats (`clancy_hle`'s
     // `audio`): no pipeline.

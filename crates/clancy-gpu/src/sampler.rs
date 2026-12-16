@@ -72,7 +72,7 @@ impl Fields {
                 self.bias.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
             },
             MaxAnisotropy: if aniso {
-                self.anisotropy.clamp(1, 16)
+                raised_anisotropy(reduction, self.anisotropy.clamp(1, 16), anisotropy_floor())
             } else {
                 1
             },
@@ -155,6 +155,49 @@ fn level_bias(first: f32, second: f32) -> f32 {
 /// Samplers made with a secondary bias ([`level_bias`]); the first is said.
 static SECOND_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The anisotropy of a sampler the title made anisotropic: at least `floor`
+/// (0: the title's own) where it filters plainly (`reduction` 0), not where
+/// it compares or takes a minimum or maximum. After VIctory Bogdy's
+/// anisotropy floor (v2.4.0, `BOGDY_ANISOTROPY`).
+fn raised_anisotropy(reduction: u32, anisotropy: u32, floor: u32) -> u32 {
+    if reduction != 0 || floor == 0 { anisotropy } else { anisotropy.max(floor).min(16) }
+}
+
+/// `CLANCY_ANISOTROPY`: the least anisotropy of the samplers the title makes
+/// anisotropic, 2 to 16 (an `x` after the number is taken); unset, 16;
+/// `title`, `off` or `0` (or any other text), the title's own. Read once.
+fn anisotropy_floor() -> u32 {
+    static FLOOR: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        let floor = anisotropy_asked(std::env::var("CLANCY_ANISOTROPY").ok().as_deref());
+        tracing::info!(floor, "samplers: the title's anisotropic samplers filter with at least this (0: the title's own; CLANCY_ANISOTROPY)");
+        floor
+    })
+}
+
+/// The least anisotropy `text` asks for (0: the title's own); unset, 16.
+fn anisotropy_asked(text: Option<&str>) -> u32 {
+    let Some(text) = text else { return 16 };
+    text.trim().trim_end_matches(['x', 'X']).parse::<u32>().ok().filter(|n| (2..=16).contains(n)).unwrap_or(0)
+}
+
+#[test]
+fn the_title_s_plain_anisotropic_samplers_filter_with_at_least_the_floor() {
+    assert_eq!(anisotropy_asked(None), 16);
+    assert_eq!(anisotropy_asked(Some("8x")), 8);
+    assert_eq!(anisotropy_asked(Some(" 4 ")), 4);
+    for off in ["title", "off", "0", "1", "17", ""] {
+        assert_eq!(anisotropy_asked(Some(off)), 0, "{off}");
+    }
+    assert_eq!(raised_anisotropy(0, 2, 16), 16);
+    assert_eq!(raised_anisotropy(0, 16, 8), 16);
+    assert_eq!(raised_anisotropy(0, 4, 0), 4);
+    // Comparison (1), minimum (2) and maximum (3) keep the title's.
+    for reduction in 1..=3 {
+        assert_eq!(raised_anisotropy(reduction, 2, 16), 2);
+    }
+}
+
 /// `CLANCY_SECOND_LOD_BIAS`: on unless `0` (or another off word).
 fn second_lod_bias() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -236,7 +279,8 @@ mod tests {
         w[1] = 2;
         for (asked, given) in [(0, 1), (1, 1), (16, 16), (17, 16), (u32::MAX, 16)] {
             w[13] = asked;
-            assert_eq!(console(&w, true).MaxAnisotropy, given);
+            // (and at least `CLANCY_ANISOTROPY`'s floor, [`raised_anisotropy`])
+            assert_eq!(console(&w, true).MaxAnisotropy, raised_anisotropy(0, given, anisotropy_floor()));
         }
         w[1] = 1;
         assert_eq!(console(&w, true).MaxAnisotropy, 1);
