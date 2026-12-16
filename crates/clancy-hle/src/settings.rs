@@ -177,14 +177,15 @@ const TEXTURE_DISTANCE_KEY: &str = "texture_distance_all";
 
 /// The texture distance an AMD card with at least 11 GB (11,264 MB) of its own memory takes when
 /// the option is at the game's default or 1: 1.5, textures detailed further away, for more of the
-/// card's memory. `CLANCY_AMD_TEXTURE_DISTANCE=0` (or `off`) leaves the option as it is. `None`
-/// on other cards, before the device is made, or switched off. After VIctory Bogdy v2.4.0's
-/// default for AMD cards of 11 GB and more.
+/// card's memory. Off by default: only `CLANCY_AMD_TEXTURE_DISTANCE=1` (or `on`, `true`) asks for
+/// it, the launcher's "Sharper distant textures" option. `None` on other cards, before the device
+/// is made, or not asked for. After VIctory Bogdy v2.4.0's default for AMD cards of 11 GB and more.
 fn raised_texture_distance() -> Option<f64> {
     texture_distance_for(clancy_gpu::host_card(), texture_distance_switched_off())
 }
 
-/// `CLANCY_AMD_TEXTURE_DISTANCE` switches the raise off, read once.
+/// The raise is off: `CLANCY_AMD_TEXTURE_DISTANCE` did not ask for it ([`texture_distance_off`]),
+/// read once.
 fn texture_distance_switched_off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| texture_distance_off(std::env::var("CLANCY_AMD_TEXTURE_DISTANCE").ok().as_deref()))
@@ -204,7 +205,7 @@ fn texture_distance_said(raised: f64) {
     if !SAID.swap(true, Ordering::Relaxed) {
         tracing::info!(
             raised,
-            "settings: texture distance, all, at {raised} on this AMD card of 11 GB or more (CLANCY_AMD_TEXTURE_DISTANCE=0 leaves it)"
+            "settings: texture distance, all, at {raised} on this AMD card of 11 GB or more (CLANCY_AMD_TEXTURE_DISTANCE=1)"
         );
     }
 }
@@ -254,6 +255,11 @@ fn queue_texture_distance() {
     if TEXTURE_DISTANCE_DECIDED.load(Ordering::Relaxed) {
         return;
     }
+    if texture_distance_switched_off() {
+        // Not asked for (the default): nothing is ever queued.
+        TEXTURE_DISTANCE_DECIDED.store(true, Ordering::Relaxed);
+        return;
+    }
     let Some(card) = clancy_gpu::host_card() else { return };
     if TEXTURE_DISTANCE_DECIDED.swap(true, Ordering::Relaxed) {
         return;
@@ -277,9 +283,10 @@ fn queue_texture_distance() {
     }
 }
 
-/// Whether `CLANCY_AMD_TEXTURE_DISTANCE`'s text switches the raise off.
+/// Whether `CLANCY_AMD_TEXTURE_DISTANCE`'s text leaves the raise off: unset (the default), `0`,
+/// `off` or any other text; only `1`, `on`, `true` or `yes` ask for it.
 fn texture_distance_off(text: Option<&str>) -> bool {
-    text.is_some_and(|t| matches!(t.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    !text.is_some_and(|t| matches!(t.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
 
 /// [`raised_texture_distance`] for a card (AMD's, its memory in bytes).
@@ -299,12 +306,24 @@ fn texture_distance_is_raised_on_amd_cards_of_11_gb_and_more_only() {
     assert_eq!(texture_distance_for(Some((false, 16 * GB)), false), None);
     assert_eq!(texture_distance_for(Some((true, 16 * GB)), true), None);
     assert_eq!(texture_distance_for(None, false), None);
-    for off in ["0", "off", " OFF ", "no", "false"] {
+}
+
+#[test]
+fn texture_distance_is_off_unless_the_variable_asks_for_it() {
+    // Unset is the default: off, so no card's option is raised.
+    assert!(texture_distance_off(None));
+    assert_eq!(texture_distance_for(Some((true, 16 << 30)), texture_distance_off(None)), None);
+    for off in ["0", "off", " OFF ", "no", "false", "", "2"] {
         assert!(texture_distance_off(Some(off)), "{off}");
     }
-    for on in [None, Some("1"), Some("on"), Some("")] {
-        assert!(!texture_distance_off(on), "{on:?}");
+    for on in ["1", "on", " ON ", "true", "yes"] {
+        assert!(!texture_distance_off(Some(on)), "{on}");
     }
+    // The one-time queue follows the same default.
+    let off = texture_distance_off(None);
+    assert_eq!(texture_distance_to_queue(Some((true, 16 << 30)), off, true, false, false, None), None);
+    let on = texture_distance_off(Some("1"));
+    assert_eq!(texture_distance_to_queue(Some((true, 16 << 30)), on, true, false, false, None), Some(1.5));
 }
 /// The world LOD scale the [`LOD_KEY`] option asked for, as f32 bits (`0` =
 /// nothing asked): the title's LOD start-up stores 1.0 over it and a

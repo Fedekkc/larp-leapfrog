@@ -164,8 +164,9 @@ fn raised_anisotropy(reduction: u32, anisotropy: u32, floor: u32) -> u32 {
 }
 
 /// `CLANCY_ANISOTROPY`: the least anisotropy of the samplers the title makes
-/// anisotropic, 2 to 16 (an `x` after the number is taken); unset, 16;
-/// `title`, `off` or `0` (or any other text), the title's own. Read once.
+/// anisotropic, 2 to 16 (an `x` after the number is taken; the launcher's
+/// "Anisotropic filtering 16x" gives 16); unset (the default), `title`, `off`
+/// or `0` (or any other text), the title's own. Read once.
 fn anisotropy_floor() -> u32 {
     static FLOOR: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *FLOOR.get_or_init(|| {
@@ -175,15 +176,19 @@ fn anisotropy_floor() -> u32 {
     })
 }
 
-/// The least anisotropy `text` asks for (0: the title's own); unset, 16.
+/// The least anisotropy `text` asks for (0: the title's own); unset, 0.
 fn anisotropy_asked(text: Option<&str>) -> u32 {
-    let Some(text) = text else { return 16 };
+    let Some(text) = text else { return 0 };
     text.trim().trim_end_matches(['x', 'X']).parse::<u32>().ok().filter(|n| (2..=16).contains(n)).unwrap_or(0)
 }
 
 #[test]
 fn the_title_s_plain_anisotropic_samplers_filter_with_at_least_the_floor() {
-    assert_eq!(anisotropy_asked(None), 16);
+    // Unset is the default: the title's own anisotropy, no floor.
+    assert_eq!(anisotropy_asked(None), 0);
+    assert_eq!(raised_anisotropy(0, 2, anisotropy_asked(None)), 2);
+    assert_eq!(anisotropy_asked(Some("16")), 16);
+    assert_eq!(anisotropy_asked(Some("2")), 2);
     assert_eq!(anisotropy_asked(Some("8x")), 8);
     assert_eq!(anisotropy_asked(Some(" 4 ")), 4);
     for off in ["title", "off", "0", "1", "17", ""] {
