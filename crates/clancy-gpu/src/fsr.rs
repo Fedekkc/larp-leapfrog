@@ -93,6 +93,11 @@ const _: () = {
 };
 
 const OUTPUT: usize = 6;
+/// The title's reactive mask and its transparency and composition mask.
+const REACTIVE: usize = 4;
+const TRANSPARENCY: usize = 5;
+/// `FFX_API_RESOURCE_STATE_COMMON`.
+const STATE_COMMON: u32 = 1 << 0;
 /// The inputs the dispatch cannot do without: colour, depth, motion
 /// vectors.
 const REQUIRED: [usize; 3] = [0, 1, 2];
@@ -106,7 +111,22 @@ const AUTO_EXPOSURE: u32 = 1 << 5;
 
 static WITHOUT_AUTO_EXPOSURE: OnceLock<bool> = OnceLock::new();
 static PRE_EXPOSURE: OnceLock<Option<f32>> = OnceLock::new();
+static WITHOUT_MASKS: OnceLock<bool> = OnceLock::new();
 
+/// Whether the title's reactive and transparency masks are given to the
+/// runtime: not with `CLANCY_FSR_MASKS=0` (`off`, `false`, `no`), a test of
+/// whether they are what spoils a picture (FSR and DittoSR, every card).
+fn masks_given() -> bool {
+    !*WITHOUT_MASKS.get_or_init(|| {
+        let off = parse_without_auto_exposure(std::env::var("CLANCY_FSR_MASKS").ok().as_deref());
+        if off {
+            tracing::info!("upscaler (FidelityFX): the title's reactive and transparency masks are not given (CLANCY_FSR_MASKS=0)");
+        }
+        off
+    })
+}
+
+/// Whether a switch's value turns it off: `0`, `off`, `false`, `no`.
 fn parse_without_auto_exposure(value: Option<&str>) -> bool {
     value.is_some_and(|value| {
         matches!(
@@ -457,24 +477,39 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         ran = true;
         // Time the dispatch as its own zone in the `CLANCY_CARD_TIMES` sums.
         crate::cardzones::own(list, "layer: upscaler (FSR)");
-        let named = title.resources.map(|r| r.resource as This);
-        // Each resource stated as the title states it, where that holds
-        // the runtime's use; else moved for the dispatch (module comment).
-        let needs = |i: usize| if i == OUTPUT { ffx::STATE_UNORDERED_ACCESS } else { ffx::STATE_COMPUTE_READ };
-        let moved: Vec<(usize, u32, u32)> = (0..7)
-            .filter(|&i| !named[i].is_null() && crate::resource::host_side(named[i]).is_some())
-            .filter(|&i| title.resources[i].state & needs(i) == 0)
-            .map(|i| (i, legacy_state(title.resources[i].state), legacy_state(needs(i))))
-            .collect();
-        for &(i, from, to) in &moved {
-            crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to);
+        let mut named = title.resources.map(|r| r.resource as This);
+        // `CLANCY_FSR_MASKS=0`: the reactive and transparency masks are
+        // not given, as if the title named none.
+        if !masks_given() {
+            named[REACTIVE] = std::ptr::null_mut();
+            named[TRANSPARENCY] = std::ptr::null_mut();
         }
+        // The host resources first: finding an input may record the copy
+        // that fills a view placed over another texture in another format
+        // (`crate::texture::alias`), which has to stand before the
+        // transitions below, not after them (vodka-rdna 1.4.1-pre.2,
+        // through VIctory Bogdy).
         let host: Vec<_> = (0..7)
             .map(|i| match i {
                 OUTPUT => crate::dlss::output_resource(list, named[i]),
                 _ => crate::dlss::input_resource(list, named[i]),
             })
             .collect();
+        // Each resource stated as the title states it, where that holds
+        // the runtime's use; else moved for the dispatch (module comment).
+        // An alias's texture is not: it is one the title does not track,
+        // left by its copy in the common layout, which the runtime's read
+        // takes, and the title's stated layout does not describe it.
+        let needs = |i: usize| if i == OUTPUT { ffx::STATE_UNORDERED_ACCESS } else { ffx::STATE_COMPUTE_READ };
+        let moved: Vec<(usize, u32, u32)> = (0..7)
+            .filter(|&i| host[i].is_some() && crate::resource::host_side(named[i]).is_some())
+            .filter(|&i| crate::resource::alias_of(named[i]).is_none())
+            .filter(|&i| title.resources[i].state & needs(i) == 0)
+            .map(|i| (i, legacy_state(title.resources[i].state), legacy_state(needs(i))))
+            .collect();
+        for &(i, from, to) in &moved {
+            crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to);
+        }
         let missing: Vec<usize> = REQUIRED.into_iter().chain([OUTPUT]).filter(|&i| host[i].is_none()).collect();
         let mut result = None;
         if missing.is_empty() {
@@ -482,7 +517,14 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             d.header.next = std::ptr::null_mut();
             d.command_list = list.list.as_raw();
             for (i, resource) in d.resources.iter_mut().enumerate() {
-                let stated = if moved.iter().any(|m| m.0 == i) { needs(i) } else { title.resources[i].state };
+                let stated = if moved.iter().any(|m| m.0 == i) {
+                    needs(i)
+                } else if i != OUTPUT && crate::resource::alias_of(named[i]).is_some() {
+                    // Left by its copy in the common layout (above).
+                    STATE_COMMON
+                } else {
+                    title.resources[i].state
+                };
                 *resource = match host[i] {
                     Some(h) => ffx::resource(h, stated),
                     None => ffx::Resource::NONE,
