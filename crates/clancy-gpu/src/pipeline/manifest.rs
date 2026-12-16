@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 110] = [
+const RUNTIME_ONLY: [&str; 111] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -276,6 +276,9 @@ const RUNTIME_ONLY: [&str; 110] = [
     // A test that removes the host device after some seconds
     // (`crate::host`): no pipeline changes.
     "CLANCY_TEST_REMOVE_DEVICE",
+    // Whether the alias pool's heaps let go of are evicted (`crate::poolheap`):
+    // card memory, not how a pipeline is made.
+    "CLANCY_ALIAS_EVICT",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
