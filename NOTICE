@@ -342,6 +342,12 @@ code came from:
   geometry with neither packed indices nor an index buffer counts no index,
   and nothing is read at address 8 (apps/clancy/src/pieces.rs); written
   anew, no code taken.
+- Idea from larp (https://git.larpcity.xyz/larpcity/larp), commit 78bfffd1
+  by ExzoTikStyle (#6855), GPL-3.0-or-later, in 1.9.5: a streamed piece's
+  copy given up wakes the makings waiting for upload room, which slept out
+  a whole second, and a submission takes off only the bytes of the copies
+  it takes, not those still being read (crates/clancy-gpu/src/pieces.rs);
+  written anew, no code taken.
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
