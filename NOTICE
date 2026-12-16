@@ -98,7 +98,17 @@ code came from:
   (https://github.com/VictoryX-dev/Revive, by VictoryX-dev, commit 07d698e,
   after jaxe's 251ce4f5): the copy queue waits for the graphics and compute
   queues before it writes streamed geometry's bytes that work already sent may
-  still read (CLANCY_PIECES_COPY_ORDER).
+  still read (CLANCY_PIECES_COPY_ORDER); mandy
+  (https://git.gtahub.st/github/clearfieldswimming.com--leonida--mandy,
+  commit d16e4e2 by OreoFR) and VODKA (https://github.com/skuza-oss/vodka,
+  by skuza, commits 17b0a51 and 7e11294): a copy on the card waits for the
+  shader writes to what it reads with a barrier that names them and the
+  copy, before a list's constants on the card, a prelude's fills and the
+  copies back of readback objects.
+- An idea read in dagorhir (https://github.com/dagorhir-larpiest/dagorhir,
+  by dagorhir-larpiest, commit 03af738, AGPL-3.0-or-later), written anew here
+  in 1.9.4, no code taken: a title texture barrier that leaves the undefined
+  layout with no sync before waits for all work before it.
 - vodka-AMD (https://github.com/fabiocosta2907/vodka-AMD, commit 80ed268 by
   hombx), GPL-3.0-or-later: the hold of AMD's frame generation on AMD cards
   for the first frames after the start and a loading screen

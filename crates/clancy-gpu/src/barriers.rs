@@ -59,6 +59,9 @@
 //!   the twin to the depth texture ([`Read::twins`]). The entry's sync
 //!   and access are also passed as a global barrier, which orders the
 //!   twin's writes and reads: the texture barrier does not name the twin.
+//! - An entry that leaves UNDEFINED with SyncBefore NONE has SyncBefore
+//!   ALL ([`before_side`]): it orders a member of the alias pool taken up
+//!   after the one let go, which another list of the same call may hold.
 //! - Everything else, the subresource range and the flags, is the title's.
 //!
 //! What the layer records of its own on a title texture outside these: at
@@ -252,6 +255,23 @@ fn side(layout: u32, access: u32, sync: u32, depth_unordered: bool) -> (u32, u32
         sync
     };
     (layout, access, sync)
+}
+
+/// The side before of a title texture entry, from [`side`]'s: one that
+/// leaves UNDEFINED with SyncBefore NONE (a member of the alias pool taken
+/// up, its memory another member's until then) waits for all work before
+/// it. NONE orders the entry after nothing: within a list a barrier that
+/// left the other member with SyncAfter NONE comes first, but the title
+/// sends the lists that let a member go and take one up in one
+/// `ExecuteCommandLists` call, and no barrier of one list orders work of
+/// another there, so the new member's first writes may run beside the old
+/// one's last. The access stays NO_ACCESS, which ALL goes with. The side
+/// after is left as it is: a wait there would hold all the work behind it.
+fn before_side(before: (u32, u32, u32)) -> (u32, u32, u32) {
+    match before {
+        (LAYOUT_UNDEFINED, access, SYNC_NONE) => (LAYOUT_UNDEFINED, access, SYNC_ALL),
+        before => before,
+    }
 }
 
 /// The layout a title texture's host texture is made in for the layout the
@@ -833,6 +853,7 @@ impl Read {
         }
         let depth_unordered = crate::resource::depth_and_unordered(resource);
         let [before, mut after] = [0, 1].map(|i| side(r.layout[i], r.access[i], r.sync[i], depth_unordered));
+        let before = before_side(before);
         // A texture of the pool's heap the title reads unwritten: zeros
         // given between this barrier, which takes it where they are given,
         // and a second to the layout the title named ([`zeroing`]).
@@ -991,6 +1012,31 @@ pub(crate) fn describe(count: u32, groups: *const u8, read: &Read, recorded: &st
     text
 }
 
+/// The wait before a copy on the card ([`Wait::CopyBefore`],
+/// [`copy_wait_on`]): everything before it, with the writes a copy may read
+/// or write over named (a shader's unordered access, a copy's), to the copy
+/// after, which reads and writes. Any access (COMMON) before and after, as
+/// it was, ordered nothing on NVIDIA: its driver takes COMMON with COPY after
+/// as no access, and the copy read a counter ahead of the atomic writes of
+/// the dispatch before it, which the title then read as zero. Nor does a
+/// legacy UAV barrier, which orders a shader's unordered accesses before
+/// later ones, not before a copy. The pair is one the common layout holds,
+/// so D3D12 takes it in a global barrier ([`Global::global_takes`]); the
+/// sync before stays ALL, as it was.
+const COPY_WAIT: Global = Global {
+    sync: [SYNC_ALL, SYNC_COPY],
+    access: [ACCESS_UNORDERED_ACCESS | ACCESS_COPY_DEST, ACCESS_COPY_SOURCE | ACCESS_COPY_DEST],
+};
+
+/// [`COPY_WAIT`] on a list of the layer's own ahead of its copies of what
+/// shaders wrote (a list's prelude of fills on the card, the copies back
+/// of readback objects), behind the legacy UAV barrier there.
+pub(crate) fn copy_wait_on(list: &ID3D12GraphicsCommandList) {
+    if let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() {
+        record(&list7, &[COPY_WAIT], &[]);
+    }
+}
+
 /// A wait of the layer's own: what follows it, and why.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wait {
@@ -1014,7 +1060,7 @@ impl Wait {
     /// what follows reads, to the access that follows.
     /// - After the clamp: its compute writes before; the fetch after.
     /// - Before a copy: earlier accesses, including copies and uploads
-    ///   recorded outside this helper; the copy after, named by its sync.
+    ///   recorded outside this helper; the copy after ([`COPY_WAIT`]).
     /// - Between the two copies through a list buffer: the first copy's
     ///   read of a range the second writes.
     /// - After a copy: its reads and writes before; anything after.
@@ -1029,11 +1075,11 @@ impl Wait {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_EXECUTE_INDIRECT],
                 access: [ACCESS_UNORDERED_ACCESS, ACCESS_INDIRECT_ARGUMENT],
             },
-            Wait::CopyBefore => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
+            Wait::CopyBefore => COPY_WAIT,
             Wait::CopyBetween => Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST] },
             Wait::CopyAfter => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
             #[cfg(feature = "diagnostics")]
-            Wait::Dump => Global { sync: [SYNC_ALL, SYNC_COPY], access: [ACCESS_COMMON, ACCESS_COMMON] },
+            Wait::Dump => COPY_WAIT,
         }
     }
 
@@ -1982,6 +2028,34 @@ mod tests {
             side(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE, false),
             (LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE),
         );
+    }
+
+    /// An entry that takes a texture out of UNDEFINED with no sync before
+    /// (an alias pool member taken up) waits for all work before it; the
+    /// side after, and every other side before, is [`side`]'s.
+    #[test]
+    fn leaving_undefined_with_no_sync_before_waits_for_all_work() {
+        let taken_up = side(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE, false);
+        assert_eq!(before_side(taken_up), (LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_ALL));
+        let read = side(LAYOUT_SHADER_RESOURCE, ACCESS_NO_ACCESS, SYNC_NONE, false);
+        assert_eq!(before_side(read), read);
+        let ordered = side(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_COMPUTE_SHADING, false);
+        assert_eq!(before_side(ordered), ordered);
+    }
+
+    /// The wait before a copy names the writes before it and the copy's
+    /// reads and writes after it, never any access, and D3D12 takes it in a
+    /// global barrier.
+    #[test]
+    fn the_wait_before_a_copy_names_the_writes_and_the_copy() {
+        assert_eq!(COPY_WAIT.sync, [SYNC_ALL, SYNC_COPY]);
+        assert_ne!(COPY_WAIT.access[0], ACCESS_COMMON);
+        assert_ne!(COPY_WAIT.access[1], ACCESS_COMMON);
+        assert_ne!(COPY_WAIT.access[0] & ACCESS_UNORDERED_ACCESS, 0);
+        assert_ne!(COPY_WAIT.access[1] & ACCESS_COPY_SOURCE, 0);
+        assert!(COPY_WAIT.global_takes());
+        assert!(COPY_WAIT.known());
+        assert!(Wait::CopyBefore.global() == COPY_WAIT);
     }
 
     #[test]
