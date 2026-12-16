@@ -824,9 +824,76 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// before its textures and targets are on the card: the fifth is theirs.
 /// With no figures, it may. What was allowed since the frame's look is
 /// counted with the use: a load makes many copies between two looks.
+///
+/// For [`RESET_GRACE`] after a frame reset other than the first (the
+/// upscaler or its quality changed in the game, [`frame_reset`]) the line is
+/// the target instead, against the use at the reset: the title makes its
+/// targets again while the old ones are still being let go, so for seconds the
+/// use reads past four fifths of the budget, and every copy made then went to
+/// the PC's memory for the rest of the run (31-33 fps before the change, 19
+/// after, in jaxe's report). What is placed over the grace is counted against
+/// that line from the reset on, so it holds the use the reset left under the
+/// target. `CLANCY_PLACE_AT_RESET=0` keeps the four fifths throughout.
 pub(crate) fn may_place(bytes: u64) -> bool {
     let Some(f) = figures() else { return true };
+    if let Some(at_reset) = after_reset() {
+        let (used, limit) = grace_line(f, at_reset);
+        let may = reserve_placement(&PLACED_SINCE_RESET, used, limit, bytes);
+        if may {
+            PLACED_SINCE.fetch_add(bytes, Relaxed);
+        }
+        return may;
+    }
     reserve_placement(&PLACED_SINCE, f.used, f.budget / 10 * 8, bytes)
+}
+
+/// How long [`may_place`] goes by the use at a frame reset ([`frame_reset`]).
+const RESET_GRACE: Duration = Duration::from_secs(20);
+/// The title's frame resets so far ([`frame_reset`]).
+static RESETS: AtomicU64 = AtomicU64::new(0);
+/// The last counted frame reset's time and the card's use then.
+static GRACE: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+/// The bytes [`may_place`] allowed since the last counted frame reset.
+static PLACED_SINCE_RESET: AtomicU64 = AtomicU64::new(0);
+
+/// The use and the line [`may_place`] goes by in a grace after a frame reset
+/// at a use of `at_reset`: the lower of the use now and then (the old targets
+/// are being let go), against the target.
+fn grace_line(f: Figures, at_reset: u64) -> (u64, u64) {
+    (f.used.min(at_reset), f.target())
+}
+
+/// The title's frame reset begins (`crate::dlss::resetting`): the first is
+/// the start, and after each later one [`may_place`] goes by the use at it
+/// for [`RESET_GRACE`]. `CLANCY_PLACE_AT_RESET=0` turns that off.
+pub(crate) fn frame_reset() {
+    static OFF: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("CLANCY_PLACE_AT_RESET").is_ok_and(|v| v.trim() == "0"));
+    let n = RESETS.fetch_add(1, Relaxed) + 1;
+    if n < 2 || *OFF {
+        return;
+    }
+    // The last look's figures, the frame before the reset: no look from the
+    // title's callback, and the use before the reset is the one wanted.
+    let Some(f) = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).figures else { return };
+    PLACED_SINCE_RESET.store(0, Relaxed);
+    *GRACE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), f.used));
+    tracing::info!(
+        "card memory: frame reset {n} at a use of {} MB of a target of {} MB: for {} s copies of title memory are \
+         placed on the card up to the target (CLANCY_PLACE_AT_RESET)",
+        f.used >> 20,
+        f.target() >> 20,
+        RESET_GRACE.as_secs()
+    );
+}
+
+/// The use at the last counted frame reset, while within [`RESET_GRACE`] of it.
+fn after_reset() -> Option<u64> {
+    if RESETS.load(Relaxed) < 2 {
+        return None;
+    }
+    let g = GRACE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    g.and_then(|(at, used)| (at.elapsed() < RESET_GRACE).then_some(used))
 }
 
 fn reserve_placement(placed: &AtomicU64, used: u64, limit: u64, bytes: u64) -> bool {
@@ -1237,6 +1304,23 @@ mod placement_budget_tests {
         assert_eq!(f(4096 << 20).target(), (4096 - 160) << 20);
         // A large one a thirty-second.
         assert_eq!(f(16 << 30).target(), (16 << 30) - (512 << 20));
+    }
+
+    #[test]
+    fn copies_after_a_frame_reset_go_by_the_use_at_it_up_to_the_target() {
+        let f = Figures { budget: 8 << 30, system: 8 << 30, used: 7 << 30 };
+        // The use read past four fifths while the old targets are let go: the
+        // use at the reset holds, against the target.
+        assert_eq!(grace_line(f, 6 << 30), (6 << 30, f.target()));
+        // A use that fell under the one at the reset is the one gone by.
+        assert_eq!(grace_line(f, 7 << 30 | 1), (7 << 30, f.target()));
+        // What is placed over the grace is counted from the reset on.
+        let placed = AtomicU64::new(0);
+        let (used, limit) = grace_line(f, 6 << 30);
+        let room = limit - used;
+        assert!(reserve_placement(&placed, used, limit, room - (1 << 20)));
+        assert!(!reserve_placement(&placed, used, limit, 2 << 20));
+        assert!(reserve_placement(&placed, used, limit, 1 << 20));
     }
 
     #[test]
