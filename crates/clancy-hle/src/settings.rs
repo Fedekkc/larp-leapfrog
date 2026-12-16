@@ -181,17 +181,100 @@ const TEXTURE_DISTANCE_KEY: &str = "texture_distance_all";
 /// on other cards, before the device is made, or switched off. After VIctory Bogdy v2.4.0's
 /// default for AMD cards of 11 GB and more.
 fn raised_texture_distance() -> Option<f64> {
+    texture_distance_for(clancy_gpu::host_card(), texture_distance_switched_off())
+}
+
+/// `CLANCY_AMD_TEXTURE_DISTANCE` switches the raise off, read once.
+fn texture_distance_switched_off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| texture_distance_off(std::env::var("CLANCY_AMD_TEXTURE_DISTANCE").ok().as_deref()))
+}
+
+/// The raise was put into a block the title applies (at its apply, [`applying`]).
+static TEXTURE_DISTANCE_APPLIED: AtomicBool = AtomicBool::new(false);
+/// The frame's ask ([`asking`]) decided, once, whether a raise the title's applies missed is
+/// handed over: set once the device is made.
+static TEXTURE_DISTANCE_DECIDED: AtomicBool = AtomicBool::new(false);
+/// That raise waits for [`hand_over`] (with [`QUEUED`]).
+static TEXTURE_DISTANCE_WAITING: AtomicBool = AtomicBool::new(false);
+
+/// Says, once, that the title was given the raise.
+fn texture_distance_said(raised: f64) {
     static SAID: AtomicBool = AtomicBool::new(false);
-    let off = *OFF.get_or_init(|| texture_distance_off(std::env::var("CLANCY_AMD_TEXTURE_DISTANCE").ok().as_deref()));
-    let raised = texture_distance_for(clancy_gpu::host_card(), off)?;
     if !SAID.swap(true, Ordering::Relaxed) {
         tracing::info!(
             raised,
             "settings: texture distance, all, at {raised} on this AMD card of 11 GB or more (CLANCY_AMD_TEXTURE_DISTANCE=0 leaves it)"
         );
     }
-    Some(raised)
+}
+
+/// The raise the frame's ask hands over, if any: the title's first apply went by before the
+/// device was made (so without the raise), the card is now known and takes it, no variable fixes
+/// the option, and the user's value (`user`, the pick waiting or running) is the game's default
+/// or 1.
+fn texture_distance_to_queue(
+    card: Option<(bool, u64)>,
+    off: bool,
+    title_applied: bool,
+    already_applied: bool,
+    fixed_by_env: bool,
+    user: Option<f64>,
+) -> Option<f64> {
+    if !title_applied || already_applied || fixed_by_env || user.is_some_and(|v| v != 1.0) {
+        return None;
+    }
+    texture_distance_for(card, off)
+}
+
+#[test]
+fn texture_distance_is_queued_once_the_card_is_known_after_an_apply_without_it() {
+    const GB: u64 = 1 << 30;
+    let amd = Some((true, 16 * GB));
+    // The first apply came before the device: queued, at the default or 1.
+    assert_eq!(texture_distance_to_queue(amd, false, true, false, false, None), Some(1.5));
+    assert_eq!(texture_distance_to_queue(amd, false, true, false, false, Some(1.0)), Some(1.5));
+    // The user's own other value, or a variable's, is kept.
+    assert_eq!(texture_distance_to_queue(amd, false, true, false, false, Some(2.0)), None);
+    assert_eq!(texture_distance_to_queue(amd, false, true, false, false, Some(0.5)), None);
+    assert_eq!(texture_distance_to_queue(amd, false, true, false, true, None), None);
+    // No apply yet: the first one raises it itself. One already raised it: nothing more.
+    assert_eq!(texture_distance_to_queue(amd, false, false, false, false, None), None);
+    assert_eq!(texture_distance_to_queue(amd, false, true, true, false, None), None);
+    // Switched off, another card, or the card still unknown.
+    assert_eq!(texture_distance_to_queue(amd, true, true, false, false, None), None);
+    assert_eq!(texture_distance_to_queue(Some((true, 8 * GB)), false, true, false, false, None), None);
+    assert_eq!(texture_distance_to_queue(Some((false, 16 * GB)), false, true, false, false, None), None);
+    assert_eq!(texture_distance_to_queue(None, false, true, false, false, None), None);
+}
+
+/// At the frame's ask, once the device is made: the raise queued for [`hand_over`] if the title's
+/// applies so far came before the card was known ([`texture_distance_to_queue`]). Decided once.
+fn queue_texture_distance() {
+    if TEXTURE_DISTANCE_DECIDED.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(card) = clancy_gpu::host_card() else { return };
+    if TEXTURE_DISTANCE_DECIDED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return };
+    let Some(o) = s.opts.iter().find(|o| o.def.key == TEXTURE_DISTANCE_KEY) else { return };
+    let user = o.queued.unwrap_or(o.running).map(|i| o.def.choices[i].value);
+    if texture_distance_to_queue(
+        Some(card),
+        texture_distance_switched_off(),
+        s.applied,
+        TEXTURE_DISTANCE_APPLIED.load(Ordering::Acquire),
+        o.env.is_some(),
+        user,
+    )
+    .is_some()
+    {
+        TEXTURE_DISTANCE_WAITING.store(true, Ordering::Release);
+        QUEUED.store(true, Ordering::Release);
+    }
 }
 
 /// Whether `CLANCY_AMD_TEXTURE_DISTANCE`'s text switches the raise off.
@@ -1353,8 +1436,10 @@ pub unsafe fn applying(block: *mut u8) {
             own.push((o.def.key, o.number(was)));
         }
         let mut effective = o.written();
+        let mut raised = None;
         if o.def.key == TEXTURE_DISTANCE_KEY && o.env.is_none() && effective.is_none_or(|v| v == 1.0) {
-            effective = raised_texture_distance().or(effective);
+            raised = raised_texture_distance();
+            effective = raised.or(effective);
         }
         if o.def.key == "frame_rate" {
             // The cap the block takes: the frame clock follows it (120 and
@@ -1387,6 +1472,10 @@ pub unsafe fn applying(block: *mut u8) {
                     );
                 }
             }
+        }
+        if let Some(v) = raised {
+            TEXTURE_DISTANCE_APPLIED.store(true, Ordering::Release);
+            texture_distance_said(v);
         }
     }
     if first {
@@ -1450,6 +1539,7 @@ pub unsafe fn updating(manager: usize) {
 /// `manager` must be the title's settings manager, at the entry of its
 /// update's condition.
 pub unsafe fn asking(manager: usize) {
+    queue_texture_distance();
     // SAFETY: the caller's.
     unsafe { hand_over(manager) };
     lod_scale_once();
@@ -1489,7 +1579,24 @@ unsafe fn hand_over(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
+    let raise = TEXTURE_DISTANCE_WAITING.swap(false, Ordering::AcqRel);
+    let mut raised = None;
     for o in &mut s.opts {
+        // The AMD texture distance the applies before the device missed
+        // ([`queue_texture_distance`]), unless the user changed it since.
+        if raise
+            && o.def.key == TEXTURE_DISTANCE_KEY
+            && o.queued.is_none()
+            && o.env.is_none()
+            && o.written().is_none_or(|v| v == 1.0)
+            && let Some(v) = raised_texture_distance()
+        {
+            // SAFETY: our copy, BLOCK_SIZE bytes.
+            unsafe { put(block, o.def.target, v) };
+            given.push(format!("{}={}", o.def.key, o.number(v)));
+            raised = Some(v);
+            continue;
+        }
         let Some(pick) = o.queued.take() else {
             continue;
         };
@@ -1525,6 +1632,9 @@ unsafe fn hand_over(manager: usize) {
     };
     #[cfg(feature = "diagnostics")]
     count::given(changed & 1 != 0);
+    if let Some(v) = raised {
+        texture_distance_said(v);
+    }
     println!(
         "settings       given at once to the title's settings manager ({}): {}{}",
         thread(),
