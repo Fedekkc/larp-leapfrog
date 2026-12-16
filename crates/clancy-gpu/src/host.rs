@@ -15070,6 +15070,12 @@ fn wait_card(event: HANDLE, what: &'static str) {
                         );
                     }
                 }
+                // Checked each slice, not only at the end of 60: slices that end a little
+                // early would otherwise leave the watchdog fed until the next 60 (~120 s).
+                if res == WaitSlice::TimedOut && feed.is_some() && started.elapsed() >= CARD_WAIT_FEED_MOST {
+                    feed = None;
+                    tracing::warn!(what, "card wait: the title's watchdog is no longer fed for it");
+                }
                 if res == WaitSlice::TimedOut && slice == 9 && !warned {
                     warned = true;
                     // Where the card stands: what each queue finished and what was sent to it.
@@ -15106,6 +15112,9 @@ fn wait_card(event: HANDLE, what: &'static str) {
                 }
                 return;
             }
+            // `fail` does not return, so a `feed` still held keeps the watchdog fed
+            // through the failure report (DRED, crash dumps): on purpose, so that
+            // report is not cut short.
             CardWaitOutcome::DeviceRemoved => {
                 fail(format_args!("host GPU device removed while {what} waited for the card"));
             }
@@ -15120,9 +15129,6 @@ fn wait_card(event: HANDLE, what: &'static str) {
                 #[cfg(feature = "diagnostics")]
                 unfinished_flights();
                 tracing::warn!(what, secs = started.elapsed().as_secs(), "card wait: still not ended; the device is still present, waiting on");
-                if started.elapsed() >= CARD_WAIT_FEED_MOST && feed.take().is_some() {
-                    tracing::warn!(what, "card wait: the title's watchdog is no longer fed for it");
-                }
             }
         }
     }
