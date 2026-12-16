@@ -57,9 +57,81 @@ fn process_mask() -> Option<usize> {
     None
 }
 
+/// Whether the processors this process may run on are of more than one
+/// efficiency class: performance and efficiency cores (a hybrid processor,
+/// Intel's 12th generation and later), as Windows tells each core's class.
+/// `false` where Windows does not say, or tells one class. Read once.
+pub fn hybrid() -> bool {
+    static HYBRID: OnceLock<bool> = OnceLock::new();
+    *HYBRID.get_or_init(|| {
+        let classes = core_classes(&core_records(), process_mask());
+        let hybrid = classes > 1;
+        tracing::info!(hybrid, classes, "processors: cores of {classes} efficiency class(es)");
+        hybrid
+    })
+}
+
+/// Windows' records of the processor cores (`GetLogicalProcessorInformationEx`,
+/// `RelationProcessorCore`), as bytes; empty where it does not answer.
+#[cfg(windows)]
+fn core_records() -> Vec<u8> {
+    use windows_sys::Win32::System::SystemInformation::{GetLogicalProcessorInformationEx, RelationProcessorCore};
+    let mut len = 0u32;
+    // SAFETY: a size query; nothing is written with no buffer.
+    unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, std::ptr::null_mut(), &mut len) };
+    if len == 0 {
+        return Vec::new();
+    }
+    let mut buf = vec![0u8; len as usize];
+    // SAFETY: a buffer of the size Windows asked for.
+    let ok = unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, buf.as_mut_ptr().cast(), &mut len) } != 0;
+    if ok {
+        buf.truncate(len as usize);
+        buf
+    } else {
+        Vec::new()
+    }
+}
+
+#[cfg(not(windows))]
+fn core_records() -> Vec<u8> {
+    Vec::new()
+}
+
+/// How many efficiency classes the cores in `records` have, counting only
+/// cores with a processor in `mask` (processor group 0; all with no mask).
+/// A record: its kind and size (two dwords), the core's flags and class
+/// (bytes 8 and 9), its group count (bytes 30 and 31), then its groups'
+/// masks (a pointer-sized mask, then the group's number).
+fn core_classes(records: &[u8], mask: Option<usize>) -> usize {
+    const MASK_AT: usize = 32;
+    let word = size_of::<usize>();
+    let mut seen = [false; 256];
+    let mut at = 0;
+    while at + 8 <= records.len() {
+        let size = u32::from_le_bytes(records[at + 4..at + 8].try_into().unwrap_or([0; 4])) as usize;
+        if size < MASK_AT + word + 2 || at + size > records.len() {
+            break;
+        }
+        let record = &records[at..at + size];
+        let class = record[9];
+        let core_mask = usize::from_le_bytes(record[MASK_AT..MASK_AT + word].try_into().unwrap_or([0; size_of::<usize>()]));
+        let group = u16::from_le_bytes([record[MASK_AT + word], record[MASK_AT + word + 1]]);
+        let ours = match mask {
+            Some(m) if m != 0 => group == 0 && core_mask & m != 0,
+            _ => true,
+        };
+        if ours {
+            seen[class as usize] = true;
+        }
+        at += size;
+    }
+    seen.iter().filter(|&&s| s).count()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SMALL, counted, is_small, usable};
+    use super::{SMALL, core_classes, counted, is_small, usable};
 
     #[test]
     fn the_mask_counts_its_processors() {
@@ -82,6 +154,42 @@ mod tests {
         assert!(is_small(SMALL));
         assert!(!is_small(SMALL + 1));
         assert!(!is_small(20));
+    }
+
+    /// A core's record as Windows lays it out on a 64-bit PC: kind, size,
+    /// flags, class, reserved bytes, group count, mask, group, padding.
+    fn core(class: u8, mask: usize) -> Vec<u8> {
+        let mut r = vec![0u8; 48];
+        r[4..8].copy_from_slice(&48u32.to_le_bytes());
+        r[9] = class;
+        r[30] = 1;
+        r[32..40].copy_from_slice(&(mask as u64).to_le_bytes());
+        r
+    }
+
+    #[test]
+    fn cores_of_two_classes_make_a_hybrid_processor() {
+        // Six performance cores (two threads each) and eight efficiency cores.
+        let mut hybrid = Vec::new();
+        for c in 0..6 {
+            hybrid.extend(core(1, 0b11 << (2 * c)));
+        }
+        for c in 0..8 {
+            hybrid.extend(core(0, 1 << (12 + c)));
+        }
+        assert_eq!(core_classes(&hybrid, None), 2);
+        assert_eq!(core_classes(&hybrid, Some(usize::MAX)), 2);
+        // Pinned to the performance cores: one class.
+        assert_eq!(core_classes(&hybrid, Some(0xfff)), 1);
+        // Eight cores of one class (two threads each).
+        let mut even = Vec::new();
+        for c in 0..8 {
+            even.extend(core(0, 0b11 << (2 * c)));
+        }
+        assert_eq!(core_classes(&even, None), 1);
+        assert_eq!(core_classes(&[], None), 0);
+        // A record cut short stops the count.
+        assert_eq!(core_classes(&even[..20], None), 0);
     }
 
     #[test]
