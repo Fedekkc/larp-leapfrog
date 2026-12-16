@@ -2298,8 +2298,14 @@ pub(crate) fn creation_lost(e: &windows::core::Error, what: &str) -> bool {
         // The report is made on a thread of its own: the caller may hold a lock of its own
         // (a heap of views being made, a list's upload), and it lets go of it on the way back
         // with nothing made. Everything gated on `lost()` makes nothing more meanwhile.
+        // Should no thread be had, the report is made here: with `LOST` set and no report,
+        // nothing would ever end the run.
         let text = format!("host GPU failure: {what} on a removed device: {e}");
-        let _ = std::thread::Builder::new().name("clancy-device-lost".into()).spawn(move || fail(format_args!("{text}")));
+        let inline = text.clone();
+        if std::thread::Builder::new().name("clancy-device-lost".into()).spawn(move || fail(format_args!("{text}"))).is_err()
+        {
+            fail(format_args!("{inline}"));
+        }
     }
     true
 }
