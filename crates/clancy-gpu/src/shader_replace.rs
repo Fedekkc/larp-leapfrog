@@ -1247,7 +1247,8 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
     for &(words, compare) in &f.samplers {
         let mut s = StaticSampler::from_words(words);
         if compare {
-            s.filter |= 0x80;
+            // the comparison reduction in place of the sampler's own, as the translation's
+            s.filter = clancy_shader::emit::comparison_filter(s.filter);
         }
         host.samplers.push(words);
         host.static_samplers.push(s);

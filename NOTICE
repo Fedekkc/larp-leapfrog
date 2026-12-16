@@ -85,6 +85,10 @@ code came from:
   console sampler's secondary level bias added to the first
   (CLANCY_SECOND_LOD_BIAS), which it took from hodenbaer's pull request
   #1578 to VODKA.
+- VIctory Bogdy v2.4.0 (tag c04aca8), GPL-3.0-or-later, in 1.9.4: framepace's
+  comparison sampler fix (pull requests #152-#158 to it): a static sampler a
+  program compares with takes the comparison reduction in place of its own
+  (crates/clancy-shader/src/emit/mod.rs).
 - PS5 Pro Preset (https://git.gtahub.st/mmc/PS5-Pro-Preset, by mmc),
   GPL-3.0, after Feroz's graphics preset: the game's options of the
   launcher's PS5 Pro profile (apps/clancy-launcher/src/system.rs, PS5_PRO),

@@ -129,6 +129,24 @@ use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
+/// A static sampler's filter as a comparison sampler: the comparison reduction (0x80) in place of
+/// its own. ORed in, a minimum reduction (0x100) would become a maximum one (0x180). After
+/// framepace's comparison sampler fix (pull requests #152-#158 to VIctory Bogdy). The
+/// replacements' samplers take it too (`clancy_gpu::shader_replace`).
+pub fn comparison_filter(filter: u32) -> u32 {
+    (filter & !0x180) | 0x80
+}
+
+#[test]
+fn a_comparison_sampler_takes_the_comparison_reduction_in_place_of_its_own() {
+    // Linear (0x15): plain, minimum (0x100), maximum (0x180); anisotropic (0x55).
+    assert_eq!(comparison_filter(0x15), 0x95);
+    assert_eq!(comparison_filter(0x115), 0x95);
+    assert_eq!(comparison_filter(0x195), 0x95);
+    assert_eq!(comparison_filter(0x155), 0xd5);
+    assert_eq!(comparison_filter(0x95), 0x95);
+}
+
 /// Whether the host GPU is AMD, as the device was told when it was made.
 pub fn host_is_amd_now() -> bool {
     lower::host_is_amd()
@@ -1529,7 +1547,7 @@ fn emit_program(
             .map(|(n, &w)| {
                 let mut s = StaticSampler::from_words(w);
                 if l.cmp_samplers >> n & 1 != 0 {
-                    s.filter |= 0x80;
+                    s.filter = comparison_filter(s.filter);
                 }
                 s
             })
