@@ -376,6 +376,12 @@ code came from:
   (crates/clancy-shader/src/emit/lower.rs, wave_loops), so distant burning
   trees no longer draw long slabs across the screen and the fire map keeps
   no holes; it follows his fix.
+- Revive (https://github.com/VictoryX-dev/Revive), commit 2c0e142 by
+  VictoryX-dev with Szabolcs05, GPL-3.0-or-later, in 1.9.5: on AMD cards, a
+  pixel or vertex program of 32-lane console waves run in a host wave of 64
+  reads its ballots, its count of lanes below and its lanes read at a
+  computed number in its own half of the wave
+  (crates/clancy-shader/src/emit/lower.rs, console_halves).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
