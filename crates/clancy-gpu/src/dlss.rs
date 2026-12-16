@@ -1803,6 +1803,16 @@ fn clear_rr_feature(ctx: &Context) {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// NGX feature creation render size: clamp `max_render` to `upscale` before
+/// covering the current `render`, because NGX refuses features created with
+/// render dimensions larger than the output dimensions.
+fn feature_render_size(max_render: [u32; 2], render: [u32; 2], upscale: [u32; 2]) -> [u32; 2] {
+    [
+        max_render[0].min(upscale[0]).max(render[0]),
+        max_render[1].min(upscale[1]).max(render[1]),
+    ]
+}
+
 fn try_eval_rr(
     ctx: &Context,
     list: &crate::host::HostList,
@@ -1832,7 +1842,7 @@ fn try_eval_rr(
         return None;
     };
 
-    let wanted_render = [ctx.max_render[0].max(render[0]), ctx.max_render[1].max(render[1])];
+    let wanted_render = feature_render_size(ctx.max_render, render, upscale);
     let asked = (wanted_render, upscale, auto_exposure);
     // Avoid running the G-buffer unpack compute pass when creation was already refused
     // for these exact parameters.
@@ -2201,7 +2211,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         let out = out_res.as_raw();
         let exposure = exposure_res.map(ID3D12Resource::as_raw);
         let raw = list.list.as_raw();
-        let wanted_render = [ctx.max_render[0].max(render[0]), ctx.max_render[1].max(render[1])];
+        let wanted_render = feature_render_size(ctx.max_render, render, upscale);
         // The feature for these sizes, made on this list if it is not yet.
         // NGX's creation records into the list (`make_feature`), failed or
         // not: the list's state is NGX's from then on.
@@ -2333,7 +2343,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
 
 #[cfg(test)]
 mod tests {
-    use super::{GRID, History, MAX_TILES, default_preset, held_scale, parse_negate_jitter, parse_preset, size_at};
+    use super::{GRID, History, MAX_TILES, default_preset, feature_render_size, held_scale, parse_negate_jitter, parse_preset, size_at};
     use crate::mfg::Arch;
 
     const NGX_SUCCESS: u32 = 1;
@@ -2480,6 +2490,14 @@ mod tests {
         assert_eq!(parse_preset(Some("M"), k), Ok(13));
         assert_eq!(parse_preset(Some("0"), k), Ok(0));
         assert_eq!(parse_preset(Some("K"), default_preset(Arch::Ada)), Ok(11));
+    }
+
+    #[test]
+    fn feature_render_size_clamps_max_render_to_output_and_covers_render() {
+        assert_eq!(feature_render_size([2560, 1440], [1706, 960], [2560, 1440]), [2560, 1440]);
+        assert_eq!(feature_render_size([3840, 2160], [1920, 1080], [2560, 1440]), [2560, 1440]);
+        assert_eq!(feature_render_size([1920, 1080], [2560, 1440], [2560, 1440]), [2560, 1440]);
+        assert_eq!(feature_render_size([3840, 2160], [2600, 1480], [2560, 1440]), [2600, 1480]);
     }
 }
 
