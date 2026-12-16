@@ -1266,6 +1266,30 @@ pub(crate) fn retire<T: 'static>(object: T) {
         .push((started, Retired(Box::new(object))));
 }
 
+/// Drops `object` once the submissions running now have finished, at once
+/// if none is: [`retire`] without the wait for every list live now
+/// (`CLANCY_RETIRE_HOLD`). For the completion actions a list's steps retire
+/// at its submission (`crate::rt`: a build's sizes written, a compaction
+/// landed, a top level's slots shown): they free nothing a list names, and
+/// what they let go of goes through [`retire`] itself. Behind every list
+/// live then, one the title keeps open held them all: the old ranges of
+/// compactions stayed taken (card memory at peaks), and slots showed the
+/// empty top level for longer (objects missing from reflections and
+/// shadows). Called at a submission, the one running is that of the list
+/// whose step this is; with the hold off this is [`retire`] as it was.
+pub(crate) fn retire_after_submission<T: 'static>(object: T) {
+    let Some(started) = retire_at() else {
+        RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
+        drop(object);
+        return;
+    };
+    RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
+    RETIRED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((started, Retired(Box::new(object))));
+}
+
 /// Bounded background reaper for release-only GPU objects (upload buffers,
 /// shadow Arcs) whose `Drop` performs only COM `Release()` / memory free —
 /// never completion side effects such as `rt::Remake`.

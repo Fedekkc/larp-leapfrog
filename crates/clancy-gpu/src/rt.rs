@@ -1089,7 +1089,7 @@ struct PostBuild {
 }
 
 /// Dropped when the submission with the builds of a [`PostBuild`] has finished
-/// ([`crate::host::retire`]).
+/// ([`crate::host::retire_after_submission`]).
 struct BuildsRan(Arc<PostBuild>);
 
 impl Drop for BuildsRan {
@@ -1747,7 +1747,8 @@ impl Compaction {
     }
 }
 
-/// Dropped when the submission that makes the copies has finished ([`crate::host::retire`]).
+/// Dropped when the submission that makes the copies has finished
+/// ([`crate::host::retire_after_submission`]).
 struct Landed(Vec<Arc<Compaction>>);
 
 impl Drop for Landed {
@@ -1781,7 +1782,7 @@ fn start_compactions(l: &HostList, sized: Vec<(u64, u64)>) -> Vec<Arc<Compaction
         // (held until the list's reset, and by its submissions until they have finished)
         l.hold(Box::new(started.clone()));
         let landing = started.clone();
-        l.defer_host(move || crate::host::retire(Landed(landing.clone())));
+        l.defer_host(move || crate::host::retire_after_submission(Landed(landing.clone())));
     }
     started
 }
@@ -2450,7 +2451,7 @@ fn shown_built(
     let shown = Shown { resource: resource.clone(), gpu, span: span.clone(), holds: holds.clone() };
     l.defer_host(move || {
         H[H_RETIRED].fetch_add(1, Ordering::Relaxed);
-        crate::host::retire(Remake { dest, shown: Some(shown.clone()) });
+        crate::host::retire_after_submission(Remake { dest, shown: Some(shown.clone()) });
     });
 }
 
@@ -4614,7 +4615,7 @@ fn record_jobs(
     }
     give_sizes(l, post.as_ref(), &jobs, &descs);
     if let Some(post) = post {
-        l.defer_host(move || crate::host::retire(BuildsRan(post.clone())));
+        l.defer_host(move || crate::host::retire_after_submission(BuildsRan(post.clone())));
     }
     if let Some(scratch) = &scratch {
         l.keep(scratch);
@@ -7558,7 +7559,7 @@ mod compaction_tests {
         assert_eq!(wanted(at), None);
         // Its list, as a build's call leaves it: nothing at the close, the mark once it has run.
         let list = host.new_list().unwrap();
-        list.defer_host(move || crate::host::retire(BuildsRan(post.clone())));
+        list.defer_host(move || crate::host::retire_after_submission(BuildsRan(post.clone())));
         list.close();
         assert_eq!(wanted(at), None);
         host.execute(&[&list]);
