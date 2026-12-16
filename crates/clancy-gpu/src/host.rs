@@ -2256,6 +2256,103 @@ fn failure_text_detects_existing_dred_report() {
     assert!(!has_dred_report("host GPU device removed after a submission"));
 }
 
+/// Set once a creation found the host device removed ([`creation_lost`]):
+/// from then on the creations that look at it ([`lost`]) make no call to
+/// the device. Before it, a removal seen only by creations went on for a
+/// second: a placed buffer fell back to a committed one, a 32 MB upload
+/// buffer was tried 54 times and pipelines and root signatures kept being
+/// made from a queue of 83,494, until the driver itself crashed on two
+/// threads, and the run never said "host GPU failure" (#1035).
+static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a creation found the host device removed ([`creation_lost`]).
+pub(crate) fn lost() -> bool {
+    LOST.load(Ordering::Acquire)
+}
+
+/// Whether `e`, a creation's failure, means the device is gone, by
+/// `crate::pipeline::creation_error`'s rule: a loss code, or any other code
+/// while the device's removal reason (`removed`, asked only then) is one.
+/// Running out of memory on a healthy device is not.
+fn loss_of(e: &windows::core::Error, removed: impl FnOnce() -> windows::core::Result<()>) -> bool {
+    crate::pipeline::device_lost(crate::pipeline::creation_error(e.clone(), removed).code())
+}
+
+/// Whether the creation of `what` failed with `e` because the host device
+/// is gone. The first thread to find it ends the run ([`fail`]: "host GPU
+/// failure"); the others, and every creation after it, are only told so,
+/// and return without a further call to the device. Called with no lock
+/// held that [`fail`]'s report takes (the trail, the pipelines' calls, the
+/// shadow copies' and the view heaps' tables, the lists in flight; the line
+/// is only tried).
+pub(crate) fn creation_lost(e: &windows::core::Error, what: &str) -> bool {
+    if lost() {
+        return true;
+    }
+    // SAFETY: a plain query of the live device.
+    let removed = || host_if_initialized().map_or(Ok(()), |host| unsafe { host.device.GetDeviceRemovedReason() });
+    if !loss_of(e, removed) {
+        return false;
+    }
+    if !LOST.swap(true, Ordering::AcqRel) {
+        fail(format_args!("host GPU failure: {what} on a removed device: {e}"));
+    }
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn a_creation_on_a_removed_device_is_a_loss_and_out_of_memory_on_a_healthy_one_is_not() {
+    use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, E_OUTOFMEMORY};
+    // A healthy device: the creation's own error, out of memory included, is no loss.
+    for code in [E_INVALIDARG, E_OUTOFMEMORY, E_FAIL] {
+        assert!(!loss_of(&code.into(), || Ok(())), "{code:?}");
+    }
+    // A plain failure (out of memory, as D3D12MA's in #1035) on a hung or removed device is one.
+    assert!(loss_of(&E_FAIL.into(), || Err(DXGI_ERROR_DEVICE_HUNG.into())));
+    assert!(loss_of(&E_OUTOFMEMORY.into(), || Err(DXGI_ERROR_DEVICE_REMOVED.into())));
+    // A removal reason that is no loss is none.
+    assert!(!loss_of(&E_INVALIDARG.into(), || Err(E_FAIL.into())));
+    // A loss reported by the creation itself is not asked about again.
+    for code in
+        [DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DRIVER_INTERNAL_ERROR]
+    {
+        assert!(loss_of(&code.into(), || panic!("not asked")), "{code:?}");
+    }
+}
+
+/// `CLANCY_TEST_REMOVE_DEVICE=<seconds>`, a test of the end of a run on a
+/// removed device: the host device is removed (`ID3D12Device5::RemoveDevice`)
+/// that many seconds after it was made. Nothing else is changed.
+fn remove_device_for_test() {
+    if cfg!(test) {
+        return;
+    }
+    let Some(seconds) = std::env::var("CLANCY_TEST_REMOVE_DEVICE")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&s| s > 0)
+    else {
+        return;
+    };
+    tracing::warn!("CLANCY_TEST_REMOVE_DEVICE: a test, the host device is removed {seconds} s from now");
+    let spawned = std::thread::Builder::new().name("clancy test device removal".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
+        let Some(host) = host() else { return };
+        match host.device.cast::<ID3D12Device5>() {
+            Ok(device) => {
+                tracing::warn!("CLANCY_TEST_REMOVE_DEVICE: the host device is removed now");
+                // SAFETY: a plain call on the live device; what it does is the test.
+                unsafe { device.RemoveDevice() };
+            }
+            Err(e) => tracing::warn!(error = %e, "CLANCY_TEST_REMOVE_DEVICE: no ID3D12Device5, the device is not removed"),
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "CLANCY_TEST_REMOVE_DEVICE: no thread for it, the device is not removed");
+    }
+}
+
 /// `VKD3D_CONFIG`, if it asks vkd3d-proton for its fault report or its
 /// breadcrumbs (`fault`, `breadcrumbs`, `breadcrumbs_sync`,
 /// `breadcrumbs_trace`: whole names between commas or semicolons, as it
@@ -2296,6 +2393,7 @@ pub(crate) fn host() -> Option<&'static Host> {
             // The NVIDIA driver's mapped cache files kept out of our working
             // set (`crate::drivercache`).
             crate::drivercache::start(host.is_nvidia());
+            remove_device_for_test();
             // Shader capabilities first: a card refused for them is not
             // told that `CLANCY_ALLOW_NO_RT` bypasses the ray-tracing check.
             let verdict =
@@ -15554,6 +15652,10 @@ impl Host {
             note_buffer("read-back", &buffer, size);
             return Some(buffer);
         }
+        // (No committed one where the placed one found the device removed.)
+        if lost() {
+            return None;
+        }
         crate::made::at("read-back buffer", size);
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_READBACK,
@@ -15601,6 +15703,11 @@ impl Host {
     /// (`crate::hostmem`).
     #[track_caller]
     pub(crate) fn upload_buffer(&self, pool: Pool, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+        // (A removed device is not asked again: each caller that tries
+        // again comes back here, #1035.)
+        if lost() {
+            return None;
+        }
         MADE[0].fetch_add(1, Ordering::Relaxed);
         MADE[1].fetch_add(size, Ordering::Relaxed);
         // A piece of a heap of ours (`crate::heaps`): the CPU fills what it
@@ -15619,6 +15726,10 @@ impl Host {
                 note_buffer("upload", &buffer, size);
                 return Some((buffer, data.cast()));
             }
+        }
+        // (No committed one where the placed one found the device removed.)
+        if lost() {
+            return None;
         }
         crate::made::at("upload buffer", size);
         let heap = D3D12_HEAP_PROPERTIES {
@@ -15665,6 +15776,7 @@ impl Host {
                 })?,
                 data.cast(),
             )),
+            Err(e) if creation_lost(&e, "an upload buffer's creation") => None,
             Err(e) => {
                 tracing::warn!(error = %e, size, "host buffers: no upload buffer");
                 None

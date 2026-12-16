@@ -942,8 +942,9 @@ pub(crate) fn device_lost(code: windows::core::HRESULT) -> bool {
 /// A creation's error as the caller should see it: a device that is gone
 /// can make a creation fail with a plain code (E_INVALIDARG, E_FAIL), so the
 /// device's removal reason (`removed`) is asked then, and given in its place
-/// when it says the device is lost.
-fn creation_error(error: windows::core::Error, removed: impl FnOnce() -> windows::core::Result<()>) -> windows::core::Error {
+/// when it says the device is lost. (Also `crate::host::creation_lost`'s
+/// rule, for the layer's other creations.)
+pub(crate) fn creation_error(error: windows::core::Error, removed: impl FnOnce() -> windows::core::Result<()>) -> windows::core::Error {
     if device_lost(error.code()) {
         return error;
     }

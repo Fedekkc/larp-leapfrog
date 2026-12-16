@@ -389,6 +389,10 @@ fn wants_ahead(pool: &Pool) -> bool {
 /// lock held: counted, named, its residency set. `None` where the host made
 /// none (said, and the kind's creation paused or stopped, [`HeapCreation`]).
 fn make_heap(device: &ID3D12Device, kind: Kind, attempt: u64) -> Option<ID3D12Heap> {
+    // (Also a retry after out of memory's rest: none on a removed device.)
+    if crate::host::lost() {
+        return None;
+    }
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: heap_size(),
         Properties: match kind {
@@ -409,6 +413,12 @@ fn make_heap(device: &ID3D12Device, kind: Kind, attempt: u64) -> Option<ID3D12He
     // SAFETY: plain creation.
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
     let Some(heap) = made.as_ref().ok().and(heap) else {
+        // (Before the pools' lock: it may end the run.)
+        if let Err(e) = &made
+            && crate::host::creation_lost(e, "a heap of placed buffers' creation")
+        {
+            return None;
+        }
         let error = made.err().map(|err| err.code());
         let notice = pools()[kind as usize].creation.failed(attempt, error, Instant::now);
         match notice {
@@ -701,7 +711,7 @@ pub(crate) fn buffer(
     flags: D3D12_RESOURCE_FLAGS,
 ) -> Option<ID3D12Resource> {
     let len = size.max(1).next_multiple_of(STEP);
-    if len > MOST {
+    if len > MOST || crate::host::lost() {
         return None;
     }
     let (heap, number, at) = take(device, kind, len)?;
@@ -721,6 +731,13 @@ pub(crate) fn buffer(
     let placed = unsafe { device.CreatePlacedResource(&heap, at, &desc, state, None, &mut made) };
     let Some(buffer) = placed.as_ref().ok().and(made) else {
         give(kind as usize, number, at, len);
+        // On a removed device the caller's committed one is not made
+        // either (`crate::host::lost`), #1035.
+        if let Err(e) = &placed
+            && crate::host::creation_lost(e, "a placed buffer's creation")
+        {
+            return None;
+        }
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
             tracing::warn!(

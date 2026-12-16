@@ -942,6 +942,10 @@ impl HostPipeline {
         unreplaced: bool,
         refused: &std::cell::Cell<bool>,
     ) -> Option<HostPipeline> {
+        // The queue left on a removed device is not made (#1035: 83,494).
+        if crate::host::lost() {
+            return None;
+        }
         let _zone = clancy_tracy::zone!("host pipeline", "{shaders:?}");
         // For the report when the host device is removed: what this thread
         // has on disk from here on.
@@ -1136,6 +1140,7 @@ impl HostPipeline {
         }
         let (root, mut root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
             Ok(root) => root,
+            Err(e) if crate::host::creation_lost(&e, "a root signature's creation") => return None,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
                 refused.set(true);
@@ -1206,6 +1211,7 @@ impl HostPipeline {
             let pso = match made {
                 Ok(pso) => pso,
                 Err(_) if super::blobs::passed_over() => return None,
+                Err(e) if crate::host::creation_lost(&e, "a compute pipeline's creation") => return None,
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                     host.log_messages();
@@ -1265,6 +1271,7 @@ impl HostPipeline {
                 Ok(pso) => pso,
                 // Its blob is on disk: not made now (`super::blobs::unless_on_disk`).
                 Err(_) if super::blobs::passed_over() => return None,
+                Err(e) if crate::host::creation_lost(&e, "a mesh pipeline's creation") => return None,
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host mesh pipeline: refused");
                     host.log_messages();
@@ -1386,6 +1393,7 @@ impl HostPipeline {
             }
             // Its blob is on disk: not made now (`super::blobs::unless_on_disk`).
             Fallback::PassedOver => return None,
+            Fallback::Refused(e) if crate::host::creation_lost(&e, "a graphics pipeline's creation") => return None,
             Fallback::Refused(e) => {
                 tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                 host.log_messages();
