@@ -177,11 +177,11 @@ pub fn version(library: ffx::Library) -> Option<String> {
 }
 
 /// The upscaler version asked for when `CLANCY_FSR_VERSION` is not set: FSR 3
-/// on an AMD card of RDNA 1 or RDNA 2 (`amd`: AMD's runtime on an AMD host),
-/// else none (the newest the runtime offers).
+/// on an AMD card of RDNA 1 (`amd`: AMD's runtime on an AMD host), else none
+/// (the newest the runtime offers, FSR 4 on RX 6000 cards too).
 fn default_version(amd: bool, generation: Option<crate::amdgen::AmdGen>) -> Option<&'static str> {
     use crate::amdgen::AmdGen;
-    (amd && matches!(generation, Some(AmdGen::Rdna1 | AmdGen::Rdna2))).then_some("3")
+    (amd && matches!(generation, Some(AmdGen::Rdna1))).then_some("3")
 }
 
 /// The runtime's context. Destroyed when the last share goes: the title's
@@ -290,9 +290,9 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     let version = title_version(desc);
     let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
     let asked = std::env::var("CLANCY_FSR_VERSION").ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-    // Not asked: on an RX 5000 or RX 6000 card the newest FSR 3 (#987: the runtime
-    // picks its machine-learned FSR 4.1 there, which those cards run without
-    // matrix units: card time and memory an 8 GB card has not got).
+    // Not asked: on an RX 5000 card the newest FSR 3. RX 6000 cards take the
+    // newest the runtime offers, FSR 4, as RX 7000 and RX 9000 do; on an 8 GB one
+    // the launcher's FSR 3.1 (or CLANCY_FSR_VERSION=3) costs less card memory (#987).
     let asked = asked.or_else(|| {
         let default = default_version(
             library == ffx::Library::Amd && clancy_shader::emit::host_is_amd_now(),
@@ -300,7 +300,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         )?;
         tracing::info!(
             version = default,
-            "FSR: FSR 3 on an RX 5000 or RX 6000 card, not the newest the runtime offers (CLANCY_FSR_VERSION=4 asks for it)"
+            "FSR: FSR 3 on an RX 5000 card, not the newest the runtime offers (CLANCY_FSR_VERSION=4 asks for it)"
         );
         Some(default.to_owned())
     });
@@ -577,8 +577,9 @@ mod tests {
     use crate::amdgen::AmdGen;
 
     #[test]
-    fn fsr_3_by_default_on_rdna_1_and_2_only() {
-        assert_eq!(default_version(true, Some(AmdGen::Rdna2)), Some("3"));
+    fn fsr_3_by_default_on_rdna_1_only() {
+        // RX 6000 takes the newest the runtime offers (FSR 4).
+        assert_eq!(default_version(true, Some(AmdGen::Rdna2)), None);
         assert_eq!(default_version(true, Some(AmdGen::Rdna1)), Some("3"));
         assert_eq!(default_version(true, Some(AmdGen::Rdna3)), None);
         assert_eq!(default_version(true, Some(AmdGen::Rdna4)), None);
