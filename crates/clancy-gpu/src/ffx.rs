@@ -84,6 +84,18 @@ pub(crate) fn legacy_state(state: u32) -> u32 {
     MAP.iter().filter(|(bit, _)| state & bit != 0).fold(0, |s, (_, legacy)| s | legacy)
 }
 
+/// The legacy D3D12 state of a texture the title names in `state`, where
+/// that state is one a texture can hold: an unsupported bit, or no state,
+/// is None rather than COMMON.
+///
+/// A texture may combine read states, but a write layout stands alone.
+pub(crate) fn texture_legacy_state(state: u32) -> Option<u32> {
+    const READS: u32 = STATE_PIXEL_COMPUTE_READ | (1 << 4);
+    const SINGLE: u32 = (1 << 0) | STATE_UNORDERED_ACCESS | (1 << 5) | (1 << 8) | (1 << 9);
+    let readable = state != 0 && state & !READS == 0;
+    (readable || (state.is_power_of_two() && state & SINGLE != 0)).then(|| legacy_state(state))
+}
+
 /// `ffxOverrideVersion`: forces a specific FidelityFX provider version ID
 /// (e.g. forcing FSR 3.1.x on RDNA 4 via `CLANCY_FSR_VERSION=3`).
 #[repr(C)]
