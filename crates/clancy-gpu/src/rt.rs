@@ -165,7 +165,8 @@ struct Ready {
     empty: ID3D12Resource,
     empty_gpu: u64,
     /// The sites' counters (`clancy_shader::emit::sites::RT_COUNTS` dwords), then the
-    /// instance misses: written by shaders, read here, plus its cached GPU address.
+    /// instance misses: written by shaders, read here in a diagnostics build (where it lies:
+    /// [`counts_buffer`]), plus its cached GPU address.
     counts: ID3D12Resource,
     counts_gpu: u64,
     #[cfg(feature = "diagnostics")]
@@ -242,11 +243,10 @@ fn make_ready() -> Option<Ready> {
         return None;
     };
     tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
-    let dwords = COUNTS_DWORDS;
-    let (counts, data) = host.shared_buffer(crate::hostmem::Pool::RayTracing, u64::from(dwords) * 4)?;
+    let (counts, data) = counts_buffer(host)?;
     crate::host::name(&counts, || "host ray tracing counts".into());
-    // SAFETY: the mapping of a buffer of that many bytes.
-    unsafe { std::ptr::write_bytes(data, 0, dwords as usize * 4) };
+    #[cfg(not(feature = "diagnostics"))]
+    let _ = data;
     let empty = make_empty(host, &device)?;
     // SAFETY: live buffers owned by `Ready` for the process lifetime.
     let empty_gpu = unsafe { empty.GetGPUVirtualAddress() };
@@ -263,6 +263,48 @@ fn make_ready() -> Option<Ready> {
         counts_data: data as usize,
         copies,
     })
+}
+
+/// Where the counts buffer lies ([`counts_buffer`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CountsIn {
+    /// The card's memory (a default heap): no CPU reads it.
+    Card,
+    /// The PC's memory, mapped: the diagnostics report reads the counters there, and writes
+    /// back the samples it took.
+    System,
+}
+
+/// Where the counts buffer goes: the PC's memory where the CPU reads it (a diagnostics build)
+/// or where `CLANCY_RT_COUNTS=host` asks for it, else the card's.
+fn counts_in(diagnostics: bool, asked: Option<&str>) -> CountsIn {
+    if diagnostics || asked.is_some_and(|v| v.trim().eq_ignore_ascii_case("host")) {
+        CountsIn::System
+    } else {
+        CountsIn::Card
+    }
+}
+
+/// The counts buffer, zeroed ([`Ready::counts`]), and its mapping (null in the card's memory).
+/// Every ray-tracing replacement and [`INSTANCES`] add to it with atomics as they run, and the
+/// CPU reads it only for the diagnostics report: in the PC's memory each add crossed the bus to
+/// it. In the card's memory (a committed buffer, made zeroed), with the PC's as the fallback
+/// where none can be had.
+fn counts_buffer(host: &crate::host::Host) -> Option<(ID3D12Resource, *mut u8)> {
+    let bytes = u64::from(COUNTS_DWORDS) * 4;
+    let place = counts_in(cfg!(feature = "diagnostics"), std::env::var("CLANCY_RT_COUNTS").ok().as_deref());
+    if place == CountsIn::Card {
+        if let Some(counts) = host.uav_buffer(crate::hostmem::Pool::RayTracing, bytes) {
+            tracing::info!("host ray tracing: the counters in the card's memory (CLANCY_RT_COUNTS=host: the PC's)");
+            return Some((counts, std::ptr::null_mut()));
+        }
+        tracing::warn!("host ray tracing: no buffer in the card's memory for the counters; in the PC's memory");
+    }
+    let (counts, data) = host.shared_buffer(crate::hostmem::Pool::RayTracing, bytes)?;
+    // SAFETY: the mapping of a buffer of that many bytes.
+    unsafe { std::ptr::write_bytes(data, 0, bytes as usize) };
+    tracing::info!("host ray tracing: the counters in the PC's memory");
+    Some((counts, data))
 }
 
 /// `CLANCY_RT_NO_HITS=1`: the rays of the title's passes meet nothing, every instance of every
@@ -6976,6 +7018,22 @@ mod kept_indices_tests {
         // Never without ALLOW_COMPACTION.
         assert!(!takes_size(ALLOW_UPDATE, None, true));
         assert!(!takes_size(ALLOW_UPDATE | 0x20, Some(true), true));
+    }
+}
+
+#[cfg(test)]
+mod counts_place_tests {
+    use super::{CountsIn, counts_in};
+
+    #[test]
+    fn the_counters_are_in_the_cards_memory_unless_the_cpu_reads_them_or_host_is_asked() {
+        assert_eq!(counts_in(false, None), CountsIn::Card);
+        assert_eq!(counts_in(false, Some("card")), CountsIn::Card);
+        assert_eq!(counts_in(false, Some("")), CountsIn::Card);
+        assert_eq!(counts_in(false, Some(" HOST ")), CountsIn::System);
+        // A diagnostics build reads them on the CPU: always the PC's memory.
+        assert_eq!(counts_in(true, None), CountsIn::System);
+        assert_eq!(counts_in(true, Some("card")), CountsIn::System);
     }
 }
 

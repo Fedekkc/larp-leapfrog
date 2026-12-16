@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 95] = [
+const RUNTIME_ONLY: [&str; 96] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -225,6 +225,9 @@ const RUNTIME_ONLY: [&str; 95] = [
     // Which pieces' copies the copy queue runs behind the host queues
     // (`crate::host`): when copies run, not how a pipeline is made.
     "CLANCY_PIECES_COPY_ORDER",
+    // Where the ray-tracing counters lie (`crate::rt`): the buffer's memory,
+    // not how a pipeline is made.
+    "CLANCY_RT_COUNTS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];

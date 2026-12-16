@@ -112,6 +112,12 @@ code came from:
   by dagorhir-larpiest, commit 03af738, AGPL-3.0-or-later), written anew here
   in 1.9.4, no code taken: a title texture barrier that leaves the undefined
   layout with no sync before waits for all work before it.
+- Darner (https://git.gtahub.st/TrustNo1/Darner, commit aff4765 by
+  trustno1-coder), GPL-3.0-or-later: the ray-traced passes' counters in the
+  card's memory outside a diagnostics build (crates/clancy-gpu/src/rt.rs,
+  CLANCY_RT_COUNTS) follow its counters buffer in card memory, in 1.9.4. The
+  same idea is in larp's pull request #2335 (by SteamEngineAmur, merged as
+  4bb32aac), GPL-3.0; no code was taken from it.
 - vodka-AMD (https://github.com/fabiocosta2907/vodka-AMD, commit 80ed268 by
   hombx), GPL-3.0-or-later: the hold of AMD's frame generation on AMD cards
   for the first frames after the start and a loading screen
