@@ -114,8 +114,11 @@ struct State {
     /// tried again.
     refused: Vec<(usize, usize, u64)>,
     /// The heaps of layouts the title let go, newest last, at most
-    /// [`SPARES`], for the next layout to be laid out in ([`reuse`]).
-    spares: Vec<ID3D12Heap>,
+    /// [`SPARES`], for the next layout to be laid out in ([`reuse`]), each
+    /// with the last serial of the order of lists when it became one
+    /// (`crate::descriptor::stage::list_watermark`): taken only once no
+    /// list live then is live still ([`free_of_lists`]).
+    spares: Vec<(ID3D12Heap, u64)>,
     /// The placement the card was last waited for before a spare was taken.
     settled: u64,
 }
@@ -145,7 +148,10 @@ const REFUSED: usize = 7;
 /// before one was ([`reuse`]).
 const REUSED: usize = 8;
 const SETTLED: usize = 9;
-const COUNTS: usize = 10;
+/// Layouts that found a spare large enough that a list live when it
+/// became one was live still: not laid out in it ([`free_of_lists`]).
+const HELD_BACK: usize = 10;
+const COUNTS: usize = 11;
 static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 /// Of the layout made last: members, the bytes of a host copy each, the
 /// heaps' bytes.
@@ -185,7 +191,10 @@ fn keeps_apart(own: u64, most: u64, used: u64, budget: u64) -> bool {
 /// together: native, quality, native went 1.1, 1.9, 3.1 GB and past the
 /// budget. Laid out in the old heap, the new pool takes no memory more:
 /// the old objects are the title's no more, and the card is waited for
-/// once before a spare is taken, so nothing in flight still reads them.
+/// once before a spare is taken, so nothing in flight still reads them;
+/// a list recorded before and not submitted yet could, so a spare is taken
+/// only once no list live when it became one is live still
+/// ([`free_of_lists`]), else a heap is made anew for that layout.
 /// Measured (reuse1): four mode changes held the pool at 1.1 GB (the
 /// first native heap taken each time) and the frame came back to 22-26
 /// fps after each, where without it native came back at 4 fps.
@@ -251,6 +260,16 @@ pub(crate) fn take_to_init() -> Vec<(windows::Win32::Graphics::Direct3D12::ID3D1
 /// The most heaps of let-go layouts kept for [`reuse`]: the last few
 /// placements (a mode and back finds the heap of the size it needs).
 const SPARES: usize = 3;
+
+/// Whether a spare that became one at serial `stamp` of the order of lists may be laid out in
+/// now, the oldest live list's serial `oldest` (`crate::descriptor::stage::list_watermark`): no
+/// list live then is live still. Such a list, recorded before the title let the old layout go
+/// and not run yet (or running), may still name its objects, which a new layout's would
+/// overlap: the card waited for once ([`place`]) runs only what was submitted. As the staged
+/// views' order (`crate::descriptor::stage`, what ended at or after a live list's serial waits).
+fn free_of_lists(stamp: u64, oldest: u64) -> bool {
+    stamp < oldest
+}
 
 /// The best spare for a heap of `desc`: of its flags, alignment at least
 /// its, the least size at least its.
@@ -397,6 +416,8 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
             COUNT[SETTLED].fetch_add(1, Relaxed);
         }
     }
+    // (Read before the pool's lock: the order of lists has a lock of its own.)
+    let (serial, oldest) = if reuse() { crate::descriptor::stage::list_watermark() } else { (0, 0) };
     let mut g = state();
     let s = g.as_mut()?;
     if !s.layouts.iter().any(|l| l.range == range && l.placement == placement) {
@@ -408,7 +429,7 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
             std::mem::take(&mut s.layouts).into_iter().partition(|l| l.placement == placement && live.contains(&l.range));
         s.layouts = keep;
         if reuse() {
-            s.spares.extend(gone.into_iter().flat_map(|l| l.heaps));
+            s.spares.extend(gone.into_iter().flat_map(|l| l.heaps).map(|h| (h, serial)));
             let extra = s.spares.len().saturating_sub(SPARES);
             s.spares.drain(..extra);
         }
@@ -416,7 +437,7 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
         if s.refused.contains(&(range.0, range.1, placement)) {
             return None;
         }
-        match lay_out(&s.members, range, placement, &mut s.spares) {
+        match lay_out(&s.members, range, placement, &mut s.spares, oldest) {
             Ok(layout) => s.layouts.push(layout),
             Err(Why::Busy) => {
                 COUNT[BUSY].fetch_add(1, Relaxed);
@@ -506,7 +527,8 @@ fn lay_out(
     members: &BTreeMap<usize, Member>,
     range: (usize, usize),
     placement: u64,
-    spares: &mut Vec<ID3D12Heap>,
+    spares: &mut Vec<(ID3D12Heap, u64)>,
+    oldest: u64,
 ) -> Result<Layout, Why> {
     let host = crate::host::host().ok_or(Why::NoHeap)?;
     let pages = crate::regions::pool_pages(range.0, range.1).ok_or(Why::Busy)?;
@@ -750,17 +772,28 @@ fn lay_out(
             Flags: flags[n],
         };
         // A spare heap of a let-go layout large enough ([`reuse`]): no
-        // memory more, and counted already.
+        // memory more, and counted already. Only one no live list may
+        // still read ([`free_of_lists`]).
         let of_spares: Vec<(u64, u64, D3D12_HEAP_FLAGS)> = spares
             .iter()
-            .map(|h| {
+            .map(|(h, _)| {
                 // SAFETY: a plain query of a live heap.
                 let d = unsafe { h.GetDesc() };
                 (d.SizeInBytes, d.Alignment, d.Flags)
             })
             .collect();
-        if let Some(i) = best_spare(&of_spares, &desc) {
-            let heap = spares.remove(i);
+        let free: Vec<usize> = (0..spares.len()).filter(|&i| free_of_lists(spares[i].1, oldest)).collect();
+        let taken = best_spare(&free.iter().map(|&i| of_spares[i]).collect::<Vec<_>>(), &desc).map(|j| free[j]);
+        if taken.is_none() && best_spare(&of_spares, &desc).is_some() {
+            COUNT[HELD_BACK].fetch_add(1, Relaxed);
+            tracing::info!(
+                need_mb = desc.SizeInBytes >> 20,
+                "alias pool: a spare heap large enough is held back, a list recorded before its layout was let go \
+                 has not run yet: a heap is made for this layout"
+            );
+        }
+        if let Some(i) = taken {
+            let (heap, _) = spares.remove(i);
             COUNT[REUSED].fetch_add(1, Relaxed);
             crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n} (a let-go layout's)", range.0, range.1 - range.0));
             held += of_spares[i].0;
@@ -958,7 +991,7 @@ pub(crate) fn report() {
          of {} members, {} MB with memory of its own each, {} MB in its heaps; host copies placed in a heap since the start: \
          {} textures, {} buffers; made with memory of their own: {} not in the layout (made after it), {} of another \
          description than laid out, {} whose placement the host refused (each expected 0); layouts put off because the \
-         pages' table was busy {}, heaps refused {}",
+         pages' table was busy {}, heaps refused {}; spares laid out in again {}, held back for a live list {}",
         u8::from(crate::cardmem::share_pool()),
         c[LAID_OUT],
         LAST[0].load(Relaxed),
@@ -971,6 +1004,8 @@ pub(crate) fn report() {
         c[REFUSED],
         c[BUSY],
         c[NO_HEAP],
+        c[REUSED],
+        c[HELD_BACK],
     );
 }
 
@@ -1025,6 +1060,17 @@ mod tests {
         assert_eq!(best_spare(&spares, &want(100 << 20, 4 << 20, any)), None);
         // Another kind's flags: only its own.
         assert_eq!(best_spare(&spares, &want(100 << 20, 64 << 10, rt)), Some(2));
+    }
+
+    #[test]
+    fn a_spare_waits_for_the_lists_live_when_it_became_one() {
+        // Became a spare at serial 40: a list made live at 40 or before may still name its old
+        // objects.
+        assert!(!free_of_lists(40, 40));
+        assert!(!free_of_lists(40, 12));
+        // Only lists made live after it are live (or none is: `u64::MAX`).
+        assert!(free_of_lists(40, 41));
+        assert!(free_of_lists(40, u64::MAX));
     }
 }
 
