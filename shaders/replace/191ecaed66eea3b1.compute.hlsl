@@ -186,6 +186,9 @@ uint typed_x(uint e, uint i) { return heap_buffer(min(e, NULL_SLOT)).Load(min(i,
 // as the programs that count and fill it do (a float view converts the bits).
 uint typed_rw_x(uint e, uint i) { return heap_rwbuffer(min(e, NULL_SLOT))[min(i, MAX_INDEX)]; }
 void typed_rw_store(uint e, uint i, uint w) { heap_rwbuffer(min(e, NULL_SLOT))[min(i, MAX_INDEX)] = w; }
+// Bit 14 of a tile's word, set atomically: other groups read and mark the same R32_UINT word
+// (after VODKA #939, ly05010419, and larpcity/larp #5603, jstBRA; GPL-3.0-or-later).
+void mark_tile(uint e, uint i) { InterlockedOr(heap_rwbuffer(min(e, NULL_SLOT))[min(i, MAX_INDEX)], 0x4000u); }
 
 // Textures from a table, and from the heap at a byte offset the code computes (s_load from s[6:7] at
 // 0x30f0, 0x6774: a constant of table 0 +0x880 shifted left 5 at 0x30ec, 0x6770): one bound on the slot.
@@ -6544,7 +6547,6 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
         uint nx = (uint(asfloat(view_dword(wh, 0u))) + 15u) >> 4u;      // 0x7e08, 0x7e1c, 0x7e24
         uint ny = (uint(asfloat(view_dword(wh, 1u))) + 15u) >> 4u;      // 0x7e0c, 0x7e20, 0x7e28
         uint i = (nx * (s86 >> 4u) + (s87 >> 4u)) + ((ny * nx) << 1u);  // 0x7df0-0x7e3c
-        uint w = typed_rw_x(e_0_780, i) | 0x4000u;                   // 0x7e44, 0x7e54
-        typed_rw_store(e_0_780, i, w);                               // 0x7e68
+        mark_tile(e_0_780, i);                                       // 0x7e44-0x7e68: atomic OR of the packed word
     }
 }
