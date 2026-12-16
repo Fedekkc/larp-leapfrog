@@ -44,6 +44,9 @@ pub fn crash_hint(what: &str) -> &'static str {
         if w.contains("the drive stopped answering") { "hint_drive_gone" } else { "hint_game_file" }
     } else if w.contains("+0x2219650") {
         "hint_series_s_native"
+    } else if w.contains("msvcp140") || w.contains("vcruntime140") {
+        // An old Visual C++ runtime on the PC (MSVCP140.dll+0x18c34 at the first lock).
+        "hint_vc_runtime"
     } else if ["0x8007000e", "out of memory", "e_outofmemory"].iter().any(|k| w.contains(k)) {
         "hint_memory"
     } else {
@@ -82,6 +85,22 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// The most bytes (UTF-8) of a crash's line the report's body quotes: a
+/// device removal's line with its breadcrumbs runs to several thousand, and
+/// GitHub refuses an address of about 8 KB ("Your request URL is too long",
+/// #937); escaped, a byte takes three characters at most. The whole line stays
+/// in `crashes.log`, in the zip the body asks for.
+const QUOTED_MOST: usize = 1200;
+
+/// `what` cut to [`QUOTED_MOST`] bytes at a character's end, said where cut.
+fn quoted(what: &str) -> String {
+    if what.len() <= QUOTED_MOST {
+        return what.to_owned();
+    }
+    let end = what.char_indices().map(|(i, c)| i + c.len_utf8()).take_while(|&e| e <= QUOTED_MOST).last().unwrap_or(0);
+    format!("{} [...] (cut here; the whole line is in crashes.log in the zip)", &what[..end])
+}
+
 /// The address of a new issue on GitHub filled in for `crash`.
 pub fn report_url(crash: &Crash, version: &str, gpu: &str, vram_gb: f64, ram_gb: f64, when: &str, zip: Option<&Path>) -> String {
     let mut what = crash.what.clone();
@@ -95,7 +114,7 @@ pub fn report_url(crash: &Crash, version: &str, gpu: &str, vram_gb: f64, ram_gb:
         "**Clancy** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n\n> Clancy never asks you to paste commands into PowerShell: a comment with `iex (irm ...)` or the like is a password stealer, do not run it (#354). / O Clancy nunca pede para colar comandos no PowerShell: um comentário com `iex (irm ...)` ou parecido rouba senhas, não rode (#354).\n",
         vram_gb.round(),
         ram_gb.round(),
-        crash.what
+        quoted(&crash.what)
     );
     format!("{}/issues/new?title={}&body={}", crate::paths::REPO_URL, escape(&title), escape(&body))
 }
@@ -249,6 +268,17 @@ mod tests {
         assert!(url.contains("clancy-logs-1.zip"));
         assert_eq!(escape("a b~é"), "a%20b~%C3%A9");
     }
+
+    #[test]
+    fn a_long_crash_line_is_cut_so_the_address_stays_short_enough() {
+        let what = format!("clancy: host GPU failure: device removed; page fault at 0x426fb0000; {}", "рамка é 设备; ".repeat(800));
+        let c = Crash { when: 0, what };
+        let url = report_url(&c, "1.9.2", "AMD Radeon RX 6700 XT", 12.0, 32.0, "15/12/2026 14:00", None);
+        assert!(url.len() < 7000, "{}", url.len());
+        assert!(url.contains("crashes.log"));
+        let short = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into() };
+        assert_eq!(quoted(&short.what), short.what);
+    }
 }
 
 #[cfg(test)]
@@ -257,6 +287,7 @@ mod hint_tests {
 
     #[test]
     fn crashes_get_the_hint_of_their_kind() {
+        assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at MSVCP140.dll+0x18c34 (read 0x0)"), "hint_vc_runtime");
         assert_eq!(crash_hint("clancy: host GPU failure: a host command list did not reset (The GPU device instance has been suspended. (0x887A0005)); device removed:"), "hint_device_removed");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x23cf683 (write 0x0: nothing mapped there)"), "hint_load_crash");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x2219650"), "hint_series_s_native");

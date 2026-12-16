@@ -812,7 +812,15 @@ impl App {
         }
         // A note, not a change: it goes above the boxes.
         let ram = if hw.ram_gb > 0.0 && hw.ram_gb < 15.5 { format!("{}\n\n", self.t("reco_ram")) } else { String::new() };
-        let pc = if hw.cpu.is_empty() { format!("{}, {:.0} GB", hw.gpu, hw.vram_gb) } else { format!("{}, {:.0} GB, {}", hw.gpu, hw.vram_gb, hw.cpu) };
+        // The card's memory and the PC's named as such: a bare "8 GB" beside the card was
+        // read as the PC's RAM.
+        let mut pc = format!("{} ({})", hw.gpu, fmt(self.t("pc_vram"), &[&format!("{:.0}", hw.vram_gb)]));
+        if !hw.cpu.is_empty() {
+            pc.push_str(&format!(", {}", hw.cpu));
+        }
+        if hw.ram_gb > 0.0 {
+            pc.push_str(&format!(", {}", fmt(self.t("pc_ram"), &[&format!("{:.0}", hw.ram_gb)])));
+        }
         if changes.is_empty() && game.is_empty() {
             if !first && !again {
                 self.say(fmt(self.t("m_reco_same"), &[&pc]), Kind::Info);
