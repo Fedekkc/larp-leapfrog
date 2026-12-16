@@ -99,21 +99,27 @@ struct Place {
 /// last of the others ended ([`gone`]). A list made live at or before that serial may have named
 /// a member before it ended and not have run yet; one made live after cannot (the title had let
 /// the member go), so it does not hold the heaps back.
+/// An object placed in the heaps later at an address of the layout (the title made another at
+/// it since) is added when its host copy is placed ([`LetGo::placed`]), beside the one before.
 #[derive(Clone, Default)]
 struct LetGo {
-    left: HashMap<usize, usize>,
+    left: std::collections::HashSet<(usize, usize)>,
     stamp: u64,
 }
 
 impl LetGo {
     /// `object` at `address` ended at serial `serial`: whether it was one of [`LetGo::left`].
     fn ended(&mut self, address: usize, object: usize, serial: u64) -> bool {
-        if self.left.get(&address) != Some(&object) {
+        if !self.left.remove(&(address, object)) {
             return false;
         }
-        self.left.remove(&address);
         self.stamp = self.stamp.max(serial);
         true
+    }
+
+    /// The host copy of `object` at `address` is placed in the heaps.
+    fn placed(&mut self, address: usize, object: usize) {
+        self.left.insert((address, object));
     }
 
     /// Whether the heaps may be laid out in now, the oldest live list's serial `oldest`: every
@@ -346,7 +352,7 @@ pub(crate) fn gone(object: usize, address: usize) {
     if s.members.get(&address).is_some_and(|m| m.object == object) {
         s.members.remove(&address);
     }
-    let named = |l: &LetGo| l.left.get(&address) == Some(&object);
+    let named = |l: &LetGo| l.left.contains(&(address, object));
     if s.layouts.iter().any(|l| named(&l.let_go)) || s.spares.iter().any(|(_, l)| named(l)) {
         let (serial, _) = crate::descriptor::stage::list_watermark();
         for l in &mut s.layouts {
@@ -500,7 +506,8 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
             }
         }
     }
-    let layout = s.layouts.iter().find(|l| l.range == range && l.placement == placement)?;
+    let object = s.members.get(&address).map(|m| m.object);
+    let layout = s.layouts.iter_mut().find(|l| l.range == range && l.placement == placement)?;
     if layout.apart {
         return None;
     }
@@ -511,6 +518,11 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
     if !same(&place.desc, desc) {
         COUNT[UNLIKE].fetch_add(1, Relaxed);
         return None;
+    }
+    // The object whose host copy goes here may be one the title made at the address after the
+    // layout: its heaps wait for its end too.
+    if let Some(object) = object {
+        layout.let_go.placed(address, object);
     }
     Some((layout.heaps[place.heap].clone(), place.offset))
 }
@@ -1144,7 +1156,7 @@ mod tests {
     #[test]
     fn a_spare_is_taken_while_a_list_recorded_after_the_let_go_is_live() {
         // A layout of two members (address, object).
-        let mut l = LetGo { left: HashMap::from([(0x1000, 7), (0x2000, 8)]), stamp: 0 };
+        let mut l = LetGo { left: [(0x1000, 7), (0x2000, 8)].into(), stamp: 0 };
         // A member still the title's: not free, whatever the lists.
         assert!(!l.free(u64::MAX));
         // Another object at an address ends: not one of the layout's.
@@ -1160,6 +1172,22 @@ mod tests {
         // It has run; list 41, recorded after the let-go, is live (the title recording its
         // next frame at the mode change): taken.
         assert!(l.free(41));
+    }
+
+    #[test]
+    fn an_object_placed_later_at_an_address_of_the_layout_holds_it_until_its_end() {
+        let mut l = LetGo { left: [(0x1000, 7)].into(), stamp: 0 };
+        // The title made object 9 at 0x1000 after the layout; its host copy is placed there.
+        l.placed(0x1000, 9);
+        // Placed again: no second entry.
+        l.placed(0x1000, 9);
+        // Object 7 ends: 9 still the title's, not free.
+        assert!(l.ended(0x1000, 7, 30));
+        assert!(!l.free(u64::MAX));
+        // 9 ends: free once the lists live then have run.
+        assert!(l.ended(0x1000, 9, 45));
+        assert!(!l.free(45));
+        assert!(l.free(46));
     }
 }
 
