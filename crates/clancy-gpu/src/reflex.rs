@@ -209,7 +209,7 @@ fn effective_mode(
 fn wanted_now() -> u8 {
     let is_nvidia = crate::host::host().is_some_and(|h| h.is_nvidia());
     let streamline_fg = crate::slfg::live() && crate::dlssfg::asked_count() != 0;
-    let ngx_fg = crate::dlssfg::ngx_fg_active();
+    let ngx_fg = is_nvidia && crate::dlssfg::ngx_fg_active();
     let guard_tripped = SLEEP_GUARD_TRIPPED.load(Relaxed);
     effective_mode(WANTED.load(Relaxed), is_nvidia, streamline_fg, ngx_fg, guard_tripped)
 }
