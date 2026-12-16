@@ -156,28 +156,44 @@ pub fn surface_format(format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMA
     }
 }
 
+/// `FfxApiResourceUsage` of a texture made as `format` with `flags`: a depth format is a depth
+/// target (and a stencil target with stencil); a typeless one the title made with
+/// `ALLOW_DEPTH_STENCIL` is one too (before, the runtime was given 0 for it), as is any other
+/// format of a texture made for depth; a texture with `ALLOW_UNORDERED_ACCESS` also takes the
+/// unordered-access bit. After BluTiger's 4ffd29c.
+fn usage_of(
+    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    flags: windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAGS,
+) -> u32 {
+    use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS};
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    const DEPTH_TARGET: u32 = 1 << 2;
+    const STENCIL_TARGET: u32 = 1 << 5;
+    const UAV: u32 = 1 << 1;
+    let is_depth = flags.contains(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    let mut usage = match format {
+        DXGI_FORMAT_D16_UNORM | DXGI_FORMAT_D32_FLOAT => DEPTH_TARGET,
+        DXGI_FORMAT_D24_UNORM_S8_UINT | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => DEPTH_TARGET | STENCIL_TARGET,
+        DXGI_FORMAT_R16_TYPELESS | DXGI_FORMAT_R32_TYPELESS if is_depth => DEPTH_TARGET,
+        DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_R32G8X24_TYPELESS if is_depth => DEPTH_TARGET | STENCIL_TARGET,
+        _ if is_depth => DEPTH_TARGET,
+        _ => 0,
+    };
+    if flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) {
+        usage |= UAV;
+    }
+    usage
+}
+
 /// `ffxApiGetResourceDX12`: a texture of the host device in `state`, as a
 /// description names it.
 pub fn resource(texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource, state: u32) -> Resource {
     use windows::Win32::Graphics::Direct3D12::{
         D3D12_RESOURCE_DIMENSION_TEXTURE1D, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_DIMENSION_TEXTURE3D,
-        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
     };
-    use windows::Win32::Graphics::Dxgi::Common::*;
     // SAFETY: a live resource.
     let desc = unsafe { texture.GetDesc() };
-    /// `FfxApiResourceUsage`.
-    const DEPTH_TARGET: u32 = 1 << 2;
-    const STENCIL_TARGET: u32 = 1 << 5;
-    const UAV: u32 = 1 << 1;
-    let mut usage = match desc.Format {
-        DXGI_FORMAT_D16_UNORM | DXGI_FORMAT_D32_FLOAT => DEPTH_TARGET,
-        DXGI_FORMAT_D24_UNORM_S8_UINT | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => DEPTH_TARGET | STENCIL_TARGET,
-        _ => 0,
-    };
-    if desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) {
-        usage |= UAV;
-    }
+    let usage = usage_of(desc.Format, desc.Flags);
     // `FfxApiResourceType` (`ffxApiGetResourceDX12`): buffer 0, 1D 1, 2D 2,
     // cube 3 (a 2D texture of six layers), 3D 4.
     let kind = match (desc.Dimension, desc.DepthOrArraySize) {
@@ -450,5 +466,32 @@ fn load(library: Library) -> Result<String, String> {
         // (DittoSR lists no frame generation versions: its own context is
         // made where its ini has `frame_gen=1`.)
         Library::Ditto => Ok(format!("DittoSR {path}; upscaler versions {upscaler}")),
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::usage_of;
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_NONE,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::*;
+
+    #[test]
+    fn a_typeless_depth_texture_is_a_depth_target_to_the_runtime() {
+        let depth = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        // The depth formats as before.
+        assert_eq!(usage_of(DXGI_FORMAT_D32_FLOAT, depth), 1 << 2);
+        assert_eq!(usage_of(DXGI_FORMAT_D24_UNORM_S8_UINT, depth), (1 << 2) | (1 << 5));
+        // A typeless one made for depth: depth (with stencil where the format has it).
+        assert_eq!(usage_of(DXGI_FORMAT_R32_TYPELESS, depth), 1 << 2);
+        assert_eq!(usage_of(DXGI_FORMAT_R16_TYPELESS, depth), 1 << 2);
+        assert_eq!(usage_of(DXGI_FORMAT_R32G8X24_TYPELESS, depth), (1 << 2) | (1 << 5));
+        assert_eq!(usage_of(DXGI_FORMAT_R24G8_TYPELESS, depth), (1 << 2) | (1 << 5));
+        // The same formats made as a colour texture: nothing, as before.
+        assert_eq!(usage_of(DXGI_FORMAT_R32_TYPELESS, D3D12_RESOURCE_FLAG_NONE), 0);
+        assert_eq!(usage_of(DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_NONE), 0);
+        // Unordered access still adds its bit.
+        assert_eq!(usage_of(DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), 1 << 1);
     }
 }

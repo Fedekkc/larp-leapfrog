@@ -148,6 +148,10 @@ code came from:
   is written again, up to 8 times 290 ms apart, when Windows answers 5, 32 or
   33 because another program holds a file (crates/clancy-hle/src/modules/
   xgamesave.rs).
+- larp-amd-rdna1 (https://git.gtahub.st/BluTiger/larp-amd-rdna1), commit
+  4ffd29c by BluTiger, GPL-3.0-or-later, in 1.9.4: a typeless depth texture
+  made with ALLOW_DEPTH_STENCIL is given to the FidelityFX runtime as a depth
+  target (crates/clancy-gpu/src/ffx.rs, FSR and its frame generation).
 - Tests for a card that stops in ray tracing, off by default, in 1.9.4:
   vodka-rdna (https://github.com/VGLALALA/vodka-rdna), commit 0ae437d by
   lalatarkas, after shadow9owo's larp-amd #873: the clamp of the ray-traced
