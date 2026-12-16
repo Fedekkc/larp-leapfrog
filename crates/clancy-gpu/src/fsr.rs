@@ -441,15 +441,23 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
     // second-guessed.
     if by_default && override_desc.is_some() && (result != ffx::OK || context.is_null()) {
         tracing::warn!(?result, "FSR: the runtime refused the version asked for by default; making its own pick");
-        // The chain is read by the runtime through the pointers above: written through them too.
-        let tail = if version.is_some() {
-            std::ptr::addr_of_mut!(version_desc.header.next)
+        if !context.is_null() {
+            // A context made in spite of the failure is the runtime's to take back.
+            // SAFETY: a context the runtime made, used by nothing.
+            let destroyed = unsafe { (api.destroy)(&mut context, std::ptr::null()) };
+            if destroyed != ffx::OK {
+                tracing::warn!(result = destroyed, "FSR: the refused context could not be destroyed");
+            }
+            context = std::ptr::null_mut();
+        }
+        // The chain made again without the override, every pointer in it taken afresh.
+        if version.is_some() {
+            version_desc.header.next = std::ptr::null_mut();
+            backend.header.next = &mut version_desc.header;
         } else {
-            std::ptr::addr_of_mut!(backend.header.next)
-        };
-        // SAFETY: a field of a description alive for the call, nothing borrowed from it.
-        unsafe { tail.write(std::ptr::null_mut()) };
-        context = std::ptr::null_mut();
+            backend.header.next = std::ptr::null_mut();
+        }
+        create.header.next = &mut backend.header;
         // SAFETY: as above, the same chain without the override.
         result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
     }
