@@ -212,6 +212,7 @@ m_end_game = Close the running game? Progress since the last save is lost.
 m_end_stuck = The game could not be closed. Close clancy.exe in the Task Manager (Ctrl+Shift+Esc).
 m_failed = Could not start: {0}
 m_folder = Choose the folder of your copy of the game (the one with game_scarlett_master.exe).
+m_fullscreen_hdr = The game's settings.ini has HDR on, and the window mode here is Fullscreen. That mix, often from a settings.ini brought over from an older folder, can leave the game stuck at its start. If it does not start, set the window mode to Borderless, turn HDR off, or rename the title's settings.ini in the data folder so that it starts from the defaults.\n\nStart anyway?
 m_game_cloud = game_scarlett_master.exe in this folder is a cloud file (OneDrive or similar) that is not on this PC. Right-click the game folder > Always keep on this device, or copy it to a folder outside the cloud.
 m_game_empty = game_scarlett_master.exe in this folder is {0}: the game was not copied whole (a copy or an extraction cut short). Copy the game folder again.
 m_game_not_written = The game's settings files could not be written: {0}. The game starts with them as they were, so choices made here do not reach it. Windows may be guarding the folder (Controlled folder access, or OneDrive), or the files are read-only. Move the Clancy folder to one such as C:\Games\Clancy, or allow Clancy Launcher in Windows Security.

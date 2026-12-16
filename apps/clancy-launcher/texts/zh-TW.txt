@@ -211,6 +211,7 @@ m_end_game = 關閉正在執行的遊戲？自上次存檔以來的進度會遺�
 m_end_stuck = 無法關閉遊戲。請在工作管理員（Ctrl+Shift+Esc）中關閉 clancy.exe。
 m_failed = 無法啟動：{0}
 m_folder = 選擇你的遊戲副本所在的資料夾（含有 game_scarlett_master.exe 的那個）。
+m_fullscreen_hdr = 遊戲的 settings.ini 中 HDR 已開啟，而這裡的視窗模式是全螢幕。這種組合（常來自從舊資料夾帶來的 settings.ini）可能讓遊戲在啟動時卡住。若無法啟動，請把視窗模式改為無邊框、關閉 HDR，或在 data 資料夾中重新命名該遊戲的 settings.ini，使其從預設值開始。\n\n仍要啟動嗎？
 m_game_cloud = 此資料夾中的 game_scarlett_master.exe 是不在這台電腦上的雲端檔案（OneDrive 或類似服務）。在遊戲資料夾上按右鍵 > 永遠保留在此裝置上，或將遊戲複製到雲端以外的資料夾。
 m_game_empty = 此資料夾中的 game_scarlett_master.exe 大小為 {0}：遊戲沒有完整複製（複製或解壓縮中途中斷）。請重新複製遊戲資料夾。
 m_game_not_written = 無法寫入遊戲的設定檔：{0}。遊戲會使用原來的檔案啟動，因此這裡的選擇不會生效。可能是 Windows 在保護該資料夾（受控制資料夾存取或 OneDrive），或檔案為唯讀。請將 Clancy 資料夾移到例如 C:\Games\Clancy，或在 Windows 安全性中允許 Clancy Launcher。

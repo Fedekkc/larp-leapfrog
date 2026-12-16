@@ -212,6 +212,20 @@ fn menu_choices_on(s: &Settings, layer: Option<&Layer>, nvidia: bool) -> (Values
     (file, menu)
 }
 
+/// Whether the window mode asked for is Fullscreen while the title's `settings.ini` (`ini`'s
+/// text) has HDR on: the mix a `settings.ini` brought from an older folder can carry, and that
+/// stopped the game at its start (#1014). Nothing else says it.
+pub fn fullscreen_with_hdr(s: &Settings, ini: &str) -> bool {
+    s.get("window_mode") == "fullscreen" && crate::options::value_in(ini, "hdr").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "on" | "1" | "true"))
+}
+
+/// [`fullscreen_with_hdr`] for the `settings.ini` of `game_dir`'s title in `layer`'s data folder
+/// (false where the title's id is not known or the file is not there).
+pub fn fullscreen_with_hdr_in(s: &Settings, layer: &Layer) -> bool {
+    let Some(id) = crate::paths::title_id(s.get("game_dir")) else { return false };
+    std::fs::read_to_string(layer.data.join(id).join("settings.ini")).is_ok_and(|t| fullscreen_with_hdr(s, &t))
+}
+
 /// The title's quality options that have an `ultra` level (settings.ini's [untested] page), as
 /// the launcher's experimental ultra quality sets them.
 pub const ULTRA_KEYS: &[&str] = &[
@@ -946,6 +960,22 @@ mod tests {
         assert!(!shaders_notice("sources 290cb6fb8c87a80d", &sources));
         // No key line: nothing known.
         assert_eq!(parse_shader_key("D3D12 runtime\n"), None);
+    }
+
+    #[test]
+    fn fullscreen_with_hdr_in_the_settings_file_is_told_and_nothing_else() {
+        let mut s = Settings::default();
+        let on = "[picture]\r\nvsync = on\r\nhdr = on\r\n";
+        let off = "hdr = off\r\n; hdr = on\r\n";
+        s.set("window_mode", "fullscreen");
+        assert!(fullscreen_with_hdr(&s, on));
+        assert!(!fullscreen_with_hdr(&s, off));
+        assert!(!fullscreen_with_hdr(&s, "vsync = on\r\n"));
+        assert!(!fullscreen_with_hdr(&s, ""));
+        for mode in ["borderless", "windowed"] {
+            s.set("window_mode", mode);
+            assert!(!fullscreen_with_hdr(&s, on), "{mode}");
+        }
     }
 
     #[test]

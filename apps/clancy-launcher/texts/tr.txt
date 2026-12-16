@@ -211,6 +211,7 @@ m_end_game = Çalışan oyun kapatılsın mı? Son kayıttan bu yana olan ilerle
 m_end_stuck = Oyun kapatılamadı. Görev Yöneticisi'nde (Ctrl+Shift+Esc) clancy.exe'yi kapatın.
 m_failed = Başlatılamadı: {0}
 m_folder = Oyun kopyanızın klasörünü seçin (game_scarlett_master.exe dosyasının bulunduğu klasör).
+m_fullscreen_hdr = Oyunun settings.ini dosyasında HDR açık ve buradaki pencere modu Tam ekran. Bu karışım, çoğunlukla eski bir klasörden getirilen settings.ini yüzünden, oyunu açılışta takılı bırakabilir. Açılmazsa pencere modunu Çerçevesiz yapın, HDR'yi kapatın ya da veri klasöründeki oyunun settings.ini dosyasını yeniden adlandırın, böylece varsayılanlarla başlar.\n\nYine de başlatılsın mı?
 m_game_cloud = Bu klasördeki game_scarlett_master.exe, bu bilgisayarda bulunmayan bir bulut dosyası (OneDrive veya benzeri). Oyun klasörüne sağ tıklayıp > Her zaman bu cihazda tut seçeneğini seçin ya da oyunu bulut dışındaki bir klasöre kopyalayın.
 m_game_empty = Bu klasördeki game_scarlett_master.exe boyutu {0}: oyun tam kopyalanmamış (yarıda kalmış bir kopyalama veya ayıklama). Oyun klasörünü yeniden kopyalayın.
 m_game_not_written = Oyunun ayar dosyaları yazılamadı: {0}. Oyun onlarla eski halleriyle açılır, bu yüzden burada yapılan seçimler oyuna ulaşmaz. Windows klasörü koruyor olabilir (Denetimli klasör erişimi veya OneDrive) ya da dosyalar salt okunurdur. Clancy klasörünü C:\Oyunlar\Clancy gibi bir yere taşıyın veya Windows Güvenliği'nde Clancy Launcher'a izin verin.

@@ -212,6 +212,7 @@ m_end_game = Fechar o jogo aberto? O progresso desde o último save se perde.
 m_end_stuck = Não deu para fechar o jogo. Feche o clancy.exe no Gerenciador de Tarefas (Ctrl+Shift+Esc).
 m_failed = Não foi possível abrir: {0}
 m_folder = Escolha a pasta da sua cópia do jogo (a que tem o game_scarlett_master.exe).
+m_fullscreen_hdr = O settings.ini do jogo está com HDR ligado, e o modo de janela aqui é Tela cheia. Essa mistura, muitas vezes vinda de um settings.ini trazido de uma pasta antiga, pode deixar o jogo parado no início. Se ele não abrir, ponha o modo de janela em Sem bordas, desligue o HDR ou renomeie o settings.ini do título na pasta de dados para começar com o padrão.\n\nAbrir mesmo assim?
 m_game_cloud = O game_scarlett_master.exe desta pasta é um arquivo da nuvem (OneDrive ou parecido) que não está neste PC. Clique com o botão direito na pasta do jogo > Sempre manter neste dispositivo, ou copie-a para uma pasta fora da nuvem.
 m_game_empty = O game_scarlett_master.exe desta pasta tem {0}: o jogo não foi copiado inteiro (uma cópia ou extração interrompida). Copie a pasta do jogo de novo.
 m_game_not_written = Não deu para gravar os arquivos de configuração do jogo: {0}. O jogo abre com eles como estavam, então as escolhas feitas aqui não chegam a ele. O Windows pode estar protegendo a pasta (Acesso controlado a pastas, ou OneDrive), ou os arquivos são somente leitura. Mova a pasta do Clancy para uma como C:\Jogos\Clancy, ou permita o Clancy Launcher na Segurança do Windows.

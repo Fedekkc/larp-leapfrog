@@ -1180,6 +1180,12 @@ impl App {
             self.say_then(fmt(self.t("m_rebar"), &[self.t("rebar_tip")]), Kind::Info, Then::Play(7));
             return;
         }
+        // Fullscreen with HDR on in an older settings.ini: said before the start, which goes on
+        // from a Yes (the game's own files are not touched).
+        if from <= 7 && play::fullscreen_with_hdr_in(&self.s, &layer) {
+            self.ask(self.t("m_fullscreen_hdr"), Kind::Warning, Then::Play(8));
+            return;
+        }
         self.save_choices();
         match play::start(&self.s, &layer) {
             // Choices that did not reach the game are said, and the launcher stays to say it.

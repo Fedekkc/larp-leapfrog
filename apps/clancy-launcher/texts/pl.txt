@@ -211,6 +211,7 @@ m_end_game = Zamknąć uruchomioną grę? Postęp od ostatniego zapisu przepadni
 m_end_stuck = Nie udało się zamknąć gry. Zamknij clancy.exe w Menedżerze zadań (Ctrl+Shift+Esc).
 m_failed = Nie udało się uruchomić: {0}
 m_folder = Wybierz folder swojej kopii gry (ten z game_scarlett_master.exe).
+m_fullscreen_hdr = W settings.ini gry HDR jest włączone, a tryb okna jest tutaj ustawiony na Pełny ekran. Takie połączenie, często z settings.ini przeniesionego ze starszego folderu, może zawiesić grę przy starcie. Jeśli gra się nie uruchamia, ustaw tryb okna na Bez ramek, wyłącz HDR albo zmień nazwę settings.ini tytułu w folderze danych, aby zacząć od ustawień domyślnych.\n\nUruchomić mimo to?
 m_game_cloud = game_scarlett_master.exe w tym folderze to plik w chmurze (OneDrive lub podobne), którego nie ma na tym komputerze. Kliknij prawym przyciskiem folder gry > Zawsze zachowuj na tym urządzeniu albo skopiuj go do folderu poza chmurą.
 m_game_empty = game_scarlett_master.exe w tym folderze ma {0}: gra nie została skopiowana w całości (przerwane kopiowanie lub rozpakowywanie). Skopiuj folder gry ponownie.
 m_game_not_written = Nie udało się zapisać plików ustawień gry: {0}. Gra uruchamia się z nimi w dotychczasowej postaci, więc wybory dokonane tutaj do niej nie trafiają. Windows może chronić folder (Kontrolowany dostęp do folderów lub OneDrive) albo pliki są tylko do odczytu. Przenieś folder Clancy np. do C:\Gry\Clancy albo zezwól na Clancy Launcher w Zabezpieczeniach Windows.
