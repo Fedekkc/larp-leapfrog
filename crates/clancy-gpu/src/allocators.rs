@@ -8,6 +8,14 @@
 //! not. Its memory grows with what is recorded and is reused, not given
 //! back, at its reset.
 //!
+//! Under Wine the host driver (vkd3d-proton, on any GPU) may hold on to what
+//! a command allocator recorded, even after a reset, so a long session of
+//! heavy lists leaves every allocator of the pool at its biggest size. There
+//! an allocator that has been reset [`WINE_WEAR_LIMIT`] times is dropped
+//! instead of reset, and a new one is made when needed; no more than one is
+//! dropped in a frame. Windows keeps them all. `CLANCY_ALLOCATOR_RESETS`
+//! changes the limit (0 never drops one).
+//!
 //! So an allocator is taken by a thread for the frame (`crate::queue`'s
 //! presents) it is taken in, and every list that thread opens in that frame
 //! records from it while no other list is recording from it (a second list
@@ -21,8 +29,8 @@
 //! under them, whichever thread recorded, submitted or landed them.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -36,6 +44,8 @@ const KINDS: [D3D12_COMMAND_LIST_TYPE; 2] = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D
 struct Pooled {
     allocator: ID3D12CommandAllocator,
     kind: usize,
+    /// Its resets since it was made ([`wear_limit`]).
+    resets: AtomicU32,
     state: Mutex<State>,
 }
 
@@ -104,9 +114,81 @@ fn lock(pooled: &Pooled) -> std::sync::MutexGuard<'_, State> {
 /// Allocators reset, with no list recorded from them, by kind.
 static FREE: Mutex<[Vec<Arc<Pooled>>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
 
-/// Resets an allocator no lease and no thread holds and keeps it for reuse.
+/// Resets after which an allocator is dropped under Wine, unless the variable says another.
+const WINE_WEAR_LIMIT: u32 = 600;
+
+/// The limit for `setting` (the variable's text, if set): a number as written, else
+/// [`WINE_WEAR_LIMIT`] when `under_wine` and no limit otherwise. 0 means no limit.
+fn limit_for(setting: Option<&str>, under_wine: bool) -> u32 {
+    match setting.map(|t| t.trim().parse::<u32>()) {
+        Some(Ok(n)) => n,
+        _ if under_wine => WINE_WEAR_LIMIT,
+        _ => 0,
+    }
+}
+
+/// This process's limit, worked out on the first call.
+fn wear_limit() -> u32 {
+    static LIMIT: OnceLock<u32> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let setting = std::env::var("CLANCY_ALLOCATOR_RESETS").ok();
+        let limit = limit_for(setting.as_deref(), crate::host::on_wine());
+        if limit != 0 {
+            tracing::info!(
+                "command allocators: dropping each one after {limit} resets (one a frame at most) so that the host \
+                 driver frees what it holds for it; CLANCY_ALLOCATOR_RESETS=0 stops this"
+            );
+        }
+        limit
+    })
+}
+
+/// Lets one drop per frame through. It holds the number of the last frame that dropped one, plus
+/// one (0 before any).
+struct OnePerFrame(AtomicU64);
+
+impl OnePerFrame {
+    const fn new() -> Self {
+        OnePerFrame(AtomicU64::new(0))
+    }
+
+    /// Whether `frame` has not dropped one yet; if so, it has now. A caller still on an earlier
+    /// frame than the last is refused.
+    fn take(&self, frame: u64) -> bool {
+        let mark = frame.saturating_add(1);
+        self.0.fetch_max(mark, Relaxed) < mark
+    }
+}
+
+static DROPPED_IN: OnePerFrame = OnePerFrame::new();
+
+/// Whether `pooled` (no lease, no thread) is to be dropped now rather than reset. Each call is
+/// one more reset of it, counted until the limit; one past the limit waits for a frame in which
+/// none has been dropped yet.
+fn worn_out(pooled: &Pooled) -> bool {
+    let limit = wear_limit();
+    if limit == 0 {
+        return false;
+    }
+    let resets = pooled.resets.load(Relaxed);
+    if resets < limit {
+        pooled.resets.store(resets + 1, Relaxed);
+        return false;
+    }
+    DROPPED_IN.take(crate::queue::presented())
+}
+
+/// Resets an allocator no lease and no thread holds and keeps it for reuse, or drops it
+/// where it is worn out ([`worn_out`]).
 /// (Nothing else can reach it: no thread takes it, no list is on it.)
 fn free(pooled: Arc<Pooled>) {
+    if worn_out(&pooled) {
+        // No lease is out, so every list recorded from it has landed: the same condition as for
+        // a reset, and enough for D3D12 to let it be released. It is freed with the last
+        // reference, here or in the lease that called.
+        COUNTS[DROPPED].fetch_add(1, Relaxed);
+        return;
+    }
     // SAFETY: every list recorded from it since its reset gave its lease
     // back: none is recording, and none the card may still run.
     if let Err(e) = unsafe { pooled.allocator.Reset() } {
@@ -131,7 +213,28 @@ fn drain_preserving_capacity<T>(items: &mut Vec<T>, mut consume: impl FnMut(T)) 
 
 #[cfg(test)]
 mod tests {
-    use super::drain_preserving_capacity;
+    use super::*;
+
+    #[test]
+    fn the_wear_limit_is_wines_unless_a_number_is_given() {
+        assert_eq!(limit_for(None, false), 0);
+        assert_eq!(limit_for(None, true), 600);
+        assert_eq!(limit_for(Some(" 0 "), true), 0);
+        assert_eq!(limit_for(Some("12"), false), 12);
+        assert_eq!(limit_for(Some("many"), true), 600);
+        assert_eq!(limit_for(Some("many"), false), 0);
+    }
+
+    #[test]
+    fn one_allocator_at_most_is_dropped_in_a_frame() {
+        let gate = OnePerFrame::new();
+        assert!(gate.take(0));
+        assert!(!gate.take(0));
+        assert!(gate.take(5));
+        assert!(!gate.take(4));
+        assert!(!gate.take(5));
+        assert!(gate.take(6));
+    }
 
     #[test]
     fn draining_allocators_keeps_the_per_kind_vector_allocation() {
@@ -244,7 +347,7 @@ fn take(kind: usize, taken: bool) -> windows::core::Result<Arc<Pooled>> {
             // SAFETY: plain object creation.
             let allocator: ID3D12CommandAllocator = unsafe { host.device.CreateCommandAllocator(KINDS[kind]) }?;
             COUNTS[ALIVE].fetch_add(1, Relaxed);
-            Arc::new(Pooled { allocator, kind, state: Mutex::default() })
+            Arc::new(Pooled { allocator, kind, resets: AtomicU32::new(0), state: Mutex::default() })
         }
     };
     lock(&pooled).taken = taken;
@@ -280,11 +383,13 @@ const RESET: usize = 1;
 const LISTS: usize = 2;
 const SKIPPED: usize = 3;
 const ALIVE: usize = 4;
+const DROPPED: usize = 5;
 /// Since the last report: allocators a list was opened on in a frame
 /// (counted once a frame each), allocator resets, lists opened on them,
 /// host lists a submission did not send as they held nothing
-/// ([`skipped`]); and allocators alive.
-static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+/// ([`skipped`]); allocators alive; and, since the start, allocators dropped for wear
+/// ([`worn_out`]).
+static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 /// A submission did not send a host list: it was given back with nothing
 /// recorded since (a title list submitted again with no reset).
@@ -318,12 +423,14 @@ pub(crate) fn log(frames: f64) {
     let untouched = "";
     tracing::debug!(
         "command allocators a frame: {:.1} recorded into, {:.1} lists opened on them ({:.1} an allocator), {:.1} reset; \
-         {} alive, {free} of them reset and free; host lists not sent as they held nothing {:.1}{untouched}",
+         {} alive, {free} of them reset and free, {} dropped for wear since the start; host lists not sent as \
+         they held nothing {:.1}{untouched}",
         used as f64 / frames,
         lists as f64 / frames,
         lists as f64 / used.max(1) as f64,
         reset as f64 / frames,
         COUNTS[ALIVE].load(Relaxed),
+        COUNTS[DROPPED].load(Relaxed),
         skipped as f64 / frames,
     );
 }

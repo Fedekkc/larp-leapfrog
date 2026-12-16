@@ -152,6 +152,11 @@ code came from:
   4ffd29c by BluTiger, GPL-3.0-or-later, in 1.9.4: a typeless depth texture
   made with ALLOW_DEPTH_STENCIL is given to the FidelityFX runtime as a depth
   target (crates/clancy-gpu/src/ffx.rs, FSR and its frame generation).
+- Idea from VODKA (https://github.com/skuza-oss/vodka), commit 19c68e6 by
+  skuzadev, after DevilRange's #2375 to larp (GPL-3.0), in 1.9.4: under Wine,
+  a command allocator is dropped after many resets, one a frame at most
+  (crates/clancy-gpu/src/allocators.rs, CLANCY_ALLOCATOR_RESETS); written
+  anew, no code taken.
 - Tests for a card that stops in ray tracing, off by default, in 1.9.4:
   vodka-rdna (https://github.com/VGLALALA/vodka-rdna), commit 0ae437d by
   lalatarkas, after shadow9owo's larp-amd #873: the clamp of the ray-traced
