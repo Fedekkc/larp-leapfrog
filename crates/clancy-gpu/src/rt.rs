@@ -724,9 +724,15 @@ const C_UPDATE_RESIZED: usize = 52;
 const C_DECODES_KEPT: usize = 53;
 /// Updates of a structure no longer compacted that wrote no compacted size ([`takes_size`]).
 const C_UPDATE_UNSIZED: usize = 54;
+/// Copies refused because the host bytes of the source and the destination meet
+/// ([`disjoint_copy`]).
+const C_COPY_OVERLAP: usize = 55;
+/// Compaction copies refused because the source, when the copy was recorded, no longer had
+/// the compacted size the destination was placed for (built again in between).
+const C_COMPACT_CHANGED: usize = 56;
 /// Refusals of a build by [`Refusal`], from here; then prebuilds answered 0, by [`Refusal`],
 /// from [`C_PREBUILD_ZERO`].
-const C_REFUSED: usize = 55;
+const C_REFUSED: usize = 57;
 /// Structure buffers made before streamed memory's range was reserved that meet it
 /// ([`window_opened`]; a total, not a count since the last report).
 static MET_AT_OPEN: AtomicU64 = AtomicU64::new(0);
@@ -1016,6 +1022,16 @@ impl Structure {
         let written = |slot: &Option<(Arc<PostBuild>, u32)>| slot.as_ref().map(Self::qword).filter(|&n| n != 0);
         matches!((written(&self.updated), written(&self.compacted)), (Some(update), Some(build)) if update != build)
     }
+}
+
+/// Whether `[source, source + source_len)` and `[dest, dest + dest_len)`, card addresses, share
+/// no byte: an empty range, or one that runs past the end of the address space, is taken to
+/// meet the other.
+fn disjoint_copy(source: u64, source_len: u64, dest: u64, dest_len: u64) -> bool {
+    let (Some(source_end), Some(dest_end)) = (source.checked_add(source_len), dest.checked_add(dest_len)) else {
+        return false;
+    };
+    source_len != 0 && dest_len != 0 && (source_end <= dest || dest_end <= source)
 }
 
 /// A layer buffer the host builds of one call write their compacted sizes into
@@ -2888,6 +2904,30 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             gone(m, dest);
             return;
         };
+        // The destination was placed for the size read above, under another lock: a source
+        // built again since (another size, or no longer compactable) would have the card write
+        // its own compacted size past it.
+        if compact.is_some() && (!from.compactable || from.compacted_size() != compact) {
+            C[C_COMPACT_CHANGED].fetch_add(1, Ordering::Relaxed);
+            gone(m, dest);
+            return;
+        }
+        // D3D12 asks a structure copy's source and destination not to overlap: the card would
+        // read bytes it has already written.
+        if !disjoint_copy(from.gpu, from.size, dest, size) {
+            C[C_COPY_OVERLAP].fetch_add(1, Ordering::Relaxed);
+            static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if SAID.fetch_add(1, Ordering::Relaxed) < 8 {
+                tracing::warn!(
+                    source = format_args!("{source:#x}"),
+                    dest = format_args!("{dest:#x}"),
+                    "host ray tracing: a structure copy whose source and destination meet; refused (the first 8 \
+                     are said)"
+                );
+            }
+            gone(m, dest);
+            return;
+        }
         let (from_gpu, top, holds) = (from.gpu, from.top, from.holds.clone());
         let (build_flags, geom_sig) = (from.build_flags, from.geom_sig);
         let omm_arrays = from.omm_arrays.clone();
@@ -6300,7 +6340,9 @@ pub(crate) fn report(frames: f64) {
              compaction copies {:.2} \
              ({:.2} MB compacted to {:.2} MB over these frames), compaction copies made as clones: source without \
              ALLOW_COMPACTION {:.2}, its compacted size not read back yet {:.2}; updates of a structure whose update \
-             before left another compacted size than its build's {:.2} (taken to be 0); copies of another mode {:.2}; the \
+             before left another compacted size than its build's {:.2} (taken to be 0); copies refused: source and \
+             destination meet {:.2}, source built again with another compacted size before the recording {:.2} \
+             (both expected 0); copies of another mode {:.2}; the \
              title's asks for a compacted size {:.2}, given (copied into its readback) {:.2}, not given: structure \
              without ALLOW_COMPACTION {:.2}, no post-build buffer {:.2}, destination with no copy the title reads \
              {:.2}, the rest (no host structure built) {:.2}; asks of another type {:.2}; dispatches of programs \
@@ -6314,6 +6356,8 @@ pub(crate) fn report(frames: f64) {
             per(C_COMPACT_UNFLAGGED),
             per(C_COMPACT_UNREAD),
             per(C_UPDATE_RESIZED),
+            per(C_COPY_OVERLAP),
+            per(C_COMPACT_CHANGED),
             per(C_COPY_OTHER_MODE),
             per(C_POST_ASKED),
             per(C_POST_GIVEN),
@@ -6932,6 +6976,27 @@ mod kept_indices_tests {
         // Never without ALLOW_COMPACTION.
         assert!(!takes_size(ALLOW_UPDATE, None, true));
         assert!(!takes_size(ALLOW_UPDATE | 0x20, Some(true), true));
+    }
+}
+
+#[cfg(test)]
+mod copy_overlap_tests {
+    use super::disjoint_copy;
+
+    #[test]
+    fn a_structure_copy_whose_ranges_meet_is_not_disjoint() {
+        // Side by side, either way round.
+        assert!(disjoint_copy(0x1000, 0x400, 0x1400, 0x200));
+        assert!(disjoint_copy(0x1400, 0x200, 0x1000, 0x400));
+        // The same start, one inside the other, a shared tail.
+        assert!(!disjoint_copy(0x1000, 0x400, 0x1000, 0x100));
+        assert!(!disjoint_copy(0x1000, 0x400, 0x1100, 0x100));
+        assert!(!disjoint_copy(0x1000, 0x400, 0x0f00, 0x200));
+        // Empty ranges and ranges past the end of the address space.
+        assert!(!disjoint_copy(0x1000, 0, 0x2000, 0x100));
+        assert!(!disjoint_copy(0x1000, 0x100, 0x2000, 0));
+        assert!(!disjoint_copy(u64::MAX - 1, 2, 0x10, 0x10));
+        assert!(!disjoint_copy(0x10, 0x10, u64::MAX, 2));
     }
 }
 

@@ -104,7 +104,10 @@ code came from:
   by skuza, commits 17b0a51 and 7e11294): a copy on the card waits for the
   shader writes to what it reads with a barrier that names them and the
   copy, before a list's constants on the card, a prelude's fills and the
-  copies back of readback objects.
+  copies back of readback objects; VODKA again, commit 60e4ffd: a structure
+  copy whose source and destination meet is refused, and a compaction copy
+  whose source was built again with another compacted size after its
+  destination was placed.
 - An idea read in dagorhir (https://github.com/dagorhir-larpiest/dagorhir,
   by dagorhir-larpiest, commit 03af738, AGPL-3.0-or-later), written anew here
   in 1.9.4, no code taken: a title texture barrier that leaves the undefined
