@@ -302,6 +302,11 @@ code came from:
   ten-bit picture as PQ with a range of 0 to 10,000 nits while the swap chain
   presents in HDR10, not as sRGB (crates/clancy-gpu/src/fsrfg.rs). Follows
   its source closely.
+- GimzzyLarp (https://git.gtahub.st/gimzzy/GimzzyLarp), commit b64ac7a by
+  GIMZZY, after Legend v0.3.0, GPL-3.0-or-later, in 1.9.5: a sampler of the
+  title's that is anisotropic point on both axes at 1x is a point filter
+  with its own mip filter, not an anisotropic one
+  (crates/clancy-gpu/src/sampler.rs). Follows its source closely.
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog

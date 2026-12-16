@@ -36,7 +36,12 @@ impl Fields {
     /// ([`aniso_point_mip`]).
     fn host(&self, aniso_point_mip: bool) -> D3D12_SAMPLER_DESC {
         let linear = |f: u32| u32::from(f == 1 || f == 3);
-        let aniso = self.mag >= 2 || self.min >= 2;
+        // The console's point sampling is anisotropic point on both axes:
+        // at 1x that is one point tap. The host's anisotropic filter would
+        // blend the texels beside it and take linear mips, so it is made a
+        // point filter with the sampler's own mip filter.
+        let point_1x = self.mag == 2 && self.min == 2 && self.anisotropy <= 1;
+        let aniso = !point_1x && (self.mag >= 2 || self.min >= 2);
         // The console compares when the instruction says so, with the
         // sampler's function; the host needs a comparison sampler for that.
         // A sampler given a real test (less ... greater-or-equal) is one;
@@ -289,6 +294,32 @@ mod tests {
         }
         w[1] = 1;
         assert_eq!(console(&w, true).MaxAnisotropy, 1);
+    }
+
+    #[test]
+    fn anisotropic_point_at_1x_is_a_point_filter_with_its_own_mips() {
+        let mut w = [0u32; 27];
+        (w[1], w[2], w[3], w[13]) = (2, 2, 1, 1);
+        w[10] = 12.0f32.to_bits();
+        let d = console(&w, true);
+        assert_eq!((d.Filter, d.MaxAnisotropy, d.MinLOD, d.MaxLOD), (D3D12_FILTER_MIN_MAG_MIP_POINT, 1, 0.0, 12.0));
+        w[3] = 2;
+        assert_eq!(console(&w, false).Filter, D3D12_FILTER_MIN_MAG_POINT_MIP_LINEAR);
+        // An anisotropy of 0 is 1x too.
+        w[13] = 0;
+        assert_eq!(console(&w, true).Filter, D3D12_FILTER_MIN_MAG_POINT_MIP_LINEAR);
+        // It keeps its comparison and its reduction.
+        (w[3], w[13], w[16]) = (1, 1, 4);
+        assert_eq!(console(&w, true).Filter, D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT);
+        (w[16], w[5]) = (0, 1);
+        assert_eq!(console(&w, true).Filter, D3D12_FILTER_MINIMUM_MIN_MAG_MIP_POINT);
+        w[5] = 2;
+        assert_eq!(console(&w, true).Filter, D3D12_FILTER_MAXIMUM_MIN_MAG_MIP_POINT);
+        // Past 1x, or with bilinear on one axis, it stays anisotropic.
+        (w[5], w[13]) = (0, 2);
+        assert_eq!(console(&w, true).Filter.0, 0x54);
+        (w[1], w[13]) = (3, 1);
+        assert_eq!(console(&w, true).Filter.0, 0x54);
     }
 
     #[test]
