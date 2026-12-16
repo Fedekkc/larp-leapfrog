@@ -40,6 +40,15 @@ pub const SLOT_STRIDES: u8 = 255;
 pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
 /// The bits of a [`SLOT_STRIDES`] dword that hold the stride.
 pub const VIEW_STRIDE_BITS: u32 = (1 << 30) - 1;
+/// The [`SLOT_STRIDES`] dword of a constant buffer view on an AMD card: a
+/// slot a program picks from the heap is read as a constant buffer only
+/// where the host wrote this, and as raw bytes only where it wrote another
+/// stride; a texture's slot or an empty one reads zeros, as reading its
+/// descriptor as a buffer's faults on RDNA cards (a device removal). It
+/// keeps its value under [`VIEW_STRIDE_BITS`], has neither integer bit and
+/// lies above any buffer element's stride (D3D12's most is 2048). Other
+/// cards keep 0 for a constant buffer and read anything but a buffer as one.
+pub const SLOT_STRIDE_CBV: u32 = VIEW_STRIDE_BITS;
 /// In a [`SLOT_STRIDES`] dword: a typed buffer view of an integer format
 /// (`UINT` or `SINT`), whose 16-bit typed accesses (`_d16`) move the
 /// channels' low 16 bits, not halves converted to and from floats (the

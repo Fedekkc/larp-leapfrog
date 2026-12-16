@@ -9501,14 +9501,17 @@ impl<'a> Lower<'a> {
         // it passed no meshlet and every indirect mesh draw ran empty.
         // The host's table of strides by heap slot tells a buffer view
         // (not 0) from anything else, which is still read as a constant
-        // buffer; only the load that fits the slot runs.
+        // buffer; only the load that fits the slot runs. On an AMD card a
+        // constant buffer has a mark of its own there
+        // ([`super::shader::SLOT_STRIDE_CBV`]), and a slot that is neither
+        // (a texture's, an empty one) reads zeros ([`Self::heap_kinds`]).
         let picked = match kind {
             None => self.slot_stride(src)?,
             Some(_) => None,
         };
         if let Some(stride) = picked {
             let zero = self.s.m.i32(0);
-            let is_buffer = self.s.m.cmp(self.cur, pred::NE, stride, zero);
+            let (is_buffer, cbv) = self.heap_kinds(stride);
             let at = self.begin_guarded(Some(is_buffer));
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
@@ -9537,7 +9540,7 @@ impl<'a> Lower<'a> {
                 raw.push((x, zero));
             }
             let raw = self.end_guarded(at, &raw);
-            let other = self.s.m.cmp(self.cur, pred::EQ, stride, zero);
+            let other = self.s.m.cmp(self.cur, pred::EQ, stride, cbv);
             let at = self.begin_guarded(Some(other));
             let h = self.handle(site, src, false, (13, 0x1_0000))?;
             let mut both = Vec::new();
@@ -10992,6 +10995,24 @@ impl<'a> Lower<'a> {
         let phi = self.s.m.phi(join, self.s.t.i32);
         self.s.m.set_phi(phi, incoming);
         Ok(Some((handles, phi)))
+    }
+
+    /// For a slot's stride from the host's table ([`Self::slot_stride`]), in
+    /// the current block: whether it is a buffer's, and the stride a
+    /// constant buffer's has. On an AMD card a constant buffer's is
+    /// [`super::shader::SLOT_STRIDE_CBV`], and a buffer's is neither 0 nor
+    /// that; elsewhere a buffer's is not 0, and anything else is read as a
+    /// constant buffer (0).
+    fn heap_kinds(&mut self, stride: V) -> (V, V) {
+        let c = self.cur;
+        let zero = self.s.m.i32(0);
+        let some = self.s.m.cmp(c, pred::NE, stride, zero);
+        if !host_is_amd() {
+            return (some, zero);
+        }
+        let cbv = self.s.m.i32(super::shader::SLOT_STRIDE_CBV);
+        let not_cbv = self.s.m.cmp(c, pred::NE, stride, cbv);
+        (self.s.m.bin(c, Bin::And, some, not_cbv), cbv)
     }
 
     /// The bytes per element of the buffer view `src` names, if the program
@@ -15248,6 +15269,23 @@ impl<'a> Lower<'a> {
         let uav = store || atomic.is_some() || used.is_some_and(|u| u.kind == ResourceType::Uav);
         let u = if uav { 0x1000 } else { 0 };
         let iu = self.s.m.undef(self.s.t.i32);
+        // On an AMD card a read through a raw handle of a slot the program
+        // picks from the heap runs only where the host's table says a
+        // buffer is there ([`Self::heap_kinds`]); elsewhere it gives zeros.
+        // The read itself is guarded: a choice after it would still read a
+        // texture's descriptor as a buffer's, which faults on RDNA cards.
+        // Typed reads, stores, atomics and the views a table names keep
+        // their path.
+        let load_guard = match heap_stride {
+            Some(stride) if host_is_amd() && !uav && used.is_none() && (!typed || format.is_some()) => {
+                let (is_buffer, _) = self.heap_kinds(stride);
+                Some(match guard {
+                    Some(g) => self.s.m.bin(self.cur, Bin::And, g, is_buffer),
+                    None => is_buffer,
+                })
+            }
+            _ => None,
+        };
         // A raw buffer (stride 1) by index: the index is the byte.
         if !typed
             && let Some(element) = index
@@ -15291,6 +15329,8 @@ impl<'a> Lower<'a> {
             let k8 = self.s.m.i32(8);
             let straddles = self.s.m.cmp(c, pred::EQ, within, k3);
             if !store {
+                let at_guard = self.begin_guarded(load_guard);
+                let c = self.cur;
                 let mask = self.s.m.i8(1);
                 let align = self.s.m.i32(4);
                 let dword = |l: &mut Self, at: V| {
@@ -15319,6 +15359,7 @@ impl<'a> Lower<'a> {
                     x = self.s.m.bin(c, Bin::Shl, x, up);
                     x = self.s.m.bin(c, Bin::AShr, x, up);
                 }
+                let x = self.end_guarded(at_guard, &[(x, zero)])[0];
                 let Some(Operand::Vector { reg, .. }) = *data else {
                     return Err("a buffer result");
                 };
@@ -15526,11 +15567,21 @@ impl<'a> Lower<'a> {
             if index.is_some() {
                 return Err("a typed-format load by index");
             }
-            let h = self.handle(site, src, false, (11 | u, 0))?;
             let Some(Operand::Vector { reg, .. }) = *data else {
                 return Err("a buffer result");
             };
-            for (k, x) in self.format_load(h, off, f, count)?.into_iter().enumerate() {
+            let at_guard = self.begin_guarded(load_guard);
+            let h = self.handle(site, src, false, (11 | u, 0))?;
+            let loaded = self.format_load(h, off, f, count)?;
+            let pairs: Vec<(V, V)> = loaded
+                .into_iter()
+                .map(|x| {
+                    let ty = self.s.m.type_of(x);
+                    let none = if ty == self.s.t.f32 { self.s.m.f32(0) } else { self.s.m.i32(0) };
+                    (x, none)
+                })
+                .collect();
+            for (k, x) in self.end_guarded(at_guard, &pairs).into_iter().enumerate() {
                 self.write(inst, Reg::V(reg + k as u8), x, guard);
             }
             return Ok(());
@@ -15577,6 +15628,26 @@ impl<'a> Lower<'a> {
             let align = self.s.m.i32(4);
             match index {
                 Some(_) => return Err("a structured buffer of unknown stride"),
+                None if load_guard.is_some() => {
+                    // Guarded ([`load_guard`]): its dwords leave the block, zeros past it.
+                    let at_guard = self.begin_guarded(load_guard);
+                    let h = self.handle(site, src, false, (11 | u, 0))?;
+                    let b = self.cur;
+                    let r = self.s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, self.s.t.res_ret, 139, &[h, off, iu, mask, align]);
+                    let zero = self.s.m.i32(0);
+                    let mut pairs = Vec::new();
+                    for k in 0..count {
+                        let x = self.s.m.extract(b, r, k);
+                        pairs.push((self.as_int(x), zero));
+                    }
+                    let Some(Operand::Vector { reg, .. }) = *data else {
+                        return Err("a buffer result");
+                    };
+                    for (k, x) in self.end_guarded(at_guard, &pairs).into_iter().enumerate() {
+                        self.write(inst, Reg::V(reg + k as u8), x, guard);
+                    }
+                    return Ok(());
+                }
                 None => {
                     let h = self.handle(site, src, false, (11 | u, 0))?;
                     self.s.op(

@@ -256,6 +256,19 @@ fn view_stride(view: &View) -> Option<u32> {
     })
 }
 
+/// A slot's dword in the table of strides: a buffer view's stride with its
+/// kind's bits; on an AMD card a constant buffer view's mark
+/// (`clancy_shader::emit::SLOT_STRIDE_CBV`), which shaders that pick the
+/// slot from the heap read as one only there (anything else is no buffer
+/// and reads zeros); elsewhere, and for anything else, 0 with the kind.
+fn stride_word(stride: Option<u32>, kind: u32, constant: bool, amd: bool) -> u32 {
+    match stride {
+        Some(bytes) => bytes | kind,
+        None if amd && constant => clancy_shader::emit::SLOT_STRIDE_CBV,
+        None => kind,
+    }
+}
+
 /// What else the table of strides says of a typed buffer view of an integer
 /// format (`clancy_shader::emit::VIEW_INTEGER`, `VIEW_SIGNED`), OR'ed into
 /// the stride; 0 for any other view. (VIctory 4243a96a, by cool_fox
@@ -1633,7 +1646,8 @@ impl HostHeap {
         // view is a typed one of an integer format (its d16 accesses move
         // bits); readers of the stride mask them off.
         let kind = view.map_or(0, view_kind);
-        let stride_val = stride.unwrap_or(0) | kind;
+        let constant = matches!(view, Some(View::Constant(..)));
+        let stride_val = stride_word(stride, kind, constant, clancy_shader::emit::host_is_amd_now());
         if let Some((_, _, data)) = &self.strides
             && index < clancy_shader::emit::SLOT_STRIDES_COUNT
         {
@@ -4769,6 +4783,13 @@ mod tests {
         assert_eq!(view_kind(&View::Constant(0, 256)), 0, "constant");
         assert_eq!(view_stride(&uav(12, 0, 0)), Some(8));
         assert_eq!(view_kind(&srv(12)), VIEW_INTEGER, "an SRV of R16G16B16A16_UINT");
+        // A constant buffer view: its mark on an AMD card, 0 elsewhere; a buffer's stride as it is.
+        assert_eq!(stride_word(None, 0, true, true), clancy_shader::emit::SLOT_STRIDE_CBV);
+        assert_eq!(stride_word(None, 0, true, false), 0);
+        assert_eq!(stride_word(None, 0, false, true), 0);
+        assert_eq!(stride_word(Some(16), VIEW_INTEGER, false, true), 16 | VIEW_INTEGER);
+        assert_ne!(clancy_shader::emit::SLOT_STRIDE_CBV & VIEW_STRIDE_BITS, 0);
+        assert_eq!(clancy_shader::emit::SLOT_STRIDE_CBV & (VIEW_INTEGER | VIEW_SIGNED), 0);
         assert_eq!(view_stride(&srv(12)), Some(8));
         // What a shader reads of the stride.
         let word = view_stride(&uav(59, 0, 0)).unwrap_or(0) | view_kind(&uav(59, 0, 0));
