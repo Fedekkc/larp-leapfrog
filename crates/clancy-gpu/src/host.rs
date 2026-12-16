@@ -20914,4 +20914,48 @@ mod retired_lock_order_tests {
                 .expect("retired_waiting and bury hung each other (RETIRED / RETIRED_LISTS lock order)");
         }
     }
+
+    /// Each retired object, distinct, is dropped by `bury` exactly once, whichever queue
+    /// it waits in (`RETIRED_LISTS`, `RETIRED`, `RETIRED_RELEASE`, or `retire` itself).
+    #[test]
+    fn bury_drops_each_retired_object_exactly_once() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        const N: usize = 4096;
+        let counts: Vec<Arc<AtomicUsize>> = (0..N).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+        for (i, c) in counts.iter().enumerate() {
+            let object = Counted(c.clone());
+            match i % 4 {
+                0 => RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push_back((0, Retired(Box::new(object)))),
+                1 => RETIRED.lock().unwrap_or_else(|e| e.into_inner()).push((i as u64, Retired(Box::new(object)))),
+                2 => RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner()).push((i as u64, 0, Box::new(object))),
+                _ => retire(object),
+            }
+            if i % 512 == 511 {
+                bury(u64::MAX);
+            }
+        }
+        for _ in 0..3 {
+            bury(u64::MAX);
+        }
+        // Another test's thread may be dropping a batch it took: wait for it.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while counts.iter().any(|c| c.load(Ordering::SeqCst) == 0) && std::time::Instant::now() < deadline {
+            bury(u64::MAX);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let never: Vec<usize> = (0..N).filter(|&i| counts[i].load(Ordering::SeqCst) == 0).collect();
+        let twice: Vec<usize> = (0..N).filter(|&i| counts[i].load(Ordering::SeqCst) > 1).collect();
+        assert!(never.is_empty(), "{} retired objects never dropped, first {:?}", never.len(), &never[..never.len().min(8)]);
+        assert!(twice.is_empty(), "{} retired objects dropped more than once, first {:?}", twice.len(), &twice[..twice.len().min(8)]);
+        // A later bury drops nothing again.
+        bury(u64::MAX);
+        assert!(counts.iter().all(|c| c.load(Ordering::SeqCst) == 1));
+    }
 }
