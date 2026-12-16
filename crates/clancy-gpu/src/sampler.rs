@@ -133,6 +133,39 @@ pub(crate) fn aniso_point_mip(device: &ID3D12Device) -> bool {
     })
 }
 
+/// The level bias the host gets: the console adds the description's
+/// secondary bias (word 12, at most -2 to 31/16 of a level) to its first;
+/// the host has one bias, so it gets their sum. Left out, a sampler the
+/// title sharpens with the secondary bias alone (the far trees' leaves)
+/// read a coarser level than on the console. A lone first bias passes as it
+/// is, to the bit; a value that is no number counts as none
+/// (`CLANCY_SECOND_LOD_BIAS=0` leaves the secondary out, as before).
+fn level_bias(first: f32, second: f32) -> f32 {
+    let number = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let second = if second_lod_bias() { number(second).clamp(-2.0, 31.0 / 16.0) } else { 0.0 };
+    if second == 0.0 {
+        return first;
+    }
+    if SECOND_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+        tracing::info!(first, second, "samplers: the console's secondary level bias is added to the first (CLANCY_SECOND_LOD_BIAS=0 leaves it out)");
+    }
+    (number(first) + second).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
+}
+
+/// Samplers made with a secondary bias ([`level_bias`]); the first is said.
+static SECOND_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `CLANCY_SECOND_LOD_BIAS`: on unless `0` (or another off word).
+fn second_lod_bias() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = ["0", "off", "false", "no"];
+        let words = ["0", "off", "false", "no", "1", "on", "true", "yes"];
+        !clancy_core::switch::word_in("CLANCY_SECOND_LOD_BIAS", std::env::var_os("CLANCY_SECOND_LOD_BIAS").as_deref(), &words)
+            .is_some_and(|w| off.contains(&w))
+    })
+}
+
 /// The console's sampler description (27 words): flags, magnification,
 /// minification, mip and depth filters, filter mode, three address modes,
 /// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
@@ -148,7 +181,7 @@ pub(crate) fn console(words: &[u32; 27], aniso_point_mip: bool) -> D3D12_SAMPLER
         address: [words[6], words[7], words[8]],
         min_lod: f(9),
         max_lod: f(10),
-        bias: f(11),
+        bias: level_bias(f(11), f(12)),
         anisotropy: words[13],
         compare: words[16],
         border: [f(17), f(18), f(19), f(20)],
@@ -159,6 +192,20 @@ pub(crate) fn console(words: &[u32; 27], aniso_point_mip: bool) -> D3D12_SAMPLER
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_secondary_level_bias_is_added_to_the_first() {
+        assert_eq!(level_bias(0.5, 0.0).to_bits(), 0.5f32.to_bits());
+        assert_eq!(level_bias(-0.25, -1.0), -1.25);
+        // The secondary's own range, then the host's.
+        assert_eq!(level_bias(0.0, -5.0), -2.0);
+        assert_eq!(level_bias(15.0, 1.9375), D3D12_MIP_LOD_BIAS_MAX);
+        assert_eq!(level_bias(1.0, f32::NAN), 1.0);
+        let mut w = [0u32; 27];
+        w[10] = 1000.0f32.to_bits();
+        w[12] = (-1.0f32).to_bits();
+        assert_eq!(console(&w, true).MipLODBias, -1.0);
+    }
 
     #[test]
     fn plain_and_comparison_samplers() {

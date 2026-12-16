@@ -71,6 +71,12 @@ code came from:
   drawn pipeline list kept whole on large PCs; SHADDER
   (https://github.com/shadder6/SHADDER, by shadder6): fewer helper threads on
   small processors, upload memory made ahead.
+- VIctory Bogdy (https://git.gtahub.st/ByBogdy/victory-bogdy, by ByBogdy),
+  GPL-3.0-or-later, v2.4.0, carried here in 1.9.3: the console's 16-bit
+  depth bias scaled to the host's 24-bit depth (CLANCY_D16_BIAS), and the
+  console sampler's secondary level bias added to the first
+  (CLANCY_SECOND_LOD_BIAS), which it took from hodenbaer's pull request
+  #1578 to VODKA.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
