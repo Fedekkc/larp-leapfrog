@@ -272,6 +272,10 @@ code came from:
   (https://github.com/funkyraptorzz/funk-larp, commit 32cefbc76),
   GPL-3.0-or-later: the title's reactive mask made readable for DLSS and its
   producer's layout given back when the upscaling borrow ends.
+- Darner (https://git.gtahub.st/TrustNo1/Darner), commit 22636b302 by Doubao,
+  GPL-3.0-or-later, in 1.9.4: an empty pool of the title's 48-byte records no
+  longer has the layer write at address 0 (apps/clancy/src/heap_events.rs;
+  larp#6419).
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
