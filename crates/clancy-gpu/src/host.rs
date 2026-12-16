@@ -1240,8 +1240,8 @@ static RETIRED_LISTS: Mutex<std::collections::VecDeque<(u64, Retired)>> =
 
 /// Drops `object` once every list that may name it has run: every list
 /// live now ([`RETIRED_LISTS`]), then every submission running then; with
-/// none running, once the next one has. With `CLANCY_RETIRE_HOLD=0`, once
-/// the submissions running now have finished, at once if none is.
+/// none running, once the next one has (`CLANCY_RETIRE_HOLD=1`). By default,
+/// once the submissions running now have finished, at once if none is.
 pub(crate) fn retire<T: 'static>(object: T) {
     if crate::perf_flags::retire_hold() {
         let (stamp, oldest) = crate::descriptor::stage::list_watermark();
@@ -1358,7 +1358,7 @@ fn bury(finished: u64) {
                 ONCE.call_once(|| {
                     tracing::warn!(
                         waiting = lists.len(),
-                        "retired objects wait for a list made live long ago (CLANCY_RETIRE_HOLD=0 frees them sooner)"
+                        "retired objects wait for a list made live long ago (unset CLANCY_RETIRE_HOLD frees them sooner)"
                     )
                 });
             }

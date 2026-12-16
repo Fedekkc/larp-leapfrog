@@ -87,16 +87,23 @@ pub(crate) fn opt_list_reuse() -> bool {
 /// What the title lets go of waits for every list live then to have run
 /// (the staged views' order of lists), then for the submissions running
 /// (the next one if none is), in place of only the submissions running
-/// then (`CLANCY_RETIRE_HOLD`, on by default, `=0` as before;
-/// `crate::host::retire`). A list the title recorded but has not submitted
-/// yet can still name the object, idle card or busy: freed sooner, the card
-/// reads a freed texture or heap when that list runs (the page faults in
-/// freed placed textures and heaps that the removal dumps of the 8 GB cards
-/// named). Holds more memory at peaks.
+/// then (`CLANCY_RETIRE_HOLD=1`, off by default; `crate::host::retire`). A
+/// list the title recorded but has not submitted yet can still name the
+/// object, idle card or busy: freed sooner, the card reads a freed texture or
+/// heap when that list runs (the page faults in freed placed textures and
+/// heaps that the removal dumps of the 8 GB cards named). Off by default: held
+/// to 8 GB on an RX 7800 XT it doubled the objects waiting, kept ~170 MB more
+/// at peaks and made the slowest 1% of frames ~7 ms slower, with the same
+/// average frame rate; a switch for the cards that crash there until the hold
+/// is narrowed to the lists not submitted yet.
 #[inline]
 pub(crate) fn retire_hold() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    env_bool(&ON, "CLANCY_RETIRE_HOLD", "what is let go with no submission running waits for the next one")
+    *ON.get_or_init(|| {
+        let on = skip_untouched_asked(std::env::var_os("CLANCY_RETIRE_HOLD").as_deref());
+        tracing::info!(on, "perf: what is let go waits for every list live then to have run (CLANCY_RETIRE_HOLD)");
+        on
+    })
 }
 
 #[inline]
@@ -174,7 +181,8 @@ pub(crate) fn opt_skip_untouched_lists() -> bool {
     })
 }
 
-/// `CLANCY_OPT_SKIP_UNTOUCHED_LISTS`: on only with `1` or `on`.
+/// An opt-in switch (`CLANCY_OPT_SKIP_UNTOUCHED_LISTS`, `CLANCY_RETIRE_HOLD`):
+/// on only with `1` or `on`.
 fn skip_untouched_asked(value: Option<&std::ffi::OsStr>) -> bool {
     value.and_then(|v| v.to_str()).map(str::trim).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("on"))
 }
