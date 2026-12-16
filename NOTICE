@@ -307,6 +307,11 @@ code came from:
   title's that is anisotropic point on both axes at 1x is a point filter
   with its own mip filter, not an anisotropic one
   (crates/clancy-gpu/src/sampler.rs). Follows its source closely.
+- funk-larp (https://github.com/funkyraptorzz/funk-larp), commit 3589d1c by
+  finn, after larp #1723 and VODKA 6afd6b4, GPL-3.0-or-later, in 1.9.5: on
+  AMD cards a texture's size query takes a handle of its own, not uniform,
+  as a buffer's already did (crates/clancy-shader/src/emit/lower.rs,
+  size_view_handle).
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog

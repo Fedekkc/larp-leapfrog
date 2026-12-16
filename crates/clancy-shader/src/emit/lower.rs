@@ -10455,6 +10455,8 @@ impl<'a> Lower<'a> {
     /// `amdxc64` dereferences a null pointer (`0xC0000005` / `exit -1073741819`) during shader
     /// compilation when a buffer's `getDimensions` size query shares a uniform heap handle with
     /// the buffer's loads. Giving the size query its own non-uniform handle prevents merging.
+    /// On an AMD host a texture's size query gets its own handle too, as the same crash comes
+    /// from a texture's (`+0x861b9f`); other hosts keep the texture's handle as before.
     fn size_view_handle(
         &mut self,
         site: Site,
@@ -10463,7 +10465,7 @@ impl<'a> Lower<'a> {
         props: (u32, u32),
         buffer: bool,
     ) -> Result<V, Why> {
-        if !buffer || self.x.res.waterfall.loads.contains(&site) {
+        if !(buffer || host_is_amd()) || self.x.res.waterfall.loads.contains(&site) {
             return self.handle(site, src, false, props);
         }
         let index = self.heap_index(site, first, false)?;
