@@ -1732,6 +1732,13 @@ fn make_feature(
     })
 }
 
+/// The title's pre-exposure as an upscaler takes it: one that is not a
+/// finite number above zero (NaN, infinite, zero, negative) is 1.0, no
+/// exposure applied. The upscaler divides the colour by it.
+pub(crate) fn sanitize_pre_exposure(pre_exposure: f32) -> f32 {
+    if pre_exposure.is_finite() && pre_exposure > 0.0 { pre_exposure } else { 1.0 }
+}
+
 /// A title resource's host copy, made readable as a draw's shader view is
 /// (`draw.rs` `readable`): the title hands its upscaler inputs in a layout
 /// shaders read them in.
@@ -2232,12 +2239,7 @@ pub unsafe extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
             map.set_u32(c"DLSS.Render.Subrect.Dimensions.Width", render[0]);
             map.set_u32(c"DLSS.Render.Subrect.Dimensions.Height", render[1]);
             crate::overlay::perf::note_upscale([render[0], render[1]], [0, 0]);
-            let sr_pre_exposure = if pre_exposure.is_finite() && pre_exposure > 0.0 {
-                pre_exposure
-            } else {
-                1.0
-            };
-            map.set_f32(c"DLSS.Pre.Exposure", sr_pre_exposure);
+            map.set_f32(c"DLSS.Pre.Exposure", sanitize_pre_exposure(pre_exposure));
             map.set_f32(c"DLSS.Exposure.Scale", 1.0);
             map.set_f32(c"FrameTimeDeltaInMsec", frame_ms);
             // SAFETY: an open host list, a live feature and its map.

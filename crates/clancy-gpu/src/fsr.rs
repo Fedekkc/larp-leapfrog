@@ -213,6 +213,34 @@ struct Runtime {
     library: ffx::Library,
     /// One caller at a time (`crate::ffx::Api`).
     context: Mutex<ffx::Context>,
+    /// A dispatch since the last one recorded did not reach the runtime.
+    gap: Gap,
+}
+
+/// Whether the context's history misses a frame: a dispatch of the title's
+/// recorded nothing (no host list, resource or runtime) or the runtime
+/// refused it. The next one the runtime records then restarts the history,
+/// as DLSS does (`crate::dlss`'s `History`): what it holds is of a frame
+/// that is not the one before, and FSR would carry it on (smears of bright,
+/// moving lights). After VODKA and VIctory Bogdy.
+#[derive(Default)]
+struct Gap(AtomicBool);
+
+impl Gap {
+    /// A dispatch did not reach the runtime.
+    fn missed(&self) {
+        self.0.store(true, Relaxed);
+    }
+
+    /// `dispatch`, told whether to restart the history: when the title asks
+    /// or a frame was missed since the last dispatch recorded. Called under
+    /// the context's lock, which orders it with the other dispatches.
+    fn record(&self, title_reset: bool, dispatch: impl FnOnce(bool) -> u32) -> (u32, bool) {
+        let reset = title_reset || self.0.load(Relaxed);
+        let result = dispatch(reset);
+        self.0.store(result != ffx::OK, Relaxed);
+        (result, reset)
+    }
 }
 
 // SAFETY: the runtime's handle, used under its lock.
@@ -390,7 +418,7 @@ pub(crate) fn create(library: ffx::Library, desc: *const u8) -> (Context, u32) {
         "{name}: the title's upscaler context made"
     );
     *RUNNING[library as usize].lock().unwrap_or_else(|e| e.into_inner()) = running;
-    (Context { runtime: Some(Arc::new(Runtime { library, context: Mutex::new(context) })) }, ffx::OK)
+    (Context { runtime: Some(Arc::new(Runtime { library, context: Mutex::new(context), gap: Gap::default() })) }, ffx::OK)
 }
 
 /// `ffxQuery` on an FSR context: the jitter phase count, jitter offset and
@@ -470,7 +498,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         SKIPPED.fetch_add(1, Relaxed);
         return ffx::ERROR;
     };
-    let Some(api) = ffx::api(runtime.library) else { return ffx::ERROR };
+    let Some(api) = ffx::api(runtime.library) else {
+        runtime.gap.missed();
+        return ffx::ERROR;
+    };
     let mut code = ffx::ERROR;
     let mut ran = false;
     crate::list::with_state(title_list, |list, state| {
@@ -534,15 +565,31 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);
             d.sharpness = sharpness;
+            // As DLSS takes it: the runtime divides the colour by it.
+            d.pre_exposure = crate::dlss::sanitize_pre_exposure(title.pre_exposure);
             if runtime.library == ffx::Library::Amd
                 && let Some(pre_exposure) = pre_exposure_override() {
                     d.pre_exposure = pre_exposure;
                 }
             let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
-            // SAFETY: the runtime's context, an open host list and live
-            // host resources.
-            result = Some(unsafe { (api.dispatch)(&mut *context, &d.header) });
+            result = Some(runtime.gap.record(title.reset != 0, |reset| {
+                if reset && title.reset == 0 {
+                    // Said for the first few: a release build counts resets nowhere else.
+                    static SAID: AtomicU64 = AtomicU64::new(0);
+                    if SAID.fetch_add(1, Relaxed) < 3 {
+                        tracing::info!(
+                            "upscaler (FidelityFX): history restarted, the runtime did not get the dispatch before this one \
+                             (said 3 times at most)"
+                        );
+                    }
+                }
+                d.reset = u8::from(reset);
+                // SAFETY: the runtime's context, an open host list and live
+                // host resources.
+                unsafe { (api.dispatch)(&mut *context, &d.header) }
+            }));
         } else {
+            runtime.gap.missed();
             SKIPPED.fetch_add(1, Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Relaxed) {
@@ -556,7 +603,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         for &(i, from, to) in &moved {
             crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
         }
-        let Some(result) = result else { return };
+        let Some((result, reset)) = result else { return };
         // The runtime left the list in a state of its own.
         state.after_foreign(list);
         // The list's run needs the context: destroyed only after it.
@@ -580,7 +627,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 upscale: title.upscale,
                 vectors_scale: title.vectors_scale,
                 jitter: title.jitter,
-                reset: title.reset != 0,
+                reset,
                 planes: title.planes,
                 fov: title.fov,
                 depth_inverted: ctx_flags & DEPTH_INVERTED != 0,
@@ -591,6 +638,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
     });
     if !ran {
+        runtime.gap.missed();
         SKIPPED.fetch_add(1, Relaxed);
     }
     code
@@ -615,8 +663,48 @@ pub(crate) fn report(frames: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_version, parse_pre_exposure, parse_without_auto_exposure};
+    use super::{Gap, default_version, parse_pre_exposure, parse_without_auto_exposure};
     use crate::amdgen::AmdGen;
+    use crate::ffx;
+
+    #[test]
+    fn a_missed_or_refused_dispatch_restarts_the_next_ones_history() {
+        let gap = Gap::default();
+        let reset = |gap: &Gap, title: bool, result: u32| gap.record(title, |_| result).1;
+        // The title's own reset passes through.
+        assert!(!reset(&gap, false, ffx::OK));
+        assert!(reset(&gap, true, ffx::OK));
+        assert!(!reset(&gap, false, ffx::OK));
+        // A dispatch that recorded nothing: the next recorded one restarts.
+        gap.missed();
+        assert!(reset(&gap, false, ffx::OK));
+        assert!(!reset(&gap, false, ffx::OK));
+        // Refused by the runtime: so does the next, until one is recorded.
+        assert!(!reset(&gap, false, ffx::ERROR));
+        assert!(reset(&gap, false, ffx::ERROR));
+        assert!(reset(&gap, false, ffx::OK));
+        assert!(!reset(&gap, false, ffx::OK));
+        // The dispatch is told the reset it is recorded with.
+        gap.missed();
+        let mut told = None;
+        gap.record(false, |r| {
+            told = Some(r);
+            ffx::OK
+        });
+        assert_eq!(told, Some(true));
+    }
+
+    #[test]
+    fn an_unsound_pre_exposure_is_one() {
+        use crate::dlss::sanitize_pre_exposure;
+        assert_eq!(sanitize_pre_exposure(0.25), 0.25);
+        assert_eq!(sanitize_pre_exposure(3.0), 3.0);
+        assert_eq!(sanitize_pre_exposure(0.0), 1.0);
+        assert_eq!(sanitize_pre_exposure(-0.5), 1.0);
+        assert_eq!(sanitize_pre_exposure(f32::NAN), 1.0);
+        assert_eq!(sanitize_pre_exposure(f32::INFINITY), 1.0);
+        assert_eq!(sanitize_pre_exposure(f32::NEG_INFINITY), 1.0);
+    }
 
     #[test]
     fn fsr_3_by_default_on_rdna_1_only() {

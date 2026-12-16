@@ -235,6 +235,13 @@ code came from:
   title's masks into a readable layout, and moves only those found; the
   alias's texture is not moved, after VIctory Bogdy's rule for the DLSS
   reactive mask (crates/clancy-gpu/src/fsr.rs). Follows its source closely.
+- VODKA (https://github.com/skuza-oss/vodka, by skuza), commit 0585b40
+  (v0.7.1) by skuzadev, through VIctory Bogdy
+  (https://git.gtahub.st/ByBogdy/victory-bogdy, v2.4.0, commit c04aca8 by
+  ByBogdy), GPL-3.0-or-later, in 1.9.4: after an FSR dispatch that recorded
+  nothing or that the runtime refused, the next one it records restarts the
+  upscaler's history (crates/clancy-gpu/src/fsr.rs, Gap). Follows its source
+  closely, in a form of its own.
 - The weather fix (crates/clancy-hle/src/weather.rs, the `weather_fix`
   option), carried from larp: after lowbit's ps5-gta6-weather (GPL-3.0,
   ported by boludoz), FIocker's single-hook form, and sov87's larp-weather-fix
