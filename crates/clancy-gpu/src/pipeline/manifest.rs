@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 92] = [
+const RUNTIME_ONLY: [&str; 94] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -217,6 +217,11 @@ const RUNTIME_ONLY: [&str; 92] = [
     // deferred records): no pipeline changes.
     "CLANCY_DEFER_LISTS",
     "CLANCY_DEFER_WORKERS",
+    // How many frames AMD cards hold ray-traced dispatches and FSR frame
+    // generation after the start and a loading screen (`crate::rt`,
+    // `crate::dlssfg`): which draws run, not how a pipeline is made.
+    "CLANCY_RT_HOLD_FRAMES",
+    "CLANCY_FSR_FG_HOLD_FRAMES",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
