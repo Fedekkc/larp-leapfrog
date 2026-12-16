@@ -15030,22 +15030,46 @@ fn wait_long(event: HANDLE, what: &str) {
     }
 }
 
+/// How long a wait for the card lasts before the title's watchdog is fed for it
+/// ([`wait_card`]): past the frame times of a card that is merely busy.
+const CARD_WAIT_FEED_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long into a wait for the card the title's watchdog is fed at most ([`wait_card`]):
+/// a card that has not ended by then is not coming back, and the watchdog's
+/// 30 s then end a run whose GPU timeout was raised far (or turned off).
+const CARD_WAIT_FEED_MOST: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Waits for `event`, which the card sets at a fence value. Polls in 1-second
 /// slices so both release and diagnostics builds detect GPU device removal
 /// promptly and never hang indefinitely on `INFINITE`. A wait longer than 10 s
 /// is logged once when reached, then repeated every 60 s while the device is
 /// still present (and again when it eventually completes); only a removed
-/// device or wait failure ends the run.
+/// device or wait failure ends the run. From [`CARD_WAIT_FEED_AFTER`] to
+/// [`CARD_WAIT_FEED_MOST`] into it the title's watchdog is fed
+/// ([`crate::pipeline::card_wait_feeds`]): its thread stands still behind this wait.
 fn wait_card(event: HANDLE, what: &'static str) {
     let _noted = crate::stall::doing(crate::stall::Doing::CardWait, 0);
     let started = std::time::Instant::now();
     let mut warned = false;
+    let mut feed: Option<crate::pipeline::CardWaitFeed> = None;
+    let mut fed_once = false;
     loop {
         let outcome = wait_card_bounded(
             60,
             |slice| {
                 // SAFETY: an event of ours.
                 let res = WaitSlice::from_win32(unsafe { WaitForSingleObject(event, 1_000) });
+                if res == WaitSlice::TimedOut && !fed_once && started.elapsed() >= CARD_WAIT_FEED_AFTER {
+                    fed_once = true;
+                    feed = crate::pipeline::card_wait_feeds();
+                    if feed.is_some() {
+                        tracing::warn!(
+                            what,
+                            most_s = CARD_WAIT_FEED_MOST.as_secs(),
+                            "card wait: not ended after 5 s; the title's watchdog is fed while it lasts"
+                        );
+                    }
+                }
                 if res == WaitSlice::TimedOut && slice == 9 && !warned {
                     warned = true;
                     // Where the card stands: what each queue finished and what was sent to it.
@@ -15096,6 +15120,9 @@ fn wait_card(event: HANDLE, what: &'static str) {
                 #[cfg(feature = "diagnostics")]
                 unfinished_flights();
                 tracing::warn!(what, secs = started.elapsed().as_secs(), "card wait: still not ended; the device is still present, waiting on");
+                if started.elapsed() >= CARD_WAIT_FEED_MOST && feed.take().is_some() {
+                    tracing::warn!(what, "card wait: the title's watchdog is no longer fed for it");
+                }
             }
         }
     }

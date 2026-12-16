@@ -1414,6 +1414,7 @@ fn feeder() {
                     && (queue_feeds()
                         || IN_WAIT.load(Ordering::Relaxed) != 0
                         || AT_PHASES.load(Ordering::Relaxed)
+                        || CARD_WAITS.load(Ordering::Relaxed) != 0
                         || feeds_always())
                 {
                     // SAFETY: the heartbeat of this build of the title
@@ -1443,6 +1444,38 @@ fn feeder() {
 
 /// Times the watchdog was fed ([`feeder`]).
 static FEEDS: AtomicU64 = AtomicU64::new(0);
+
+/// Waits for the card ([`card_wait_feeds`]) that feed the watchdog now ([`feeder`]).
+static CARD_WAITS: AtomicU64 = AtomicU64::new(0);
+
+/// The watchdog is fed while this lives ([`card_wait_feeds`]).
+pub(crate) struct CardWaitFeed(());
+
+impl Drop for CardWaitFeed {
+    fn drop(&mut self) {
+        CARD_WAITS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Feeds the title's watchdog while a wait for the card lasts (`host::wait_card`); `None`
+/// where its heartbeat is not known for this build.
+///
+/// The title's thread waits for a fence the relay signals once the card ends a
+/// submission; while the card is held up, the title stands still with no call of
+/// ours being slow. On an 8 GB card with its memory at the budget (6,969 MB of 7,177) one
+/// submission took 33 s and the card then went on (#1008: a present 33 s after the one
+/// before), and the watchdog had ended the run. A hung card is still reset by Windows at
+/// its GPU timeout (the removed device ends the run with its own report, which says where
+/// the card stood, in place of the watchdog's address), and `host::wait_card` feeds for a
+/// bounded time only.
+pub(crate) fn card_wait_feeds() -> Option<CardWaitFeed> {
+    if HEARTBEAT.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    CARD_WAITS.fetch_add(1, Ordering::Relaxed);
+    feeder();
+    Some(CardWaitFeed(()))
+}
 
 /// Whether the queue feeds the watchdog ([`feeder`]): while anything is
 /// queued or being made; after a `drawn` hold ([`hold_drawn`]) while the
