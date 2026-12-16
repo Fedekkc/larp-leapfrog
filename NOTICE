@@ -49,7 +49,11 @@ code came from:
   buffer views' mark in the table of strides on AMD cards, and the heap's
   buffer reads it guards, after lemonteaau's pull request #209 to larp-amd;
   and the skinning program's repeated count test folded on AMD cards, after
-  hodenbaer's pull request #1489 to it and LeagueRaINi's #1026 to larp-amd.
+  hodenbaer's pull request #1489 to it and LeagueRaINi's #1026 to larp-amd;
+  the console sampler's secondary level bias (CLANCY_SECOND_LOD_BIAS) goes
+  back to hodenbaer's pull request #1578 to it, through VIctory Bogdy below.
+  This credit was left out of the NOTICE of 1.9.0, 1.9.1 and 1.9.2 by
+  mistake; the work it names was in those versions.
 - Changes from larp's main (https://github.com/larpcity/larp, v1.4-rc.1),
   carried here: #6282 (an integrated GPU's pool budget by its memory budget,
   by ExzoTikStyle), #6164 (the sun shadow tile count replacement, by
