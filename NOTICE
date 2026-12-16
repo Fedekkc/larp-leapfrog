@@ -337,6 +337,11 @@ code came from:
   submission has run, and a released texture's waiting first copy goes
   before its host copy is retired (crates/clancy-gpu/src/copyback.rs and
   resource.rs); written anew, no code taken.
+- Idea from larp (https://git.larpcity.xyz/larpcity/larp), commit 2fb9b927
+  by ExzoTikStyle (#6856), GPL-3.0-or-later, in 1.9.5: a structure's
+  geometry with neither packed indices nor an index buffer counts no index,
+  and nothing is read at address 8 (apps/clancy/src/pieces.rs); written
+  anew, no code taken.
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
