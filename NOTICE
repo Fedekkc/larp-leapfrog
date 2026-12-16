@@ -143,6 +143,11 @@ code came from:
   29bf1873 by Doubao, GPL-3.0-or-later, in 1.9.4: the ray binning's two waterfall
   loops over the wave's bins are one WaveMatch a bin (shaders/replace
   6d7fe7745ab9c6d8).
+- ReVIctory (https://github.com/ReTerryDavis/ReVIctory), commit 330fd13 by
+  SovietBearz0r (after MiniXS #501), GPL-3.0-or-later, in 1.9.4: a game save
+  is written again, up to 8 times 290 ms apart, when Windows answers 5, 32 or
+  33 because another program holds a file (crates/clancy-hle/src/modules/
+  xgamesave.rs).
 - Tests for a card that stops in ray tracing, off by default, in 1.9.4:
   vodka-rdna (https://github.com/VGLALALA/vodka-rdna), commit 0ae437d by
   lalatarkas, after shadow9owo's larp-amd #873: the clamp of the ray-traced

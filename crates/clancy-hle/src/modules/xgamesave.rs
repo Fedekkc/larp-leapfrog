@@ -406,6 +406,54 @@ fn stage_kept(
     Ok(())
 }
 
+/// How many times a save is tried again, and the wait before each: at most 8 x 290 ms, 2.3 s,
+/// for a file a virus scanner, an indexer or a backup tool holds for a moment.
+const SAVE_RETRIES: u32 = 8;
+const SAVE_RETRY_MS: u64 = 290;
+
+/// Windows' errors of a file another program holds: 5 (access denied), 32 (sharing violation),
+/// 33 (lock violation). Any other error is not tried again.
+fn held_by_another(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// `op` run again, up to [`SAVE_RETRIES`] times after the first, while it fails with an error
+/// of [`held_by_another`]; `wait` is called with the pause before each new try.
+fn retried<T>(
+    mut op: impl FnMut() -> std::io::Result<T>,
+    mut wait: impl FnMut(std::time::Duration),
+    mut said: impl FnMut(&std::io::Error, u32),
+) -> std::io::Result<T> {
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Err(e) if attempt < SAVE_RETRIES && held_by_another(&e) => {
+                attempt += 1;
+                said(&e, attempt);
+                wait(std::time::Duration::from_millis(SAVE_RETRY_MS));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// [`commit`], tried again while a file is held by another program (see [`retried`]).
+fn commit_retried(
+    dir: &Path,
+    number: u64,
+    name: &str,
+    display: &str,
+    blobs: &[(&str, Source<'_>)],
+) -> std::io::Result<()> {
+    retried(
+        || commit(dir, number, name, display, blobs),
+        std::thread::sleep,
+        |e, attempt| {
+            tracing::warn!(dir = %dir.display(), error = %e, attempt, retries = SAVE_RETRIES, "game save: a file is held by another program; trying again");
+        },
+    )
+}
+
 /// Writes version `number` of the container in `dir` and commits it.
 fn commit(
     dir: &Path,
@@ -570,7 +618,7 @@ fn migrate(root: &Path, name: &str, old: &Path) -> Option<PathBuf> {
             .iter()
             .map(|(n, d)| (n.as_str(), Source::Data(d)))
             .collect();
-        commit(&dir, 1, name, &display, &sources).ok()?;
+        commit_retried(&dir, 1, name, &display, &sources).ok()?;
     }
     std::fs::remove_dir_all(old).ok()?;
     tracing::debug!(container = name, "game save: moved to the versioned layout");
@@ -733,7 +781,7 @@ impl Update {
         let display = self.display.as_deref();
         let display = display.or(current.as_ref().map(|v| v.display.as_str()));
         let Some(number) = current.as_ref().map_or(Some(1), |v| v.highest.checked_add(1)) else { return NO_ACCESS };
-        if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
+        if let Err(e) = commit_retried(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
             return io_error(&self.dir, &e);
         }
         // A game save committed: the weather fix counts them (`crate::weather`).
@@ -1568,4 +1616,51 @@ fn layout_writes_checked_size() {
     let out = layout(&[("a".to_string(), vec![7; 5])], 0).unwrap();
     assert_eq!(&out[8..12], &5u32.to_le_bytes());
     assert_eq!(reportable_size(u64::from(u32::MAX) + 2), None);
+}
+
+/// A save held for a moment by a scanner or an indexer (errors 5, 32, 33) is tried again, a
+/// bounded number of times; any other error, and a file held for good, end the save.
+#[cfg(test)]
+#[test]
+fn a_save_held_for_a_moment_is_tried_again_a_bounded_number_of_times() {
+    use std::io::Error;
+    use std::time::Duration;
+    for code in [5, 32, 33] {
+        let (mut tries, mut waited) = (0, Duration::ZERO);
+        let got = retried(
+            || {
+                tries += 1;
+                if tries <= 3 { Err(Error::from_raw_os_error(code)) } else { Ok(tries) }
+            },
+            |d| waited += d,
+            |_, _| {},
+        );
+        assert_eq!(got.unwrap(), 4, "error {code}");
+        assert_eq!(waited, Duration::from_millis(3 * SAVE_RETRY_MS));
+    }
+    // Held for good: the first try and 8 more, 2.32 s of waiting at most.
+    let (mut tries, mut waited) = (0, Duration::ZERO);
+    let got: std::io::Result<()> = retried(
+        || {
+            tries += 1;
+            Err(Error::from_raw_os_error(32))
+        },
+        |d| waited += d,
+        |_, _| {},
+    );
+    assert_eq!(got.unwrap_err().raw_os_error(), Some(32));
+    assert_eq!(tries, 1 + SAVE_RETRIES);
+    assert!(waited <= Duration::from_millis(2500), "{waited:?}");
+    // Another error: once.
+    let mut tries = 0;
+    let got: std::io::Result<()> = retried(
+        || {
+            tries += 1;
+            Err(Error::from_raw_os_error(112))
+        },
+        |_| panic!("no wait"),
+        |_, _| {},
+    );
+    assert_eq!(got.unwrap_err().raw_os_error(), Some(112));
+    assert_eq!(tries, 1);
 }
