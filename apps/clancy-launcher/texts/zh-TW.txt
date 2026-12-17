@@ -221,7 +221,7 @@ m_game_cloud = 此資料夾中的 game_scarlett_master.exe 是不在這台電腦
 m_game_empty = 此資料夾中的 game_scarlett_master.exe 大小為 {0}：遊戲沒有完整複製（複製或解壓縮中途中斷）。請重新複製遊戲資料夾。
 m_game_not_written = 無法寫入遊戲的設定檔：{0}。遊戲會使用原來的檔案啟動，因此這裡的選擇不會生效。可能是 Windows 在保護該資料夾（受控制資料夾存取或 OneDrive），或檔案為唯讀。請將 Clancy 資料夾移到例如 C:\\Games\\Clancy，或在 Windows 安全性中允許 Clancy Launcher。
 m_gpu_spoofed = 其他程式（通常是 OptiScaler，即 bin\\dxgi.dll）把你的顯示卡偽裝成 {0}。Clancy 使用 Windows 提供的名稱：{1}。要停止偽裝，請在 OptiScaler.ini 中關閉它（Dxgi = false）。
-m_gpu_unsupported = 你的顯示卡（{0}）無法執行此遊戲：它不支援遊戲畫面所需的網格著色器與重心座標（DirectX 12 Ultimate），因為遊戲是為 Xbox Series 製作的。任何設定或驅動程式都無法改變這一點。遊戲可在 NVIDIA GeForce GTX 16、RTX 20 或更新、AMD RX 6000 或更新、或 Intel Arc 顯示卡上執行。
+m_gpu_unsupported = 你的顯示卡（{0}）沒有回報此遊戲所需的功能：{1}。最常見的原因是顯示卡驅動程式太舊：請安裝 Intel、AMD 或 NVIDIA 的最新驅動程式，然後重新開啟啟動器。在有兩張顯示卡的電腦上，請在 Windows 設定 > 系統 > 顯示 > 圖形 中，把 clancy.exe 設為較快的那張。如果使用最新驅動程式仍是同樣的提示，則這張顯示卡無法執行此遊戲（遊戲是為 Xbox Series 製作的）：它需要網格著色器、重心座標和著色器模型 6.6（DirectX 12 Ultimate），NVIDIA GeForce GTX 16、RTX 20 或更新、AMD RX 6000 或更新、以及 Intel Arc 顯示卡在使用最新驅動程式時都具備。
 m_import_ask = 要匯入以下位置的存檔嗎：\n\n{0}\n（{1} 個存檔檔案，最新的來自 {2}）\n\n這裡現有的存檔會先複製到 backups 資料夾，之後可以透過「匯入」還原。
 m_import_done = 存檔已匯入。照常啟動遊戲並讀取你的進度。
 m_import_failed = 無法匯入存檔（{0}）。你的存檔備份在 {1}。

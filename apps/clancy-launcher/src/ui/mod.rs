@@ -1132,8 +1132,8 @@ impl App {
         // A card without what the game's pipelines need: said plainly, rather than the game
         // closing at once with no word.
         if from == 0 && self.hw.as_ref().is_some_and(|h| h.unsupported) {
-            let gpu = self.hw.as_ref().map_or_else(String::new, |h| h.gpu.clone());
-            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu]), Kind::Error);
+            let (gpu, detail) = self.hw.as_ref().map_or_else(Default::default, |h| (h.gpu.clone(), h.refusal_detail()));
+            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu, &detail]), Kind::Error);
             return;
         }
         if from == 0 {

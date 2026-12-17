@@ -2572,6 +2572,15 @@ fn memory_is_unified(device: &ID3D12Device) -> Option<bool> {
 /// (`D3D12_OPTIONS7.MeshShaderTier` and `D3D12_FEATURE_SHADER_MODEL`), `None`
 /// if a required query fails.
 pub(crate) fn mesh_shaders_supported(device: &ID3D12Device) -> Option<bool> {
+    if mesh_shader_tier(device)? == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0 {
+        return Some(false);
+    }
+    shader_model_6_6(device)
+}
+
+/// The device's mesh shader tier (`D3D12_OPTIONS7.MeshShaderTier`: 0 none, 10 tier 1), `None`
+/// if the query fails.
+pub(crate) fn mesh_shader_tier(device: &ID3D12Device) -> Option<i32> {
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
     // SAFETY: a plain query into a struct of its size.
     unsafe {
@@ -2582,9 +2591,12 @@ pub(crate) fn mesh_shaders_supported(device: &ID3D12Device) -> Option<bool> {
         )
     }
     .ok()?;
-    if options.MeshShaderTier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED {
-        return Some(false);
-    }
+    Some(options.MeshShaderTier.0)
+}
+
+/// Whether the device and the runtime offer shader model 6.6 (the translated pipelines' dynamic
+/// resources need it), `None` if the query fails.
+pub(crate) fn shader_model_6_6(device: &ID3D12Device) -> Option<bool> {
     let mut model = D3D12_FEATURE_DATA_SHADER_MODEL {
         HighestShaderModel: D3D_SHADER_MODEL_6_6,
     };
@@ -2597,6 +2609,108 @@ pub(crate) fn mesh_shaders_supported(device: &ID3D12Device) -> Option<bool> {
         )
     };
     asked.is_ok().then_some(model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0)
+}
+
+/// What the checks behind a card's refusal found, each as the device answered (`None`: the query
+/// failed): for `clancy adapter`, which the launcher's message for a refused card is made from,
+/// and for the refusal a run stops with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardCaps {
+    /// `D3D12_OPTIONS3.BarycentricsSupported`.
+    pub barycentrics: Option<bool>,
+    /// `D3D12_OPTIONS7.MeshShaderTier` (0 none, 10 tier 1).
+    pub mesh_tier: Option<i32>,
+    /// Whether shader model 6.6 is offered.
+    pub shader_model_6_6: Option<bool>,
+    /// The highest shader model offered, as "6.x".
+    pub shader_model: Option<String>,
+    /// The graphics driver's version as DXGI gives it ("31.0.101.5186").
+    pub driver: Option<String>,
+}
+
+impl CardCaps {
+    /// What `device` says now.
+    pub(crate) fn of(device: &ID3D12Device) -> CardCaps {
+        CardCaps {
+            barycentrics: barycentrics_supported(device),
+            mesh_tier: mesh_shader_tier(device),
+            shader_model_6_6: shader_model_6_6(device),
+            shader_model: highest_shader_model(device),
+            driver: driver_text_of(device),
+        }
+    }
+
+    /// Whether the card has mesh shaders at shader model 6.6, as [`mesh_shaders_supported`]
+    /// answers it: no tier is no; with a tier, the shader model decides.
+    fn mesh_shaders(&self) -> Option<bool> {
+        match self.mesh_tier {
+            Some(tier) if tier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0 => Some(false),
+            Some(_) => self.shader_model_6_6,
+            None => None,
+        }
+    }
+
+    /// Whether the card draws what the game needs: `None` where a query failed and no other said
+    /// no (the run goes on then).
+    pub fn draws(&self) -> Option<bool> {
+        match (self.barycentrics, self.mesh_shaders()) {
+            (Some(b), Some(m)) => Some(b && m),
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The checks that said no, by their names in `clancy adapter`'s line: `barycentrics`,
+    /// `mesh_tier` (no mesh shaders) and `shader_model` (below 6.6, with mesh shaders there).
+    pub fn missing(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if self.barycentrics == Some(false) {
+            missing.push("barycentrics");
+        }
+        if self.mesh_tier == Some(D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0) {
+            missing.push("mesh_tier");
+        } else if self.mesh_tier.is_some() && self.shader_model_6_6 == Some(false) {
+            missing.push("shader_model");
+        }
+        missing
+    }
+
+    /// The answers in words, for the line of a refusal.
+    pub fn said(&self) -> String {
+        let yes_no = |answer: Option<bool>| cap_word(answer);
+        let tier = match self.mesh_tier {
+            Some(tier) if tier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0 => "none".to_owned(),
+            Some(tier) => (tier / 10).to_string(),
+            None => "unknown".to_owned(),
+        };
+        format!(
+            "SV_Barycentrics {}, mesh shader tier {tier}, shader model {} (6.6 needed: {}), driver {}",
+            yes_no(self.barycentrics),
+            self.shader_model.as_deref().unwrap_or("unknown"),
+            yes_no(self.shader_model_6_6),
+            self.driver.as_deref().unwrap_or("not given by the system"),
+        )
+    }
+}
+
+/// The version of a driver as DXGI's `CheckInterfaceSupport` gives it, four parts.
+fn driver_version_text(v: u64) -> String {
+    let part = |shift: u32| (v >> shift) & 0xffff;
+    format!("{}.{}.{}.{}", part(48), part(32), part(16), part(0))
+}
+
+/// The version of the user-mode driver of `device`'s adapter, `None` if DXGI does not tell it.
+fn driver_text_of(device: &ID3D12Device) -> Option<String> {
+    // SAFETY: plain factory and adapter queries.
+    let version = unsafe {
+        CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
+            .ok()?
+            .EnumAdapterByLuid::<IDXGIAdapter1>(device.GetAdapterLuid())
+            .ok()?
+            .CheckInterfaceSupport(&IDXGIDevice::IID)
+            .ok()?
+    };
+    Some(driver_version_text(version as u64))
 }
 
 /// Asks the device for one `D3D12_FEATURE_DATA_*` struct; `None` if the
@@ -2751,10 +2865,10 @@ fn require_shader_caps(device: &ID3D12Device) -> Result<(), String> {
         RequiredShaderCaps::Refused {
             missing_barycentrics,
             missing_mesh_shaders,
-        } => Err(shader_caps_refusal(
-            missing_barycentrics,
-            missing_mesh_shaders,
-            on_wine(),
+        } => Err(format!(
+            "{} What the card said: {}.",
+            shader_caps_refusal(missing_barycentrics, missing_mesh_shaders, on_wine()),
+            CardCaps::of(device).said()
         )),
     }
 }
@@ -2866,6 +2980,57 @@ fn required_shader_caps_covers_all_probe_combinations() {
             mesh_shaders_unknown: true,
         }
     );
+}
+
+#[cfg(test)]
+#[test]
+fn a_refused_card_says_which_check_failed_and_its_driver() {
+    let caps = |b, tier, sm66, sm: &str| CardCaps {
+        barycentrics: b,
+        mesh_tier: tier,
+        shader_model_6_6: sm66,
+        shader_model: Some(sm.to_owned()),
+        driver: Some("31.0.101.5186".to_owned()),
+    };
+    let all = caps(Some(true), Some(10), Some(true), "6.7");
+    assert_eq!((all.draws(), all.missing()), (Some(true), Vec::<&str>::new()));
+    // Mesh shaders there, the shader model below 6.6 (an old driver's): that one is named.
+    let old = caps(Some(true), Some(10), Some(false), "6.5");
+    assert_eq!((old.draws(), old.missing()), (Some(false), vec!["shader_model"]));
+    assert!(old.said().contains("shader model 6.5 (6.6 needed: no)"), "{}", old.said());
+    assert!(old.said().contains("mesh shader tier 1") && old.said().contains("driver 31.0.101.5186"), "{}", old.said());
+    // No mesh shaders: the shader model is not blamed on top of it.
+    let none = caps(Some(true), Some(0), Some(false), "6.5");
+    assert_eq!((none.draws(), none.missing()), (Some(false), vec!["mesh_tier"]));
+    assert!(none.said().contains("mesh shader tier none"), "{}", none.said());
+    // No barycentrics, alone and with the others.
+    assert_eq!(caps(Some(false), Some(10), Some(true), "6.6").missing(), vec!["barycentrics"]);
+    assert_eq!(caps(Some(false), Some(0), Some(true), "6.6").missing(), vec!["barycentrics", "mesh_tier"]);
+    // A query that failed is no refusal, here as in the run.
+    let unknown = CardCaps { barycentrics: None, ..all.clone() };
+    assert_eq!((unknown.draws(), unknown.missing()), (None, Vec::<&str>::new()));
+    assert!(CardCaps::default().said().contains("driver not given by the system"));
+    // The verdict is the run's (`required_shader_caps`), whatever the answers.
+    for b in [None, Some(true), Some(false)] {
+        for tier in [None, Some(0), Some(10)] {
+            for sm in [None, Some(true), Some(false)] {
+                let c = caps(b, tier, sm, "6.6");
+                let verdict = match required_shader_caps(c.barycentrics, c.mesh_shaders()) {
+                    RequiredShaderCaps::Supported => Some(true),
+                    RequiredShaderCaps::Unknown { .. } => None,
+                    RequiredShaderCaps::Refused { .. } => Some(false),
+                };
+                assert_eq!(c.draws(), verdict, "{c:?}");
+                assert_eq!(c.draws() == Some(false), !c.missing().is_empty(), "{c:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_driver_version_is_its_four_parts() {
+    assert_eq!(driver_version_text(0x0020_0000_000f_23b8), "32.0.15.9144");
 }
 
 #[cfg(test)]
@@ -3537,8 +3702,7 @@ fn create() -> windows::core::Result<Host> {
 fn card_line(name: &str, vendor: u32, device: u32, driver: Option<u64>, own_mb: u64, budget_mb: Option<u64>) -> String {
     let driver = match driver {
         Some(v) => {
-            let part = |shift: u32| (v >> shift) & 0xffff;
-            let mut text = format!("driver {}.{}.{}.{}", part(48), part(32), part(16), part(0));
+            let mut text = format!("driver {}", driver_version_text(v));
             if vendor == 0x10de {
                 let public = Host::nvidia_driver_version_from_umd(v);
                 text.push_str(&format!(" (NVIDIA {}.{:02})", public / 100, public % 100));
@@ -3624,9 +3788,11 @@ unsafe fn create_host_device() -> windows::core::Result<ID3D12Device> {
 /// layer can use. Last, whether the card draws what the game's translated pipelines need
 /// (`SV_Barycentrics` and mesh shaders at shader model 6.6; `None` if a query failed): a card
 /// without them (GeForce GTX 10 and older, Radeon RX 5000 and older) cannot run the game. And
-/// whether the layer uses opacity micromaps on it by itself ([`crate::rt_hw::omm_on`]).
+/// whether the layer uses opacity micromaps on it by itself ([`crate::rt_hw::omm_on`]). The
+/// answers of those checks come whole ([`CardCaps`]: which said no, the shader model, the
+/// driver), for the launcher to say what a refused card lacks.
 #[allow(clippy::type_complexity)]
-pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, Option<bool>, bool)> {
+pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, CardCaps, bool)> {
     // SAFETY: device creation and plain queries; the device is dropped here.
     let (device, desc) = unsafe { select_host_adapter() }.ok()?;
     let desc = match desc {
@@ -3659,13 +3825,9 @@ pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, Opt
     // that cannot have one is small without asking Vulkan.
     let lacks = crate::bar::card_lacks_bar(desc.VendorId, desc.DeviceId);
     let bar = if lacks { Some(false) } else { crate::bar::large_bar(desc.VendorId, desc.DeviceId) };
-    let draws = match (barycentrics_supported(&device), mesh_shaders_supported(&device)) {
-        (Some(b), Some(m)) => Some(b && m),
-        (Some(false), _) | (_, Some(false)) => Some(false),
-        _ => None,
-    };
+    let caps = CardCaps::of(&device);
     let omm = crate::rt_hw::omm_on(&device, desc.VendorId, desc.DeviceId);
-    Some((String::from_utf16_lossy(&desc.Description[..end]), desc.DedicatedVideoMemory as u64, desc.VendorId, maps, bar, lacks, draws, omm))
+    Some((String::from_utf16_lossy(&desc.Description[..end]), desc.DedicatedVideoMemory as u64, desc.VendorId, maps, bar, lacks, caps, omm))
 }
 
 /// [`create_host_device`]'s choice: the device and, where the enumeration
