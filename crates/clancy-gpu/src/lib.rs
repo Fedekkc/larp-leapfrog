@@ -135,6 +135,8 @@ mod forkh1;
 mod forkstream;
 /// [fork] The budget guard: the card's use kept under the system's budget less a margin before VidMM demotes (`CLANCY_FORK_BUDGET_GUARD=1`, docs/GUARD.md).
 mod forkguard;
+/// [fork] The purge: a short window of every safe lever at its most, on a key or when VidMM demotes (`CLANCY_FORK_PURGE=1`, docs/PURGE.md).
+mod forkpurge;
 pub mod resource;
 pub mod root;
 pub mod rootsize;

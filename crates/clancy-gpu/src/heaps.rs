@@ -446,7 +446,10 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     // read every frame, and LOW made them the system's first pick to move off the card. Without
     // it, `CLANCY_FORK_TILES_PRIO` (`crate::forkstream::tiles_priority`; `None`: the system's
     // NORMAL, no call); upstream's LOW by default.
-    let priority = if matches!(kind, Kind::Card | Kind::CardLong) || (kind == Kind::CardTiles && crate::forkfree::hot()) {
+    // [fork] After a purge raised the tiles heaps (`crate::forkpurge::tiles_high`), new ones too.
+    let priority = if matches!(kind, Kind::Card | Kind::CardLong)
+        || (kind == Kind::CardTiles && (crate::forkfree::hot() || crate::forkpurge::tiles_high()))
+    {
         Some(crate::residency::Priority::Critical)
     } else if kind == Kind::CardTiles {
         crate::forkstream::tiles_priority()
@@ -840,6 +843,15 @@ pub(crate) fn card_kinds() -> [(u64, u64); 2] {
         let heaps = pools[k as usize].heaps.iter().flatten();
         heaps.fold((0, 0), |(n, free), h| (n + 1, free + h.free_bytes))
     })
+}
+
+/// [fork] The tiles heaps held now ([`Kind::CardTiles`]: reserved buffers' tiles, ray
+/// tracing's structures, the positions' pool, streamed geometry) and their bytes, for the purge
+/// (`crate::forkpurge`) to give them HIGH residency priority; clones taken under the pools' lock,
+/// the call made outside it.
+pub(crate) fn fork_tiles_heaps() -> Vec<(ID3D12Heap, u64)> {
+    let pools = pools();
+    pools[Kind::CardTiles as usize].heaps.iter().flatten().map(|h| (h.heap.clone(), h.size)).collect()
 }
 
 /// [fork] Heaps of [`Kind::CardLong`] released since the start.

@@ -119,6 +119,8 @@ impl Cap {
 
 /// The title's present (`crate::queue`), before anything of it runs.
 pub(crate) fn presented() {
+    // [2.7.0] The purge's key (`crate::forkpurge`, `CLANCY_FORK_PURGE=1`): read at most every 50 ms.
+    crate::forkpurge::presented();
     let Some(fps) = pause_cap() else { return };
     static CAP: Mutex<Option<Cap>> = Mutex::new(None);
     let drawn = crate::draw::drawn();
@@ -261,6 +263,8 @@ fn process() -> [u64; 3] {
 pub(crate) fn second(secs: f64, frames: f64, gpu_ms: f64, draws: f64) {
     // [fork] For the budget guard (`crate::forkguard`): whether this second drew the world.
     IN_WORLD.store(draws >= WORLD_DRAWS, Relaxed);
+    // [2.7.0] The purge (`crate::forkpurge`): its seconds, a press or the automatic trigger, its reports.
+    crate::forkpurge::second(secs, frames, draws);
     if !probe_on() {
         return;
     }
@@ -314,7 +318,9 @@ pub(crate) fn second(secs: f64, frames: f64, gpu_ms: f64, draws: f64) {
     let h1 = crate::forkh1::probe_part(frames);
     // [fork] The budget guard's state and what each lever gave back (empty while it is off).
     let guard = crate::forkguard::probe_part();
-    tracing::info!("{text}; {h1}{guard}");
+    // [2.7.0] The purge's count (empty while it is off).
+    let purge = crate::forkpurge::probe_part();
+    tracing::info!("{text}; {h1}{guard}{purge}");
 }
 
 #[cfg(test)]

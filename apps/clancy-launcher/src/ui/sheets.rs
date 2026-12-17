@@ -327,6 +327,10 @@ impl App {
             // [2.6.0] The budget guard (`CLANCY_FORK_BUDGET_GUARD`, docs/GUARD.md): off by default.
             let guard = self.env_toggle_row(ui, "CLANCY_FORK_BUDGET_GUARD", "lf_guard", "lf_guard_note", has);
             self.env_choice_row(ui, "CLANCY_FORK_BUDGET_GUARD_MARGIN_MB", "lf_guard_margin", "lf_guard_margin_note", &["256", "384", "512"], has && guard);
+            // [2.7.0] The purge (`CLANCY_FORK_PURGE`, docs/PURGE.md): off by default; its key and the automatic trigger.
+            let purge = self.env_toggle_row(ui, "CLANCY_FORK_PURGE", "lf_purge", "lf_purge_note", has);
+            self.env_choice_row(ui, "CLANCY_FORK_PURGE_KEY", "lf_purge_key", "lf_purge_key_note", &["ctrl+f12", "ctrl+f11", "alt+f12", "pause"], has && purge);
+            self.env_toggle_row(ui, "CLANCY_FORK_PURGE_AUTO", "lf_purge_auto", "lf_purge_auto_note", has && purge);
             self.picker_row(ui, "texture_detail", "texture", "texture_note", true);
             self.picker_row(ui, "stream_budget", "budget", "budget_note", true);
             self.picker_row(ui, "texture_upgrades", "upgrades", "upgrades_note", true);

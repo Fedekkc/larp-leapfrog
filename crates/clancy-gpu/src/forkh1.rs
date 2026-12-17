@@ -626,6 +626,18 @@ pub(crate) mod vidmm {
         })
     }
 
+    /// [fork] The purge's figures now (`crate::forkpurge`, at a purge and its reports): the
+    /// process's local group and the bytes of ours in the PC's segments (the aperture ones), as
+    /// the probe's `segment N (aperture): ours` says them; `None` without an adapter.
+    pub(crate) fn purge_now() -> Option<(Option<Group>, u64)> {
+        let luid = crate::host::host_if_initialized().and_then(|h| h.adapter_luid())?;
+        let mut slot = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let st = slot.get_or_insert_with(|| State { said: [false; 4], last: None, process: open_self() });
+        let r = read(luid, st.process, &mut st.said);
+        let pc = r.segments.iter().filter(|s| s.aperture).map(|s| s.committed).fold(0u64, u64::saturating_add);
+        Some((r.local, pc))
+    }
+
     /// A handle of our own process the kernel's process queries take (kept for the run).
     fn open_self() -> usize {
         use windows_sys::Win32::System::Threading::{

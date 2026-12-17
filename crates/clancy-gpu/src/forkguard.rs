@@ -274,22 +274,23 @@ static COMPACTED: AtomicU64 = AtomicU64::new(0);
 
 /// The streaming pressure's floor (0: none; `crate::cardmem::band_drop`).
 pub(crate) fn pressure_floor() -> u32 {
-    FLOOR.load(Relaxed)
+    // [2.7.0] The purge's window (`crate::forkpurge`, `CLANCY_FORK_PURGE=1`): the pressure's last level.
+    FLOOR.load(Relaxed).max(crate::forkpurge::floor())
 }
 
 /// Whether the kept mip textures go (`crate::mips` `Store::trim`).
 pub(crate) fn shed_caches() -> bool {
-    CACHES.load(Relaxed)
+    CACHES.load(Relaxed) || crate::forkpurge::active()
 }
 
 /// Whether the quiet spare card heaps go now (`crate::heaps::let_go_quiet_spares`).
 pub(crate) fn let_go_spares() -> bool {
-    CACHES.load(Relaxed)
+    CACHES.load(Relaxed) || crate::forkpurge::active()
 }
 
 /// Whether the streamed textures' heaps are compacted as past the target (`crate::mips`).
 pub(crate) fn compact() -> bool {
-    CACHES.load(Relaxed)
+    CACHES.load(Relaxed) || crate::forkpurge::active()
 }
 
 /// Kept mip textures' bytes let go for the guard (`crate::mips` `Store::trim`).
