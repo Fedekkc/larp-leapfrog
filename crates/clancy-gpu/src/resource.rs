@@ -1406,6 +1406,10 @@ pub(crate) struct HostTexture {
     /// Placed in the alias pool's heap (`crate::poolheap::in_heap`): its
     /// memory may hold what another member wrote ([`HostTexture::pooled`]).
     pooled: bool,
+    /// A title texture at an address in the alias pool that the title gave a
+    /// clear value, made with memory of its own
+    /// ([`HostTexture::committed_pool_target`]).
+    committed_pool_target: bool,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -1867,6 +1871,8 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         let mut host = HostTexture::new(texture, layout);
         host.filled = fills(&r.desc);
         host.pooled = crate::poolheap::in_heap(&host.texture);
+        host.committed_pool_target =
+            !host.pooled && r.host.clear.is_some() && at != 0 && crate::regions::pool_range_of(at).is_some();
         if !casts.is_empty() {
             use crate::formatviews::{N, add};
             add(N::Made, 1);
@@ -2174,6 +2180,7 @@ impl HostTexture {
             cast_viewed: std::sync::atomic::AtomicBool::new(false),
             rest: None,
             pooled: false,
+            committed_pool_target: false,
         }
     }
 
@@ -2202,6 +2209,16 @@ impl HostTexture {
     /// gives a texture zeros where the title reads it unwritten).
     pub(crate) fn pooled(&self) -> bool {
         self.pooled
+    }
+
+    /// Whether it is a title texture of the alias pool with a clear value
+    /// that has memory of its own (not placed in the pool's heap: sharing
+    /// off, or a member made past the layout): what the title last wrote to
+    /// it is there until it is written, where on the console a discard
+    /// left it reading as cleared (`crate::barriers`, with
+    /// `CLANCY_POOL_ZEROS_COMMITTED`).
+    pub(crate) fn committed_pool_target(&self) -> bool {
+        self.committed_pool_target
     }
 
     /// The state it rests in, if it is a texture of the layer's own
