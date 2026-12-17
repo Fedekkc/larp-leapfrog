@@ -21613,7 +21613,8 @@ pub(crate) mod pix_test_support {
             *log.ops.lock().unwrap(),
             vec![
                 MockListPixOp::BeginEvent("Frame".to_owned()),
-                MockListPixOp::SetMarker("Checkpoint".to_owned()),
+                // With device-removed data on (the default) the marker says it is the title's.
+                MockListPixOp::SetMarker(if dred_on() { "pix: Checkpoint" } else { "Checkpoint" }.to_owned()),
                 MockListPixOp::BeginEvent("GBuffer".to_owned()),
                 MockListPixOp::BeginEvent("Opaque".to_owned()),
                 MockListPixOp::EndEvent,
