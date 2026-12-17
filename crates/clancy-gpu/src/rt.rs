@@ -1592,12 +1592,15 @@ fn skip_unbuilt() -> bool {
 /// ([`rt_hold_frames_for`]).
 const RT_HOLD_FRAMES_AMD: u64 = 60;
 
-/// The frames traces are held for once the world is entered ([`rt_held`]): `CLANCY_RT_HOLD_FRAMES` (`0` none) on any card; unset, 60 on an AMD card, none
-/// on the others.
+/// The frames traces are held for once the world is entered ([`rt_held`]): as many as
+/// `CLANCY_RT_HOLD_FRAMES` says on any card (`0` none); another word asks for 60 on an AMD
+/// card; unset, none. Held by default in 1.9.4 and 1.9.5: the dropped traces left the
+/// ray-traced light's buffers unwritten, so the first picture after a load showed coloured
+/// grain, and a card that was removed with them dropped was removed at the first real trace
+/// all the same (a player's RX 6600 on 1.9.5, 0.2 s after it).
 fn rt_hold_frames_for(amd: bool, asked: Option<&str>) -> u64 {
-    match asked.map(str::trim).and_then(|v| v.parse::<u64>().ok()) {
-        Some(frames) => frames,
-        None if amd => RT_HOLD_FRAMES_AMD,
+    match asked.map(str::trim) {
+        Some(word) => word.parse::<u64>().unwrap_or(if amd { RT_HOLD_FRAMES_AMD } else { 0 }),
         None => 0,
     }
 }
@@ -1610,14 +1613,11 @@ fn rt_hold_step(start: &AtomicU64, now: u64, frames: u64) -> (bool, bool) {
     (now.saturating_sub(start.load(Ordering::Relaxed)) < frames, starts)
 }
 
-/// Whether a dispatch that traces rays is dropped now: on AMD cards, in the first 60 of the
-/// title's frames that trace once the world is entered — the device was seen removed
-/// (0x887A0006) there on RX 6000, 7000 and 9000 cards, the structures being built for the
-/// first time; what is not traced in those frames is about a second of ray-traced light and
-/// shadow. Once a run: held again after a pause, the map or a loading screen (1.9.4), the
-/// dropped traces left the ray-traced light's buffers unwritten, and the title's temporal
-/// accumulation kept what they held as coloured grain over the whole picture. Other cards are
-/// not held. `CLANCY_RT_HOLD_FRAMES` says the frames on any card (`0` none).
+/// Whether a dispatch that traces rays is dropped now: only with `CLANCY_RT_HOLD_FRAMES`
+/// ([`rt_hold_frames_for`]), in that many of the title's first frames that trace once the
+/// world is entered, once a run. Dropped traces leave the ray-traced light's buffers
+/// unwritten, which the title's temporal accumulation shows as coloured grain, so nothing is
+/// held by default.
 fn rt_held() -> bool {
     static FRAMES: OnceLock<u64> = OnceLock::new();
     let frames = *FRAMES.get_or_init(|| {
@@ -1652,7 +1652,7 @@ fn rt_held() -> bool {
 
 #[test]
 fn rt_hold_frames_by_card_and_switch() {
-    assert_eq!(rt_hold_frames_for(true, None), 60);
+    assert_eq!(rt_hold_frames_for(true, None), 0);
     assert_eq!(rt_hold_frames_for(false, None), 0);
     assert_eq!(rt_hold_frames_for(true, Some(" 0 ")), 0);
     assert_eq!(rt_hold_frames_for(false, Some("90")), 90);
