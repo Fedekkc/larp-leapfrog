@@ -781,6 +781,18 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
     if no_live_quads().takes(live_quads_host(), by_hash::hash(c)) && !structure::live_quad_sources(p).is_empty() {
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
+    // A program `CLANCY_AMD_KILLS_GO_ON` names on an AMD host: every lane goes on past the
+    // kills ([`lower::with_kills_going_on`]); as with the first form, one that does not
+    // translate so has its killed lanes leave at the kill.
+    if kills_go_on_asked(c) && !structure::live_quad_sources(p).is_empty() {
+        return match lower::with_kills_going_on(|| translate_structured(c, native, p)) {
+            Err(e) => {
+                FELL_BACK.with(|f| f.set(Some(e)));
+                structure::without_live_quads(|| translate_structured(c, native, p))
+            }
+            r => r,
+        };
+    }
     match translate_structured(c, native, p) {
         Err(e) if !structure::live_quad_sources(p).is_empty() => {
             FELL_BACK.with(|f| f.set(Some(e)));
@@ -788,6 +800,19 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
         }
         r => r,
     }
+}
+
+/// Whether `CLANCY_AMD_KILLS_GO_ON` names the program of `c` on this host: [`translate`] has
+/// every lane of its pixel program go on past the kills (for tools that emit programs
+/// themselves, with [`with_kills_going_on`]).
+pub fn kills_go_on_asked(c: &Container) -> bool {
+    by_hash::amd_fix_of(by_hash::AmdFix::KillsGoOn, by_hash::hash(c))
+}
+
+/// Runs `f` with every lane of a pixel program going on past its kills, as [`translate`] does
+/// for a program [`kills_go_on_asked`] names.
+pub fn with_kills_going_on<R>(f: impl FnOnce() -> R) -> R {
+    lower::with_kills_going_on(f)
 }
 
 thread_local! {

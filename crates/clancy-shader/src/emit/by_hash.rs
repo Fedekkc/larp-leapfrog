@@ -518,6 +518,118 @@ pub(super) fn hash(c: &Container) -> u64 {
     u64::from_be_bytes(h.as_bytes()[..8].try_into().expect("8 bytes"))
 }
 
+/// A form an AMD host gives single programs only when a switch names them, to compare in the
+/// title against the form every other program keeps (each switch: program hashes of 16 hex
+/// digits, `0x` allowed, separated by commas; unset or with no hash in it, no program). The
+/// switches are not among the host's settings (`key::host_settings`): a program's own key holds
+/// the forms asked for it ([`rules_for`]), so naming a program translates that program alone
+/// again and leaves every other program's key as it was. No other host reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AmdFix {
+    /// `CLANCY_AMD_PLAIN_HEAP_INDEX`: heap indices without the non-uniform mark are used as the
+    /// program gives them, as on every other host, not read as the first lane's
+    /// (`lower::heap_first_lane`, `WaveReadLaneFirst`). D3D gives that read's result in a helper
+    /// lane no defined value, and none at all where only helper lanes run (a branch on the
+    /// interpolants that only lanes outside the primitive take): there the view a helper lane
+    /// reads, and with it what its quad's derivatives take from it, is not the program's.
+    PlainHeapIndex,
+    /// `CLANCY_AMD_CLAMP_HDR`: `CLANCY_CLAMP_HDR`'s scrub (NaN to 0, ±60,000 at the pixel
+    /// program's colour exports, as on NVIDIA hosts) for the named programs alone.
+    ClampHdr,
+    /// `CLANCY_AMD_KILLS_GO_ON`: every lane of the pixel program goes on past its kills
+    /// (`lower::with_kills_going_on`): no lane asks its quad whether a lane of it is live
+    /// (`isHelperLane` and quad reads) and none leaves at a kill; the killed ones run on to the
+    /// export, which discards them.
+    KillsGoOn,
+}
+
+impl AmdFix {
+    pub(crate) const ALL: [AmdFix; 3] = [AmdFix::PlainHeapIndex, AmdFix::ClampHdr, AmdFix::KillsGoOn];
+
+    /// The switch that names the programs.
+    pub(crate) fn switch(self) -> &'static str {
+        match self {
+            AmdFix::PlainHeapIndex => "CLANCY_AMD_PLAIN_HEAP_INDEX",
+            AmdFix::ClampHdr => "CLANCY_AMD_CLAMP_HDR",
+            AmdFix::KillsGoOn => "CLANCY_AMD_KILLS_GO_ON",
+        }
+    }
+
+    /// The fix's bit in [`amd_fixes_of`].
+    pub(crate) fn bit(self) -> u64 {
+        match self {
+            AmdFix::PlainHeapIndex => 1,
+            AmdFix::ClampHdr => 2,
+            AmdFix::KillsGoOn => 4,
+        }
+    }
+
+    /// The programs the switch names, in order (read once).
+    fn programs(self) -> &'static [u64] {
+        static READ: [std::sync::OnceLock<Vec<u64>>; 3] =
+            [std::sync::OnceLock::new(), std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+        let at = AmdFix::ALL.iter().position(|&f| f == self).expect("listed");
+        READ[at].get_or_init(|| parse_programs(std::env::var(self.switch()).ok().as_deref()))
+    }
+}
+
+/// The program hashes of a switch's value, in order and each once; what is not a hash of 16 hex
+/// digits (`0x` allowed) is passed over.
+fn parse_programs(value: Option<&str>) -> Vec<u64> {
+    let mut out: Vec<u64> = value
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter_map(|t| {
+            let digits = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t);
+            (digits.len() == 16).then(|| u64::from_str_radix(digits, 16).ok()).flatten()
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: the [`amd_fixes_of`] bits every program gets, whatever the
+    /// host and the switches say.
+    static TEST_AMD_FIXES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Makes [`amd_fixes_of`] give `bits` for every program on this thread (None: by the host and
+/// the switches again); returns what held before.
+#[cfg(test)]
+pub(crate) fn set_test_amd_fixes(bits: Option<u64>) -> Option<u64> {
+    TEST_AMD_FIXES.replace(bits)
+}
+
+/// The [`AmdFix`]es the switches ask for the program `h` on this host, as bits: none on a host
+/// that is not AMD's, and none for a program no switch names.
+fn amd_fixes_of(h: u64) -> u64 {
+    #[cfg(test)]
+    if let Some(bits) = TEST_AMD_FIXES.get() {
+        return bits;
+    }
+    if h == 0 || !super::lower::host_is_amd() {
+        return 0;
+    }
+    AmdFix::ALL
+        .iter()
+        .filter(|f| f.programs().binary_search(&h).is_ok())
+        .fold(0, |bits, f| bits | f.bit())
+}
+
+/// Whether `fix` is asked for the program `h` on this host.
+pub(crate) fn amd_fix_of(fix: AmdFix, h: u64) -> bool {
+    amd_fixes_of(h) & fix.bit() != 0
+}
+
+/// Whether `fix` is asked for the program being emitted on this thread ([`current_hash`]).
+pub(crate) fn amd_fix(fix: AmdFix) -> bool {
+    amd_fix_of(fix, current_hash())
+}
+
 /// The rule for the program in `c`, if it has one.
 pub(super) fn rule(c: &Container) -> Option<Rule> {
     rule_of(hash(c))
@@ -868,6 +980,13 @@ fn rules_digest_with_scoped(
     if features.backward_branch || has_site {
         push_tag!(17);
         f.bytes(scoped_counted);
+        any = true;
+    }
+    // the forms a switch asks for this one program on an AMD host ([`AmdFix`])
+    let fixes = amd_fixes_of(h);
+    if fixes != 0 {
+        push_tag!(18);
+        f.u64(fixes);
         any = true;
     }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
@@ -1323,5 +1442,63 @@ mod tests {
             }
         }
         rows.clear();
+    }
+
+    /// A switch of [`AmdFix`] names programs by 16 hex digits, `0x` allowed, in any order and
+    /// case; anything else in it is passed over, and unset or empty it names none.
+    #[test]
+    fn amd_fix_switches_read_program_hashes() {
+        assert!(parse_programs(None).is_empty());
+        assert!(parse_programs(Some("")).is_empty());
+        assert!(parse_programs(Some("all")).is_empty());
+        assert!(parse_programs(Some("3f1c61d9")).is_empty());
+        assert_eq!(
+            parse_programs(Some(" 3F1C61D954B46F31 , 0x0000000000000001,junk,3f1c61d954b46f31")),
+            vec![1, 0x3f1c_61d9_54b4_6f31]
+        );
+    }
+
+    /// The fixes a switch asks for a program reach that program's digest (tag 18), each its
+    /// own, and no other program's: with none asked, every digest is as before.
+    #[test]
+    fn amd_fixes_key_the_program_they_are_asked_for() {
+        const UNLISTED: u64 = 0xDEAD_BEEF_CAFE_0003;
+        let before = set_test_amd_fixes(Some(0));
+        let mut tags = Vec::new();
+        // (no program: every scoped source counts, so the digest is not NO_RULES)
+        let plain = rules_digest(UNLISTED, None, Rules::default(), false, Some(&mut tags));
+        assert!(!tags.contains(&18));
+        let mut seen = vec![plain];
+        for fix in AmdFix::ALL {
+            set_test_amd_fixes(Some(fix.bit()));
+            assert!(amd_fix_of(fix, UNLISTED));
+            assert!(AmdFix::ALL.iter().filter(|&&o| o != fix).all(|&o| !amd_fix_of(o, UNLISTED)));
+            tags.clear();
+            let d = rules_digest(UNLISTED, None, Rules::default(), false, Some(&mut tags));
+            assert!(tags.contains(&18), "{fix:?}");
+            assert!(!seen.contains(&d), "{fix:?} must key apart from the others");
+            seen.push(d);
+        }
+        set_test_amd_fixes(before);
+        // Without the test's bits: no host is AMD here and no switch is set in tests.
+        let none = set_test_amd_fixes(None);
+        assert!(AmdFix::ALL.iter().all(|&f| !amd_fix_of(f, UNLISTED)));
+        assert_eq!(rules_digest(UNLISTED, None, Rules::default(), false, None), plain);
+        set_test_amd_fixes(none);
+    }
+
+    /// Every switch of [`AmdFix`] is its own, and none is among the host's settings
+    /// ([`crate::SWITCHES`], [`crate::LATER_SWITCHES`]): naming a program must not change
+    /// every other program's key.
+    #[test]
+    fn amd_fix_switches_are_not_host_settings() {
+        let names: Vec<&str> = AmdFix::ALL.iter().map(|f| f.switch()).collect();
+        for (i, n) in names.iter().enumerate() {
+            assert!(n.starts_with("CLANCY_AMD_"), "{n}");
+            assert!(!names[i + 1..].contains(n), "{n} twice");
+            assert!(!crate::SWITCHES.contains(n) && !crate::LATER_SWITCHES.contains(n), "{n}");
+        }
+        let bits: Vec<u64> = AmdFix::ALL.iter().map(|f| f.bit()).collect();
+        assert_eq!(bits.iter().fold(0, |a, b| a | b).count_ones() as usize, bits.len());
     }
 }
