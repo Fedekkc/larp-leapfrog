@@ -33,6 +33,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
 
 use clancy_formats::bcpack::{self, Tables};
+use clancy_formats::bcpack_fast;
 use clancy_gpu::mips::Destination;
 
 mod destinations;
@@ -1597,7 +1598,10 @@ fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRES
 /// `tables`, else zlib. Returns the bytes it produced.
 fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     match tables {
-        Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
+        Some(tables) => stats::timed(Phase::Unpack, || match fast_bcpack() {
+            Some(fast) => fast.decode(bc, source, out, tables),
+            None => bcpack::decode(bc, source, out, tables),
+        })
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
         None => inflate(source, out).map_err(|hr| fail(request, hr, "zlib")),
@@ -1632,6 +1636,20 @@ fn bcpack_tables() -> Result<&'static Tables, HRESULT> {
             Err(E_NOTIMPL)
         }
     }
+}
+
+/// `CLANCY_FAST_BCPACK=1`: BCPack by the faster decoder
+/// (`clancy_formats::bcpack_fast`), into the same bytes; a stream it refuses
+/// goes to clancy's own. Off by default; `None` without it.
+fn fast_bcpack() -> Option<&'static bcpack_fast::Fast> {
+    static FAST: OnceLock<Option<bcpack_fast::Fast>> = OnceLock::new();
+    FAST.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_FAST_BCPACK");
+        let fast = on.then(bcpack_fast::Fast::builtin).flatten();
+        tracing::info!(on, taken = fast.is_some(), "dstorage: BCPack by the faster decoder (CLANCY_FAST_BCPACK)");
+        fast
+    })
+    .as_ref()
 }
 
 /// The tables clancy ships with.

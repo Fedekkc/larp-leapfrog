@@ -4389,6 +4389,7 @@ fn preload_done(made: u64) {
     }
     let not_written = super::blobs::queued_writes();
     tracing::info!(made, blobs_not_written = not_written, "pipelines: preload done, leaving");
+    clancy_core::logging::close();
     std::process::exit(0);
 }
 

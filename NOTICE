@@ -374,7 +374,20 @@ code came from:
   commit 7e28100 by VGLALALA and merge 0673050 (#1158), after iceboerg00's
   larp-amd 5414ec2, GPL-3.0-or-later, in 1.9.6: on AMD cards a branch on the
   negation of a condition branches on the condition, its two ways exchanged
-  (crates/clancy-shader/src/emit/bitcode/opt.rs, CLANCY_AMD_PLAIN_BRANCHES).
+  (crates/clancy-shader/src/emit/bitcode/opt.rs, CLANCY_AMD_PLAIN_BRANCHES);
+  and, also in 1.9.6, written for this tree after its commits, each behind a
+  switch off by default: the log's lines written by a thread of the log's own
+  (3f1f5ef; crates/clancy-core/src/logging/queue.rs, CLANCY_ASYNC_LOG); BCPack
+  decoded by the fast-bcpack crate, as its 0.7.3 does (CLANCY_FAST_BCPACK,
+  the crate named below); the owned host copies' ranges placed again once
+  freed and cleared on the card (f6426ea and 41441a0;
+  crates/clancy-gpu/src/ownedslab.rs, CLANCY_SLAB_REUSE); smaller card heaps
+  of placed buffers and reserved buffers' tiles on cards under 10 GB, and
+  an empty card heap let go sooner past the budget (7132b81, after larp's
+  pull request #3521 and vodka-rdna's 9cd83d0; crates/clancy-gpu/src/heaps.rs,
+  CLANCY_SMALL_HEAPS); and neighbouring texture barriers of a call joined
+  (60e4ffd, its 0.7.2, which names frizzynero's Whiskey v0.1.1 for it;
+  crates/clancy-gpu/src/barriers.rs, CLANCY_BARRIER_BATCH).
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
@@ -447,6 +460,38 @@ Linked into the clancy binary: libdeflate (https://github.com/ebiggers/libdeflat
 MIT, "Copyright 2016 Eric Biggers, Copyright 2024 Google LLC", built from
 source through the libdeflater crate (Apache-2.0), for the DirectStorage
 workers' zlib inflate (crates/clancy-hle/src/modules/dstorage/inflate.rs).
+
+Also linked into the clancy binary, in 1.9.6, for the BCPack decoder behind
+CLANCY_FAST_BCPACK (crates/clancy-formats/src/bcpack_fast.rs): fast-bcpack
+0.2.0 (https://github.com/SergeAx/fast-bcpack), "Copyright (c) 2026 Sergey
+Aksenov", MIT OR Apache-2.0, used under MIT. It is a fork of bcpack-rs
+(https://github.com/Ahmet-Dedeler/bcpack-rs), "Copyright (c) 2026 Ahmet
+Dedeler", MIT, and carries code from Microsoft's silicon-rans
+(https://github.com/microsoft/silicon-rans), "Copyright (c) Microsoft
+Corporation", MIT; from Xbox2Windows, "Copyright (c) 2026 Xbox2Windows
+contributors", MIT; from gta6x (https://github.com/HolyRoses/gta6-explorer),
+"Copyright (c) 2026 HolyRoses", MIT; and from bcdec
+(https://github.com/iOrange/bcdec), "Copyright (c) 2022 Sergii Kudlai", MIT
+or the Unlicense, used under MIT. Each of those MIT licences reads:
+
+  Permission is hereby granted, free of charge, to any person obtaining a
+  copy of this software and associated documentation files (the
+  "Software"), to deal in the Software without restriction, including
+  without limitation the rights to use, copy, modify, merge, publish,
+  distribute, sublicense, and/or sell copies of the Software, and to permit
+  persons to whom the Software is furnished to do so, subject to the
+  following conditions:
+
+  The above copyright notice and this permission notice shall be included
+  in all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  DEALINGS IN THE SOFTWARE.
 
 Fetched by the launcher on the player's computer, not in Clancy's zip:
 truekeys (https://github.com/FiveNine/truekeys), by FiveNine, GPL-3.0, for the

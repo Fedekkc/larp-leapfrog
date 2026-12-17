@@ -306,6 +306,9 @@ dependencies = [
 [[package]]
 name = "clancy-formats"
 version = "1.9.5"
+dependencies = [
+ "fast-bcpack",
+]
 
 [[package]]
 name = "clancy-game"
@@ -792,6 +795,12 @@ checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
 dependencies = [
  "num-traits",
 ]
+
+[[package]]
+name = "fast-bcpack"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36114b8e8d6cb7ce2321b4374279e3d2f4160b83ddd597f693a46bfa581bd75f"
 
 [[package]]
 name = "fdeflate"
