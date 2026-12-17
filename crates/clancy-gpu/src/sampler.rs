@@ -103,15 +103,15 @@ impl Fields {
     }
 }
 
-/// `CLANCY_ANISOTROPY`: `0`/`off` leaves the console's anisotropy, `1..=16` the least the world's
-/// samplers take. Unset: 16 on NVIDIA hosts ([`clancy_shader::emit::host_nvidia`]), none
-/// elsewhere (the picture of other cards stays as it was).
+/// `CLANCY_ANISOTROPY` as the NVIDIA override reads it: `0`, `off`, `title` (and the other
+/// off words) leave the console's anisotropy, `1..=16` (an `x` after it is taken) the least the
+/// world's samplers take; unset or empty, `None` (the NVIDIA default, 16).
 fn parse_anisotropy(val: Option<&str>) -> Option<u32> {
     let raw = val.map(str::trim).filter(|s| !s.is_empty())?;
-    if matches!(raw.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no") {
+    if matches!(raw.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no" | "title") {
         return Some(0);
     }
-    if let Ok(n) = raw.parse::<u32>()
+    if let Ok(n) = raw.trim_end_matches(['x', 'X']).parse::<u32>()
         && n >= 1
     {
         return Some(n.min(16));
@@ -123,10 +123,24 @@ fn parse_anisotropy(val: Option<&str>) -> Option<u32> {
     None
 }
 
+/// The least anisotropy of [`apply_anisotropy_override`], which also makes mipmapped trilinear
+/// samplers anisotropic: on NVIDIA hosts ([`clancy_shader::emit::host_nvidia`]) the one asked,
+/// else 16; on other cards none, whatever is asked, so that their picture stays as it was (an
+/// asked anisotropy raises there only the samplers the title makes anisotropic,
+/// [`anisotropy_floor`], as before).
 fn target_anisotropy() -> u32 {
-    static ASKED: OnceLock<Option<u32>> = OnceLock::new();
-    let asked = *ASKED.get_or_init(|| parse_anisotropy(std::env::var("CLANCY_ANISOTROPY").ok().as_deref()));
-    asked.unwrap_or_else(|| if clancy_shader::emit::host_nvidia() { 16 } else { 0 })
+    static TARGET: OnceLock<u32> = OnceLock::new();
+    *TARGET.get_or_init(|| {
+        target_for(clancy_shader::emit::host_nvidia(), std::env::var("CLANCY_ANISOTROPY").ok().as_deref())
+    })
+}
+
+/// [`target_anisotropy`] for a host that is NVIDIA's or not and the switch's value.
+fn target_for(nvidia: bool, asked: Option<&str>) -> u32 {
+    if !nvidia {
+        return 0;
+    }
+    parse_anisotropy(asked).unwrap_or(16)
 }
 
 /// [`apply_anisotropy_override`] with an explicit least anisotropy (`0`/`1`: none). Comparison
@@ -313,6 +327,20 @@ mod tests {
         assert_eq!(parse_anisotropy(Some("8")), Some(8));
         assert_eq!(parse_anisotropy(Some("40")), Some(16));
         assert_eq!(parse_anisotropy(Some("x")), None);
+        assert_eq!(parse_anisotropy(Some("16x")), Some(16));
+        assert_eq!(parse_anisotropy(Some("title")), Some(0));
+    }
+
+    #[test]
+    fn the_trilinear_override_acts_on_nvidia_hosts_only() {
+        // The launcher's "16x" asks the floor on every card; only NVIDIA hosts convert trilinear.
+        for asked in [None, Some("16"), Some("16x"), Some("8")] {
+            assert_eq!(target_for(false, asked), 0, "{asked:?}");
+        }
+        assert_eq!(target_for(true, None), 16);
+        assert_eq!(target_for(true, Some("8x")), 8);
+        assert_eq!(target_for(true, Some("title")), 0);
+        assert_eq!(target_for(true, Some("junk")), 16);
     }
 
     #[test]
