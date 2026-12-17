@@ -714,6 +714,11 @@ impl Module {
         if extra & GUARDED != 0 && passes & FOLD != 0 {
             changed |= self.simplify_guarded_uses();
         }
+        // What those decided folds away before anything moves.
+        if changed && passes != 0 {
+            self.optimise(passes);
+            changed = false;
+        }
         if extra & LICM != 0 {
             changed |= self.licm();
         }
@@ -721,8 +726,9 @@ impl Module {
             changed |= self.hoist_heap_handles();
         }
         if extra & DOM_LOADS != 0 && passes & LOADS != 0 {
-            // Within `merge`, with the usual passes.
+            // Within `merge`, with the usual passes (and so the clean-up of the above).
             self.optimise(passes | DOM_LOADS);
+            changed = false;
         }
         if extra & BARRIERS != 0 {
             changed |= self.dedup_barriers();
