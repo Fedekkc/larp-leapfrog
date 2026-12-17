@@ -88,6 +88,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/bitcode.rs"),
         include_str!("emit/bitcode/opt.rs"),
         include_str!("emit/bitcode/opt/barriers.rs"),
+        include_str!("emit/bitcode/opt/dom_loads.rs"),
         include_str!("emit/by_hash.rs"),
         include_str!("emit/container.rs"),
         include_str!("emit/halves.rs"),
@@ -175,4 +176,5 @@ pub const LATER_SWITCHES: &[&str] = &[
     "CLANCY_RT_TMIN",
     // The further clean-up passes (`emit::SHADER_EXTRA_SWITCHES`), all off by default.
     "CLANCY_SHADER_BARRIER_DEDUP",
+    "CLANCY_SHADER_DOM_LOADS",
 ];

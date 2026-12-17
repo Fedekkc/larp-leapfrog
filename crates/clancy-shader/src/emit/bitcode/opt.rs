@@ -49,6 +49,7 @@ use super::{
 use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES};
 
 mod barriers;
+mod dom_loads;
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -79,8 +80,11 @@ pub const ALL: u32 = MODULE | FIRST;
 
 /// Back-to-back barriers with no memory access between them are one barrier.
 pub const BARRIERS: u32 = 1 << 10;
+/// [`LOADS`] over the blocks below a read, for raw buffer reads through a
+/// read-only view, while no path between holds a write.
+pub const DOM_LOADS: u32 = 1 << 17;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS;
 
 /// [`Module::heap_index_kinds`]: the index of a heap handle that is not marked non-uniform.
 const UNIFORM_INDEX: u8 = 1;
@@ -639,6 +643,10 @@ impl Module {
     /// them changed the module. Nothing in `extra`: nothing changes.
     pub(crate) fn optimise_extra(&mut self, passes: u32, extra: u32) {
         let mut changed = false;
+        if extra & DOM_LOADS != 0 && passes & LOADS != 0 {
+            // Within `merge`, with the usual passes.
+            self.optimise(passes | DOM_LOADS);
+        }
         if extra & BARRIERS != 0 {
             changed |= self.dedup_barriers();
         }
@@ -1249,6 +1257,10 @@ impl Module {
         let mut alt_joins: FxHashMap<(u32, u8), u32> = FxHashMap::default();
         let tree = &*tree.get_or_insert_with(|| self.dominator_tree());
         let fixed = (passes & FIXED != 0).then(|| (!self.stores_to_buffers(), self.fixed_funcs()));
+        // [`DOM_LOADS`]: raw reads by memory region, over the blocks below them.
+        let regions = (passes & DOM_LOADS != 0).then(|| self.memory_regions(tree, effects));
+        let mut dom_reads: FxHashMap<(usize, u32, Vec<V>), V> = FxHashMap::default();
+        let mut dom_undo: Vec<(usize, u32, Vec<V>)> = Vec::new();
         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
         let mut changed = false;
         // Joins of one value: until none is left (one gone can leave
@@ -1312,13 +1324,16 @@ impl Module {
         let (yes, no) = (self.bool(true), self.bool(false));
         enum Step {
             Enter(usize),
-            Leave(usize, usize, usize, usize),
+            Leave(usize, usize, usize, usize, usize),
         }
         let mut steps = vec![Step::Enter(0)];
         while let Some(step) = steps.pop() {
             let b = match step {
                 Step::Enter(b) => b,
-                Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark) => {
+                Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark, dom_mark) => {
+                    for key in dom_undo.drain(dom_mark..) {
+                        dom_reads.remove(&key);
+                    }
                     for (hash, idx) in known_undo.drain(known_mark..) {
                         known.remove(hash, idx);
                     }
@@ -1338,6 +1353,8 @@ impl Module {
             let bits_mark = facts.bits_undo.len();
             let cmp_mark = facts.compares_undo.len();
             let alt_mark = alt_known_undo.len();
+            let dom_mark = dom_undo.len();
+            let mut region = regions.as_ref().map_or(0, |r| r[b]);
             // Reached from one block alone, by one side of its branch: the
             // condition is that side's, here and in every block below.
             if passes & FACTS != 0
@@ -1493,9 +1510,32 @@ impl Module {
                     }
                     alt_read.insert(slot, i);
                 }
+                if regions.is_some()
+                    && class == Effect::Reads
+                    && self.raw_srv_load(i)
+                    && let Op::Call(f, args) = &self.insts[i as usize].op
+                {
+                    let key = (region, *f, args.clone());
+                    match dom_reads.get(&key) {
+                        Some(&first) if !kinds_apart(&index_kinds, i, first) => {
+                            if let V::Inst(f) = first {
+                                index_kinds[f as usize] |= index_kinds[i as usize];
+                            }
+                            repl[i as usize] = Some(first);
+                            changed = true;
+                            continue;
+                        }
+                        Some(_) => {}
+                        None => {
+                            dom_reads.insert(key.clone(), V::Inst(i));
+                            dom_undo.push(key);
+                        }
+                    }
+                }
                 if class == Effect::Writes {
                     read.clear();
                     alt_read.clear();
+                    region = self.blocks.len() + i as usize;
                 }
                 kept.push(i);
             }
@@ -1505,7 +1545,7 @@ impl Module {
                 let c = if has_bits { known_bit(&facts.bits, c) } else { c };
                 self.blocks[b].term = Some(Term::CondBr(c, t, f));
             }
-            steps.push(Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark));
+            steps.push(Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark, dom_mark));
             for &c in tree.children[b].iter().rev() {
                 steps.push(Step::Enter(c));
             }
