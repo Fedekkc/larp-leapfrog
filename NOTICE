@@ -397,7 +397,14 @@ code came from:
   and the A/B of 1.9.2 against 1.9.3 on an RTX 5080; in 1.9.4, CLAMP_HDR
   (his commit, by its author line) and the NVIDIA checks of each change; in
   1.9.6, the PC latency stats provider and its ping message for NVIDIA
-  Reflex (his commit, by its author line; crates/clancy-gpu/src/pclstats.rs).
+  Reflex (his commit, by its author line; crates/clancy-gpu/src/pclstats.rs);
+  in 1.9.9, from his NVIDIA performance commit 497585a, for NVIDIA hosts only:
+  the translator's native half, bit and quad operations, the LDS batching,
+  uniform loads, the lowering options, wide raw loads, the divide form and the
+  32-lane forms (crates/clancy-shader/src/emit/lower/f16_native.rs,
+  bit_native.rs, div_f32.rs, lds_batch.rs, emit/mesh_link.rs and their places
+  in lower.rs, mod.rs, shader.rs, pairs.rs, ir.rs and by_hash), and the
+  anisotropy override (crates/clancy-gpu/src/sampler.rs).
 - larp-more-better (https://git.gtahub.st/larp-more-better/larp-more-better,
   commit af6892c), GPL-3.0-or-later, a branch of larp-frontier
   (https://git.gtahub.st/cuddlyblanket/larp-frontier, by CuddlyBlanket,

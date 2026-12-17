@@ -66,7 +66,7 @@ impl Fields {
         // Without a mip filter the console samples the level at the least
         // LOD only; else the most is never below the least.
         let max_lod = if self.mip == 0 { min_lod } else { lod(self.max_lod, min_lod).max(min_lod) };
-        D3D12_SAMPLER_DESC {
+        let mut desc = D3D12_SAMPLER_DESC {
             Filter: D3D12_FILTER((reduction << 7 | filter) as i32),
             AddressU: address(self.address[0]),
             AddressV: address(self.address[1]),
@@ -97,8 +97,66 @@ impl Fields {
             }),
             MinLOD: min_lod,
             MaxLOD: max_lod,
-        }
+        };
+        apply_anisotropy_override(&mut desc);
+        desc
     }
+}
+
+/// `CLANCY_ANISOTROPY`: `0`/`off` leaves the console's anisotropy, `1..=16` the least the world's
+/// samplers take. Unset: 16 on NVIDIA hosts ([`clancy_shader::emit::host_nvidia`]), none
+/// elsewhere (the picture of other cards stays as it was).
+fn parse_anisotropy(val: Option<&str>) -> Option<u32> {
+    let raw = val.map(str::trim).filter(|s| !s.is_empty())?;
+    if matches!(raw.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no") {
+        return Some(0);
+    }
+    if let Ok(n) = raw.parse::<u32>()
+        && n >= 1
+    {
+        return Some(n.min(16));
+    }
+    static WARNED: OnceLock<()> = OnceLock::new();
+    WARNED.get_or_init(|| {
+        tracing::warn!(value = raw, "samplers: CLANCY_ANISOTROPY is no number from 0 to 16; the host's default holds");
+    });
+    None
+}
+
+fn target_anisotropy() -> u32 {
+    static ASKED: OnceLock<Option<u32>> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| parse_anisotropy(std::env::var("CLANCY_ANISOTROPY").ok().as_deref()));
+    asked.unwrap_or_else(|| if clancy_shader::emit::host_nvidia() { 16 } else { 0 })
+}
+
+/// [`apply_anisotropy_override`] with an explicit least anisotropy (`0`/`1`: none). Comparison
+/// and reduction filters, point filters, and trilinear samplers without mips or clamped on both
+/// axes (interface and effects) are left as they are.
+pub(crate) fn apply_anisotropy_override_with(desc: &mut D3D12_SAMPLER_DESC, target: u32) {
+    if target <= 1 {
+        return;
+    }
+    let f = desc.Filter.0 as u32;
+    if (f & 0x180) != 0 {
+        return;
+    }
+    let aniso_filter = D3D12_FILTER_ANISOTROPIC.0 as u32;
+    let trilinear_filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR.0 as u32;
+    if f == aniso_filter {
+        desc.MaxAnisotropy = desc.MaxAnisotropy.max(target).clamp(1, 16);
+    } else if f == trilinear_filter
+        && desc.MaxLOD > desc.MinLOD
+        && (matches!(desc.AddressU.0, 1 | 2) || matches!(desc.AddressV.0, 1 | 2))
+    {
+        desc.Filter = D3D12_FILTER_ANISOTROPIC;
+        desc.MaxAnisotropy = desc.MaxAnisotropy.max(target).clamp(1, 16);
+    }
+}
+
+/// Anisotropic samplers, and mipmapped trilinear ones that wrap or mirror, raised to
+/// `CLANCY_ANISOTROPY` ([`target_anisotropy`]).
+pub(crate) fn apply_anisotropy_override(desc: &mut D3D12_SAMPLER_DESC) {
+    apply_anisotropy_override_with(desc, target_anisotropy());
 }
 
 /// A host address mode for the console's (the host's numbers, wrap 1 to
@@ -245,6 +303,46 @@ pub(crate) fn console(words: &[u32; 27], aniso_point_mip: bool) -> D3D12_SAMPLER
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anisotropy_is_asked_or_left_to_the_host() {
+        assert_eq!(parse_anisotropy(None), None);
+        assert_eq!(parse_anisotropy(Some("  ")), None);
+        assert_eq!(parse_anisotropy(Some("off")), Some(0));
+        assert_eq!(parse_anisotropy(Some("0")), Some(0));
+        assert_eq!(parse_anisotropy(Some("8")), Some(8));
+        assert_eq!(parse_anisotropy(Some("40")), Some(16));
+        assert_eq!(parse_anisotropy(Some("x")), None);
+    }
+
+    #[test]
+    fn anisotropy_raises_only_world_samplers() {
+        let base = D3D12_SAMPLER_DESC {
+            Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+            AddressW: D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+            MaxAnisotropy: 1,
+            MaxLOD: 13.0,
+            ..Default::default()
+        };
+        let mut wrapped = base;
+        apply_anisotropy_override_with(&mut wrapped, 16);
+        assert_eq!((wrapped.Filter, wrapped.MaxAnisotropy), (D3D12_FILTER_ANISOTROPIC, 16));
+        let mut clamped = D3D12_SAMPLER_DESC {
+            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            ..base
+        };
+        apply_anisotropy_override_with(&mut clamped, 16);
+        assert_eq!(clamped.Filter, D3D12_FILTER_MIN_MAG_MIP_LINEAR);
+        let mut compared = D3D12_SAMPLER_DESC { Filter: D3D12_FILTER_COMPARISON_ANISOTROPIC, ..base };
+        apply_anisotropy_override_with(&mut compared, 16);
+        assert_eq!(compared.MaxAnisotropy, 1);
+        let mut off = base;
+        apply_anisotropy_override_with(&mut off, 0);
+        assert_eq!(off.Filter, D3D12_FILTER_MIN_MAG_MIP_LINEAR);
+    }
 
     #[test]
     fn the_secondary_level_bias_is_added_to_the_first() {
