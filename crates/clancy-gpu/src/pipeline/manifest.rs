@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 132] = [
+const RUNTIME_ONLY: [&str; 133] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -247,6 +247,10 @@ const RUNTIME_ONLY: [&str; 132] = [
     // `crate::dlssfg`): which draws run, not how a pipeline is made.
     "CLANCY_RT_HOLD_FRAMES",
     "CLANCY_FSR_FG_HOLD_FRAMES",
+    // Whether a ray-traced dispatch dropped for the hold or for unbuilt structures has its
+    // texture outputs cleared in its place (`crate::rt`, `crate::draw`): commands recorded,
+    // not how a pipeline is made.
+    "CLANCY_RT_DROP_CLEAR",
     // Which pieces' copies the copy queue runs behind the host queues
     // (`crate::host`): when copies run, not how a pipeline is made.
     "CLANCY_PIECES_COPY_ORDER",
