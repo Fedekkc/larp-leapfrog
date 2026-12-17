@@ -1137,7 +1137,116 @@ pub(crate) fn wait(list: &HostList, wait: Wait) {
 
 /// One `Barrier` call of the global barriers `globals` and the texture
 /// barriers `textures` (not both empty), a group of each kind there is.
+/// With `CLANCY_BARRIER_BATCH` the groups are made shorter first, with the
+/// same effect ([`texture_runs`], [`distinct_globals`]).
 fn record(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
+    if (textures.len() > 1 || globals.len() > 1) && batch_on() {
+        let (globals, textures) = (distinct_globals(globals), texture_runs(textures));
+        return record_groups(list7, &globals, &textures);
+    }
+    record_groups(list7, globals, textures);
+}
+
+/// `CLANCY_BARRIER_BATCH=1`: in each `Barrier` call the layer makes (the
+/// title's calls and its own), neighbouring texture barriers of one
+/// texture that differ only in their range, ranges that make one larger
+/// range, are one barrier ([`joined`]), and a global barrier given twice
+/// is given once. A group's barriers take effect together, so the call
+/// does what it did: the same textures and subresources, from and to the
+/// same layouts, with the same syncs and accesses, in the same call. Off
+/// by default.
+fn batch_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_BARRIER_BATCH");
+        tracing::info!(on, "barriers: neighbouring texture ranges joined, repeated global barriers given once (CLANCY_BARRIER_BATCH)");
+        on
+    })
+}
+
+/// D3D12_BARRIER_SYNC_SPLIT: half of a split barrier.
+const SYNC_SPLIT: u32 = 0x8000_0000;
+
+/// Texture barriers `a` and then `b` as one, where that is the same: the
+/// same texture, syncs, accesses and layouts, no flags (a discard is left
+/// as it is), neither half of a split barrier, both explicit ranges (mips,
+/// slices, planes; never a flat subresource index, whose range needs the
+/// texture's shape) of the same planes, and the same in one of mips and
+/// slices while in the other `b`'s range starts where `a`'s ends. `None`
+/// otherwise, and for a range that would wrap.
+fn joined(a: &Texture, b: &Texture) -> Option<Texture> {
+    if a.resource != b.resource
+        || a.sync != b.sync
+        || a.access != b.access
+        || a.layout != b.layout
+        || a.flags != 0
+        || b.flags != 0
+        || a.sync.contains(&SYNC_SPLIT)
+        || a.sub[4..] != b.sub[4..]
+        || a.sub[5] == 0
+    {
+        return None;
+    }
+    let mut one = *a;
+    let mut grown = false;
+    // Mips (0, 1), then slices (2, 3).
+    for i in [0, 2] {
+        let (first, n, next, m) = (a.sub[i], a.sub[i + 1], b.sub[i], b.sub[i + 1]);
+        if n == 0 || m == 0 {
+            return None;
+        }
+        if (first, n) == (next, m) {
+            continue;
+        }
+        if grown || first.checked_add(n)? != next {
+            return None;
+        }
+        next.checked_add(m)?;
+        one.sub[i + 1] = n.checked_add(m)?;
+        grown = true;
+    }
+    grown.then_some(one)
+}
+
+/// `textures` in order, with each run of neighbours that join ([`joined`])
+/// as one barrier: two mips joined, then that with the next two, and so on;
+/// two runs of mips of neighbouring slices as one of both.
+fn texture_runs(textures: &[Texture]) -> std::borrow::Cow<'_, [Texture]> {
+    use std::borrow::Cow;
+    let Some(first) = textures.windows(2).position(|w| joined(&w[0], &w[1]).is_some()) else {
+        return Cow::Borrowed(textures);
+    };
+    let mut runs: Vec<Texture> = Vec::with_capacity(textures.len());
+    runs.extend_from_slice(&textures[..=first]);
+    for &texture in &textures[first + 1..] {
+        let mut next = texture;
+        while let Some(one) = runs.last().and_then(|last| joined(last, &next)) {
+            runs.pop();
+            next = one;
+        }
+        runs.push(next);
+    }
+    Cow::Owned(runs)
+}
+
+/// `globals` with each barrier once, the first of each in its place.
+fn distinct_globals(globals: &[Global]) -> std::borrow::Cow<'_, [Global]> {
+    use std::borrow::Cow;
+    let repeated = globals.iter().enumerate().any(|(i, g)| globals[..i].contains(g));
+    if !repeated {
+        return Cow::Borrowed(globals);
+    }
+    let mut once: Vec<Global> = Vec::with_capacity(globals.len());
+    for g in globals {
+        if !once.contains(g) {
+            once.push(*g);
+        }
+    }
+    Cow::Owned(once)
+}
+
+/// [`record`]'s call, of the groups as given.
+fn record_groups(list7: &ID3D12GraphicsCommandList7, globals: &[Global], textures: &[Texture]) {
     let mut groups = [D3D12_BARRIER_GROUP::default(), D3D12_BARRIER_GROUP::default()];
     let mut count = 0;
     if !globals.is_empty() {
@@ -1970,6 +2079,113 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A barrier of texture `n` over mips `mips` and slices `slices` of
+    /// plane 0, to the shader-read layout.
+    fn ranged(n: usize, mips: [u32; 2], slices: [u32; 2]) -> Texture {
+        Texture {
+            sync: [SYNC_ALL, SYNC_COMPUTE_SHADING],
+            access: [ACCESS_COMMON, ACCESS_SHADER_RESOURCE],
+            layout: [LAYOUT_COMMON, LAYOUT_SHADER_RESOURCE],
+            resource: (0x1000 * n) as *mut core::ffi::c_void,
+            sub: [mips[0], mips[1], slices[0], slices[1], 0, 1],
+            flags: 0,
+        }
+    }
+
+    fn shape(t: &[Texture]) -> Vec<(usize, [u32; 6])> {
+        t.iter().map(|t| (t.resource as usize, t.sub)).collect()
+    }
+
+    #[test]
+    fn neighbouring_mips_and_slices_of_one_texture_are_one_barrier() {
+        // Mips 0, 1, 2 of slices 0-5: one barrier of mips 0-2.
+        let mips = [ranged(1, [0, 1], [0, 6]), ranged(1, [1, 1], [0, 6]), ranged(1, [2, 1], [0, 6])];
+        assert_eq!(shape(&texture_runs(&mips)), [(0x1000, [0, 3, 0, 6, 0, 1])]);
+        // Slices one at a time, all mips: one barrier of the slices.
+        let slices: Vec<_> = (0..4).map(|s| ranged(1, [0, 10], [s, 1])).collect();
+        assert_eq!(shape(&texture_runs(&slices)), [(0x1000, [0, 10, 0, 4, 0, 1])]);
+        // Mips of slice 0, then mips of slice 1: one run each, then both.
+        let grid = [
+            ranged(1, [0, 1], [0, 1]),
+            ranged(1, [1, 1], [0, 1]),
+            ranged(1, [0, 1], [1, 1]),
+            ranged(1, [1, 1], [1, 1]),
+        ];
+        assert_eq!(shape(&texture_runs(&grid)), [(0x1000, [0, 2, 0, 2, 0, 1])]);
+        // What joins is left in its place among the others.
+        let mixed = [ranged(2, [0, 1], [0, 1]), ranged(1, [0, 1], [0, 1]), ranged(1, [1, 1], [0, 1]), ranged(3, [0, 1], [0, 1])];
+        assert_eq!(
+            shape(&texture_runs(&mixed)),
+            [(0x2000, [0, 1, 0, 1, 0, 1]), (0x1000, [0, 2, 0, 1, 0, 1]), (0x3000, [0, 1, 0, 1, 0, 1])]
+        );
+    }
+
+    #[test]
+    fn barriers_that_differ_or_do_not_touch_stay_apart() {
+        let a = ranged(1, [0, 1], [0, 1]);
+        let apart = |b: Texture| {
+            let two = [a, b];
+            let runs = texture_runs(&two);
+            assert!(matches!(runs, std::borrow::Cow::Borrowed(_)), "{:?}", shape(&runs));
+        };
+        // A gap, the same range, an overlap, another texture.
+        apart(ranged(1, [2, 1], [0, 1]));
+        apart(ranged(1, [0, 1], [0, 1]));
+        apart(ranged(1, [0, 2], [0, 1]));
+        apart(ranged(2, [1, 1], [0, 1]));
+        // Both axes at once: not a rectangle.
+        apart(ranged(1, [1, 1], [1, 1]));
+        let b = ranged(1, [1, 1], [0, 1]);
+        // Another layout, access or sync.
+        apart(Texture { layout: [LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS], ..b });
+        apart(Texture { access: [ACCESS_COMMON, ACCESS_COPY_SOURCE], ..b });
+        apart(Texture { sync: [SYNC_ALL, SYNC_COPY], ..b });
+        // Another plane.
+        apart(Texture { sub: [1, 1, 0, 1, 1, 1], ..b });
+        // A discard, a split barrier.
+        apart(Texture { flags: FLAG_DISCARD, ..b });
+        let split = Texture { sync: [SYNC_SPLIT, SYNC_COMPUTE_SHADING], ..a };
+        let two = [split, Texture { sync: split.sync, ..b }];
+        assert_eq!(texture_runs(&two).len(), 2);
+        // Flat subresource indices (NumMipLevels 0), whole textures among them.
+        let flat = |i| Texture { sub: [i, 0, 0, 0, 0, 0], ..a };
+        assert_eq!(texture_runs(&[flat(0), flat(1)]).len(), 2);
+        assert_eq!(texture_runs(&[Texture { sub: WHOLE, ..a }, Texture { sub: WHOLE, ..a }]).len(), 2);
+        // A range that would wrap.
+        let top = Texture { sub: [u32::MAX - 1, 1, 0, 1, 0, 1], ..a };
+        let wraps = Texture { sub: [u32::MAX, 1, 0, 1, 0, 1], ..a };
+        assert!(joined(&top, &wraps).is_none());
+    }
+
+    #[test]
+    fn joined_ranges_cover_the_same_subresources() {
+        // Every pair of neighbours a test above joins: the union of their
+        // subresources, mip by slice, is the joined barrier's.
+        let covered = |t: &Texture| -> std::collections::BTreeSet<(u32, u32)> {
+            (t.sub[0]..t.sub[0] + t.sub[1]).flat_map(|m| (t.sub[2]..t.sub[2] + t.sub[3]).map(move |s| (m, s))).collect()
+        };
+        for (a, b) in [
+            (ranged(1, [0, 2], [0, 3]), ranged(1, [2, 3], [0, 3])),
+            (ranged(1, [1, 4], [2, 1]), ranged(1, [1, 4], [3, 5])),
+        ] {
+            let one = joined(&a, &b).expect("neighbours");
+            let mut both = covered(&a);
+            both.extend(covered(&b));
+            assert_eq!(covered(&one), both);
+            assert!(covered(&a).is_disjoint(&covered(&b)));
+        }
+    }
+
+    #[test]
+    fn a_repeated_global_barrier_is_given_once() {
+        let g = Global { sync: [SYNC_COMPUTE_SHADING; 2], access: [ACCESS_UNORDERED_ACCESS; 2] };
+        let h = Global { sync: [SYNC_ALL; 2], access: [ACCESS_COMMON; 2] };
+        assert!(matches!(distinct_globals(&[g, h]), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(distinct_globals(&[g, h, g, g, h]).as_ref(), [g, h]);
+        assert_eq!(distinct_globals(&[FULL, FULL]).as_ref(), [FULL]);
+        assert!(distinct_globals(&[]).is_empty());
+    }
 
     #[test]
     fn only_pooled_textures_taken_unwritten_into_a_read_layout_get_zeros() {
