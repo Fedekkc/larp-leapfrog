@@ -106,6 +106,22 @@ pub fn host_settings() -> String {
     put("no_live_quads", &super::no_live_quads_key().unwrap_or_default());
     put("rt_omm", &flag(super::rt_omm()));
     put("shader_opt", &super::shader_opt());
+    // The NVIDIA lowering switches: named only where on, so a host that has them off keys as
+    // before they existed.
+    for (name, on) in [
+        ("lower_opt", super::lower_opt()),
+        ("native_f16", super::native_f16()),
+        ("native_bit_ops", super::native_bit_ops()),
+        ("quad_swizzle", super::quad_swizzle()),
+        ("lds_batch", super::lds_batch()),
+        ("uniform_loads", super::uniform_loads()),
+        ("wide_loads", super::wide_loads()),
+        ("nvidia_forms", super::nvidia_forms()),
+    ] {
+        if on {
+            put(name, &1);
+        }
+    }
     put("loop_limit", &super::loop_limit());
     for name in crate::SWITCHES {
         match std::env::var_os(name) {

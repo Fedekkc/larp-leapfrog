@@ -156,6 +156,10 @@ pub(crate) struct Usage {
     pub heap_samplers: bool,
     /// A 64-bit atomic.
     pub atomic64: bool,
+    /// A 16-bit floating-point (`half`) or integer (`i16`) value.
+    pub low_precision: bool,
+    /// `dx.op.tertiary.i32(50, ...)` (`Msad`), requiring `SHADER_EXTENSIONS_11_1`.
+    pub shader_ext_11_1: bool,
 }
 
 const EMPTY_SLOT: u32 = u32::MAX;
@@ -390,6 +394,7 @@ enum UsageCall {
     Heap,
     Atomic64,
     TypedLoad,
+    TertiaryI32,
 }
 
 /// The blocks reached from the entry, each after the blocks that dominate
@@ -1159,12 +1164,15 @@ impl Module {
             return false;
         };
         let to_float = matches!(to_ty, TypeDef::Float);
+        let to_half = matches!(to_ty, TypeDef::Half);
         match self.consts.get(c as usize).map(|(_, k)| k) {
             Some(Const::Int(bits)) if to_float && self.int_bits(from) == Some(32) => {
                 let b32 = *bits as u32;
                 !((b32 & 0x7fc0_0000) == 0x7f80_0000 && (b32 & 0x003f_ffff) != 0)
             }
             Some(Const::Float(_)) if self.int_bits(to) == Some(32) => true,
+            Some(Const::Int(_)) if to_half && self.int_bits(from) == Some(16) => true,
+            Some(Const::Half(_)) if self.int_bits(to) == Some(16) => true,
             Some(Const::Undef) => true,
             _ => false,
         }
@@ -1186,6 +1194,7 @@ impl Module {
     fn const_bitcast(&mut self, v: V, from: Ty, to: Ty) -> Option<V> {
         let V::Const(c) = v else { return None };
         let to_float = matches!(self.types.get(to.0 as usize)?, TypeDef::Float);
+        let to_half = matches!(self.types.get(to.0 as usize)?, TypeDef::Half);
         match self.consts.get(c as usize)?.1 {
             Const::Int(bits) if to_float && self.int_bits(from) == Some(32) => {
                 let b32 = bits as u32;
@@ -1196,6 +1205,12 @@ impl Module {
             }
             Const::Float(bits) if self.int_bits(to) == Some(32) => {
                 Some(self.int_const(to, i64::from(bits as i32)))
+            }
+            Const::Int(bits) if to_half && self.int_bits(from) == Some(16) => {
+                Some(self.f16(bits as u16))
+            }
+            Const::Half(bits) if self.int_bits(to) == Some(16) => {
+                Some(self.int_const(to, i64::from(bits as i16)))
             }
             Const::Undef => Some(self.undef(to)),
             _ => None,
@@ -2692,6 +2707,7 @@ impl Module {
         let mut u = Usage::default();
         let reached = self.reached();
         let wide = |ty: Ty| self.types[ty.0 as usize] == TypeDef::Int(64);
+        let low16 = |ty: Ty| matches!(self.types[ty.0 as usize], TypeDef::Half | TypeDef::Int(16));
         let mut call_kind = Vec::with_capacity(self.funcs.len());
         let mut annotate_id = None;
         for (idx, f) in self.funcs.iter().enumerate() {
@@ -2708,6 +2724,8 @@ impl Module {
                 UsageCall::Atomic64
             } else if name.starts_with("textureLoad") || name.starts_with("bufferLoad") {
                 UsageCall::TypedLoad
+            } else if name == "tertiary.i32" {
+                UsageCall::TertiaryI32
             } else {
                 UsageCall::Other
             };
@@ -2742,7 +2760,12 @@ impl Module {
             for &i in blk.phis.iter().chain(&blk.body) {
                 let inst = &self.insts[i as usize];
                 u.int64 |= wide(inst.ty);
-                for_each_operand(&inst.op, |v| u.int64 |= wide(self.type_of(v)));
+                u.low_precision |= low16(inst.ty);
+                for_each_operand(&inst.op, |v| {
+                    let t = self.type_of(v);
+                    u.int64 |= wide(t);
+                    u.low_precision |= low16(t);
+                });
                 let Op::Call(f, args) = &inst.op else {
                     continue;
                 };
@@ -2757,6 +2780,11 @@ impl Module {
                         u.typed_uav_loads |= args.get(1).and_then(|&h| annotation(h)).is_none_or(
                             |(kind, components)| kind & 0x1000 != 0 && components >> 8 & 0xff > 1,
                         );
+                    }
+                    UsageCall::TertiaryI32 => {
+                        if args.first().and_then(|&op| self.int_k(op)).is_some_and(|k| k.1 == 50) {
+                            u.shader_ext_11_1 = true;
+                        }
                     }
                     UsageCall::Other => {}
                 }

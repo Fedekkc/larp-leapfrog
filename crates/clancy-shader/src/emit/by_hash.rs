@@ -302,6 +302,9 @@ pub(super) enum Rule {
 
 const WHOLE: &[(u64, Rule)] = include!("by_hash/whole.rs");
 
+/// Further entries of [`WHOLE`] read only with the NVIDIA forms (`super::nvidia_forms`).
+const WHOLE_NVIDIA: &[(u64, Rule)] = include!("by_hash/whole_nvidia.rs");
+
 /// Programs whose LDS reads stay inside the group's memory in the lanes outside EXEC
 /// (`lower::with_idle_lds_reads`). Each of them runs on a host of 32-lane waves in a form that
 /// leaves skips or early-outs out, so that every lane walks to the group barriers its LDS
@@ -312,13 +315,18 @@ const WHOLE: &[(u64, Rule)] = include!("by_hash/whole.rs");
 // that the other programs' translations stay as they are.
 const IDLE_LDS_READS: &[u64] = include!("by_hash/idle_lds_reads.rs");
 
+/// Further entries of [`IDLE_LDS_READS`] read only with the NVIDIA forms (`super::nvidia_forms`).
+/// CS_TraceShadowRays_ScreenSpaceOnlyFullRes: the read at 0x6324 after the guarded write at
+/// 0x6304 (`ds_read_b32` under restored EXEC after `ds_write_b32` under `s[0:1]`).
+const IDLE_LDS_READS_NVIDIA: &[u64] = &[0xeb9a057a81d18c42];
+
 /// Whether the program in `c` is one of [`IDLE_LDS_READS`].
 pub(super) fn idle_lds_reads(c: &Container) -> bool {
     idle_lds_reads_of(hash(c))
 }
 
 fn idle_lds_reads_of(h: u64) -> bool {
-    IDLE_LDS_READS.contains(&h)
+    IDLE_LDS_READS.contains(&h) || super::nvidia_forms() && IDLE_LDS_READS_NVIDIA.contains(&h)
 }
 
 /// Programs that are one console wave per group and keep wave-uniform data in VGPRs: the
@@ -760,7 +768,11 @@ pub(super) fn rule(c: &Container) -> Option<Rule> {
 }
 
 fn rule_of(h: u64) -> Option<Rule> {
-    WHOLE.iter().find(|e| e.0 == h).map(|e| e.1)
+    WHOLE
+        .iter()
+        .find(|e| e.0 == h)
+        .or_else(|| WHOLE_NVIDIA.iter().find(|e| e.0 == h).filter(|_| super::nvidia_forms()))
+        .map(|e| e.1)
 }
 
 /// [`rules_for`] of a program no table names.
