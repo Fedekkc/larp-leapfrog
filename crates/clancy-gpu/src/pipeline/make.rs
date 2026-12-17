@@ -49,6 +49,9 @@ use std::time::{Duration, Instant};
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
+#[path = "make/hydrate.rs"]
+mod hydrate;
+
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
     shaders: Vec<Arc<Shader>>,
@@ -2976,7 +2979,19 @@ fn next(index: usize, workers: usize, slot: usize) -> Option<(Arc<Pending>, bool
         if let Some(job) = queue.pop(role == Role::Any, slot) {
             return Some(job);
         }
-        queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+        // The idle making of released pipelines (`CLANCY_PSO_IDLE_HYDRATE`).
+        let (guard, look) = hydrate::step(index, queue);
+        queue = guard;
+        // (Its lock may have been let go meanwhile: a pipeline queued then is taken now.)
+        if look.is_some()
+            && let Some(job) = queue.pop(role == Role::Any, slot)
+        {
+            return Some(job);
+        }
+        queue = match look {
+            Some(delay) => AVAILABLE.wait_timeout(queue, delay).unwrap_or_else(|e| e.into_inner()).0,
+            None => AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner()),
+        };
     }
 }
 

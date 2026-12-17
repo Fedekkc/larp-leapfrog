@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 118] = [
+const RUNTIME_ONLY: [&str; 119] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -290,6 +290,9 @@ const RUNTIME_ONLY: [&str; 118] = [
     // Whether the pipelines' blobs are kept in a pack or a file each
     // (`pipeline::blobs`): where a made pipeline is kept, not how it is made.
     "CLANCY_PIPELINE_PACK",
+    // Whether released pipelines are made again from their blobs while the
+    // game is idle (`pipeline::make`): when a pipeline is made, not how.
+    "CLANCY_PSO_IDLE_HYDRATE",
     // How many resets a command allocator is kept for under Wine
     // (`crate::allocators`): host memory use, not how a pipeline is made.
     "CLANCY_ALLOCATOR_RESETS",

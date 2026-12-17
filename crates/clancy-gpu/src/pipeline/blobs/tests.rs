@@ -670,3 +670,49 @@ impl Call<Vec<u8>> {
         }
     }
 }
+
+/// Made from its blob only: a pipeline with a blob on disk is created from it, one with
+/// none, or while not idle, is passed over and never compiled, and a refused blob is
+/// passed over too.
+#[test]
+fn cached_only_never_compiles() {
+    let scratch = Scratch::new();
+    let driver = Driver::default();
+    let store = disk(&scratch.0, A);
+    let mut limit = 1 << 20;
+    let create = |store: &Store| {
+        pipeline_in(
+            Some(store),
+            PSO,
+            "graphics",
+            |cached| match cached {
+                Some(cached) if cached == BLOB_A => Ok(Arc::<[u8]>::from(cached)),
+                Some(_) => Err(E_INVALIDARG.into()),
+                None => panic!("compiled"),
+            },
+            |pso| Ok(pso.clone()),
+        )
+    };
+    let made = cached_only(&mut limit, || true, || create(&store));
+    assert_eq!(made.unwrap_err().code(), E_ABORT);
+    assert_eq!(limit, 1 << 20, "nothing read");
+    assert!(!driver.request(&store, BLOB_A, false));
+    driver.assert_calls(&[Call::Compiled]);
+    await_persistence(&store, BLOB_A);
+    let made = cached_only(&mut limit, || false, || create(&store));
+    assert_eq!(made.unwrap_err().code(), E_ABORT, "not idle");
+    let made = cached_only(&mut limit, || true, || (create(&store), passed_over()));
+    assert_eq!(&*made.0.unwrap(), BLOB_A);
+    assert!(!made.1);
+    assert_eq!(limit, (1 << 20) - BLOB_A.len());
+    let mut small = BLOB_A.len() - 1;
+    let made = cached_only(&mut small, || true, || create(&store));
+    assert_eq!(made.unwrap_err().code(), E_ABORT, "past the bytes left");
+    // A refused blob is passed over.
+    let refusing = |store: &Store| {
+        pipeline_in(Some(store), PSO, "graphics", |_| Err::<Arc<[u8]>, _>(E_INVALIDARG.into()), |pso| Ok(pso.clone()))
+    };
+    let made = cached_only(&mut limit, || true, || (refusing(&store), passed_over()));
+    assert_eq!(made.0.unwrap_err().code(), E_ABORT);
+    assert!(made.1);
+}

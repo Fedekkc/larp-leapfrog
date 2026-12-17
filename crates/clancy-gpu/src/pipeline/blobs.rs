@@ -796,6 +796,8 @@ thread_local! {
     /// The name of the pipeline [`pipeline`] was last asked for on this
     /// thread ([`take_last_name`]).
     static LAST_NAME: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// This thread makes a pipeline from its blob on disk only ([`cached_only`]).
+    static CACHE_ONLY: std::cell::Cell<Option<CacheOnly>> = const { std::cell::Cell::new(None) };
 }
 
 /// The name on disk of the pipeline [`pipeline`] was last asked for on this
@@ -838,6 +840,60 @@ pub(crate) fn unless_on_disk<T>(warming: bool, make: impl FnOnce() -> T) -> (T, 
     let (_, passed) = WARMING.get();
     drop(done);
     (made, passed)
+}
+
+/// The bytes of blobs a [`cached_only`] making may still read, and whether
+/// the game is still idle enough for it.
+#[derive(Clone, Copy)]
+struct CacheOnly {
+    remaining: usize,
+    idle: fn() -> bool,
+}
+
+/// The most bytes [`cached_only`] reads for one blob.
+const CACHE_ONLY_BLOB_MOST: usize = 16 << 20;
+
+/// `make`'s result, where [`pipeline`] creates the pipeline only from its blob
+/// on disk (in a file of its own or the pack, not one still queued), of at
+/// most `limit` bytes (less what it read), and only while `idle` says so: a
+/// pipeline with no blob, or one `idle` no longer allows, is passed over
+/// ([`passed_over`]); one whose blob the host refuses is not made. Never
+/// compiled: for the idle making of pipelines made before and released
+/// (`super::make` `hydrate`).
+pub(crate) fn cached_only<T>(limit: &mut usize, idle: fn() -> bool, make: impl FnOnce() -> T) -> T {
+    CACHE_ONLY.set(Some(CacheOnly { remaining: *limit, idle }));
+    let (made, _) = unless_on_disk(false, make);
+    *limit = CACHE_ONLY.replace(None).map_or(0, |c| c.remaining);
+    made
+}
+
+/// The entry named `name` on disk, of at most `most` bytes of blob, for
+/// [`cached_only`]: `None` if there is none, it is larger, or it is damaged.
+fn read_persisted(store: &Store, name: &str, most: usize) -> Option<Arc<[u8]>> {
+    use std::io::Read;
+    let dir = store.entries.as_ref()?;
+    if let Some(pack) = &store.pack {
+        match pack.get_persisted_bounded(&pack_key(name), most)? {
+            clancy_pipeline::ReadOutcome::Hit(bytes) => return (!bytes.is_empty()).then(|| Arc::from(bytes)),
+            clancy_pipeline::ReadOutcome::Corrupt => return None,
+            clancy_pipeline::ReadOutcome::Miss => {}
+        }
+    }
+    let file = std::fs::File::open(path_of(dir, name)).ok()?;
+    let mut bytes = Vec::new();
+    file.take((most + HEADER + 1) as u64).read_to_end(&mut bytes).ok()?;
+    let whole = bytes.len() > HEADER
+        && bytes.len() <= most + HEADER
+        && &bytes[..8] == TAG
+        && u64::from_le_bytes(bytes[8..16].try_into().unwrap_or_default()) == (bytes.len() - HEADER) as u64
+        && bytes[16..HEADER] == blake3::hash(&bytes[HEADER..]).as_bytes()[..16];
+    whole.then(|| Arc::from(&bytes[HEADER..]))
+}
+
+/// A creation [`cached_only`] passes over.
+fn defer_cached<T>() -> windows::core::Result<T> {
+    WARMING.set((false, true));
+    Err(windows::core::Error::from(windows::Win32::Foundation::E_ABORT))
 }
 
 /// Whether [`pipeline`] passed over the creation it was last asked for on
@@ -1093,6 +1149,37 @@ fn pipeline_in<T>(
     cached_blob: impl FnOnce(&T) -> windows::core::Result<Arc<[u8]>>,
 ) -> windows::core::Result<T> {
     LAST_NAME.with(|last| *last.borrow_mut() = Some(name.to_owned()));
+    if let Some(mut pass) = CACHE_ONLY.get() {
+        let most = pass.remaining.min(CACHE_ONLY_BLOB_MOST);
+        if most == 0 || !(pass.idle)() {
+            return defer_cached();
+        }
+        let Some(blob) = store.and_then(|store| read_persisted(store, name, most)) else {
+            return defer_cached();
+        };
+        if !(pass.idle)() {
+            return defer_cached();
+        }
+        pass.remaining -= blob.len();
+        CACHE_ONLY.set(Some(pass));
+        let kind = KINDS.iter().position(|&k| k == kind).unwrap_or(KINDS.len() - 1);
+        let created = Instant::now();
+        let made = {
+            let _call = call("hydrate", name);
+            invoke_create(name, KINDS[kind], "hydrate", || create(Some(&blob)))
+        };
+        return match made {
+            Ok(pso) => {
+                COUNTS.with_blob[kind].add(created.elapsed());
+                COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
+                LOADED.fetch_add(1, Relaxed);
+                Ok(pso)
+            }
+            Err(e) if device_lost(e.code()) => Err(e),
+            // Refused: left to its first draw, which makes it and replaces the entry.
+            Err(_) => defer_cached(),
+        };
+    }
     if WARMING.get().0 && kind != "compute" && store.is_some_and(|store| store.on_disk(name)) {
         WARMING.set((true, true));
         return Err(windows::core::Error::from(windows::Win32::Foundation::E_ABORT));
