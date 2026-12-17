@@ -49,6 +49,7 @@ use super::{
 use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES};
 
 mod barriers;
+mod bounded_loops;
 mod dom_loads;
 mod fences;
 mod guarded;
@@ -111,8 +112,11 @@ pub const WAVE_UNIFORM: u32 = 1 << 13;
 /// A float compared equal to zero where it is bounded away from zero: the
 /// legacy multiply's zero tests of such factors.
 pub const LEGACY_MUL: u32 = 1 << 19;
+/// The iteration limit's test of a loop whose own counter ends it first.
+pub const BOUNDED_LOOPS: u32 = 1 << 20;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST | WAVE_UNIFORM | LEGACY_MUL;
+pub const EXTRA: u32 =
+    BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST | WAVE_UNIFORM | LEGACY_MUL | BOUNDED_LOOPS;
 
 /// What the further passes know of the program beyond its module.
 #[derive(Debug, Clone, Copy, Default)]
@@ -703,6 +707,9 @@ impl Module {
         }
         if extra & LEGACY_MUL != 0 && passes & FOLD != 0 {
             changed |= self.fold_nonzero_compares();
+        }
+        if extra & BOUNDED_LOOPS != 0 && passes & FOLD != 0 {
+            changed |= self.drop_bounded_loop_limits();
         }
         if extra & GUARDED != 0 && passes & FOLD != 0 {
             changed |= self.simplify_guarded_uses();
