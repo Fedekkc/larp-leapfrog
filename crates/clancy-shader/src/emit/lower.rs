@@ -4276,7 +4276,7 @@ impl<'a> Lower<'a> {
             r
         };
         let r = if float { self.as_int(r) } else { r };
-        // [after LarpRTX 7493619 and funk-larp d996b82] A pixel program's helper lane takes the
+        // A pixel program's helper lane takes the
         // reduction over its own (masked) value, as `helper_reads_own` does for
         // `v_readfirstlane_b32`: the host's wave operations leave helper lanes out, so the
         // console compiler's "next distinct value" loop (a MIN, then the lanes that hold it)
@@ -10509,7 +10509,7 @@ impl<'a> Lower<'a> {
             .max_by_key(|u| u.table_offset_dwords)
     }
 
-    /// AMD `amdxc64` (RX 9060 XT / 9070 / 9070 XT) crash fix (port of DexNom/VIctory PR 62 / Darner amd.rs):
+    /// AMD `amdxc64` (RX 9060 XT / 9070 / 9070 XT) crash fix:
     /// `amdxc64` dereferences a null pointer (`0xC0000005` / `exit -1073741819`) during shader
     /// compilation when a buffer's `getDimensions` size query shares a uniform heap handle with
     /// the buffer's loads. Giving the size query its own non-uniform handle prevents merging.
@@ -12481,7 +12481,7 @@ impl<'a> Lower<'a> {
                     lane = self.s.m.bin(self.cur, Bin::Or, low, half);
                 }
                 let r = self.read_lane(a, lane);
-                // [after LarpRTX 7493619] a helper lane reads its own value (see `helper_reads_own`)
+                // A helper lane reads its own value (see `helper_reads_own`)
                 let r = self.helper_reads_own(a, r);
                 int(self, r)
             }

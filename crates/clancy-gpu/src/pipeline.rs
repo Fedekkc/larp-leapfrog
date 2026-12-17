@@ -545,9 +545,8 @@ pub(crate) fn is_builder(this: This) -> bool {
 /// A buffer store is a buffer, typed-buffer, scalar-memory, flat or global
 /// store or atomic, or code that is not all known (an instruction of those
 /// kinds outside our table, an indirect jump). Stores to the program's own
-/// scratch memory do not count: they reach no buffer's host copy. After
-/// upstream #413, which leaves scalar-memory stores out and counts image
-/// stores. The raw-address ones are the scalar-memory, flat and global
+/// scratch memory do not count: they reach no buffer's host copy. Image
+/// stores are counted apart, as they reach no buffer. The raw-address ones are the scalar-memory, flat and global
 /// stores among them, and the unknown code (title memory by address,
 /// `memory.rs`): a program that reads by address and stores only through
 /// its views writes no copy of title memory by address. An image store or

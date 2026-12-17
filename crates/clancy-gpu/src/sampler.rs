@@ -162,8 +162,8 @@ static SECOND_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 
 /// The anisotropy of a sampler the title made anisotropic: at least `floor`
 /// (0: the title's own) where it filters plainly (`reduction` 0), not where
-/// it compares or takes a minimum or maximum. After VIctory Bogdy's
-/// anisotropy floor (v2.4.0, `BOGDY_ANISOTROPY`).
+/// it compares or takes a minimum or maximum; never above 16, the host's
+/// most.
 fn raised_anisotropy(reduction: u32, anisotropy: u32, floor: u32) -> u32 {
     if reduction != 0 || floor == 0 { anisotropy } else { anisotropy.max(floor).min(16) }
 }
