@@ -178,8 +178,10 @@ pub struct App {
     /// Windows' GPU timeout as last read (`None` inside: not set, 2 s), and the answer of the
     /// Administrator run that changes it, while it runs (on a thread of its own).
     tdr: (Option<Option<u32>>, Option<Receiver<Option<u32>>>),
-    /// The game's last crash (of three days) as Support read it, once.
-    last_crash: Option<Option<services::Crash>>,
+    /// The game's last crash (of three days) as Support read it, and when: read again once it is a
+    /// few seconds old, as the game may have crashed since the page was first shown (#1163: the
+    /// report of a crash of the day before was opened with five newer ones in the log).
+    last_crash: Option<(std::time::Instant, Option<services::Crash>)>,
     /// The supporters' running line of the side bar (empty: none to show), and the list being
     /// fetched (on a thread of its own, once, beside the update check).
     donors: (Vec<donors::Donor>, Option<Receiver<Vec<donors::Donor>>>),
@@ -763,7 +765,8 @@ impl App {
             self.say(self.t("m_no_zip"), Kind::Warning);
         }
         let hw = self.hw.clone().unwrap_or_else(|| system::hardware(Some(&layer)));
-        let url = services::report_url(crash, &hw.gpu, hw.vram_gb, hw.ram_gb, when, zip.as_deref());
+        let stack = play::stack_of(&self.s, Some(&layer), self.has_nvidia, &services::play_log(&layer));
+        let url = services::report_url(crash, &hw.gpu, hw.vram_gb, hw.ram_gb, &stack, when, zip.as_deref());
         paths::open(&url);
     }
 
@@ -1129,8 +1132,8 @@ impl App {
         // A card without what the game's pipelines need: said plainly, rather than the game
         // closing at once with no word.
         if from == 0 && self.hw.as_ref().is_some_and(|h| h.unsupported) {
-            let gpu = self.hw.as_ref().map_or_else(String::new, |h| h.gpu.clone());
-            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu]), Kind::Error);
+            let (gpu, detail) = self.hw.as_ref().map_or_else(Default::default, |h| (h.gpu.clone(), h.refusal_detail()));
+            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu, &detail]), Kind::Error);
             return;
         }
         if from == 0 {

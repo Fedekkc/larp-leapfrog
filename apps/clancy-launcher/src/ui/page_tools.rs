@@ -42,7 +42,10 @@ impl App {
         let bw = keys.iter().map(|k| ui.fonts_mut(|f| f.layout_no_wrap(self.t(k).to_owned(), body(), c::TEXT).size().x) + 36.0).fold(120.0, f32::max);
         let layer = self.root.layer.clone();
         // The game's last crash, with what to try for its kind and the report.
-        let crash = self.last_crash.get_or_insert_with(|| services::last_crash(layer.as_ref())).clone();
+        if self.last_crash.as_ref().is_none_or(|(read, _)| read.elapsed() >= std::time::Duration::from_secs(3)) {
+            self.last_crash = Some((std::time::Instant::now(), services::last_crash(layer.as_ref())));
+        }
+        let crash = self.last_crash.as_ref().and_then(|(_, crash)| crash.clone());
         if let Some(crash) = crash {
             head(ui, self.t("grp_crash"), false);
             let when = paths::local_time(crash.when);
@@ -56,6 +59,9 @@ impl App {
                 report = button(ui, self.t("b_report"), false, bw, 32.0).clicked();
             });
             if report {
+                // What the log holds at the click, not what the page showed a moment ago.
+                let crash = services::last_crash(layer.as_ref()).unwrap_or(crash);
+                let when = paths::local_time(crash.when);
                 self.report(&crash, &when);
             }
         }

@@ -35,6 +35,8 @@ pub struct Hardware {
     /// The card lacks what the game's pipelines need (mesh shaders, barycentrics), as
     /// `clancy.exe adapter` says (1.8.7): a GeForce GTX 10 or older, a Radeon RX 5000 or older.
     pub unsupported: bool,
+    /// Which of the checks said no, with what the card answered and its driver (1.9.8).
+    pub refusal: Refusal,
     /// The layer uses opacity micromaps on this card (1.9), as `clancy.exe adapter` says: ray
     /// tracing tier 1.2 and micromap hardware. `None`: it did not say.
     pub omm: Option<bool>,
@@ -45,6 +47,56 @@ pub struct Hardware {
     /// Windows' HDR on the main monitor (Settings > Display > Use HDR), 1.9: the game's HDR10
     /// output needs it. `None`: unknown.
     pub hdr: Option<bool>,
+}
+
+/// What `clancy.exe adapter` says of why it refuses a card (`missing=`, `sm=`, `driver=`, 1.9.8);
+/// empty from an older `clancy.exe`, which said only `caps=missing`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refusal {
+    /// The checks that said no: `barycentrics`, `mesh_tier` (no mesh shaders) and `shader_model`
+    /// (below 6.6, with mesh shaders there).
+    pub missing: Vec<String>,
+    /// The highest shader model the card offers ("6.5").
+    pub shader_model: Option<String>,
+    /// The driver's version as DXGI gives it ("31.0.101.5186").
+    pub driver: Option<String>,
+}
+
+impl Hardware {
+    /// What the message for a refused card says the card lacks, and its driver: `mesh shader
+    /// tier, shader model 6.6 (the card offers 6.5); driver 31.0.101.5186 (11/2025)`. The
+    /// technical words stay as they are in every language.
+    pub fn refusal_detail(&self) -> String {
+        let r = &self.refusal;
+        let mut lacks: Vec<String> = r
+            .missing
+            .iter()
+            .map(|m| match m.as_str() {
+                "barycentrics" => "barycentrics".to_owned(),
+                "mesh_tier" => "mesh shader tier".to_owned(),
+                "shader_model" => match &r.shader_model {
+                    Some(model) => format!("shader model 6.6 (the card offers {model})"),
+                    None => "shader model 6.6".to_owned(),
+                },
+                other => other.to_owned(),
+            })
+            .collect();
+        if lacks.is_empty() {
+            // An older clancy.exe: it said no, not which.
+            lacks.push("barycentrics, mesh shader tier or shader model 6.6".to_owned());
+        }
+        let mut out = lacks.join(", ");
+        // The registry's version and month where it has them, else the one DXGI gave.
+        let driver = match (&self.driver, &r.driver) {
+            (Some(d), _) if !d.version.is_empty() => Some(format!("{} ({})", d.version, d.month_year())),
+            (_, Some(v)) => Some(v.clone()),
+            _ => None,
+        };
+        if let Some(driver) = driver {
+            out.push_str(&format!("; driver {driver}"));
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -360,8 +412,9 @@ pub fn fits_output(w: u32, h: u32) -> bool {
 }
 
 /// `clancy.exe adapter`'s card: name, memory in GB, Resizable BAR in use, the card's own BAR,
-/// whether the card has none at all, whether it cannot run the game, and opacity micromaps.
-type AdapterLine = (String, f64, Option<bool>, Option<bool>, bool, bool, Option<bool>);
+/// whether the card has none at all, whether it cannot run the game, opacity micromaps, and why it
+/// is refused.
+type AdapterLine = (String, f64, Option<bool>, Option<bool>, bool, bool, Option<bool>, Refusal);
 
 /// What `clancy.exe adapter` says: the card the layer runs on (`name\tMiB\t0xVVVV`).
 fn layer_adapter(layer: &Layer) -> Option<AdapterLine> {
@@ -390,12 +443,19 @@ fn adapter_line(text: &str) -> Option<AdapterLine> {
     });
     let unsupported = rest.contains(&"caps=missing");
     let omm = rest.iter().find_map(|p| p.strip_prefix("omm=")).map(|v| v == "on");
-    Some((name, mib / 1024.0, rebar, bar, said == Some("none"), unsupported, omm))
+    // Why a card is refused (1.9.8): the checks that said no, the shader model it offers, its driver.
+    let value = |key: &str| rest.iter().find_map(|p| p.strip_prefix(key)).map(str::trim).filter(|v| !v.is_empty());
+    let refusal = Refusal {
+        missing: value("missing=").map(|v| v.split(',').map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()).collect()).unwrap_or_default(),
+        shader_model: value("sm=").map(str::to_owned),
+        driver: value("driver=").map(str::to_owned),
+    };
+    Some((name, mib / 1024.0, rebar, bar, said == Some("none"), unsupported, omm, refusal))
 }
 
 pub fn hardware(layer: Option<&Layer>) -> Hardware {
-    let (mut gpu, mut vram_gb, rebar, bar, bar_none, unsupported, omm) =
-        layer.and_then(layer_adapter).unwrap_or_else(|| ("?".to_owned(), 0.0, None, None, false, false, None));
+    let (mut gpu, mut vram_gb, rebar, bar, bar_none, unsupported, omm, refusal) =
+        layer.and_then(layer_adapter).unwrap_or_else(|| ("?".to_owned(), 0.0, None, None, false, false, None, Refusal::default()));
     let listed = adapters();
     if vram_gb <= 0.0
         && let Some((name, _, mem)) = listed.iter().max_by_key(|a| a.2).cloned()
@@ -411,7 +471,7 @@ pub fn hardware(layer: Option<&Layer>) -> Hardware {
     let cpu = reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").map(|n| n.trim().to_owned()).unwrap_or_default();
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
     let hdr = displays().into_iter().find(|d| d.primary).and_then(|d| windows_hdr(&d.device));
-    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, omm, spoofed, hdr }
+    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, refusal, omm, spoofed, hdr }
 }
 
 /// Whether the Graphics page offers "Sharper distant textures": on an AMD card with 11 GB
@@ -1126,7 +1186,7 @@ mod tests {
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {
-        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, omm: None, spoofed: None, hdr: None }
+        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, refusal: Refusal::default(), omm: None, spoofed: None, hdr: None }
     }
 
     #[test]
@@ -1155,7 +1215,7 @@ mod tests {
 
     #[test]
     fn the_adapter_line_says_resizable_bar_where_it_can() {
-        let (name, gb, rebar, bar, none, _, _) = adapter_line("D3D12 runtime: ...\nNVIDIA GeForce RTX 3060 Ti\t8192\t0x10de\trebar=off\n").unwrap();
+        let (name, gb, rebar, bar, none, _, _, _) = adapter_line("D3D12 runtime: ...\nNVIDIA GeForce RTX 3060 Ti\t8192\t0x10de\trebar=off\n").unwrap();
         assert_eq!((name.as_str(), gb, rebar, bar, none), ("NVIDIA GeForce RTX 3060 Ti", 8.0, Some(false), None, false));
         // A card with none at all: off, and said so.
         let line = adapter_line("NVIDIA GeForce RTX 2060 SUPER\t8192\t0x10de\trebar=off\tbar=none").unwrap();
@@ -1174,6 +1234,35 @@ mod tests {
         assert_eq!(adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on\tbar=on\tcaps=ok\tomm=off").unwrap().6, Some(false));
         assert_eq!(adapter_line("NVIDIA GeForce RTX 4070\t12282\t0x10de\trebar=on\tbar=on\tcaps=ok\tomm=on").unwrap().6, Some(true));
         assert_eq!(adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on").unwrap().6, None);
+    }
+
+    #[test]
+    fn a_refused_card_is_said_with_the_check_that_failed_and_its_driver() {
+        // 1.9.8: which checks said no, the shader model the card offers, the driver.
+        let line = "Intel(R) Arc(TM) A750 Graphics\t8096\t0x8086\trebar=on\tbar=on\tcaps=missing\tomm=off\tmissing=shader_model\tsm=6.5\tmesh_tier=10\tdriver=30.0.101.1191";
+        let (name, _, _, _, _, unsupported, _, refusal) = adapter_line(line).unwrap();
+        assert_eq!(name, "Intel(R) Arc(TM) A750 Graphics");
+        assert!(unsupported);
+        assert_eq!(refusal, Refusal { missing: vec!["shader_model".into()], shader_model: Some("6.5".into()), driver: Some("30.0.101.1191".into()) });
+        let mut hw = hw("Intel(R) Arc(TM) A750 Graphics", 8.0, 1920, 1080, 60);
+        hw.refusal = refusal;
+        assert_eq!(hw.refusal_detail(), "shader model 6.6 (the card offers 6.5); driver 30.0.101.1191");
+        // The registry's version and month win where it has them.
+        hw.driver = Some(Driver { version: "31.0.101.5186".into(), date: (2024, 11, 7), page: "" });
+        assert_eq!(hw.refusal_detail(), "shader model 6.6 (the card offers 6.5); driver 31.0.101.5186 (11/2024)");
+        // Two checks, and a card with no mesh shaders at all.
+        hw.refusal = adapter_line("X\t4096\t0x10de\tcaps=missing\tmissing=barycentrics,mesh_tier\tsm=6.4").unwrap().7;
+        assert_eq!(hw.refusal_detail(), "barycentrics, mesh shader tier; driver 31.0.101.5186 (11/2024)");
+        // An older clancy.exe says only that it is missing: said so, with no driver where none is known.
+        let (.., refusal) = adapter_line("NVIDIA GeForce GTX 1080\t8059\t0x10de\trebar=off\tbar=none\tcaps=missing").unwrap();
+        assert_eq!(refusal, Refusal::default());
+        hw.refusal = refusal;
+        hw.driver = None;
+        assert_eq!(hw.refusal_detail(), "barycentrics, mesh shader tier or shader model 6.6");
+        // A card that passes says nothing of the kind.
+        let (.., refusal) = adapter_line("AMD Radeon RX 7800 XT\t16368\t0x1002\trebar=on\tbar=on\tcaps=ok\tomm=off\tsm=6.8\tmesh_tier=10\tdriver=32.0.21001.9005").unwrap();
+        assert_eq!(refusal.missing, Vec::<String>::new());
+        assert_eq!(refusal.shader_model.as_deref(), Some("6.8"));
     }
 
     #[test]

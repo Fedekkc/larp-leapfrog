@@ -17,13 +17,30 @@ pub struct Crash {
     pub build: Option<String>,
 }
 
+/// The build this launcher belongs to, as a crash entry names it (`v1.9.8`; a release may add a
+/// suffix of its own, `v1.9.8-amd`).
+fn current_build() -> String {
+    format!("v{}", env!("CARGO_PKG_VERSION"))
+}
+
+impl Crash {
+    /// Whether the entry is of `build` (`v1.9.8`, or `v1.9.8-<suffix>`).
+    fn is_of(&self, build: &str) -> bool {
+        self.build.as_deref().is_some_and(|b| b == build || b.strip_prefix(build).is_some_and(|rest| rest.starts_with('-')))
+    }
+}
+
+/// The newest crash of the game now installed: of the current build where any entry names it,
+/// else the newest of all (before 1.9.6 an entry names no build). Over every title's
+/// `crashes.log`.
 pub fn last_crash(layer: Option<&Layer>) -> Option<Crash> {
     let data = layer?.data.clone();
+    let build = current_build();
     let mut best: Option<Crash> = None;
     for title in std::fs::read_dir(&data).ok()?.flatten() {
         let Ok(text) = std::fs::read_to_string(title.path().join("crashes.log")) else { continue };
-        if let Some(c) = newest_in(&text)
-            && best.as_ref().is_none_or(|b| c.when > b.when)
+        if let Some(c) = newest_in(&text, &build)
+            && best.as_ref().is_none_or(|b| (c.is_of(&build), c.when) > (b.is_of(&build), b.when))
         {
             best = Some(c);
         }
@@ -61,11 +78,15 @@ pub fn crash_hint(what: &str) -> &'static str {
     }
 }
 
-/// The newest entry of `text` that is Clancy's: its crash line starts with `clancy:` (another
-/// program may write the same file in the same data folder, with lines of its own).
-fn newest_in(text: &str) -> Option<Crash> {
+/// The entry of `text` to report: the newest that is Clancy's and of `build` where there is one,
+/// else the newest that is Clancy's. Its crash line starts with `clancy:` (another program may
+/// write the same file in the same data folder, with lines of its own). The newest by the time
+/// the entry says, whatever its place in the file (a file put together from two, or a clock set
+/// back, has them out of order); of two at the same second the later one.
+fn newest_in(text: &str, build: &str) -> Option<Crash> {
     let lines: Vec<&str> = text.lines().collect();
     let mut end = lines.len();
+    let mut best: Option<Crash> = None;
     for i in (0..lines.len()).rev() {
         if let Some(rest) = lines[i].strip_prefix("unix time ")
             && let Some((n, fields)) = rest.split_once(',')
@@ -81,15 +102,19 @@ fn newest_in(text: &str) -> Option<Crash> {
             if let Some(read) = entry.iter().find_map(|l| l.trim().strip_prefix("the read that failed: ")) {
                 what.push_str(&format!(" ({read})"));
             }
-            let build = fields
+            let built = fields
                 .split(',')
                 .find_map(|f| f.trim().strip_prefix("build "))
                 .map(|b| b.trim().to_owned())
                 .filter(|b| !b.is_empty());
-            return Some(Crash { when, what, build });
+            let found = Crash { when, what, build: built };
+            // Walking back from the end: a later entry wins a tie, so only a newer one replaces.
+            if best.as_ref().is_none_or(|b| (found.is_of(build), found.when) > (b.is_of(build), b.when)) {
+                best = Some(found);
+            }
         }
     }
-    None
+    best
 }
 
 /// `text` percent-encoded as .NET's `Uri.EscapeDataString` does (unreserved characters kept).
@@ -121,9 +146,92 @@ fn quoted(what: &str) -> String {
     format!("{} [...] (cut here; the whole line is in crashes.log in the zip)", &what[..end])
 }
 
+/// What a game ran with that the report says: the upscaler (with its version and mode) and the
+/// frame generation, as the last run's choices and `play.log` give them. The frame generation
+/// tells apart the reports of a card that stops (Intel's on an AMD card, for one).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stack {
+    /// `FSR 4.1.2 quality`, `DLSS 310.9.16 balanced`, or `off (the game's own)`; empty: not known.
+    pub upscaler: String,
+    /// `off`, `FSR 2x (3.1.6)`, `XeSS 2x (1.3.1)`, `DLSS 2x` or `MVFG 3x`; empty: not known.
+    pub frame_generation: String,
+}
+
+/// The most characters of each of the [`Stack`]'s words the report quotes.
+const STACK_MOST: usize = 60;
+
+/// The versions a run's `play.log` says its upscaler and frame generation ran as: FSR's upscaler
+/// (`runs="4.1.2"` of its context's line), FSR's frame generation (`version=3.1.6` of its
+/// context's line) and Intel's (`version="1.3.1"` of the line of its swap chain). The last of
+/// each, where a run made more than one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogVersions {
+    pub fsr: Option<String>,
+    pub fsr_frame_generation: Option<String>,
+    pub xess_frame_generation: Option<String>,
+}
+
+/// The value of the field `name` (`name="x"` or `name=x`) in a log line; none for `?` and `none`.
+fn field(line: &str, name: &str) -> Option<String> {
+    let rest = &line[line.find(&format!(" {name}="))? + name.len() + 2..];
+    let value = match rest.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None => rest.split_whitespace().next()?,
+    };
+    (!value.is_empty() && value != "?" && value != "none").then(|| value.to_owned())
+}
+
+/// A log line without its colour escapes.
+fn plain(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// [`LogVersions`] from a `play.log`'s text.
+pub fn log_versions(log: &str) -> LogVersions {
+    let mut found = LogVersions::default();
+    for line in log.lines() {
+        if !(line.contains("upscaler context made") || line.contains("frame generation")) {
+            continue;
+        }
+        let line = plain(line);
+        if line.contains("FSR: the title's upscaler context made") {
+            found.fsr = field(&line, "runs").or(found.fsr);
+        } else if line.contains("FSR frame generation: context made") {
+            found.fsr_frame_generation = field(&line, "version").or(found.fsr_frame_generation);
+        } else if line.contains("XeSS frame generation: its swap chain presents") {
+            found.xess_frame_generation = field(&line, "version").or(found.xess_frame_generation);
+        }
+    }
+    found
+}
+
+/// The start of the last game's `play.log` (a log of tens of MB is not read whole: the lines of
+/// versions come when the upscaler and the frame generation are made).
+pub fn play_log(layer: &Layer) -> String {
+    use std::io::Read;
+    const MOST: u64 = 24 << 20;
+    let Ok(file) = std::fs::File::open(layer.home.join("logs").join("play.log")) else { return String::new() };
+    let mut bytes = Vec::new();
+    let _ = file.take(MOST).read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// The address of a new issue on GitHub filled in for `crash`, with the build its entry names
-/// (the version installed now may be another).
-pub fn report_url(crash: &Crash, gpu: &str, vram_gb: f64, ram_gb: f64, when: &str, zip: Option<&Path>) -> String {
+/// (the version installed now may be another) and what the game ran with (`stack`).
+pub fn report_url(crash: &Crash, gpu: &str, vram_gb: f64, ram_gb: f64, stack: &Stack, when: &str, zip: Option<&Path>) -> String {
     let mut what = crash.what.clone();
     let stripped = what.trim_start();
     if stripped.len() >= 7 && stripped[..7].eq_ignore_ascii_case("clancy:") {
@@ -132,8 +240,13 @@ pub fn report_url(crash: &Crash, gpu: &str, vram_gb: f64, ram_gb: f64, when: &st
     let title: String = format!("Crash: {what}").chars().take(120).collect();
     let zip_name = zip.and_then(|z| z.file_name()).map_or_else(|| "from the logs folder".to_owned(), |n| n.to_string_lossy().into_owned());
     let version = crash.build.as_deref().unwrap_or("unknown (the crash log does not say)");
+    let stack_lines: String = [("Upscaler", &stack.upscaler), ("Frame generation", &stack.frame_generation)]
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| format!("**{k}** {}\n", v.trim().chars().take(STACK_MOST).collect::<String>()))
+        .collect();
     let body = format!(
-        "**Clancy** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n\n> Clancy never asks you to paste commands into PowerShell: a comment with `iex (irm ...)` or the like is a password stealer, do not run it (#354). / O Clancy nunca pede para colar comandos no PowerShell: um comentário com `iex (irm ...)` ou parecido rouba senhas, não rode (#354).\n",
+        "**Clancy** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n{stack_lines}**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n\n> Clancy never asks you to paste commands into PowerShell: a comment with `iex (irm ...)` or the like is a password stealer, do not run it (#354). / O Clancy nunca pede para colar comandos no PowerShell: um comentário com `iex (irm ...)` ou parecido rouba senhas, não rode (#354).\n",
         vram_gb.round(),
         ram_gb.round(),
         quoted(&crash.what)
@@ -275,7 +388,7 @@ mod tests {
     #[test]
     fn the_newest_crash_of_a_log() {
         let text = "unix time 100, process 1\nclancy: old\nunix time 200, process 2\nclancy: host GPU failure: device removed\n";
-        assert_eq!(newest_in(text), Some(Crash { when: 200, what: "clancy: host GPU failure: device removed".into(), build: None }));
+        assert_eq!(newest_in(text, "v1.9.6"), Some(Crash { when: 200, what: "clancy: host GPU failure: device removed".into(), build: None }));
         assert!(is_gpu_crash("clancy: host GPU failure: device removed after 1 submissions"));
         assert!(is_gpu_crash("A instância (0x887A0005)"));
         assert!(!is_gpu_crash("clancy: unhandled exception 0xc0000005"));
@@ -285,30 +398,57 @@ mod tests {
     fn a_crash_entry_names_its_build_and_other_programs_entries_are_skipped() {
         // Before 1.9.6: no build.
         let old = "unix time 100, process 1\nclancy: unhandled exception 0xc0000005 at x.dll+0x10\n  rax 0x0\n";
-        assert_eq!(newest_in(old).map(|c| (c.when, c.build)), Some((100, None)));
+        assert_eq!(newest_in(old, "v1.9.6").map(|c| (c.when, c.build)), Some((100, None)));
         // Since: the build after the process.
         let new = format!("{old}unix time 300, process 3, build v1.9.6-amd\nclancy: panic on thread \"main\": x\n");
-        let c = newest_in(&new).unwrap();
+        let c = newest_in(&new, "v1.9.6").unwrap();
         assert_eq!((c.when, c.what.as_str(), c.build.as_deref()), (300, "clancy: panic on thread \"main\": x", Some("v1.9.6-amd")));
         // Another program's newer entry, with a read line of its own, is passed over.
         let other = format!(
             "{new}unix time 400, process 4, build v2\nlarp: unhandled exception 0xc0000005\n  the read that failed: b.rpf at 0, gone\n"
         );
-        let c = newest_in(&other).unwrap();
+        let c = newest_in(&other, "v1.9.6").unwrap();
         assert_eq!((c.when, c.what.as_str(), c.build.as_deref()), (300, "clancy: panic on thread \"main\": x", Some("v1.9.6-amd")));
-        assert_eq!(newest_in("unix time 5, process 1\nlarp: x\n"), None);
+        assert_eq!(newest_in("unix time 5, process 1\nlarp: x\n", "v1.9.6"), None);
+    }
+
+    #[test]
+    fn the_report_is_of_the_newest_crash_of_the_build_installed() {
+        // #1163's file: entries of 1.9.4 and 1.9.5 with no build, then five of 1.9.6.
+        let mut text = String::new();
+        for (when, what) in [(1797115755_i64, "host GPU failure: device removed"), (1797484010, "host GPU failure: a placed texture's creation on a removed device")] {
+            text.push_str(&format!("unix time {when}, process 1\nclancy: {what}\n"));
+        }
+        for (n, when) in [1797516545_i64, 1797516634, 1797516655, 1797516701, 1797516736].into_iter().enumerate() {
+            text.push_str(&format!("unix time {when}, process {n}, build v1.9.6\nclancy: pipelines: the driver's compiler crashed 5 times\n"));
+        }
+        let c = newest_in(&text, "v1.9.6").unwrap();
+        assert_eq!((c.when, c.build.as_deref()), (1797516736, Some("v1.9.6")));
+        // The entries are where they are written, not in the order of their times.
+        let shuffled = "unix time 300, process 3, build v1.9.7\nclancy: new\nunix time 100, process 1\nclancy: old\nunix time 200, process 2, build v1.9.7\nclancy: middle\n";
+        assert_eq!(newest_in(shuffled, "v1.9.7").map(|c| c.when), Some(300));
+        // A newer entry of another build does not take the place of the current build's.
+        let after = "unix time 100, process 1, build v1.9.7\nclancy: this build\nunix time 200, process 2, build v1.9.6\nclancy: the one before\n";
+        assert_eq!(newest_in(after, "v1.9.7").map(|c| c.when), Some(100));
+        // None of this build: the newest of all, as before.
+        assert_eq!(newest_in(after, "v1.9.8").map(|c| c.when), Some(200));
+        // A suffix of the release counts as the same build; another version that starts alike does not.
+        let named = |build: &str| Crash { when: 1, what: "clancy: x".into(), build: Some(build.into()) };
+        assert!(named("v1.9.8").is_of("v1.9.8") && named("v1.9.8-amd").is_of("v1.9.8"));
+        assert!(!named("v1.9.80").is_of("v1.9.8") && !named("v1.9.7").is_of("v1.9.8"));
+        assert!(!Crash { build: None, ..named("") }.is_of("v1.9.8"));
     }
 
     #[test]
     fn the_report_address_is_escaped_and_named() {
         let c = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into(), build: Some("v1.5.6".into()) };
-        let url = report_url(&c, "AMD Radeon RX 7800 XT", 15.9, 31.8, "08/12/2026 12:00", Some(Path::new("C:\\x\\clancy-logs-1.zip")));
+        let url = report_url(&c, "AMD Radeon RX 7800 XT", 15.9, 31.8, &Stack::default(), "08/12/2026 12:00", Some(Path::new("C:\\x\\clancy-logs-1.zip")));
         assert!(url.starts_with("https://github.com/ka1qux/clancy-larp/issues/new?title=Crash%3A%20unhandled%20exception%200x80000003&body="));
         assert!(url.contains("%2A%2AGPU%2A%2A%20AMD%20Radeon%20RX%207800%20XT%20%2816%20GB%29"));
         assert!(url.contains("clancy-logs-1.zip"));
         assert!(url.contains("%2A%2AClancy%2A%2A%20v1.5.6%0A"));
         let old = Crash { build: None, ..c };
-        let url = report_url(&old, "AMD Radeon RX 7800 XT", 15.9, 31.8, "08/12/2026 12:00", None);
+        let url = report_url(&old, "AMD Radeon RX 7800 XT", 15.9, 31.8, &Stack::default(), "08/12/2026 12:00", None);
         assert!(url.contains("%2A%2AClancy%2A%2A%20unknown%20"), "{url}");
         assert_eq!(escape("a b~é"), "a%20b~%C3%A9");
     }
@@ -317,11 +457,42 @@ mod tests {
     fn a_long_crash_line_is_cut_so_the_address_stays_short_enough() {
         let what = format!("clancy: host GPU failure: device removed; page fault at 0x426fb0000; {}", "рамка é 设备; ".repeat(800));
         let c = Crash { when: 0, what, build: None };
-        let url = report_url(&c, "AMD Radeon RX 6700 XT", 12.0, 32.0, "15/12/2026 14:00", None);
+        let url = report_url(&c, "AMD Radeon RX 6700 XT", 12.0, 32.0, &Stack::default(), "15/12/2026 14:00", None);
         assert!(url.len() < 7000, "{}", url.len());
         assert!(url.contains("crashes.log"));
         let short = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into(), build: None };
         assert_eq!(quoted(&short.what), short.what);
+    }
+
+    #[test]
+    fn the_report_says_the_upscaler_and_the_frame_generation_where_they_are_known() {
+        let c = Crash { when: 0, what: "clancy: host GPU failure: device removed".into(), build: Some("v1.9.7".into()) };
+        let stack = Stack { upscaler: "FSR 4.1.2 quality".into(), frame_generation: "XeSS 2x (1.3.1)".into() };
+        let url = report_url(&c, "AMD Radeon RX 7600", 8.0, 16.0, &stack, "17/12/2026 12:00", None);
+        assert!(url.contains(&escape("**Upscaler** FSR 4.1.2 quality\n**Frame generation** XeSS 2x (1.3.1)\n**When**")), "{url}");
+        // Not known: no line for it, and a long word is cut.
+        let url = report_url(&c, "AMD Radeon RX 7600", 8.0, 16.0, &Stack::default(), "17/12/2026 12:00", None);
+        assert!(!url.contains("Upscaler") && !url.contains("Frame%20generation"), "{url}");
+        let long = Stack { upscaler: "x".repeat(500), frame_generation: "off".into() };
+        let url = report_url(&c, "AMD Radeon RX 7600", 8.0, 16.0, &long, "17/12/2026 12:00", None);
+        assert!(url.contains(&format!("{}%0A", "x".repeat(STACK_MOST))) && !url.contains(&"x".repeat(STACK_MOST + 1)), "{url}");
+    }
+
+    #[test]
+    fn the_versions_a_play_log_says() {
+        // The log's own lines, with the colours it has on a console.
+        let log = "2026-12-17T15:45:13.638Z \u{1b}[32m INFO\u{1b}[0m \u{1b}[2mclancy_gpu::fsr\u{1b}[0m\u{1b}[2m:\u{1b}[0m FSR: the title's upscaler context made \u{1b}[3mflags\u{1b}[0m\u{1b}[2m=\u{1b}[0m0x29 \u{1b}[3mheaders\u{1b}[0m\u{1b}[2m=\u{1b}[0m\"4.1.1\" \u{1b}[3mruns\u{1b}[0m\u{1b}[2m=\u{1b}[0m\"4.1.2\"\n\
+            2026-12-17T15:46:00.000Z  INFO clancy_gpu::dlssfg: FSR frame generation: context made picture=1920x1080 format 28 render=1120x624 flags=0x8 version=3.1.6 card_memory_mb=95\n\
+            2026-12-17T15:47:00.000Z  INFO clancy_gpu::xefg: XeSS frame generation: its swap chain presents version=\"1.3.1\" asked=2 most=2 multiplier=2\n\
+            2026-12-17T15:47:30.000Z  INFO clancy_gpu::xefg: XeSS frame generation: 60.0 presents a second, 60.0 pictures shown\n";
+        assert_eq!(
+            log_versions(log),
+            LogVersions { fsr: Some("4.1.2".into()), fsr_frame_generation: Some("3.1.6".into()), xess_frame_generation: Some("1.3.1".into()) }
+        );
+        // A version the line does not know ("?") is none; nothing in the log, nothing.
+        let unknown = "FSR: the title's upscaler context made flags=0x29 headers=\"none\" runs=\"?\"\n";
+        assert_eq!(log_versions(unknown), LogVersions::default());
+        assert_eq!(log_versions(""), LogVersions::default());
     }
 }
 
@@ -341,7 +512,7 @@ mod hint_tests {
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image.dll+0x1234567"), "hint_generic");
         assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315"), "hint_game_file");
         let log = "unix time 5, process 1\nclancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315\n  known cause: x\n  the read that failed: a.rpf at 64, the drive stopped answering (0x800701b1)\n  rax 0x2\n";
-        let crash = super::newest_in(log).unwrap();
+        let crash = super::newest_in(log, "v1.9.6").unwrap();
         assert!(crash.what.ends_with("+0x4da6315 (a.rpf at 64, the drive stopped answering (0x800701b1))"), "{}", crash.what);
         assert_eq!(crash_hint(&crash.what), "hint_drive_gone");
     }

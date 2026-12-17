@@ -627,7 +627,7 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         Command::Unzip { archive, dir, members } => fetch::unzip(&archive, &dir, &members),
         Command::Adapter => match clancy_hle::host_adapter() {
-            Some((name, bytes, vendor, maps, bar, lacks, draws, omm)) => {
+            Some((name, bytes, vendor, maps, bar, lacks, card, omm)) => {
                 // rebar: the layer maps the card's memory (Resizable BAR in use); bar: the card's
                 // own BAR is large (on in the BIOS), known or not; none: the card has no
                 // Resizable BAR at all (no BIOS setting gives it one).
@@ -638,14 +638,31 @@ fn main() -> Result<()> {
                     None => "unknown",
                 };
                 // caps: the card has what the game's pipelines need (mesh shaders, barycentrics).
-                let caps = match draws {
+                let caps = match card.draws() {
                     Some(true) => "ok",
                     Some(false) => "missing",
                     None => "unknown",
                 };
                 // omm: the layer uses opacity micromaps on this card by itself.
                 let (rebar, omm) = (if maps { "on" } else { "off" }, if omm { "on" } else { "off" });
-                println!("{name}\t{}\t{vendor:#06x}\trebar={rebar}\tbar={bar}\tcaps={caps}\tomm={omm}", bytes >> 20);
+                let mut line = format!("{name}\t{}\t{vendor:#06x}\trebar={rebar}\tbar={bar}\tcaps={caps}\tomm={omm}", bytes >> 20);
+                // Which of the checks behind caps said no (`barycentrics`, `mesh_tier`,
+                // `shader_model`: below 6.6), and what the card answered: its highest shader
+                // model, its mesh shader tier (0 none, 10 tier 1) and its driver's version.
+                let missing = card.missing();
+                if !missing.is_empty() {
+                    line.push_str(&format!("\tmissing={}", missing.join(",")));
+                }
+                if let Some(model) = &card.shader_model {
+                    line.push_str(&format!("\tsm={model}"));
+                }
+                if let Some(tier) = card.mesh_tier {
+                    line.push_str(&format!("\tmesh_tier={tier}"));
+                }
+                if let Some(driver) = &card.driver {
+                    line.push_str(&format!("\tdriver={driver}"));
+                }
+                println!("{line}");
                 Ok(())
             }
             None => anyhow::bail!("no graphics card makes a device the layer can use"),
