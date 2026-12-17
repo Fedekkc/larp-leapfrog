@@ -331,6 +331,7 @@ pub fn run(
     crate::hooks::lod_scale(&hash, image.base());
     crate::hooks::population(&hash, image.base());
     crate::hooks::title_guards(&hash, image.base());
+    crate::hooks::hair_tile_shadows(&hash, image.base());
     keep_display_on();
     crate::hooks::first_person(&hash, image.base());
     // The vignette switch (F10), before the title runs.

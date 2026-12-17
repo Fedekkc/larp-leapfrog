@@ -1396,6 +1396,17 @@ pub struct Hooks {
     pub constant_alignments: &'static [usize],
     pub population: Option<Population>,
     pub title_guards: Option<TitleGuards>,
+    /// Bit 28 of a strand-hair draw's flags, which puts a box of type 4
+    /// around the hair in the list the sun's tile classifier reads, so the
+    /// hair's tiles go to the four hair shadow programs. The title composes it
+    /// from three bytes it sets once at boot, and only when the settings'
+    /// `rt_local_shadows` is above Low; at Low the hair's tiles go through the
+    /// alpha program and hair lit from behind glows through its whole volume.
+    /// `old` is the whole block that composes the bit, up to its `jmp` to
+    /// where both paths meet; `new` writes the bit whatever the three bytes
+    /// say and jumps there, the block's other bytes left as they were
+    /// (`apps/clancy` `hooks::hair_tile_shadows`, `CLANCY_HAIR_TILE_SHADOWS`).
+    pub hair_tile_shadows: Option<Load>,
 }
 
 /// Three places in the title's own code (`apps/clancy` `hooks::title_guards`)
@@ -2195,6 +2206,23 @@ const HOOKS: &[Hooks] = &[Hooks {
         road_vehicles: Function { rva: 0x513_F300, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05], rip_relative: &[4] },
         parked_vehicles: Function { rva: 0x4F5_66A0, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05], rip_relative: &[4] },
     }),
+    // In the strand-hair submit (+0x3B0180), entered only at its first byte (a `jmp` from
+    // +0x3B10A1 and the fall-through). `cmp byte [rip+d32], 0; je +0x1A; mov cl, [rip+d32];
+    // or cl, [rip+d32]; mov eax, [rbp-10h]; movzx ecx, cl; and ecx, 1; shl ecx, 1Ch; jmp +5`,
+    // both ends at +0x3B10CD (`and eax, 0EFFFFFFFh; ...; or eax, ecx`). The first fifteen bytes
+    // (three whole instructions) become `mov eax, [rbp-10h]; mov ecx, 10000000h; jmp +0x1E;
+    // nop5`, which lands at +0x3B10CD as well.
+    hair_tile_shadows: Some(Load {
+        rva: 0x3B_10A5,
+        old: &[
+            0x80, 0x3D, 0x34, 0x9A, 0x9C, 0x08, 0x00, 0x74, 0x1A, 0x8A, 0x0D, 0x75, 0x8B, 0x9A, 0x08, 0x0A, 0x0D, 0x6E,
+            0x8B, 0x9A, 0x08, 0x8B, 0x45, 0xF0, 0x0F, 0xB6, 0xC9, 0x83, 0xE1, 0x01, 0xC1, 0xE1, 0x1C, 0xEB, 0x05,
+        ],
+        new: &[
+            0x8B, 0x45, 0xF0, 0xB9, 0x00, 0x00, 0x00, 0x10, 0xEB, 0x1E, 0x0F, 0x1F, 0x44, 0x00, 0x00, 0x0A, 0x0D, 0x6E,
+            0x8B, 0x9A, 0x08, 0x8B, 0x45, 0xF0, 0x0F, 0xB6, 0xC9, 0x83, 0xE1, 0x01, 0xC1, 0xE1, 0x1C, 0xEB, 0x05,
+        ],
+    }),
 }];
 
 /// The title's first-person view, which no control of its reaches
@@ -2250,6 +2278,33 @@ mod tests {
             .and_then(|h| h.audio_mix_unlock)
             .expect("the build's entry");
         assert_eq!(p.patched(), Some([0x0F, 0x84, 0x32, 0x05, 0x00, 0x00]));
+    }
+
+    /// The hair patch: the bytes it writes are whole instructions over whole instructions, set
+    /// bit 28 alone, and jump to where the title's own block ends; the rest of the block stays.
+    #[test]
+    fn the_hair_patch_sets_bit_28_and_lands_where_the_block_ends() {
+        let p = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.hair_tile_shadows)
+            .expect("the build's entry");
+        assert_eq!(p.old.len(), p.new.len());
+        // `cmp byte [rip+d32], 0` (7), `je rel8` (2), `mov cl, [rip+d32]` (6) give way to
+        // `mov eax, [rbp-10h]` (3), `mov ecx, imm32` (5), `jmp rel8` (2), `nop5` (5).
+        assert_eq!(p.old[..2], [0x80, 0x3D]);
+        assert_eq!(p.old[7], 0x74);
+        assert_eq!(p.old[9..11], [0x8A, 0x0D]);
+        assert_eq!(p.new[..3], p.old[21..24], "the flags load of the block");
+        assert_eq!(p.new[3], 0xB9);
+        assert_eq!(u32::from_le_bytes(p.new[4..8].try_into().unwrap()), 1 << 28);
+        assert_eq!(p.new[11..15], [0x1F, 0x44, 0x00, 0x00]);
+        assert_eq!(p.new[15..], p.old[15..], "the rest of the block is left as it was");
+        let meet = 0x3B_10CD;
+        assert_eq!(p.new[8], 0xEB);
+        assert_eq!(p.rva + 10 + p.new[9] as usize, meet);
+        assert_eq!(p.old[33], 0xEB);
+        assert_eq!(p.rva + p.old.len() + p.old[34] as usize, meet);
+        // The title's own flags-off path (the `je`) meets there too, five bytes on.
+        assert_eq!(p.rva + 9 + p.old[8] as usize + 5, meet);
     }
 
     #[test]

@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 109] = [
+const RUNTIME_ONLY: [&str; 110] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -78,6 +78,10 @@ const RUNTIME_ONLY: [&str; 109] = [
     // The title's recording-thread count (`apps/clancy` `subrender`): it does
     // not reach a pipeline's description, so a live A/B of it keeps the manifest.
     "CLANCY_SUBRENDER_WORKERS",
+    // Whether strand hair goes to the sun's hair tile shadows (`apps/clancy`
+    // `hooks::hair_tile_shadows`): a byte of the title's draw flags, not how a
+    // pipeline is made.
+    "CLANCY_HAIR_TILE_SHADOWS",
     // How many mip levels' bytes are kept (`crate::mips`), and the folder the
     // translated shaders are written to for a look: neither reaches a
     // pipeline's description, and a run with either set threw the manifest away.

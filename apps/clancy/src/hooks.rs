@@ -2667,6 +2667,31 @@ pub fn title_guards(blake3_hex: &str, base: usize) {
     tracing::info!("title guards: {}", if placed.is_empty() { "none placed".to_owned() } else { placed.join(", ") });
 }
 
+/// With `CLANCY_HAIR_TILE_SHADOWS` on (off by default), writes bit 28 into every strand-hair
+/// draw's flags in the image at `base` (`clancy_game::hooks::Hooks::hair_tile_shadows`), if it is
+/// a build we have it for and the block's bytes are the table's: the sun's tiled shadows then send
+/// the hair's tiles to the hair programs whatever `rt_local_shadows` is, and hair lit from behind
+/// at Low no longer glows. The three boot bytes the title composes the bit from stay as they are,
+/// so the local lights' ray-traced shadows they also turn on are untouched; the box list the bit
+/// adds to is bounded by the title (a box is dropped when it is full). Call before the title runs.
+pub fn hair_tile_shadows(blake3_hex: &str, base: usize) {
+    if !clancy_core::switch::on("CLANCY_HAIR_TILE_SHADOWS") {
+        return;
+    }
+    let Some(p) = clancy_game::hooks::hooks(blake3_hex).and_then(|h| h.hair_tile_shadows.as_ref()) else {
+        tracing::warn!("hook: none for this build (hair tile shadows): CLANCY_HAIR_TILE_SHADOWS does nothing");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title code
+    // runs yet; `patch` compares the whole block first. The block is entered only at its first
+    // byte, the bytes written are whole instructions over whole instructions ending in a jump
+    // to where the block ends, and the rest of it is written back as it was.
+    match unsafe { clancy_loader::patch(base + p.rva, p.old, p.new) } {
+        Ok(()) => tracing::info!("hook: hair goes to the hair tile shadows whatever rt_local_shadows is (CLANCY_HAIR_TILE_SHADOWS)"),
+        Err(e) => tracing::warn!("hook: hair tile shadows at title+{:#x} not patched: {e}", p.rva),
+    }
+}
+
 /// The originals of the title's four density getters (`clancy_game::hooks::Population`).
 static PEDS: AtomicUsize = AtomicUsize::new(0);
 static SCENARIO_PEDS: AtomicUsize = AtomicUsize::new(0);

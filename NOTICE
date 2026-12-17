@@ -292,6 +292,11 @@ code came from:
   by ByBogdy), GPL-3.0-or-later, written anew here in 1.9.6, no code taken: a
   small crash dump beside the crash log (crates/clancy-loader/src/crashdump.rs,
   CLANCY_CRASH_MINIDUMP).
+- larp-more-better (https://git.gtahub.st/larp-more-better/larp-more-better,
+  commit af6892c, a branch of larp-frontier by CuddlyBlanket,
+  https://git.gtahub.st/cuddlyblanket/larp-frontier), GPL-3.0-or-later, in
+  1.9.6, each behind its own switch, off by default: the strand hair's tile
+  shadows at Low ray-traced local shadows (CLANCY_HAIR_TILE_SHADOWS).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
