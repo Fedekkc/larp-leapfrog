@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 109] = [
+const RUNTIME_ONLY: [&str; 110] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -260,6 +260,10 @@ const RUNTIME_ONLY: [&str; 109] = [
     // being skipped (`pipeline::make`): when a draw runs, not how a
     // pipeline is made.
     "CLANCY_SHADOW_WAIT",
+    // Whether a draw of a pixel pass of the title's culling waits for its
+    // pipeline being made (`pipeline::make`): when a draw runs, not how a
+    // pipeline is made.
+    "CLANCY_CULL_FIRST",
     // How many resets a command allocator is kept for under Wine
     // (`crate::allocators`): host memory use, not how a pipeline is made.
     "CLANCY_ALLOCATOR_RESETS",
