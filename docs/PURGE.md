@@ -27,7 +27,7 @@ Presupuesto 6564–6581 MB. Del minuto 60 al 80 el **uso** local estuvo 50–370
 
 ## 3. Qué hace el purgado
 
-Disparo: la tecla (`_KEY`, Ctrl+F12 por defecto, solo con la ventana del juego al frente; se lee cada 50 ms desde el present) o, con `_AUTO=1`, el degradado de VidMM ≥ `_AUTO_MB` (256) en el mundo.
+Disparo: la tecla (`_KEY`, Ctrl+F12 por defecto, solo con la ventana del juego al frente; se lee cada 50 ms desde el present) o, con `_AUTO=1`, el degradado de VidMM ≥ `_AUTO_MB` (256) **y** lo pedido (uso + degradado) > budget − `_MARGIN_MB` (el mismo criterio que el guardián desde 2.7.1, `forkguard::over_line`), en el mundo.
 
 Durante `_SECONDS` (8):
 

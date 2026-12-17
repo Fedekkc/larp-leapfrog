@@ -15,9 +15,11 @@
 //! the target.
 //!
 //! **What it does.** Every frame line (about 5 s, `crate::forkvram::tick`) the guard compares
-//! the system's count of the card's own memory with the budget less `_MARGIN_MB` (256) and moves
+//! the card's memory the process *asks* for (the system's count of the card's own memory in use
+//! plus VidMM's demoted bytes, [`asked`]; the use alone where VidMM's counter is not known) with
+//! the budget less `_MARGIN_MB` (256) and moves
 //! one level at a time (at most one step per `_DOWN_S`, 10 s), with hysteresis: it comes down a
-//! level only after `_UP_S` (60 s) with the use `_HYST_MB` (256) under that line, the wait
+//! level only after `_UP_S` (60 s) with the asked bytes `_HYST_MB` (256) under that line, the wait
 //! doubling when a level comes back soon after (at most 10 min). A growth of VidMM's demoted
 //! bytes counts as over; demoted bytes that stay hold the level. The levels, each with the ones
 //! before it:
@@ -29,6 +31,11 @@
 //!    upstream does past the budget; and, in the world only, a cap on the title's pool budget
 //!    (`crate::pager::fork_guard_pool`) lowered by `_POOL_STEP_MB` a look, never under the
 //!    pool's use plus `_POOL_ROOM_MB` (256) nor under `_POOL_MIN_MB` (2300).
+//!
+//! **Why the asked bytes and not the use** (2.7.1). The 1440p session (play.log, minutes 60-80,
+//! budget 6581 MB) had the use 50-370 MB *under* the budget for twenty minutes while VidMM went
+//! on demoting (640 to 1305 MB): a guard on the use saw room and held; the asked bytes (use plus
+//! demoted) were over the budget the whole time, and VidMM brings nothing back while they are.
 //!
 //! **Why the pool's cap does not hang the title** (the old governor did: its pool and category
 //! budgets lowered while the world ran, the title asked for refused loads ~300 M times a minute in
@@ -121,8 +128,8 @@ fn params() -> &'static Params {
             pool_min_mb = p.pool_min / MB,
             pool_step_mb = p.pool_step / MB,
             pool_room_mb = p.pool_room / MB,
-            "fork guard: CLANCY_FORK_BUDGET_GUARD (the card's use kept under the budget less the margin before VidMM \
-             demotes; docs/GUARD.md)"
+            "fork guard: CLANCY_FORK_BUDGET_GUARD (the card's memory asked, in use plus VidMM's demoted, kept under \
+             the budget less the margin; the use alone where VidMM's counter is not known; docs/GUARD.md)"
         );
         p
     })
@@ -174,6 +181,18 @@ pub(crate) struct Ctl {
     pub(crate) downs: u64,
 }
 
+/// The card's memory the process asks for: the use plus VidMM's demoted bytes (`requested`,
+/// as the session probe's `asked` column); the use alone where VidMM's counter is not known.
+pub(crate) fn asked(used: u64, demoted: Option<u64>) -> u64 {
+    used.saturating_add(demoted.unwrap_or(0))
+}
+
+/// Whether the asked bytes stand over the budget less the margin (the guard's and the
+/// automatic purge's criterion, `crate::forkpurge`).
+pub(crate) fn over_line(asked: u64, budget: u64, margin: u64) -> bool {
+    budget != 0 && asked > budget.saturating_sub(margin)
+}
+
 /// The pressure's floor at guard `level`: none at 0 and 1 (caches only), then 1 to 4.
 pub(crate) fn floor_of(level: u32) -> u32 {
     level.saturating_sub(1).min(crate::cardmem::MOST_PRESSURE)
@@ -199,6 +218,7 @@ impl Ctl {
             self.up_wait = p.up_ms;
         }
         let line = i.budget.saturating_sub(p.margin);
+        let asked = asked(i.used, i.demoted);
         let demoted_grew = match (self.demoted, i.demoted) {
             (Some(before), Some(now)) => now > before,
             (None, Some(now)) => now > 0,
@@ -210,7 +230,7 @@ impl Ctl {
         let mut what = "holds";
         if i.budget == 0 {
             what = "no budget";
-        } else if i.used > line || demoted_grew {
+        } else if asked > line || demoted_grew {
             self.calm_since = None;
             if self.level >= p.most {
                 what = "over, at its last level";
@@ -225,7 +245,7 @@ impl Ctl {
             } else {
                 what = "over, waiting";
             }
-        } else if i.used.saturating_add(p.hyst) < line && !demoted_held {
+        } else if asked.saturating_add(p.hyst) < line && !demoted_held {
             let calm = *self.calm_since.get_or_insert(i.now_ms);
             if self.level > 0 {
                 if i.now_ms.saturating_sub(calm) >= self.up_wait && since >= self.up_wait {
@@ -370,16 +390,19 @@ pub(crate) fn tick(used: u64, budget: u64) {
     let geo_live = crate::pieces::fork_live_bytes();
     let geo_held = crate::sparse::fork_held(crate::sparse::Class::Geometry);
     tracing::info!(
-        "fork guard: card's own in use {} MB of a budget of {} MB, line {} MB (margin {}, hysteresis {}); VidMM demoted {}; \
+        "fork guard: asked (in use + demoted) {} of a budget of {} MB, line {} MB (margin {}, hysteresis {}): {}; card's \
+         own in use {} MB; VidMM demoted {}; \
          level {}/{} ({}); pressure floor {} (Clancy's {}); caches {}; pool cap {} (budget {} MB, in use {} MB, set at \
          the start {} MB, yields {}); recovered: kept mips {} MB, quiet heaps {} MB, compaction moved {} MB, streamed \
          textures {} MB{}; since the stretch began {} MB; geometry pieces {} MB live in {} MB of chunks; card pools: {}; \
          steps up {} down {}, wait to come down {} s",
-        mb(used),
+        demoted.map_or(format!("{} MB (the use alone: VidMM's counter not known)", mb(used)), |d| format!("{} MB", mb(asked(used, Some(d))))),
         mb(budget),
         mb(budget.saturating_sub(p.margin)),
         mb(p.margin),
         mb(p.hyst),
+        if over_line(asked(used, demoted), budget, p.margin) { "over" } else { "under" },
+        mb(used),
         demoted.map_or("?".to_owned(), |d| format!("{} MB", mb(d))),
         out.level,
         p.most,
@@ -620,6 +643,36 @@ mod tests {
     #[test]
     fn the_floor_is_the_pressures_one_to_four_from_level_two() {
         assert_eq!((0..=6).map(floor_of).collect::<Vec<_>>(), [0, 0, 1, 2, 3, 4, 4]);
+    }
+
+    /// The 1440p session (play.log, minutes 60-80, budget 6581 MB): the use 50-370 MB under the
+    /// budget while VidMM's demoted bytes went from 640 to 1305 MB. On the use alone the guard
+    /// would see room; on the asked bytes (use plus demoted) it acts, and holds while they stay.
+    #[test]
+    fn under_the_budget_in_use_but_over_it_asked_it_acts() {
+        let (p, mut c) = (p(), Ctl::default());
+        let look = |t: u64, used_mb: u64, demoted_mb: u64| Input {
+            budget: 6581 * MB,
+            demoted: Some(demoted_mb * MB),
+            ..at(t, used_mb)
+        };
+        // 6531 + 640 = 7171 asked, over 6581 - 256 = 6325, with the use under the budget.
+        let o = c.step(&p, look(0, 6531, 640));
+        assert_eq!((o.level, o.what), (1, "up a level"));
+        // Nothing more demoted, the use well under the line: still over, asked.
+        let o = c.step(&p, look(10, 6211, 640));
+        assert_eq!((o.level, o.what), (2, "up a level"));
+        for t in 3..40 {
+            assert!(c.step(&p, look(t * 5, 6211 + t, 1305)).level >= 2);
+        }
+        assert_eq!(c.level, p.most);
+        // Without VidMM's counter, the use alone: 6211 is under the line (6325), nothing moves.
+        let mut blind = Ctl::default();
+        assert_eq!(blind.step(&p, Input { demoted: None, ..look(0, 6211, 0) }).level, 0);
+        assert_eq!(asked(6211 * MB, None), 6211 * MB);
+        assert_eq!(asked(6211 * MB, Some(640 * MB)), 6851 * MB);
+        assert!(over_line(6851 * MB, 6581 * MB, 256 * MB));
+        assert!(!over_line(6851 * MB, 0, 256 * MB), "no budget: never over");
     }
 
     /// The 2.5.0 session (play.log): the use as the session watch gave it at minutes 20-95,

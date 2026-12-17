@@ -1,5 +1,7 @@
 //! [fork] The purge (`CLANCY_FORK_PURGE=1`, off by default; docs/PURGE.md): a key (Ctrl+F12 by
-//! default, `_KEY`) or, with `_AUTO=1`, VidMM's demoted bytes past `_AUTO_MB` (256) start a short
+//! default, `_KEY`) or, with `_AUTO=1`, VidMM's demoted bytes past `_AUTO_MB` (256) with the
+//! requested bytes (in use plus demoted) over the budget less `_MARGIN_MB` (256), the budget
+//! guard's criterion since 2.7.1 (`crate::forkguard::over_line`), start a short
 //! window (`_SECONDS`, 8) in which every safe lever of the budget guard (`crate::forkguard`) is at
 //! its most, whatever the guard's own level or switch:
 //!
@@ -214,14 +216,19 @@ impl Ctl {
         Ok(())
     }
 
-    /// Whether the automatic trigger starts a purge at `now`, with VidMM's demoted bytes
-    /// `demoted` and the world drawn or not.
-    pub(crate) fn auto_due(&self, now: u64, p: &Params, demoted: Option<u64>, world: bool) -> bool {
+    /// Whether the automatic trigger starts a purge at `now`, with VidMM's local group `group`
+    /// (in use, budget, demoted) and the world drawn or not. [2.7.1] The guard's criterion
+    /// (`crate::forkguard::over_line`): the asked bytes (in use plus demoted) over the budget
+    /// less the margin, with at least `_AUTO_MB` demoted.
+    pub(crate) fn auto_due(&self, now: u64, p: &Params, group: Option<(u64, u64, u64)>, world: bool) -> bool {
         let cooldown = if self.cooldown_ms == 0 { p.cooldown_ms } else { self.cooldown_ms };
         p.on && p.auto
             && world
             && !self.reporting()
-            && demoted.is_some_and(|d| d >= p.auto_mb)
+            && group.is_some_and(|(usage, budget, demoted)| {
+                demoted >= p.auto_mb
+                    && crate::forkguard::over_line(crate::forkguard::asked(usage, Some(demoted)), budget, p.margin)
+            })
             && self.start.is_none_or(|s| now >= s + p.window_ms + cooldown)
     }
 
@@ -462,8 +469,8 @@ pub(crate) fn second(secs: f64, frames: f64, draws: f64) {
             Err(why) => tracing::info!("fork purge: the key was pressed, nothing done: {why}"),
         }
     } else if p.auto && !s.ctl.active(now, p) {
-        let demoted = crate::forkh1::vidmm::local_now().map(|g| g.demoted);
-        if s.ctl.auto_due(now, p, demoted, crate::forksesion::in_world()) {
+        let group = crate::forkh1::vidmm::local_now().map(|g| (g.usage, g.budget, g.demoted));
+        if s.ctl.auto_due(now, p, group, crate::forksesion::in_world()) {
             s.ctl.begin(now, Why::Auto);
             started = Some(Why::Auto);
         }
@@ -478,7 +485,7 @@ pub(crate) fn second(secs: f64, frames: f64, draws: f64) {
              compaction, streaming pressure {}; no category or pool budget touched); tiles heaps raised to HIGH: {} \
              ({} MB){}; before: {}",
             s.ctl.count,
-            if why == Why::Key { "the key" } else { "VidMM's demoted bytes past the threshold" },
+            if why == Why::Key { "the key" } else { "VidMM's demoted bytes past the threshold, asked over the budget less the margin" },
             p.window_ms / 1000,
             crate::cardmem::MOST_PRESSURE,
             s.tiles.0,
@@ -655,19 +662,23 @@ mod tests {
     fn the_automatic_purge_waits_for_the_threshold_the_world_and_its_cooldown() {
         let p = on(&[("CLANCY_FORK_PURGE_AUTO", "1")]);
         let mut c = Ctl::default();
-        assert!(!c.auto_due(0, &p, Some(200 * MB), true), "under 256 MB");
+        // The 1440p session's budget, 6581 MB; the use under it.
+        let g = |usage: u64, demoted: u64| Some((usage * MB, 6581 * MB, demoted * MB));
+        assert!(!c.auto_due(0, &p, g(6300, 200), true), "under 256 MB");
         assert!(!c.auto_due(0, &p, None, true), "VidMM unknown");
-        assert!(!c.auto_due(0, &p, Some(300 * MB), false), "not in the world");
-        assert!(c.auto_due(0, &p, Some(300 * MB), true));
+        assert!(!c.auto_due(0, &p, g(6300, 300), false), "not in the world");
+        assert!(!c.auto_due(0, &p, g(5700, 300), true), "asked 6000 MB, under the budget less the margin: VidMM brings back");
+        assert!(!c.auto_due(0, &p, Some((6300 * MB, 0, 300 * MB)), true), "no budget");
+        assert!(c.auto_due(0, &p, g(6300, 300), true), "the use under the budget, asked over it");
         c.begin(0, Why::Auto);
         // Reports pending until 128 s; cooldown 120 s after the window: 128 s.
-        assert!(!c.auto_due(60 * S, &p, Some(900 * MB), true));
+        assert!(!c.auto_due(60 * S, &p, g(6211, 900), true));
         while c.due(200 * S, &p).is_some() {}
-        assert!(!c.auto_due(127 * S, &p, Some(900 * MB), true));
-        assert!(c.auto_due(128 * S, &p, Some(900 * MB), true));
+        assert!(!c.auto_due(127 * S, &p, g(6211, 900), true));
+        assert!(c.auto_due(128 * S, &p, g(6211, 900), true));
         // Off without its switch.
         let manual = on(&[]);
-        assert!(!Ctl::default().auto_due(0, &manual, Some(900 * MB), true));
+        assert!(!Ctl::default().auto_due(0, &manual, g(6211, 900), true));
     }
 
     #[test]

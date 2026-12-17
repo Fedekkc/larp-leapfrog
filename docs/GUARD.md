@@ -31,10 +31,13 @@ Log: `leapfrog-2.5.0\logs\play.log`, sonda `CLANCY_FORK_SESSION_PROBE=1` con Vid
 
 ## 2. Qué hace el guardián
 
-Cada línea de frame (~5 s) compara el uso del sistema con **budget − `_MARGIN_MB`** (256) y sube o baja **un nivel por vez**:
+Cada línea de frame (~5 s) compara lo **pedido** (uso del sistema + MB degradados de VidMM, `D3DKMTQueryStatistics`; la columna `asked` de la sonda) con **budget − `_MARGIN_MB`** (256) y sube o baja **un nivel por vez**. Si el contador de VidMM no está disponible, cae al uso solo (`forkguard.rs` `asked`/`over_line`).
 
-- Sube si el uso pasa la línea o si los MB degradados de VidMM crecieron, como mucho un nivel cada `_DOWN_S` (10 s).
-- Baja un nivel tras `_UP_S` (60 s) con el uso `_HYST_MB` (256) debajo de la línea y nada degradado; si vuelve a subir antes de 90 s, la espera se duplica (tope 10 min).
+**Por qué lo pedido y no el uso (2.7.1).** Medido (play.log, 1440p, min 60–80, RX 6600, budget 6581 MB): el uso estuvo 50–370 MB *debajo* del budget y VidMM igual siguió degradando (640 → 1305 MB); un guardián sobre el uso veía lugar y no hacía nada. Lo que estuvo siempre arriba fue lo pedido (uso + degradado), y VidMM no promueve de vuelta mientras siga arriba. Test: `under_the_budget_in_use_but_over_it_asked_it_acts`. El modo automático del purgado (`forkpurge.rs` `auto_due`) usa el mismo criterio: degradado ≥ `_AUTO_MB` **y** pedido > budget − `CLANCY_FORK_PURGE_MARGIN_MB`.
+
+
+- Sube si lo pedido pasa la línea o si los MB degradados de VidMM crecieron, como mucho un nivel cada `_DOWN_S` (10 s).
+- Baja un nivel tras `_UP_S` (60 s) con lo pedido `_HYST_MB` (256) debajo de la línea y nada degradado; si vuelve a subir antes de 90 s, la espera se duplica (tope 10 min).
 
 | nivel | qué hace | mecanismo (upstream, solo antes) |
 |---|---|---|
@@ -42,7 +45,7 @@ Cada línea de frame (~5 s) compara el uso del sistema con **budget − `_MARGIN
 | 2–5 | piso de la presión de streaming 1–4 (`_MAX` = 4 por defecto: piso 3; lejos 2 niveles, cerca 1) | `cardmem.rs` `band_drop`: `max(nivel de Clancy, piso)` → `adaptive_drop`; el título baja niveles con sus propios trabajos |
 | 2–5, en el mundo | tope al presupuesto del pool del título, bajando 64 MB por mirada, nunca bajo uso + 256 MB ni bajo `_POOL_MIN_MB` (2300) | `pager.rs` `lowered_now` → `Locked::settle` → `repaid` |
 
-Línea `fork guard:` cada 10 s (y en cada cambio de nivel): uso, budget, línea, degradado, nivel, piso, tope del pool, **MB recuperados por palanca** (mips, heaps, compactación movida, texturas por streaming desde que subió el piso), geometría viva contra chunks retenidos, pools de la placa. La sonda por minuto (`fork session probe`) agrega `; fork guard: …` con lo mismo.
+Línea `fork guard:` cada 10 s (y en cada cambio de nivel): pedido (uso + degradado) y si está over/under, budget, línea, uso propio de la placa, degradado, nivel, piso, tope del pool, **MB recuperados por palanca** (mips, heaps, compactación movida, texturas por streaming desde que subió el piso), geometría viva contra chunks retenidos, pools de la placa. La sonda por minuto (`fork session probe`) agrega `; fork guard: …` con lo mismo.
 
 ### Por qué el tope del pool no repite el cuelgue
 
