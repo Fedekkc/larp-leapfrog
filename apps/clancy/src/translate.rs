@@ -387,7 +387,13 @@ fn translate_programs(
         // once more with them leaving at the kill, as `emit::translate` does
         // (`structure::without_live_quads`).
         let mut first = Tally { list: t.list, ..Tally::default() };
-        let emitted = translate_program(container, hash, &p, example, &mut first, checks);
+        // As `emit::translate` does for a program `CLANCY_AMD_KILLS_GO_ON` names on an AMD host:
+        // every lane goes on past the kills.
+        let emitted = if p.stage == HwStage::Ps && emit::kills_go_on_asked(container) {
+            emit::with_kills_going_on(|| translate_program(container, hash, &p, example, &mut first, checks))
+        } else {
+            translate_program(container, hash, &p, example, &mut first, checks)
+        };
         let quads = || {
             clancy_shader::spill::build(&p).is_ok_and(|q| !structure::live_quad_sources(&q).is_empty())
         };

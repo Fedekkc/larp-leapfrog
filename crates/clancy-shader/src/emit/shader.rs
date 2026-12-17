@@ -769,10 +769,20 @@ impl Shader {
             sampler,
             nonuniform,
             props,
-            super::lower::heap_first_lane(),
+            first_lane_here(super::lower::heap_first_lane()),
         )
     }
 
+}
+
+/// Whether the program being emitted reads heap indices as the first lane's, where the host
+/// does (`on`, [`super::lower::heap_first_lane`]): not in a program
+/// `CLANCY_AMD_PLAIN_HEAP_INDEX` names ([`super::by_hash::AmdFix::PlainHeapIndex`]).
+fn first_lane_here(on: bool) -> bool {
+    on && !super::by_hash::amd_fix(super::by_hash::AmdFix::PlainHeapIndex)
+}
+
+impl Shader {
     fn heap_handle_with_first_lane(
         &mut self,
         block: usize,
@@ -1480,6 +1490,24 @@ mod tests {
             ps_lp.heap_handle_with_first_lane(entry, dyn_idx, false, false, (11, 0), true);
         });
         assert_eq!(ps_lp.flags & flags::WAVE_OPS, 0);
+    }
+
+    /// A program `CLANCY_AMD_PLAIN_HEAP_INDEX` names keeps its heap indices as given where the
+    /// host reads them as the first lane's; one it does not name, and a host that does not
+    /// read them so, are as before.
+    #[test]
+    fn a_named_program_keeps_its_heap_indices() {
+        use super::super::by_hash::{AmdFix, set_test_amd_fixes};
+        let before = set_test_amd_fixes(Some(0));
+        assert!(first_lane_here(true));
+        assert!(!first_lane_here(false));
+        set_test_amd_fixes(Some(AmdFix::PlainHeapIndex.bit()));
+        assert!(!first_lane_here(true));
+        assert!(!first_lane_here(false));
+        // the other fixes leave the first lane's read alone
+        set_test_amd_fixes(Some(AmdFix::ClampHdr.bit() | AmdFix::KillsGoOn.bit()));
+        assert!(first_lane_here(true));
+        set_test_amd_fixes(before);
     }
 
     use crate::emit::bitcode::{Bin, Term};
