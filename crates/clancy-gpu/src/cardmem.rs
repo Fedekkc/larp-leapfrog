@@ -1393,9 +1393,13 @@ mod tests {
     fn a_reader_never_pairs_one_looks_count_with_anothers_room() {
         static WORD: AtomicU64 = AtomicU64::new(NO_FIGURES as u64);
         static DONE: AtomicBool = AtomicBool::new(false);
+        // Every reader is running before the first look: a reader started after the last one
+        // would read none, and the count of reads could be 0 on a busy machine.
+        static STARTED: AtomicU64 = AtomicU64::new(0);
         let readers: Vec<_> = (0..3)
             .map(|_| {
                 std::thread::spawn(|| {
+                    STARTED.fetch_add(1, Relaxed);
                     let (mut reads, mut last) = (0u64, 0u64);
                     while !DONE.load(Relaxed) {
                         let (count, room) = read_room(&WORD);
@@ -1412,6 +1416,9 @@ mod tests {
                 })
             })
             .collect();
+        while STARTED.load(Relaxed) < 3 {
+            std::hint::spin_loop();
+        }
         for count in 1..=200_000 {
             publish_room(&WORD, Some(room_of(count)));
         }
