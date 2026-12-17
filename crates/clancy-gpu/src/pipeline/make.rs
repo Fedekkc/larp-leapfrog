@@ -3174,16 +3174,28 @@ fn leaves(index: usize, steady: usize, holding: bool) -> bool {
 /// The host driver compiles on these threads: under Wine, vkd3d-proton's
 /// DXIL to SPIR-V translation recurses deep enough to pass 2 MiB on some of
 /// the title's programs (taken from the Darner fork, `0a7cc751e`).
+/// The translator runs on them too, and on Windows its structuring passed
+/// the 2 MiB default once (#1153, 1.9.5: `Bools::forget` in
+/// `clancy_shader::structure` recursing over a decision diagram of some
+/// 650,000 nodes, at the first preparation of the title's pipelines).
 /// `CLANCY_WORKER_STACK_MB=<n>` sets it (`0`: the default); unset, 64 MiB
-/// under Wine, the default elsewhere. Reserved, not committed: it costs
-/// address space, not memory.
+/// under Wine, 8 MiB elsewhere ([`default_worker_stack`]). Reserved, not
+/// committed (the standard library creates the thread with
+/// `STACK_SIZE_PARAM_IS_A_RESERVATION`): it costs address space, and memory
+/// only for the pages a worker's stack does reach.
 fn worker_stack() -> Option<usize> {
     let mb = std::env::var("CLANCY_WORKER_STACK_MB").ok().and_then(|v| v.trim().parse::<usize>().ok());
     match mb {
         Some(0) => None,
         Some(mb) => Some(mb.min(1024) << 20),
-        None => crate::host::on_wine().then_some(64 << 20),
+        None => Some(default_worker_stack(crate::host::on_wine())),
     }
+}
+
+/// The workers' stack when `CLANCY_WORKER_STACK_MB` is unset: 64 MiB under
+/// Wine, 8 MiB on Windows.
+fn default_worker_stack(on_wine: bool) -> usize {
+    if on_wine { 64 << 20 } else { 8 << 20 }
 }
 
 /// Starts the workers ([`worker_count`]) on first use.
@@ -4589,6 +4601,54 @@ fn flushed(queued: u64, waited: Duration, limit: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workers_get_8_mib_of_stack_on_windows_and_64_under_wine() {
+        assert_eq!(default_worker_stack(false), 8 << 20);
+        assert_eq!(default_worker_stack(true), 64 << 20);
+    }
+
+    /// A worker's stack as the builder gives it is reserved, not committed:
+    /// only the pages the thread reaches take memory.
+    #[cfg(windows)]
+    #[test]
+    fn a_workers_stack_is_reserved_not_committed() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, MEMORY_BASIC_INFORMATION, VirtualQuery};
+        let (reserved, committed) = std::thread::Builder::new()
+            .stack_size(default_worker_stack(false))
+            .spawn(|| {
+                let here = 0u8;
+                let query = |at: usize| {
+                    // SAFETY: a zeroed MEMORY_BASIC_INFORMATION is valid; only the bookkeeping is read.
+                    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+                    // SAFETY: as above.
+                    let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+                    assert_ne!(n, 0);
+                    info
+                };
+                let base = query(std::ptr::addr_of!(here) as usize).AllocationBase as usize;
+                let (mut at, mut reserved, mut committed) = (base, 0usize, 0usize);
+                loop {
+                    let info = query(at);
+                    if info.AllocationBase as usize != base {
+                        break;
+                    }
+                    reserved += info.RegionSize;
+                    if info.State == MEM_COMMIT {
+                        committed += info.RegionSize;
+                    } else {
+                        assert_eq!(info.State, MEM_RESERVE);
+                    }
+                    at += info.RegionSize;
+                }
+                (reserved, committed)
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(reserved >= 8 << 20, "{reserved} bytes reserved");
+        assert!(committed <= 1 << 20, "{committed} bytes committed");
+    }
 
     /// Shadow programs are found by the title's name in the container, and the switch reads
     /// as `CLANCY_SHADOW_WAIT` says.
