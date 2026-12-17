@@ -72,7 +72,7 @@ impl Module {
     }
 
     /// Whether `v` is bounded by a constant: a constant, or `umin` with one.
-    fn bounded_index(&self, v: V) -> bool {
+    pub(super) fn bounded_index(&self, v: V) -> bool {
         if self.int_k(v).is_some() {
             return true;
         }

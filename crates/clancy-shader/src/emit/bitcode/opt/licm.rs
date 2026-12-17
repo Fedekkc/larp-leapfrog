@@ -6,7 +6,9 @@
 //! What moves is only what computing early cannot change or break:
 //! arithmetic, comparisons, selects and element addresses from anywhere in
 //! the loop, except a division by a value that may be 0, and the
-//! arithmetic calls of [`SPECULATABLE`]. Everything else that has no effect
+//! arithmetic calls of [`SPECULATABLE`], and heap handles whose index is
+//! bounded by a constant and the same in every lane of the group by how it is
+//! made (as [`super::HOIST`] takes them). Everything else that has no effect
 //! and does not depend on which lanes run it (a heap handle, a constant
 //! buffer read, a constant table read, a division) moves only from the
 //! loop's header: every lane that enters the loop runs the header on its
@@ -73,7 +75,7 @@ impl Module {
 
     /// Whether instruction `i` may be computed before its loop (`in_header`:
     /// it is in the loop's header), its operands aside.
-    fn may_hoist(&self, effects: &[Effect], i: u32, in_header: bool) -> bool {
+    fn may_hoist(&self, effects: &[Effect], i: u32, in_header: bool, memo: &mut [Option<bool>]) -> bool {
         if self.class(effects, i) != Effect::Pure {
             return false;
         }
@@ -90,7 +92,19 @@ impl Module {
                 if short.starts_with("deriv") || short.starts_with("wave") || short.starts_with("quad") || self.is_derivative(short, args) {
                     return false;
                 }
-                in_header || self.is_speculatable_call(short, args)
+                if in_header || self.is_speculatable_call(short, args) {
+                    return true;
+                }
+                // A heap handle of an index bounded by a constant and the same in every lane of
+                // the group by how it is made is the same valid handle wherever it is made, and
+                // its annotation is only that handle's.
+                match short {
+                    "createHandleFromHeap" => args
+                        .get(1)
+                        .is_some_and(|&x| self.bounded_index(x) && self.group_uniform(x, memo, 16)),
+                    "annotateHandle" => true,
+                    _ => false,
+                }
             }
             Op::Phi(_) | Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) => false,
         }
@@ -168,6 +182,7 @@ impl Module {
         }
         let mut moves = vec![false; self.insts.len()];
         let mut order = Vec::new();
+        let mut memo = vec![None; self.insts.len()];
         for &b in &tree.order {
             if !in_loop[b] {
                 continue;
@@ -176,7 +191,7 @@ impl Module {
                 if order.len() >= MAX_PER_LOOP {
                     break;
                 }
-                if !self.may_hoist(effects, i, b == header) {
+                if !self.may_hoist(effects, i, b == header, &mut memo) {
                     continue;
                 }
                 let mut invariant = true;
@@ -263,6 +278,10 @@ mod tests {
         let heap = m.function("dx.op.createHandleFromHeap", heap_ty, Some(Attr::ReadNone), false);
         let unary = m.function("dx.op.unaryBits.i32", un_ty, Some(Attr::ReadNone), false);
         let wave = m.function("dx.op.waveReadLaneFirst.i32", un_ty, Some(Attr::NoUnwind), false);
+        let cb = m.function("dx.op.cbufferLoadLegacy.i32", in_ty, Some(Attr::ReadOnly), false);
+        let bin_ty = m.func_ty(i32t, vec![i32t, i32t, i32t]);
+        m.ptr(bin_ty);
+        let binary = m.function("dx.op.binary.i32", bin_ty, Some(Attr::ReadNone), false);
         m.function("main", main_ty, None, true);
         let pre = m.new_block();
         let (head, body, exit) = (m.new_block(), m.new_block(), m.new_block());
@@ -270,6 +289,7 @@ mod tests {
         let no = m.bool(false);
         let a = m.call(pre, input, vec![zero, zero]);
         let d = m.call(pre, input, vec![one, one]);
+        let row = m.call(pre, cb, vec![zero, zero]);
         if branch_in {
             let go = m.cmp(pre, pred::NE, a, zero);
             m.terminate(pre, Term::CondBr(go, head, exit));
@@ -287,6 +307,9 @@ mod tests {
         let bits = m.call(body, unary, vec![one, sum]);
         let body_div = m.bin(body, Bin::UDiv, a, d);
         let body_handle = m.call(body, heap, vec![zero, d, no, no]);
+        let (op40, cap) = (m.i32(40), m.i32(1000));
+        let bounded = m.call(body, binary, vec![op40, row, cap]);
+        let uniform_handle = m.call(body, heap, vec![zero, bounded, no, no]);
         let first = m.call(body, wave, vec![one, a]);
         let uses_iv = m.bin(body, Bin::Add, iv, a);
         let all = [head_div, bits, body_div, first, uses_iv];
@@ -306,6 +329,7 @@ mod tests {
             ("bits", bits),
             ("body_div", body_div),
             ("body_handle", body_handle),
+            ("uniform_handle", uniform_handle),
             ("first", first),
             ("uses_iv", uses_iv),
         ];
@@ -343,6 +367,8 @@ mod tests {
             // handle, a wave operation, a value of the counter.
             assert_eq!(at("body_div"), Some(l.body));
             assert_eq!(at("body_handle"), Some(l.body));
+            // From the body: a heap handle of a bounded group-uniform index.
+            assert_eq!(at("uniform_handle"), Some(before));
             assert_eq!(at("first"), Some(l.body));
             assert_eq!(at("uses_iv"), Some(l.body));
         }
