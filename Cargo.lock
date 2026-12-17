@@ -410,6 +410,7 @@ dependencies = [
  "clancy-core",
  "clancy-tracy",
  "tracing",
+ "zlib-rs",
 ]
 
 [[package]]

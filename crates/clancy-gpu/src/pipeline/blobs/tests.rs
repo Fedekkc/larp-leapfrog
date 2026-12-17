@@ -621,3 +621,52 @@ fn blob_bytes_that_cannot_be_a_slice_are_none() {
         assert_eq!(checked_bytes(bytes.as_ptr(), bytes.len()), bytes);
     }
 }
+
+/// With the pack: a pipeline's blob goes to the pack, a later store reads it from there, an
+/// entry in a file of its own is still read where the pack lacks it, and a store without the
+/// pack reads the files alone (the pack's entry is made anew, the files' cache unbroken).
+#[test]
+fn the_pack_keeps_new_blobs_and_the_files_are_still_read() {
+    let scratch = Scratch::new();
+    let driver = Driver::default();
+    // An entry of the files, written by a store without the pack.
+    let files = disk(&scratch.0, A);
+    assert!(!driver.request(&files, BLOB_A, false));
+    driver.assert_calls(&[Call::Compiled]);
+    await_persistence(&files, BLOB_A);
+    drop(files);
+
+    let packed = disk(&scratch.0, A).with_pack();
+    assert!(packed.pack.is_some());
+    assert!(packed.on_disk(PSO), "the file of its own is seen");
+    assert!(!driver.request(&packed, BLOB_A, false));
+    driver.assert_calls(&[Call::Accepted(BLOB_A)]);
+    // A blob the host refuses is replaced: in the pack, the file left as it was.
+    assert!(!driver.request(&packed, BLOB_B, false));
+    driver.assert_calls(&[Call::Rejected(BLOB_A.to_vec()).map_ref(), Call::Compiled]);
+    let pack = packed.pack.as_ref().unwrap();
+    assert!(matches!(pack.flush_timeout(HANG_GUARD), Ok(true)));
+    assert_eq!(pack.get(&pack_key(PSO)).as_deref(), Some(BLOB_B));
+    assert_eq!(fs::read(entry(&packed)).unwrap(), [header(BLOB_A).as_slice(), BLOB_A].concat());
+    drop(packed);
+
+    let again = disk(&scratch.0, A).with_pack();
+    assert!(!driver.request(&again, BLOB_B, false));
+    driver.assert_calls(&[Call::Accepted(BLOB_B)]);
+    drop(again);
+
+    // Without the pack the file of its own is read, as before it.
+    let files = disk(&scratch.0, A);
+    assert!(!driver.request(&files, BLOB_A, false));
+    driver.assert_calls(&[Call::Accepted(BLOB_A)]);
+}
+
+impl Call<Vec<u8>> {
+    fn map_ref(&self) -> Call<&[u8]> {
+        match self {
+            Call::Accepted(blob) => Call::Accepted(blob.as_slice()),
+            Call::Rejected(blob) => Call::Rejected(blob.as_slice()),
+            Call::Compiled => Call::Compiled,
+        }
+    }
+}
