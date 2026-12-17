@@ -55,6 +55,7 @@ mod guarded;
 mod hoist;
 mod licm;
 mod ranges;
+mod wave;
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -103,8 +104,11 @@ pub const GUARDED: u32 = 1 << 9;
 /// A heap handle of a group-uniform bounded index made on several sides of a
 /// branch is made once above them.
 pub const HOIST: u32 = 1 << 7;
+/// A wave operation that gives its operand where that is the same in every
+/// lane of the group is that operand.
+pub const WAVE_UNIFORM: u32 = 1 << 13;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST | WAVE_UNIFORM;
 
 /// What the further passes know of the program beyond its module.
 #[derive(Debug, Clone, Copy, Default)]
@@ -687,6 +691,9 @@ impl Module {
     /// `extra`: nothing changes.
     pub(crate) fn optimise_extra_with(&mut self, passes: u32, extra: u32, ctx: &OptContext) {
         let mut changed = false;
+        if extra & WAVE_UNIFORM != 0 {
+            changed |= self.fold_uniform_wave_ops();
+        }
         if extra & RANGES != 0 && passes & FOLD != 0 {
             changed |= self.fold_by_ranges(ctx);
         }

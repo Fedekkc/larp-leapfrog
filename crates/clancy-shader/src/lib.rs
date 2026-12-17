@@ -94,6 +94,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/bitcode/opt/hoist.rs"),
         include_str!("emit/bitcode/opt/licm.rs"),
         include_str!("emit/bitcode/opt/ranges.rs"),
+        include_str!("emit/bitcode/opt/wave.rs"),
         include_str!("emit/by_hash.rs"),
         include_str!("emit/container.rs"),
         include_str!("emit/halves.rs"),
@@ -187,4 +188,5 @@ pub const LATER_SWITCHES: &[&str] = &[
     "CLANCY_SHADER_LICM",
     "CLANCY_SHADER_GUARDED",
     "CLANCY_SHADER_HOIST",
+    "CLANCY_SHADER_WAVE_UNIFORM",
 ];
