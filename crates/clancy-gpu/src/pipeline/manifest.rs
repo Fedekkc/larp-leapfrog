@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 110] = [
+const RUNTIME_ONLY: [&str; 112] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -82,6 +82,11 @@ const RUNTIME_ONLY: [&str; 110] = [
     // `hooks::hair_tile_shadows`): a byte of the title's draw flags, not how a
     // pipeline is made.
     "CLANCY_HAIR_TILE_SHADOWS",
+    // The order the recording threads take the title's render phases in, and
+    // the priority of its two longest (`apps/clancy` `phase_order`): when a
+    // phase is recorded, not how a pipeline is made.
+    "CLANCY_SUBRENDER_ORDER",
+    "CLANCY_SUBRENDER_BOOST",
     // How many mip levels' bytes are kept (`crate::mips`), and the folder the
     // translated shaders are written to for a look: neither reaches a
     // pipeline's description, and a run with either set threw the manifest away.
