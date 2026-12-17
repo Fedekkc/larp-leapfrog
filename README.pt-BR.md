@@ -201,3 +201,5 @@ do código) está no [README em inglês](README.md).
 ## Apoie
 
 O Clancy é gratuito e de código aberto. Se quiser apoiar o desenvolvimento: https://ko-fi.com/ka1qux
+
+Pix (Brasil): https://livepix.gg/ka1qux

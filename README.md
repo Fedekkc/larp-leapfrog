@@ -451,4 +451,6 @@ files in [docs/launchers](docs/launchers) are ready-made examples.
 
 Clancy is free and open source. If you want to support development: https://ko-fi.com/ka1qux
 
+Pix (Brasil): https://livepix.gg/ka1qux
+
 O Clancy é gratuito e de código aberto. Se quiser apoiar o desenvolvimento: https://ko-fi.com/ka1qux
