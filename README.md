@@ -192,10 +192,10 @@ repository.
   the full one also the CPU's and the graphics card's load and clocks, the
   card's temperature, fan and power draw (as far as the driver reports them)
   and the video memory.
-- The upscaler mode can be changed in F10 while playing: the picture stops a
-  moment while the game makes its render targets again, then the frame rate
-  is back. The game's own graphics options in F10 (global illumination,
-  reflections, mirrors...) are still untested: changing them while playing
+- The upscaler and its mode chosen in F10 take effect at the next start:
+  changing them while playing crashed the game. The game's own graphics
+  options in F10 (global illumination, reflections, mirrors...) are still
+  untested: changing them while playing
   can spoil the picture or the frame rate; restart the game after one.
 - Your saves stay in the Clancy folder (`data\`). **Updates:** the launcher
   looks for a newer release when it opens; *Support > This launcher* downloads it,

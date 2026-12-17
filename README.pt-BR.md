@@ -142,9 +142,9 @@ a ajuda de linha de comando e fecha.
   SDR/HDR); **F9** mostra o painel de desempenho.
 - **F6** solta e recaptura o mouse; **[** e **]** mudam a sensibilidade;
   **F7** liga e desliga a primeira pessoa.
-- O modo do upscaler (nativo, qualidade, desempenho...) pode ser trocado no
-  F10 durante o jogo: a imagem para por um instante enquanto o jogo refaz as
-  texturas de tela, e o FPS volta em seguida.
+- O upscaler e o modo dele (nativo, qualidade, desempenho...) escolhidos no
+  F10 passam a valer na próxima abertura do jogo: trocá-los com o jogo
+  rodando derrubava o jogo.
 - As **opções gráficas do próprio jogo** no F10 (iluminação global, reflexos,
   espelhos...) ainda estão em teste: trocá-las com o jogo rodando pode
   estragar a imagem ou derrubar o FPS. Depois de mudar uma delas, reinicie o
