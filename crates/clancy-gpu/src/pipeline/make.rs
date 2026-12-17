@@ -49,6 +49,9 @@ use std::time::{Duration, Instant};
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
+#[path = "make/hydrate.rs"]
+mod hydrate;
+
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
     shaders: Vec<Arc<Shader>>,
@@ -91,6 +94,9 @@ pub(crate) struct Pending {
     /// One of its shaders draws the title's shadows, by its name
     /// ([`Pending::draws_shadows`]); found at the first look.
     shadow: OnceLock<bool>,
+    /// Its pixel program is one of the title's culling passes, by its name
+    /// ([`Pending::draws_cull_chain`]); found at the first look.
+    cull: OnceLock<bool>,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
@@ -147,6 +153,7 @@ impl Pending {
             used: AtomicU64::new(0),
             first: AtomicBool::new(false),
             shadow: OnceLock::new(),
+            cull: OnceLock::new(),
         }
     }
 
@@ -171,6 +178,7 @@ impl Pending {
             used: AtomicU64::new(0),
             first: AtomicBool::new(false),
             shadow: OnceLock::new(),
+            cull: OnceLock::new(),
         }
     }
 
@@ -443,18 +451,29 @@ impl Pending {
     /// decoration bake draws its characters' skin once, while it loads, and
     /// a far shadow cascade is drawn once and kept, so a caster skipped
     /// there stays missing until the cascade is drawn again
-    /// ([`shadow_wait`]). A quad mask variant of a shadow pipeline is not:
-    /// its draw falls back to the base pipeline meanwhile.
+    /// ([`shadow_wait`]), and the pixel passes of the title's culling on the
+    /// card build the depth pyramid its culling dispatches read in the same
+    /// frame ([`cull_first`]). A quad mask variant of a shadow or culling
+    /// pipeline is not: its draw falls back to the base pipeline meanwhile.
     fn lasting(&self) -> bool {
         self.computes()
             || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
             || (self.base.is_none() && shadow_wait() && self.draws_shadows())
+            || (self.base.is_none() && cull_first() && self.draws_cull_chain())
     }
 
     /// Whether one of its shaders draws the title's shadows: its name
     /// ([`entry_name`]) has `Shadow` in it. Found once, at the first look.
     fn draws_shadows(&self) -> bool {
         *self.shadow.get_or_init(|| self.shaders.iter().any(|s| shadow_named(&s.container)))
+    }
+
+    /// Whether its pixel program is one of the title's culling passes
+    /// ([`cull_chain_named`]). Found once, at the first look.
+    fn draws_cull_chain(&self) -> bool {
+        *self
+            .cull
+            .get_or_init(|| self.shaders.iter().any(|s| s.stage == "pixel" && cull_chain_named(&s.container)))
     }
 
     /// Its shaders with the title's names for them, from their containers
@@ -597,6 +616,65 @@ fn shadow_wait() -> bool {
 /// [`shadow_wait`] by `CLANCY_SHADOW_WAIT`: on unless `0` or `off`.
 fn shadow_wait_for(asked: Option<&str>) -> bool {
     !matches!(asked.map(str::trim), Some("0" | "off"))
+}
+
+/// Whether the title's name of the shader in `container` ([`entry_name`])
+/// says it is part of its culling on the card: the depth pyramid
+/// (`PS_DownsampleMinDepth`, the `HiZ` passes, `CS_DepthPyramid`), the
+/// resets of the culling's counts and the culling itself, which the indirect
+/// mesh draws of the frame read. A pass of it dropped leaves those draws with
+/// another frame's pyramid or counts: objects flicker in and out.
+fn cull_chain_named(container: &[u8]) -> bool {
+    entry_name(container).is_some_and(|n| cull_chain_bare(bare_name(n)))
+}
+
+/// A name of [`entry_name`] without `_Wrapped` and its hash (`_445ed429`).
+fn bare_name(name: &str) -> &str {
+    let name = name.strip_suffix("_Wrapped").unwrap_or(name);
+    match name.rsplit_once('_') {
+        Some((head, tail)) if tail.len() == 8 && tail.bytes().all(|b| b.is_ascii_hexdigit()) => head,
+        _ => name,
+    }
+}
+
+/// [`cull_chain_named`] of a bare name ([`bare_name`]).
+fn cull_chain_bare(n: &str) -> bool {
+    const PARTS: [&str; 10] = [
+        "DepthPyramid",
+        "DownsampleMinDepth",
+        "HiZ",
+        "Hiz",
+        "BatchCull",
+        "CullMeshlets",
+        "CulledMeshlet",
+        "BatchCSCull",
+        "BatchNoCull",
+        "CullMaskPass",
+    ];
+    PARTS.iter().any(|p| n.contains(p)) || n == "CS_Visibility"
+}
+
+/// `CLANCY_CULL_FIRST` (on; `0`, `off`, `false` or `no` turns it off): a
+/// draw of a pixel pass of the title's culling on the card
+/// ([`cull_chain_named`]) whose pipeline is still being made waits for it, as
+/// a dispatch does ([`Pending::lasting`]), instead of being skipped. The
+/// cost: a short hitch the first time such a pipeline is not ready.
+fn cull_first() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = cull_first_for(std::env::var_os("CLANCY_CULL_FIRST").as_deref());
+        tracing::info!(on, "pipelines: the culling's pixel passes wait for their pipeline, never skipped while it is made (CLANCY_CULL_FIRST)");
+        on
+    })
+}
+
+/// [`cull_first`] by `CLANCY_CULL_FIRST`: on unless an off word.
+fn cull_first_for(value: Option<&std::ffi::OsStr>) -> bool {
+    const WORDS: [&str; 8] = ["0", "off", "false", "no", "1", "on", "true", "yes"];
+    !matches!(
+        clancy_core::switch::word_in("CLANCY_CULL_FIRST", value, &WORDS),
+        Some(w) if WORDS[..4].contains(&w)
+    )
 }
 
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
@@ -2901,7 +2979,19 @@ fn next(index: usize, workers: usize, slot: usize) -> Option<(Arc<Pending>, bool
         if let Some(job) = queue.pop(role == Role::Any, slot) {
             return Some(job);
         }
-        queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+        // The idle making of released pipelines (`CLANCY_PSO_IDLE_HYDRATE`).
+        let (guard, look) = hydrate::step(index, queue);
+        queue = guard;
+        // (Its lock may have been let go meanwhile: a pipeline queued then is taken now.)
+        if look.is_some()
+            && let Some(job) = queue.pop(role == Role::Any, slot)
+        {
+            return Some(job);
+        }
+        queue = match look {
+            Some(delay) => AVAILABLE.wait_timeout(queue, delay).unwrap_or_else(|e| e.into_inner()).0,
+            None => AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner()),
+        };
     }
 }
 
@@ -4341,6 +4431,28 @@ mod tests {
         assert!(shadow_wait_for(Some("1")));
         assert!(!shadow_wait_for(Some(" 0 ")));
         assert!(!shadow_wait_for(Some("off")));
+    }
+
+    /// The culling's passes are found by the title's name in the container, without its
+    /// hash, and the switch is on unless an off word.
+    #[test]
+    fn cull_chain_programs_by_name_and_switch() {
+        use std::ffi::OsStr;
+        assert!(cull_chain_named(b"\0\x01depth:PS_DownsampleMinDepth_445ed429_Wrapped\0"));
+        assert!(cull_chain_named(b"PS_HiZDownsample_0123abcd_Wrapped"));
+        assert!(cull_chain_named(b"CS_Visibility_0123abcd_Wrapped"));
+        assert!(cull_chain_named(b"CS_BatchCullMeshlets_Wrapped"));
+        assert!(!cull_chain_named(b"CS_VisibilityBuffer_0123abcd_Wrapped"));
+        assert!(!cull_chain_named(b"PS_DeferredLighting_0123abcd_Wrapped\0HiZ"));
+        assert!(!cull_chain_named(b"no name: DownsampleMinDepth"));
+        assert_eq!(bare_name("PS_X_0123abcd_Wrapped"), "PS_X");
+        assert_eq!(bare_name("PS_X_Y_Wrapped"), "PS_X_Y");
+        assert!(cull_first_for(None));
+        assert!(cull_first_for(Some(OsStr::new("1"))));
+        assert!(cull_first_for(Some(OsStr::new("maybe"))));
+        assert!(!cull_first_for(Some(OsStr::new(" 0 "))));
+        assert!(!cull_first_for(Some(OsStr::new("OFF"))));
+        assert!(!cull_first_for(Some(OsStr::new("no"))));
     }
 
     /// A kept description keys as [`key_of_described`] does for names and texts of every

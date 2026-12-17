@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 109] = [
+const RUNTIME_ONLY: [&str; 119] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -260,6 +260,39 @@ const RUNTIME_ONLY: [&str; 109] = [
     // being skipped (`pipeline::make`): when a draw runs, not how a
     // pipeline is made.
     "CLANCY_SHADOW_WAIT",
+    // Whether a draw of a pixel pass of the title's culling waits for its
+    // pipeline being made (`pipeline::make`): when a draw runs, not how a
+    // pipeline is made.
+    "CLANCY_CULL_FIRST",
+    // Where the pass that draws a depth plane's twin into the plane makes
+    // its views (`crate::host`): which heap is bound, not how a pipeline is
+    // made.
+    "CLANCY_PLANE_MAIN_HEAP",
+    // Whether physical pages' sections are committed whole or as they are
+    // mapped (`clancy_hle` xmem): host memory, not how a pipeline is made.
+    "CLANCY_XMEM_LAZY_COMMIT",
+    // Whether the alias pool's targets with memory of their own are given
+    // zeros at a discard (`crate::barriers`): work on the list, not how a
+    // pipeline is made.
+    "CLANCY_POOL_ZEROS_COMMITTED",
+    // Whether the streamed pool is raised past the title's budget on large
+    // cards (`crate::pager`): streaming memory, not how a pipeline is made.
+    "CLANCY_STREAM_POOL_12G",
+    // The automatic streamed pool of 7 to 10 GiB cards, and the guard that
+    // lets go of spare card heaps past the budget (`crate::pager`,
+    // `crate::cardmem`): memory, not how a pipeline is made.
+    "CLANCY_STREAM_AUTO_FIFTHS",
+    "CLANCY_SPILL_GUARD",
+    // Whether committed read-only textures are paged in the background
+    // (`crate::residency`): when memory is resident, not how a pipeline is
+    // made.
+    "CLANCY_ASYNC_RESIDENT",
+    // Whether the pipelines' blobs are kept in a pack or a file each
+    // (`pipeline::blobs`): where a made pipeline is kept, not how it is made.
+    "CLANCY_PIPELINE_PACK",
+    // Whether released pipelines are made again from their blobs while the
+    // game is idle (`pipeline::make`): when a pipeline is made, not how.
+    "CLANCY_PSO_IDLE_HYDRATE",
     // How many resets a command allocator is kept for under Wine
     // (`crate::allocators`): host memory use, not how a pipeline is made.
     "CLANCY_ALLOCATOR_RESETS",

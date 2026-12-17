@@ -858,7 +858,11 @@ impl Read {
         // given between this barrier, which takes it where they are given,
         // and a second to the layout the title named ([`zeroing`]).
         let mut zeroed = false;
-        if self.direct && r.layout[0] == LAYOUT_UNDEFINED && copy.pooled() && zeros_on() {
+        if self.direct
+            && r.layout[0] == LAYOUT_UNDEFINED
+            && zeros_for(copy.pooled(), copy.committed_pool_target(), zeros_committed())
+            && zeros_on()
+        {
             // SAFETY: a plain query on a live resource.
             let d = unsafe { copy.texture.GetDesc() };
             if let Some(how) = zeroing(r.layout, r.flags, d.Flags.0 as u32, d.Dimension.0, d.SampleDesc.Count, d.Format.0 as u32)
@@ -1286,6 +1290,30 @@ const ZEROS_ALL: u8 = 2;
 
 fn zeros_on() -> bool {
     zeros_mode() != ZEROS_NONE
+}
+
+/// `CLANCY_POOL_ZEROS_COMMITTED` (off; `1` turns it on): the alias pool's
+/// textures with a clear value that have memory of their own
+/// (`crate::resource::HostTexture::committed_pool_target`) are given zeros
+/// at a discard as those of the pool's heap are ([`zeroing`]). Their memory
+/// holds what they themselves held before, which the title reads where the
+/// console gives zero (stale texels a frame on). Read once.
+fn zeros_committed() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_POOL_ZEROS_COMMITTED");
+        if on {
+            tracing::info!("alias pool: its targets with memory of their own given zeros at a discard too (CLANCY_POOL_ZEROS_COMMITTED)");
+        }
+        on
+    })
+}
+
+/// Whether a texture may be given zeros at a discard ([`zeroing`]): one of
+/// the pool's heap, and with `committed` an alias pool target with a clear
+/// value and memory of its own.
+fn zeros_for(pooled: bool, committed_pool_target: bool, committed: bool) -> bool {
+    pooled || (committed && committed_pool_target)
 }
 
 /// What a texture of the alias pool's heap gets at a title entry of
@@ -1970,6 +1998,17 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Committed alias pool targets are given zeros only with their switch; the pool's
+    /// heap's always (as `CLANCY_POOL_ZEROS` says).
+    #[test]
+    fn committed_pool_targets_zeroed_with_their_switch() {
+        assert!(zeros_for(true, false, false));
+        assert!(zeros_for(true, false, true));
+        assert!(!zeros_for(false, true, false));
+        assert!(zeros_for(false, true, true));
+        assert!(!zeros_for(false, false, true));
+    }
 
     #[test]
     fn only_pooled_textures_taken_unwritten_into_a_read_layout_get_zeros() {

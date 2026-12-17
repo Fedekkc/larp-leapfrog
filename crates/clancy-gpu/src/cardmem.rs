@@ -235,7 +235,105 @@ fn look() -> (Option<Figures>, u64) {
     if pressure_figures(l.figures, clancy_shader::emit::host_is_amd_now()).is_some_and(|f| f.used > f.target()) {
         add(LOOKS_OVER, 1);
     }
+    if spill_guard_on() && host.uma() == Some(false) {
+        spill_look(host.adapter_memory(), l.figures);
+    }
     (l.figures, l.heaps)
+}
+
+/// `CLANCY_SPILL_GUARD` (off; `1` turns it on): on a card of 7 to 17 GiB, a
+/// use past the system's budget for [`SPILL_LOOKS`] looks in a row is said
+/// once, and the layer's empty spare card heaps are let go at the host's
+/// next sweep (`crate::heaps::let_go_empty_card_spares`) instead of after
+/// their quiet sweeps; again at most once every [`SPILL_COOLDOWN`] looks
+/// while it lasts. Past the budget Windows moves the card's memory to the
+/// PC's, a slow frame each time. Read once.
+fn spill_guard_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| clancy_core::switch::on("CLANCY_SPILL_GUARD"))
+}
+
+/// The cards the spill guard watches, by dedicated memory.
+const SPILL_CARDS: std::ops::RangeInclusive<u64> = (7 << 30)..=(17 << 30);
+/// Looks in a row past the budget before the guard acts.
+const SPILL_LOOKS: u32 = 12;
+/// Looks between two trims while the use stays past the budget.
+const SPILL_COOLDOWN: u32 = 30;
+
+/// What the spill guard does at a look ([`SpillGuard::observe`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct SpillAction {
+    warn: bool,
+    trim: bool,
+}
+
+/// Looks in a row past the budget, looks left before another trim, and
+/// whether it was said.
+#[derive(Debug, Default)]
+struct SpillGuard {
+    over: u32,
+    cooldown: u32,
+    said: bool,
+}
+
+impl SpillGuard {
+    const fn new() -> SpillGuard {
+        SpillGuard { over: 0, cooldown: 0, said: false }
+    }
+
+    /// One look of a card of `dedicated` bytes that gave `figures`.
+    fn observe(&mut self, dedicated: u64, figures: Option<Figures>) -> SpillAction {
+        if !SPILL_CARDS.contains(&dedicated) {
+            self.over = 0;
+            return SpillAction::default();
+        }
+        let over = figures.is_some_and(|f| f.system > 0 && f.used > f.system);
+        if !over {
+            self.over = 0;
+            self.cooldown = self.cooldown.saturating_sub(1);
+            return SpillAction::default();
+        }
+        self.over = self.over.saturating_add(1);
+        if self.over < SPILL_LOOKS {
+            return SpillAction::default();
+        }
+        let warn = !std::mem::replace(&mut self.said, true);
+        let trim = self.cooldown == 0;
+        self.cooldown = if trim { SPILL_COOLDOWN } else { self.cooldown - 1 };
+        SpillAction { warn, trim }
+    }
+}
+
+static SPILL_GUARD: Mutex<SpillGuard> = Mutex::new(SpillGuard::new());
+/// A trim the guard asked for, done at the host's next sweep ([`trim_spill`]).
+static SPILL_TRIM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The spill guard's look ([`spill_guard_on`]), under the look's lock: it
+/// only notes a trim, done outside every lock of the heaps ([`trim_spill`]).
+fn spill_look(dedicated: u64, figures: Option<Figures>) {
+    let action = SPILL_GUARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).observe(dedicated, figures);
+    if action.warn
+        && let Some(f) = figures
+    {
+        tracing::warn!(
+            used_mb = f.used >> 20,
+            budget_mb = f.system >> 20,
+            dedicated_mb = dedicated >> 20,
+            "card memory: the use has stood past the system's budget for {SPILL_LOOKS} looks; Windows moves card \
+             memory to the PC's (slow frames): the empty spare heaps are let go (CLANCY_SPILL_GUARD; said once)"
+        );
+    }
+    if action.trim {
+        SPILL_TRIM.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// From the host's sweep: the trim the spill guard asked for, if any.
+pub(crate) fn trim_spill() {
+    if SPILL_TRIM.load(Relaxed) && SPILL_TRIM.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        let gone = crate::heaps::let_go_empty_card_spares();
+        tracing::info!(gone, "card memory: past the budget, empty spare card heaps let go (CLANCY_SPILL_GUARD)");
+    }
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
@@ -1177,6 +1275,43 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         c[PLACED_SMALL],
         mb(c[PLACED_SMALL_SAVED]),
     )
+}
+
+#[cfg(test)]
+mod spill_tests {
+    use super::*;
+
+    fn past(used: u64) -> Option<Figures> {
+        Some(Figures { budget: 8 << 30, system: 8 << 30, used })
+    }
+
+    /// Twelve looks in a row past the budget: said once, a trim, then one every 30 looks
+    /// while it lasts; a look under the budget starts the count again; other cards are not
+    /// watched.
+    #[test]
+    fn spill_guard_trims_after_sustained_looks() {
+        let card = 8 << 30;
+        let mut g = SpillGuard::new();
+        for _ in 1..SPILL_LOOKS {
+            assert_eq!(g.observe(card, past(9 << 30)), SpillAction::default());
+        }
+        assert_eq!(g.observe(card, past(9 << 30)), SpillAction { warn: true, trim: true });
+        for _ in 0..SPILL_COOLDOWN {
+            assert_eq!(g.observe(card, past(9 << 30)), SpillAction::default());
+        }
+        assert_eq!(g.observe(card, past(9 << 30)), SpillAction { warn: false, trim: true });
+        assert_eq!(g.observe(card, past(7 << 30)), SpillAction::default());
+        for _ in 1..SPILL_LOOKS {
+            assert_eq!(g.observe(card, past(9 << 30)), SpillAction::default());
+        }
+        assert!(!g.observe(card, past(9 << 30)).warn, "said once");
+        let mut g = SpillGuard::new();
+        for _ in 0..2 * SPILL_LOOKS {
+            assert_eq!(g.observe(24 << 30, past(30 << 30)), SpillAction::default());
+            assert_eq!(g.observe(6 << 30, past(9 << 30)), SpillAction::default());
+        }
+        assert_eq!(g.observe(card, None), SpillAction::default());
+    }
 }
 
 #[cfg(test)]

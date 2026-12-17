@@ -3507,10 +3507,11 @@ impl State {
 
     /// Like [`State::host_compute_lost`], and the host descriptor heaps were also replaced
     /// (for instance by [`crate::rt_omm_bake::record_prepared_on_host`]).
-    pub(crate) fn host_heaps_and_compute_lost(&mut self) {
+    pub(crate) fn host_heaps_and_compute_lost(&mut self, list: &HostList) {
         self.host_pipeline = 0;
         self.host_roots[1] = 0;
         self.host_heaps = [0, 0];
+        list.views_unbound();
     }
 
     /// `list` is a new host list that continues the title's list (it was
@@ -3540,9 +3541,19 @@ impl State {
     }
 
     fn set_again(&mut self, list: &HostList) {
+        self.set_again_with(list, false);
+    }
+
+    /// [`State::set_again`]; with `heaps_kept` the list still has the heaps
+    /// the title's draws last bound (the depth planes' pass made its views
+    /// in them, `CLANCY_PLANE_MAIN_HEAP`), which are not bound again.
+    fn set_again_with(&mut self, list: &HostList, heaps_kept: bool) {
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
-        self.host_heaps = [0; 2];
+        if !heaps_kept {
+            self.host_heaps = [0; 2];
+            list.views_unbound();
+        }
         self.input_vertex = None;
         self.input_index = None;
         if self.targets_set {
@@ -3942,8 +3953,10 @@ impl State {
             .then(|| crate::descriptor::host::memo_scope(std::ptr::from_ref(list) as usize));
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
-        if list.pass_state_left() {
-            self.set_again(list);
+        match list.pass_state_left() {
+            crate::host::PassLeft::Nothing => {}
+            crate::host::PassLeft::OwnHeap => self.set_again(list),
+            crate::host::PassLeft::HeapsKept => self.set_again_with(list, true),
         }
         if compute || crate::cardzones::draws_by_pipeline() {
             crate::cardzones::mark(list, p.pso.as_raw() as u64, || crate::cardzones::pipeline(p));
@@ -3959,11 +3972,15 @@ impl State {
         if self.host_heaps != self.heaps {
             let mut heaps: [Option<ID3D12DescriptorHeap>; 2] = [None, None];
             let mut n = 0usize;
+            let mut ring = None;
             for &h in &self.heaps {
                 if h != 0
                     && let Some(host_heap) = crate::descriptor::heap(h as This).host()
                 {
                     list.keep(&host_heap.heap);
+                    if ring.is_none() && n < heaps.len() {
+                        ring = host_heap.plane_ring();
+                    }
                     if n < heaps.len() {
                         heaps[n] = Some(host_heap.heap.clone());
                         n += 1;
@@ -3972,6 +3989,7 @@ impl State {
             }
             // SAFETY: an open list and shader-visible heaps.
             unsafe { l.SetDescriptorHeaps(&heaps[..n]) };
+            list.note_views_bound(ring);
             self.host_heaps = self.heaps;
             self.host_roots = [0; 2];
         }

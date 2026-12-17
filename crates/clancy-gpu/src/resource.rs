@@ -1406,6 +1406,10 @@ pub(crate) struct HostTexture {
     /// Placed in the alias pool's heap (`crate::poolheap::in_heap`): its
     /// memory may hold what another member wrote ([`HostTexture::pooled`]).
     pooled: bool,
+    /// A title texture at an address in the alias pool that the title gave a
+    /// clear value, made with memory of its own
+    /// ([`HostTexture::committed_pool_target`]).
+    committed_pool_target: bool,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -1867,6 +1871,8 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         let mut host = HostTexture::new(texture, layout);
         host.filled = fills(&r.desc);
         host.pooled = crate::poolheap::in_heap(&host.texture);
+        host.committed_pool_target =
+            !host.pooled && r.host.clear.is_some() && at != 0 && crate::regions::pool_range_of(at).is_some();
         if !casts.is_empty() {
             use crate::formatviews::{N, add};
             add(N::Made, 1);
@@ -2174,6 +2180,7 @@ impl HostTexture {
             cast_viewed: std::sync::atomic::AtomicBool::new(false),
             rest: None,
             pooled: false,
+            committed_pool_target: false,
         }
     }
 
@@ -2202,6 +2209,16 @@ impl HostTexture {
     /// gives a texture zeros where the title reads it unwritten).
     pub(crate) fn pooled(&self) -> bool {
         self.pooled
+    }
+
+    /// Whether it is a title texture of the alias pool with a clear value
+    /// that has memory of its own (not placed in the pool's heap: sharing
+    /// off, or a member made past the layout): what the title last wrote to
+    /// it is there until it is written, where on the console a discard
+    /// left it reading as cleared (`crate::barriers`, with
+    /// `CLANCY_POOL_ZEROS_COMMITTED`).
+    pub(crate) fn committed_pool_target(&self) -> bool {
+        self.committed_pool_target
     }
 
     /// The state it rests in, if it is a texture of the layer's own
@@ -2578,6 +2595,10 @@ fn host_texture(
     };
     let pooled = std::cell::Cell::new(false);
     let in_pool = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
+    // A committed read-only texture is made not resident and handed to the
+    // paging queue (`crate::residency`, `CLANCY_ASYNC_RESIDENT`): its making
+    // does not wait for the system to page it in.
+    let paged = std::cell::Cell::new(crate::residency::pages_in_background(d.flags, crate::residency::async_resident()));
     let make = |casts: &[u32]| {
         let formats: Vec<windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT> =
             casts.iter().map(|&f| windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32)).collect();
@@ -2627,7 +2648,7 @@ fn host_texture(
         let made = unsafe {
             device.CreateCommittedResource3(
                 &heap,
-                D3D12_HEAP_FLAG_NONE,
+                if paged.get() { D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT } else { D3D12_HEAP_FLAG_NONE },
                 &desc1,
                 D3D12_BARRIER_LAYOUT(state as i32),
                 clear_value.as_ref().map(|v| std::ptr::from_ref(v).cast()),
@@ -2652,6 +2673,17 @@ fn host_texture(
             );
         });
         casts.clear();
+        made = make(&casts);
+    }
+    // Not resident: to the paging queue before anything can name it; refused,
+    // made again resident, as without the switch.
+    if paged.get()
+        && !pooled.get()
+        && let Ok(Some(t)) = &made
+        && !crate::residency::enqueue(&host.device, t)
+    {
+        paged.set(false);
+        drop(made);
         made = make(&casts);
     }
     match made {

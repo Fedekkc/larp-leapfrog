@@ -620,6 +620,25 @@ pub(crate) fn let_go_quiet_spares() {
     }
 }
 
+/// Lets go at once of every card heap with nothing placed in it, whatever its
+/// quiet count (`crate::cardmem::trim_spill`: the card's use stood past the
+/// system's budget). Returns how many went. The next buffers make a heap
+/// again.
+pub(crate) fn let_go_empty_card_spares() -> usize {
+    let mut gone = 0;
+    for kind in [Kind::Card as usize, Kind::CardTiles as usize] {
+        let taken: Vec<Heap> = {
+            let mut pools = pools();
+            pools[kind].heaps.iter_mut().filter(|h| h.as_ref().is_some_and(Heap::empty)).filter_map(Option::take).collect()
+        };
+        for h in taken {
+            gone += 1;
+            release(kind, Some(h));
+        }
+    }
+    gone
+}
+
 /// Whether the quiet spare of `kind` may go at a sweep: a card kind's while
 /// the card's use is at the layer's target or past it (`card_tight`); a
 /// kind's in the PC's memory with the low-RAM mode on, whatever the card's

@@ -912,6 +912,7 @@ fn sweep() {
     // The commit headroom, with the low-RAM mode on, before what it shortens.
     crate::lowram::look();
     crate::shadow::let_go_idle();
+    crate::cardmem::trim_spill();
     crate::heaps::let_go_quiet_spares();
     let finished = finished();
     crate::shadow::trim_uploads(finished, now);
@@ -3840,6 +3841,13 @@ pub(crate) struct HostList {
     /// signature, pipeline, target, viewport, scissor and topology
     /// ([`HostList::pass_state_left`]).
     pass_state: std::sync::atomic::AtomicBool,
+    /// With `pass_state`: the pass kept the list's descriptor heaps
+    /// (`CLANCY_PLANE_MAIN_HEAP`).
+    pass_heaps_kept: std::sync::atomic::AtomicBool,
+    /// The ring of the view heap the title's draws last bound on the list
+    /// ([`HostList::note_views_bound`]); `None` once anything else may have
+    /// been bound.
+    views_bound: Mutex<Option<std::sync::Arc<PlaneRing>>>,
     /// How often the last use of a texture the list names changed
     /// ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -4090,8 +4098,154 @@ float plane(float4 p : SV_Position) : SV_Depth {
 /// Views of twins the pass reads, in a heap of ours used as a ring.
 /// shortcut: a view must last until its list has run; with a pass for
 /// each command that writes a twin of a depth plane (a handful a frame)
-/// the ring is far from coming round.
-const PLANE_VIEWS: u32 = 256;
+/// the ring is far from coming round. With `CLANCY_PLANE_MAIN_HEAP` each
+/// host view heap also has a ring of this many slots ([`PlaneRing`]).
+pub(crate) const PLANE_VIEWS: u32 = 256;
+
+/// `CLANCY_PLANE_MAIN_HEAP` (off; `1` turns it on): the pass that draws a
+/// depth plane's twin into the plane makes its views in a ring of the view
+/// heap the list has bound ([`PlaneRing`]), when it has one with room, and
+/// leaves the list's heaps as they were, instead of binding a heap of its
+/// own, after which the next draw or dispatch bound the title's heaps
+/// again. The same draws read the same views either way. Read once.
+pub(crate) fn plane_main_heap() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_PLANE_MAIN_HEAP");
+        if on {
+            tracing::info!("depth planes: the pass's views in the bound view heap (CLANCY_PLANE_MAIN_HEAP)");
+        }
+        on
+    })
+}
+
+/// [`PLANE_VIEWS`] slots of a host view heap, past those handed out to
+/// lists (`crate::descriptor::host`), where the pass that draws a depth
+/// plane's twin into the plane makes its views while that heap is bound
+/// ([`HostList::twin_out`]). A slot is taken for a pass ([`PlaneLease`])
+/// and comes back when the list that recorded the pass is reset, after it
+/// has run; a pass that finds too few free slots uses its own heap.
+pub(crate) struct PlaneRing {
+    cpu: usize,
+    gpu: u64,
+    step: u32,
+    slots: Mutex<PlaneSlots>,
+}
+
+/// Which slots of a [`PlaneRing`] are taken, and where the search for free
+/// ones starts.
+struct PlaneSlots {
+    taken: [bool; PLANE_VIEWS as usize],
+    next: usize,
+}
+
+impl PlaneSlots {
+    /// `needed` free slots, from `next` on round the ring, taken; `None`
+    /// (and none taken) if there are fewer free.
+    fn take(&mut self, needed: usize) -> Option<Vec<u16>> {
+        let ring = self.taken.len();
+        if needed == 0 || needed > ring {
+            return None;
+        }
+        let free: Vec<u16> = (0..ring)
+            .map(|k| (self.next + k) % ring)
+            .filter(|&at| !self.taken[at])
+            .take(needed)
+            .map(|at| at as u16)
+            .collect();
+        if free.len() < needed {
+            return None;
+        }
+        for &at in &free {
+            self.taken[usize::from(at)] = true;
+        }
+        self.next = (usize::from(free[needed - 1]) + 1) % ring;
+        Some(free)
+    }
+
+    fn give_back(&mut self, slots: &[u16]) {
+        for &at in slots {
+            self.taken[usize::from(at)] = false;
+        }
+    }
+}
+
+impl PlaneRing {
+    /// The ring whose first slot has the handles `cpu` and `gpu`, slots
+    /// `step` bytes apart.
+    pub(crate) fn new(cpu: usize, gpu: u64, step: u32) -> std::sync::Arc<PlaneRing> {
+        std::sync::Arc::new(PlaneRing {
+            cpu,
+            gpu,
+            step,
+            slots: Mutex::new(PlaneSlots { taken: [false; PLANE_VIEWS as usize], next: 0 }),
+        })
+    }
+
+    /// `needed` of its slots, until the lease is dropped.
+    fn take(self: &std::sync::Arc<Self>, needed: usize) -> Option<PlaneLease> {
+        let slots = self.slots.lock().unwrap_or_else(|e| e.into_inner()).take(needed)?;
+        Some(PlaneLease { ring: self.clone(), slots })
+    }
+
+    /// The handles of slot `at`.
+    fn handles(&self, at: u16) -> (usize, u64) {
+        let offset = u32::from(at) * self.step;
+        (self.cpu + offset as usize, self.gpu + u64::from(offset))
+    }
+}
+
+/// Slots of a [`PlaneRing`] one pass made its views in: given back when
+/// dropped, with the list that recorded the pass ([`HostList::hold`]).
+pub(crate) struct PlaneLease {
+    ring: std::sync::Arc<PlaneRing>,
+    slots: Vec<u16>,
+}
+
+impl Drop for PlaneLease {
+    fn drop(&mut self) {
+        self.ring.slots.lock().unwrap_or_else(|e| e.into_inner()).give_back(&self.slots);
+    }
+}
+
+#[cfg(test)]
+mod plane_ring_tests {
+    use super::*;
+
+    /// Slots are taken round the ring, never one already taken, all or none,
+    /// and a lease gives its slots back when dropped.
+    #[test]
+    fn slots_taken_round_the_ring_and_given_back() {
+        let ring = PlaneRing::new(1000, 5000, 32);
+        assert_eq!(ring.handles(3), (1000 + 96, 5000 + 96));
+        let a = ring.take(200).expect("room for 200");
+        assert_eq!(a.slots.first(), Some(&0));
+        assert_eq!(a.slots.last(), Some(&199));
+        assert!(ring.take(57).is_none(), "56 left, none taken");
+        let b = ring.take(56).expect("the last 56");
+        assert_eq!(b.slots.first(), Some(&200));
+        assert!(ring.take(1).is_none());
+        drop(a);
+        let c = ring.take(10).expect("given back");
+        assert_eq!(c.slots, (0..10).collect::<Vec<u16>>());
+        assert!(ring.take(0).is_none());
+        assert!(ring.take(PLANE_VIEWS as usize + 1).is_none());
+        drop((b, c));
+        assert!(ring.take(PLANE_VIEWS as usize).is_some());
+    }
+}
+
+/// What the pass that draws a depth plane's twin into the plane left set on
+/// a list ([`HostList::pass_state_left`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PassLeft {
+    /// No such pass since the title's state was last set.
+    Nothing,
+    /// Its own state, its own descriptor heap among it.
+    OwnHeap,
+    /// Its own state, the list's descriptor heaps kept.
+    HeapsKept,
+}
 
 /// What the pass draws with: the heap of its views of twins, and per kind
 /// of twin (16-bit steps or floats) and depth format the root signature
@@ -4296,14 +4450,18 @@ impl PlanePass {
 /// heap, graphics root signature, pipeline, depth target, viewport,
 /// scissor and topology and puts none of them back: the list records
 /// nothing of the title's after it, or has the title's state set again
-/// (`HostList::pass_state_left`).
+/// (`HostList::pass_state_left`). With `ring` (the bound view heap's, see
+/// [`PlaneRing`]) and room in it the views go there and the heap is not
+/// set: what it returns, with the slots taken, to be held until the list is
+/// reset. `None`: the pass's own heap was set, or nothing was recorded.
 fn record_plane_pass(
     list: &ID3D12GraphicsCommandList,
     depth: &ID3D12Resource,
     plane: &ID3D12Resource,
-) {
+    ring: Option<&std::sync::Arc<PlaneRing>>,
+) -> Option<PlaneLease> {
     let (Some(host), Some(pass)) = (host(), plane_pass()) else {
-        return;
+        return None;
     };
     // SAFETY: live resources.
     let (of, twin) = unsafe { (depth.GetDesc(), plane.GetDesc()) };
@@ -4316,29 +4474,31 @@ fn record_plane_pass(
         19 => 20,
         typed => typed,
     });
-    let Some((root, pipeline)) = pass.pipeline(steps, format) else {
-        return;
-    };
+    let (root, pipeline) = pass.pipeline(steps, format)?;
     let slices = u32::from(of.DepthOrArraySize);
     let mips = u32::from(of.MipLevels);
     if slices == 0 || mips == 0 {
-        return;
+        return None;
     }
+    let lease = ring.and_then(|ring| ring.take((slices * mips) as usize));
     // Bind invariant descriptor heap, root signature, PSO and topology once
     // before the (slice, mip) loop instead of re-binding on every subresource.
     // SAFETY: an open list; the pass's heap, root signature and pipeline live
-    // for the process.
+    // for the process; a ring's heap is the one the list has bound.
     unsafe {
-        list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+        if lease.is_none() {
+            list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+        }
         list.SetGraphicsRootSignature(&root);
         list.SetPipelineState(&pipeline);
         list.IASetPrimitiveTopology(
             windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4),
         );
     }
+    let mut taken = lease.as_ref().map(|lease| lease.slots.iter());
     for slice in 0..slices {
         for mip in 0..mips {
-            let slot = pass.next.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS;
+            let in_ring = taken.as_mut().and_then(Iterator::next).zip(lease.as_ref());
             let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT(if steps { 57 } else { 41 }),
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
@@ -4367,12 +4527,15 @@ fn record_plane_pass(
             };
             let target = host.dsv(depth, Some(&target));
             let (width, height) = ((of.Width >> mip).max(1) as u32, (of.Height >> mip).max(1));
-            let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
-                ptr: pass.cpu + (slot * pass.step) as usize,
+            let (cpu, gpu) = match in_ring {
+                Some((&at, lease)) => lease.ring.handles(at),
+                None => {
+                    let slot = pass.next.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS;
+                    (pass.cpu + (slot * pass.step) as usize, pass.gpu + u64::from(slot * pass.step))
+                }
             };
-            let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
-                ptr: pass.gpu + u64::from(slot * pass.step),
-            };
+            let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu };
+            let gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: gpu };
             // SAFETY: an open list; a slot of our heap; live resources and
             // objects (the pass's own live as long as the process).
             unsafe {
@@ -4400,6 +4563,7 @@ fn record_plane_pass(
             crate::resource::PLANES[0].fetch_add(1, Ordering::Relaxed);
         }
     }
+    lease
 }
 
 /// Records into `list` the copy of the subresources `sub` (a barrier's
@@ -8832,6 +8996,8 @@ impl Host {
                 dirty: std::sync::atomic::AtomicBool::new(lease.is_some()),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
+                pass_heaps_kept: std::sync::atomic::AtomicBool::new(false),
+                views_bound: Mutex::new(None),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 prelude,
@@ -9097,6 +9263,7 @@ impl Host {
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
+                    crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                     self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
                 })?;
@@ -9175,6 +9342,7 @@ impl Host {
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
+                    crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                     self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
                 })?;
@@ -9332,6 +9500,7 @@ impl Host {
                             emit_run(&list, r_idx, &mut local);
                         }
                         list.Close()?;
+                        crate::residency::gate(&self.copy_queue);
                         self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
                         Ok(())
                     })
@@ -9363,6 +9532,7 @@ impl Host {
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     emit_run(&list, r_idx, &mut local);
                     list.Close()?;
+                    crate::residency::gate(&self.copy_queue);
                     self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
                 })
@@ -9627,6 +9797,7 @@ impl Host {
                     crate::cardzones::layer_close(&list);
                     crate::submitzones::host(|| -> windows::core::Result<()> {
                         list.Close()?;
+                        crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                         self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                         Ok(())
                     })?;
@@ -9810,6 +9981,7 @@ impl Host {
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
+                    crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                     self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
                 })?;
@@ -9903,6 +10075,7 @@ impl Host {
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
+                    crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                     self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
                 })?;
@@ -9949,6 +10122,7 @@ impl Host {
                 crate::cardzones::layer_close(&list);
                 crate::submitzones::host(|| -> windows::core::Result<()> {
                     list.Close()?;
+                    crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                     self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                     Ok(())
                 })?;
@@ -10323,6 +10497,7 @@ impl Host {
                     crate::cardzones::layer_close(list);
                     crate::submitzones::host(|| -> windows::core::Result<()> {
                         list.Close()?;
+                        crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                         self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                         Ok(())
                     })?;
@@ -10361,6 +10536,7 @@ impl Host {
                     crate::cardzones::layer_close(list);
                     crate::submitzones::host(|| -> windows::core::Result<()> {
                         list.Close()?;
+                        crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                         self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                         Ok(())
                     })?;
@@ -10619,6 +10795,7 @@ impl Host {
                 }
                 list.Close()?;
                 let graphics = &self.queues[crate::queues::GRAPHICS];
+                crate::residency::gate(graphics);
                 graphics.ExecuteCommandLists(&[Some(list.cast::<ID3D12CommandList>()?)]);
                 graphics.Signal(fence, sent)?;
                 self.card_sent(crate::queues::GRAPHICS);
@@ -10768,6 +10945,7 @@ impl Host {
                     self.signalled[crate::queues::COMPUTE].load(Ordering::Acquire),
                     crate::queues::WHY_SEND,
                 );
+                crate::residency::gate(graphics);
                 graphics.ExecuteCommandLists(&lists);
                 graphics.Signal(&fence, sent)?;
                 {
@@ -11206,6 +11384,7 @@ impl Host {
                         list.CopyBufferRegion(fetched, at, &plan.ranges[i].shadow.buffer, lo as u64, (hi - lo) as u64);
                     }
                     list.Close()?;
+                    crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
                     self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
                     self.card_sent(crate::queues::GRAPHICS);
                     let value = self.signal(submitted, crate::queues::GRAPHICS)?;
@@ -11411,6 +11590,7 @@ impl Host {
         if !lists.is_empty() {
             crate::cardzones::sending(self, queue);
             // SAFETY: closed lists and our queue.
+            crate::residency::gate(&self.queues[queue]);
             unsafe { self.queues[queue].ExecuteCommandLists(lists) };
         }
         #[cfg(feature = "diagnostics")]
@@ -11446,6 +11626,7 @@ impl Host {
         for &end in ends {
             crate::cardzones::sending(self, queue);
             // SAFETY: closed lists and our queue.
+            crate::residency::gate(&self.queues[queue]);
             unsafe { self.queues[queue].ExecuteCommandLists(&lists[start..end]) };
             marks.push(self.signal(submitted, queue)?);
             crate::queues::marked(queue);
@@ -11889,6 +12070,7 @@ impl Host {
     pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
+            crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
             self.queues[crate::queues::GRAPHICS].ExecuteCommandLists(&[Some(list.cast()?)]);
             self.queues[crate::queues::GRAPHICS].Signal(fence, value)?;
         }
@@ -13190,6 +13372,8 @@ impl HostList {
         self.dirty.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
+        self.pass_heaps_kept.store(false, Ordering::Relaxed);
+        self.views_unbound();
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.rt_read.store(false, Ordering::Relaxed);
@@ -13538,23 +13722,55 @@ impl HostList {
         #[cfg(feature = "diagnostics")]
         crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
         let Some(plane) = &twin.plane else { return };
+        let ring = if plane_main_heap() { self.bound_ring() } else { None };
+        let mut lease = None;
         crate::query::outside(self, || {
             let [write, back] = crate::barriers::depth_written(depth);
             crate::barriers::record_textures(&self.list, &[write]);
             self.own_use(plane, PIXEL_SHADER_RESOURCE);
-            record_plane_pass(&self.list, &depth.texture, &plane.texture);
+            lease = record_plane_pass(&self.list, &depth.texture, &plane.texture, ring.as_ref());
             self.own_use(plane, UNORDERED_ACCESS);
             crate::barriers::record_textures(&self.list, &[back]);
         });
+        let kept = lease.is_some();
+        if let Some(lease) = lease {
+            self.hold(Box::new(lease));
+        } else {
+            self.views_unbound();
+        }
+        self.pass_heaps_kept.store(kept, Ordering::Relaxed);
         self.pass_state.store(true, Ordering::Relaxed);
     }
 
     /// Before a draw or dispatch sets anything on the list: whether the
     /// list holds the state of the pass that draws a depth plane's twin
     /// into the plane ([`HostList::twin_out`]), which the caller replaces
-    /// with the title's.
-    pub(crate) fn pass_state_left(&self) -> bool {
-        self.pass_state.load(Ordering::Relaxed) && self.pass_state.swap(false, Ordering::Relaxed)
+    /// with the title's, and whether the pass kept the list's heaps.
+    pub(crate) fn pass_state_left(&self) -> PassLeft {
+        if !(self.pass_state.load(Ordering::Relaxed) && self.pass_state.swap(false, Ordering::Relaxed)) {
+            PassLeft::Nothing
+        } else if self.pass_heaps_kept.swap(false, Ordering::Relaxed) {
+            PassLeft::HeapsKept
+        } else {
+            PassLeft::OwnHeap
+        }
+    }
+
+    /// The title's draws bound view heaps on the list, `ring` the first's
+    /// ring of the depth planes' pass if it has one
+    /// (`CLANCY_PLANE_MAIN_HEAP`).
+    pub(crate) fn note_views_bound(&self, ring: Option<std::sync::Arc<PlaneRing>>) {
+        *self.views_bound.lock().unwrap_or_else(|e| e.into_inner()) = ring;
+    }
+
+    /// Other heaps than the title's may be bound on the list: the depth
+    /// planes' pass binds its own until the title's are bound again.
+    pub(crate) fn views_unbound(&self) {
+        self.note_views_bound(None);
+    }
+
+    fn bound_ring(&self) -> Option<std::sync::Arc<PlaneRing>> {
+        self.views_bound.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// At submission: the list that runs just before this one with the
@@ -20793,6 +21009,8 @@ pub(crate) mod pix_test_support {
             dirty: std::sync::atomic::AtomicBool::new(false),
             twins: Mutex::default(),
             pass_state: std::sync::atomic::AtomicBool::new(false),
+            pass_heaps_kept: std::sync::atomic::AtomicBool::new(false),
+            views_bound: Mutex::new(None),
             uses_changed: std::sync::atomic::AtomicU64::new(0),
             texture_writes: std::sync::atomic::AtomicU64::new(0),
             prelude: OnceLock::new(),

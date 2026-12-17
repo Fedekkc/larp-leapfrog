@@ -747,6 +747,12 @@ pub struct StreamPager {
     /// a copy is wanted, `xmem_new16`, the size of a plain texture.
     pub readback_dest: Function,
     pub readback_calls: ReadbackCalls,
+    /// The mip job's allocation, `fn(free_bytes)`: it keeps
+    /// `(free_bytes >> 16) as i32` free 64 KiB pages at `[job + 0x24]`, which
+    /// a later `shl eax, 0x10` makes bytes again in 32 bits. Detoured only to
+    /// clamp that count when the pool is raised past the title's budget
+    /// (`clancy_gpu::pager::clamp_free_bytes`, `CLANCY_STREAM_POOL_12G`).
+    pub mip_job_alloc: Function,
     /// Offsets in the image of `g_xmem_pager_lock` and the functions that
     /// take and give it.
     pub lock: usize,
@@ -1603,6 +1609,12 @@ const HOOKS: &[Hooks] = &[Hooks {
             new16: 0x4F9_7130,
             plain_size: 0x97_9820,
         },
+        // `push rsi`, `push rdi`, `sub rsp, 28h`, `mov rdi, rcx`.
+        mip_job_alloc: Function {
+            rva: 0x20C_F700,
+            entry: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCF],
+            rip_relative: &[],
+        },
         lock: 0x71B_FAD8,
         lock_fn: 0x4B40,
         unlock_fn: 0x4D9_DAB0,
@@ -2250,6 +2262,22 @@ mod tests {
             .and_then(|h| h.audio_mix_unlock)
             .expect("the build's entry");
         assert_eq!(p.patched(), Some([0x0F, 0x84, 0x32, 0x05, 0x00, 0x00]));
+    }
+
+    /// The mip job's allocation is detoured whole instructions, none RIP-relative, at the
+    /// build's address.
+    #[test]
+    fn mip_job_alloc_entry_meets_detour_invariants() {
+        for h in HOOKS {
+            let Some(p) = h.stream_pager else { continue };
+            assert!((5..=19).contains(&p.mip_job_alloc.entry.len()));
+            assert!(p.mip_job_alloc.rip_relative.is_empty());
+        }
+        let p = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.stream_pager)
+            .expect("the build's stream pager");
+        assert_eq!(p.mip_job_alloc.rva, 0x20C_F700);
+        assert_eq!(p.mip_job_alloc.entry, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCF]);
     }
 
     #[test]
