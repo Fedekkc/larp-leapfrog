@@ -193,8 +193,17 @@ pub fn run(
         let s = v.trim();
         s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true")
     });
-    if amd {
+    // `CLANCY_HOST_RDNA2=1`: as for an RX 6000 card (AMD, with the RDNA 2 workarounds), as the
+    // runtime does on one (`set_host_rdna2`); it implies `CLANCY_HOST_AMD=1`.
+    let rdna2 = std::env::var("CLANCY_HOST_RDNA2").ok().is_some_and(|v| {
+        let s = v.trim();
+        s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true")
+    });
+    if amd || rdna2 {
         clancy_shader::emit::set_host_amd(true);
+    }
+    if rdna2 {
+        clancy_shader::emit::set_host_rdna2(true);
     }
     let dll = validate.then(Validator::default_path).flatten();
     if validate {
@@ -347,6 +356,12 @@ fn translate(
     // "shader does not translate", "host pipeline refused").
     let hash = blake3::hash(&bytes).to_hex()[..16].to_owned();
     let _zone = clancy_tracy::zone!("translate (offline)", "{hash}");
+    // `CLANCY_TRANSLATE_ONLY=<hash>,<hash>`: only these programs (e.g. for `--pipelines`).
+    if let Ok(only) = std::env::var("CLANCY_TRANSLATE_ONLY")
+        && !only.split(',').any(|h| h.trim().trim_start_matches("0x").eq_ignore_ascii_case(&hash))
+    {
+        return;
+    }
     let example = || format!("{}{} #{hash}", path.display(), source.label());
     t.containers += 1;
     let Ok(container) = Container::parse(&bytes) else {
