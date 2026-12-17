@@ -60,7 +60,7 @@ const S_NOP: u32 = 0xBF80_0000;
 
 /// The rules of [`CODE`] for a program's GFX10 code as stored, on this host, in the table's
 /// order: a program may have several, each a stretch of its own.
-fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
+pub(super) fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     CODE.iter()
         .filter(|r| r.every_host || super::host_uses_wave32())
@@ -719,7 +719,22 @@ fn rules_for_with(container: &[u8], scoped_sources: bool) -> [u8; 32] {
     let program = super::translated_program(&c).ok();
     let r = rules(&c);
     let may_retry_wave32 = super::lower::host_runs_wave64() && !super::host_uses_wave32();
-    host_rules_digest_with(h, program.as_ref(), r, may_retry_wave32, scoped_sources)
+    let digest = host_rules_digest_with(h, program.as_ref(), r, may_retry_wave32, scoped_sources);
+    postfx_digest(digest, super::postfx::strips_for(container, super::postfx::asked()))
+}
+
+/// `digest` with the screen effects left out of the program (`super::postfx`): unchanged when
+/// none is, so every other program keeps its key whatever the switches; else a digest of its
+/// own for each set of them.
+fn postfx_digest(digest: [u8; 32], strips: super::Strips) -> [u8; 32] {
+    if !strips.any() {
+        return digest;
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(&digest);
+    hash.update(b"postfx strips");
+    hash.update(&[u8::from(strips.vignette), u8::from(strips.gradient), u8::from(strips.dof), u8::from(strips.heat_haze)]);
+    *hash.finalize().as_bytes()
 }
 
 /// [`host_rules_digest_with`] with the scoped sources' text, as [`rules_for`] takes it.
@@ -1132,6 +1147,34 @@ mod tests {
         for h in [0, 0x71883e40620a567a] {
             assert_eq!(lowering_with(h, true), lowering_with(h, false));
         }
+    }
+
+    /// The screen effects left out key a program apart only when one changes it, and each set
+    /// of them apart from every other.
+    #[test]
+    fn postfx_strips_key_only_the_programs_they_change() {
+        use super::super::Strips;
+        let none = Strips::default();
+        assert_eq!(postfx_digest([7; 32], none), [7; 32]);
+        assert_eq!(postfx_digest(NO_RULES, none), NO_RULES);
+        let sets = [
+            Strips { vignette: true, ..none },
+            Strips { gradient: true, ..none },
+            Strips { dof: true, ..none },
+            Strips { heat_haze: true, ..none },
+            Strips { vignette: true, gradient: true, dof: true, heat_haze: true },
+        ];
+        let keys: Vec<[u8; 32]> = sets.iter().map(|&s| postfx_digest([7; 32], s)).collect();
+        for (i, a) in keys.iter().enumerate() {
+            assert_ne!(*a, [7; 32]);
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_ne!(postfx_digest([8; 32], sets[0]), keys[0]);
+        // Asked or not, what is not a container changes nothing.
+        let all = sets[4];
+        assert_eq!(super::super::with_postfx_strips(all, || rules_for(b"Composite CoC")), NO_RULES);
     }
 
     #[test]

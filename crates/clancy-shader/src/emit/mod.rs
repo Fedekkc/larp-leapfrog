@@ -116,6 +116,8 @@ mod made;
 pub mod omm;
 pub mod omm_bake;
 mod own_bits;
+mod postfx;
+pub use postfx::{Strips, strips_for as postfx_strips_for, with_postfx_strips};
 mod rect;
 mod sampler;
 mod shader;
@@ -500,7 +502,10 @@ fn wave32_programs_are_sixteen_hex_digits_by_commas_or_spaces() {
 fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
     let _zone = clancy_tracy::zone!("shader: translate");
     let c = Container::parse(container)?;
-    let native = translated_program(&c)?;
+    let mut native = translated_program(&c)?;
+    // The screen effects the switches leave out, in the console code before anything reads it:
+    // every form and retry below starts from this program.
+    postfx::apply(&mut native, postfx::strips_for(container, postfx::asked()));
     let p = crate::spill::build(&native)?;
     // Host ray queries in place of listed structure walks ([`sites`]); as before if that
     // form does not translate.
