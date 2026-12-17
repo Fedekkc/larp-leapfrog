@@ -38,7 +38,7 @@ impl App {
     }
 
     pub(super) fn page_tools(&mut self, ui: &mut egui::Ui) {
-        let keys = ["b_open", "b_zip", "b_clear", "b_clear_old", "b_report", "b_reset", "b_check", "b_import", "b_tdr_raise", "b_tdr_reset", "b_donate", "b_pix_copy"];
+        let keys = ["b_open", "b_zip", "b_clear", "b_clear_old", "b_report", "b_reset", "b_check", "b_import", "b_tdr_raise", "b_tdr_reset", "b_donate", "donate_kofi", "b_pix_copy"];
         let bw = keys.iter().map(|k| ui.fonts_mut(|f| f.layout_no_wrap(self.t(k).to_owned(), body(), c::TEXT).size().x) + 36.0).fold(120.0, f32::max);
         let layer = self.root.layer.clone();
         // The game's last crash, with what to try for its kind and the report.
@@ -137,11 +137,15 @@ impl App {
             }
         });
         card(ui, self.t("t_donate"), self.t("t_donate_note"), true, |ui| {
-            if button(ui, self.t("b_donate"), false, bw, 32.0).clicked() {
+            // The controls run from the right edge: PIX's page, the PIX code, then Ko-fi's.
+            if button(ui, self.t("b_donate"), false, bw, 32.0).on_hover_text(self.t("donate_tip")).clicked() {
                 act = "donate";
             }
             if button(ui, self.t("b_pix_copy"), false, bw, 32.0).clicked() {
                 act = "pix";
+            }
+            if button(ui, self.t("donate_kofi"), false, bw, 32.0).on_hover_text(self.t("donate_kofi_tip")).clicked() {
+                act = "kofi";
             }
         });
         let note = format!(
@@ -251,6 +255,7 @@ impl App {
             "reset" => self.ask(self.t("m_reset"), Kind::Question, Then::Reset),
             "page" => paths::open(paths::REPO_URL),
             "donate" => paths::open(paths::DONATE_URL),
+            "kofi" => paths::open(paths::KOFI_URL),
             "prepare" => self.prepare_shaders(),
             "pix" => {
                 ui.ctx().copy_text(paths::PIX_CODE.to_owned());
