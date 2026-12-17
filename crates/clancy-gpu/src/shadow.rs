@@ -2241,6 +2241,12 @@ impl Shadow {
                 if !crate::perf_flags::copy_slab() {
                     return None;
                 }
+                // In a range freed by another copy and cleared since (`CLANCY_SLAB_REUSE`).
+                if crate::ownedslab::reuse_on()
+                    && let Some(buffer) = crate::ownedslab::reuse_buffer(size)
+                {
+                    return Some(buffer);
+                }
                 let (heap, offset, placed) = crate::ownedslab::place(size)?;
                 let buffer = host()?
                     .owned_title_buffer(size, Some((&heap, offset)))
