@@ -581,6 +581,7 @@ impl Module {
             // The dominator tree only reads the blocks' targets, which only `prune` and
             // `simplify_cfg` change: one tree serves every round until either does.
             let mut tree = None;
+            let plain_branches = super::super::lower::host_is_amd() && super::super::lower::amd_plain_branches();
             for _ in 0..4 {
                 let mut changed = self.merge(passes, effects, &mut tree);
                 let mut reached = None;
@@ -588,6 +589,11 @@ impl Module {
                     changed |= self.retype_float_phis();
                     let pruned = self.prune();
                     changed |= pruned;
+                    // Only the targets of a branch change places, so its edges and every phi
+                    // stay; the tree is made again all the same, since its block order
+                    // follows the targets' order.
+                    let plain = plain_branches && self.branch_on_plain_conditions();
+                    changed |= plain;
                     if changed {
                         dead_clean = false;
                     }
@@ -601,7 +607,7 @@ impl Module {
                     if simplified {
                         dead_clean = false;
                     }
-                    if pruned || simplified {
+                    if pruned || plain || simplified {
                         tree = None;
                     }
                     changed |= simplified;
@@ -1546,6 +1552,51 @@ impl Module {
             }
         }
         true
+    }
+
+    /// The value `v` is the negation of: `x` where `v` is `xor x, true` (either way round).
+    fn negated(&self, v: V) -> Option<V> {
+        let V::Inst(i) = v else { return None };
+        let Op::Bin(Bin::Xor, a, b) = self.insts[i as usize].op else {
+            return None;
+        };
+        if self.int_k(b) == Some((1, 1)) {
+            Some(a)
+        } else if self.int_k(a) == Some((1, 1)) {
+            Some(b)
+        } else {
+            None
+        }
+    }
+
+    /// A branch on the negation of a condition goes on the condition itself, its two
+    /// targets exchanged: `br (xor c, true), a, b` is `br c, b, a`, once for each negation.
+    /// The edges and the phis' incoming blocks stay as they were. The two forms compute
+    /// the same for every input; AMD's shader compiler was seen to get the negated form
+    /// wrong (a scene lost its direct sunlight on an RX 7800 XT), so an AMD host branches
+    /// on the plain condition ([`super::super::lower::amd_plain_branches`]). Returns
+    /// whether a branch changed.
+    fn branch_on_plain_conditions(&mut self) -> bool {
+        let mut changed = false;
+        for b in 0..self.blocks.len() {
+            let Some(Term::CondBr(mut c, mut t, mut f)) = self.blocks[b].term else {
+                continue;
+            };
+            if t == f {
+                continue;
+            }
+            let mut plain = false;
+            while let Some(x) = self.negated(c) {
+                c = x;
+                std::mem::swap(&mut t, &mut f);
+                plain = true;
+            }
+            if plain {
+                self.blocks[b].term = Some(Term::CondBr(c, t, f));
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Simplifies the CFG in place by folding identical-target conditional
@@ -2838,6 +2889,130 @@ mod tests {
             assert_eq!(stores(&k.m, j), [[a, a], [c, c]], "block {j}");
         }
         k.m.write();
+    }
+
+    /// `entry: br (xor c, true), yes, no` (the constant first when `true_first`), each side
+    /// storing its own value. Returns the kit, the branch's condition, the negation and the
+    /// two sides.
+    fn negated_branch(true_first: bool) -> (Kit, V, V, usize, usize) {
+        let mut k = kit();
+        let (k0, k1) = (k.m.i32(0), k.m.i32(1));
+        let x = k.m.call(k.b, k.reads, vec![k0, k0]);
+        let y = k.m.call(k.b, k.reads, vec![k1, k1]);
+        let c = k.m.cmp(k.b, pred::IULT, x, y);
+        let yes = k.m.bool(true);
+        let not = if true_first {
+            k.m.bin(k.b, Bin::Xor, yes, c)
+        } else {
+            k.m.bin(k.b, Bin::Xor, c, yes)
+        };
+        let [t, f] = std::array::from_fn(|_| k.m.new_block());
+        k.m.terminate(k.b, Term::CondBr(not, t, f));
+        k.m.call(t, k.writes, vec![x, k0]);
+        k.m.terminate(t, Term::Ret);
+        k.m.call(f, k.writes, vec![y, k1]);
+        k.m.terminate(f, Term::Ret);
+        (k, c, not, t, f)
+    }
+
+    /// Block `b`'s two-way branch: its condition and targets.
+    fn cond_br(m: &Module, b: usize) -> Option<(V, usize, usize)> {
+        match m.blocks[b].term {
+            Some(Term::CondBr(c, t, f)) => Some((c, t, f)),
+            _ => None,
+        }
+    }
+
+    /// [`Module::optimise`] with the host taken as AMD or not, and the plain branches on or off.
+    fn optimise_on(m: &mut Module, amd: bool, plain: bool) {
+        let was_amd = crate::emit::lower::TEST_HOST_AMD.replace(Some(amd));
+        let was_plain = crate::emit::lower::TEST_AMD_PLAIN_BRANCHES.replace(Some(plain));
+        m.optimise(ALL);
+        crate::emit::lower::TEST_HOST_AMD.set(was_amd);
+        crate::emit::lower::TEST_AMD_PLAIN_BRANCHES.set(was_plain);
+    }
+
+    #[test]
+    fn a_branch_on_a_negation_goes_on_the_condition_with_its_targets_exchanged() {
+        for true_first in [false, true] {
+            let (mut k, c, _, t, f) = negated_branch(true_first);
+            assert!(k.m.branch_on_plain_conditions());
+            assert_eq!(cond_br(&k.m, k.b), Some((c, f, t)));
+            assert!(!k.m.branch_on_plain_conditions(), "nothing left to change");
+            k.m.write();
+        }
+    }
+
+    #[test]
+    fn a_double_negation_keeps_the_targets_and_the_phis() {
+        let mut k = kit();
+        let (k0, k1) = (k.m.i32(0), k.m.i32(1));
+        let x = k.m.call(k.b, k.reads, vec![k0, k0]);
+        let y = k.m.call(k.b, k.reads, vec![k1, k1]);
+        let c = k.m.cmp(k.b, pred::IULT, x, y);
+        let yes = k.m.bool(true);
+        let once = k.m.bin(k.b, Bin::Xor, c, yes);
+        let twice = k.m.bin(k.b, Bin::Xor, yes, once);
+        let [t, f, join] = std::array::from_fn(|_| k.m.new_block());
+        k.m.terminate(k.b, Term::CondBr(twice, t, f));
+        k.m.terminate(t, Term::Br(join));
+        k.m.terminate(f, Term::Br(join));
+        let i32t = k.m.int(32);
+        let p = k.m.phi(join, i32t);
+        k.m.set_phi(p, vec![(x, t), (y, f)]);
+        k.m.call(join, k.writes, vec![p, k0]);
+        k.m.terminate(join, Term::Ret);
+        assert!(k.m.branch_on_plain_conditions());
+        assert_eq!(cond_br(&k.m, k.b), Some((c, t, f)));
+        let V::Inst(p) = p else { unreachable!() };
+        assert!(matches!(&k.m.insts[p as usize].op, Op::Phi(inc) if inc.as_slice() == [(x, t), (y, f)]));
+        k.m.write();
+    }
+
+    #[test]
+    fn a_branch_to_one_block_or_on_another_xor_is_left_alone() {
+        let mut k = kit();
+        let (k0, k1) = (k.m.i32(0), k.m.i32(1));
+        let x = k.m.call(k.b, k.reads, vec![k0, k0]);
+        let y = k.m.call(k.b, k.reads, vec![k1, k1]);
+        let c = k.m.cmp(k.b, pred::IULT, x, y);
+        let d = k.m.cmp(k.b, pred::EQ, x, y);
+        let either = k.m.bin(k.b, Bin::Xor, c, d);
+        let [a, b, e] = std::array::from_fn(|_| k.m.new_block());
+        k.m.terminate(k.b, Term::CondBr(either, a, b));
+        let yes = k.m.bool(true);
+        let not = k.m.bin(a, Bin::Xor, c, yes);
+        k.m.terminate(a, Term::CondBr(not, e, e));
+        k.m.terminate(b, Term::Br(e));
+        k.m.call(e, k.writes, vec![x, k0]);
+        k.m.terminate(e, Term::Ret);
+        assert!(!k.m.branch_on_plain_conditions());
+        assert_eq!(cond_br(&k.m, k.b), Some((either, a, b)));
+        assert_eq!(cond_br(&k.m, a), Some((not, e, e)));
+    }
+
+    /// The whole clean-up branches on the plain condition on an AMD host with the switch on,
+    /// and leaves the negation on every other host and with the switch off.
+    #[test]
+    fn optimise_branches_on_plain_conditions_only_on_amd_with_the_switch_on() {
+        for (amd, plain) in [(true, true), (true, false), (false, true), (false, false)] {
+            let (mut k, c, not, t, f) = negated_branch(false);
+            optimise_on(&mut k.m, amd, plain);
+            let want = if amd && plain { (c, f, t) } else { (not, t, f) };
+            assert_eq!(cond_br(&k.m, k.b), Some(want), "amd {amd}, switch {plain}");
+            k.m.write();
+        }
+    }
+
+    /// Off AMD the output is what it was: the same bits with the switch on or off.
+    #[test]
+    fn other_hosts_write_the_same_module_either_way() {
+        let write = |plain| {
+            let (mut k, ..) = negated_branch(true);
+            optimise_on(&mut k.m, false, plain);
+            k.m.write()
+        };
+        assert_eq!(write(true), write(false));
     }
 
     /// A branch on a constant [`Module::prune`] makes go one way leaves the block behind it

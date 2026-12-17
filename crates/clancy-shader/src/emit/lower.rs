@@ -2530,6 +2530,50 @@ pub fn coherent_views_enabled() -> bool {
     });
     asked.unwrap_or(false)
 }
+/// `CLANCY_AMD_PLAIN_BRANCHES`: on an AMD host ([`host_is_amd`]), a branch on the negation of
+/// a condition is written as a branch on the condition with its targets exchanged
+/// (the clean-up passes of `bitcode::opt`): AMD's compiler was seen to get the negated form
+/// wrong (a scene without direct sunlight on an RX 7800 XT). On by default on AMD; `0`, `off`, `false` or
+/// `no` turn it off. No other host reads it. Read once; part of the translation cache key
+/// when set ([`crate::LATER_SWITCHES`]).
+pub fn amd_plain_branches() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_AMD_PLAIN_BRANCHES.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| plain_branches_on(std::env::var_os("CLANCY_AMD_PLAIN_BRANCHES").as_deref()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`amd_plain_branches`] as given, whatever the environment says.
+    pub(super) static TEST_AMD_PLAIN_BRANCHES: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`amd_plain_branches`] for the value `value` of its variable: on unless an off word
+/// (case, spaces and one pair of double quotes ignored).
+fn plain_branches_on(value: Option<&std::ffi::OsStr>) -> bool {
+    let Some(text) = value.and_then(std::ffi::OsStr::to_str) else {
+        return true;
+    };
+    let text = text.trim();
+    let text = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).map_or(text, str::trim);
+    !["0", "off", "false", "no"].iter().any(|w| w.eq_ignore_ascii_case(text))
+}
+
+#[test]
+fn plain_branches_are_on_unless_turned_off() {
+    use std::ffi::OsStr;
+    assert!(plain_branches_on(None));
+    for on in ["1", "on", "yes", "TRUE", " 1 "] {
+        assert!(plain_branches_on(Some(OsStr::new(on))), "{on:?}");
+    }
+    for off in ["0", "off", "OFF", "false", "no", "0 ", "\"0\""] {
+        assert!(!plain_branches_on(Some(OsStr::new(off))), "{off:?}");
+    }
+}
+
 /// Whether a lane-skipped compute program is widened on an AMD host too
 /// (`CLANCY_AMD_WIDEN=1`; off by default: AMD's compiler crashed on the
 /// widened form on an RX 9070 XT, compute c1eee35dbc50a9ef, the AMD fork's
