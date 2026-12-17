@@ -86,11 +86,13 @@ pub fn crash_hint(what: &str) -> &'static str {
 /// else the newest that is Clancy's. Its crash line starts with `clancy:` (another program may
 /// write the same file in the same data folder, with lines of its own). The newest by the time
 /// the entry says, whatever its place in the file (a file put together from two, or a clock set
-/// back, has them out of order); of two at the same second the later one.
+/// back, has them out of order); of two at the same second the one that says where the card
+/// faulted or stopped (one removal can be written twice in the same second, the second time by a
+/// creation that found it, with less to say: #1204, #1207), else the later one.
 fn newest_in(text: &str, build: &str) -> Option<Crash> {
     let lines: Vec<&str> = text.lines().collect();
     let mut end = lines.len();
-    let mut best: Option<Crash> = None;
+    let mut best: Option<(Crash, bool)> = None;
     for i in (0..lines.len()).rev() {
         if let Some(rest) = lines[i].strip_prefix("unix time ")
             && let Some((n, fields)) = rest.split_once(',')
@@ -112,13 +114,16 @@ fn newest_in(text: &str, build: &str) -> Option<Crash> {
                 .map(|b| b.trim().to_owned())
                 .filter(|b| !b.is_empty());
             let found = Crash { when, what, build: built };
-            // Walking back from the end: a later entry wins a tie, so only a newer one replaces.
-            if best.as_ref().is_none_or(|b| (found.is_of(build), found.when) > (b.is_of(build), b.when)) {
-                best = Some(found);
+            let detailed = entry.iter().any(|l| l.contains("page fault") || l.contains("breadcrumbs"));
+            // Walking back from the end: a later entry wins a full tie, so only a newer or a more
+            // detailed one replaces.
+            let key = |c: &Crash, detailed: bool| (c.is_of(build), c.when, detailed);
+            if best.as_ref().is_none_or(|(b, d)| key(&found, detailed) > key(b, *d)) {
+                best = Some((found, detailed));
             }
         }
     }
-    best
+    best.map(|(c, _)| c)
 }
 
 /// `text` percent-encoded as .NET's `Uri.EscapeDataString` does (unreserved characters kept).
@@ -436,6 +441,12 @@ mod tests {
         assert_eq!(newest_in(after, "v1.9.7").map(|c| c.when), Some(100));
         // None of this build: the newest of all, as before.
         assert_eq!(newest_in(after, "v1.9.8").map(|c| c.when), Some(200));
+        // One removal written twice in the same second: the entry with the fault's address wins,
+        // whichever came first; with neither or both detailed, the later one, as before.
+        let twice = "unix time 500, process 7, build v1.9.9\nclancy: host GPU failure: device removed; page fault at 0x30\nunix time 500, process 7, build v1.9.9\nclancy: host GPU failure: found by a placed buffer's creation\n";
+        assert!(newest_in(twice, "v1.9.9").unwrap().what.contains("page fault"));
+        let plain = "unix time 500, process 7\nclancy: first\nunix time 500, process 7\nclancy: second\n";
+        assert_eq!(newest_in(plain, "v1.9.9").unwrap().what, "clancy: second");
         // A suffix of the release counts as the same build; another version that starts alike does not.
         let named = |build: &str| Crash { when: 1, what: "clancy: x".into(), build: Some(build.into()) };
         assert!(named("v1.9.8").is_of("v1.9.8") && named("v1.9.8-amd").is_of("v1.9.8"));
