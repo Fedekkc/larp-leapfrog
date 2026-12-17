@@ -97,6 +97,23 @@ code came from:
   in the loader's copy of the image (apps/clancy/src/gi_ultra.rs).
   And ByBogdy's texture distance of 1.5 on AMD cards of 11 GB and more
   (crates/clancy-hle/src/settings.rs, CLANCY_AMD_TEXTURE_DISTANCE).
+- VIctory Bogdy V2.5.0 engine (https://git.gtahub.st/ByBogdy/victory-bogdy,
+  commit c3721ec, by ByBogdy and its contributors), GPL-3.0-or-later, in
+  1.9.6: the full-resolution reflections' temporal resolve cache, zeldapkmn's
+  upstream #5225 as MarkPorohnja backported it (BOGDY #902): code rules and
+  group memory of 71883e40620a567a and 34992f2b65a789a5
+  (crates/clancy-shader/src/emit/by_hash/code.rs, lds_bytes.rs,
+  CLANCY_GI_REFLECT_FIX); the threading of a test made again behind a join
+  on AMD hosts, after hodenbaer's #1489, LeagueRaINi's #1026 and #1162, also
+  seen in VGLALALA's vodka-rdna 1d86ea3 (emit/bitcode/opt.rs `thread`,
+  CLANCY_AMD_REPEAT_FIX); the shadow classifiers' unsigned forms on AMD only
+  (CLANCY_SHADOW_CLASSIFY_UINT=amd); automatic HDR10 where Windows has the
+  display in HDR (CLANCY_AUTO_HDR, crates/clancy-gpu/src/hdr.rs); and the
+  screen effects left out by shader patch (crates/clancy-shader/src/emit/
+  postfx.rs, CLANCY_NO_VIGNETTE / NO_DOF / NO_EDGE_DARKEN / NO_HEAT_HAZE),
+  which it took from Darner by TrustNo1 (GPL-3.0, v2026.12.04.01), after VIda,
+  a VIctory-MTrv0-Ultra build for the vignette and ZiZc3's VI-Patch "No Dark
+  Edges" for the gradient.
 - PS5 Pro Preset (https://git.gtahub.st/mmc/PS5-Pro-Preset, by mmc),
   GPL-3.0, after Feroz's graphics preset: the game's options of the
   launcher's PS5 Pro profile (apps/clancy-launcher/src/system.rs, PS5_PRO),
