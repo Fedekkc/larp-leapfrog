@@ -6824,6 +6824,7 @@ mod meshlet_bounds_tests {
                 list.Close().unwrap();
 
                 let cmd: ID3D12CommandList = windows::core::Interface::cast(&list).unwrap();
+                crate::residency::gate(&queue);
                 queue.ExecuteCommandLists(&[Some(cmd)]);
                 fence_val += 1;
                 queue.Signal(&fence, fence_val).unwrap();

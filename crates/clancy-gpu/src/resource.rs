@@ -2595,6 +2595,10 @@ fn host_texture(
     };
     let pooled = std::cell::Cell::new(false);
     let in_pool = if at != 0 { crate::poolheap::texture(at, &plain) } else { None };
+    // A committed read-only texture is made not resident and handed to the
+    // paging queue (`crate::residency`, `CLANCY_ASYNC_RESIDENT`): its making
+    // does not wait for the system to page it in.
+    let paged = std::cell::Cell::new(crate::residency::pages_in_background(d.flags, crate::residency::async_resident()));
     let make = |casts: &[u32]| {
         let formats: Vec<windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT> =
             casts.iter().map(|&f| windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32)).collect();
@@ -2644,7 +2648,7 @@ fn host_texture(
         let made = unsafe {
             device.CreateCommittedResource3(
                 &heap,
-                D3D12_HEAP_FLAG_NONE,
+                if paged.get() { D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT } else { D3D12_HEAP_FLAG_NONE },
                 &desc1,
                 D3D12_BARRIER_LAYOUT(state as i32),
                 clear_value.as_ref().map(|v| std::ptr::from_ref(v).cast()),
@@ -2669,6 +2673,17 @@ fn host_texture(
             );
         });
         casts.clear();
+        made = make(&casts);
+    }
+    // Not resident: to the paging queue before anything can name it; refused,
+    // made again resident, as without the switch.
+    if paged.get()
+        && !pooled.get()
+        && let Ok(Some(t)) = &made
+        && !crate::residency::enqueue(&host.device, t)
+    {
+        paged.set(false);
+        drop(made);
         made = make(&casts);
     }
     match made {
