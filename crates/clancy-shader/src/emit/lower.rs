@@ -2554,6 +2554,50 @@ pub fn coherent_views_enabled() -> bool {
     });
     asked.unwrap_or(false)
 }
+/// `CLANCY_AMD_PLAIN_BRANCHES`: on an AMD host ([`host_is_amd`]), a branch on the negation of
+/// a condition is written as a branch on the condition with its targets exchanged
+/// (the clean-up passes of `bitcode::opt`): AMD's compiler was seen to get the negated form
+/// wrong (a scene without direct sunlight on an RX 7800 XT). On by default on AMD; `0`, `off`, `false` or
+/// `no` turn it off. No other host reads it. Read once; part of the translation cache key
+/// when set ([`crate::LATER_SWITCHES`]).
+pub fn amd_plain_branches() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_AMD_PLAIN_BRANCHES.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| plain_branches_on(std::env::var_os("CLANCY_AMD_PLAIN_BRANCHES").as_deref()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`amd_plain_branches`] as given, whatever the environment says.
+    pub(super) static TEST_AMD_PLAIN_BRANCHES: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`amd_plain_branches`] for the value `value` of its variable: on unless an off word
+/// (case, spaces and one pair of double quotes ignored).
+fn plain_branches_on(value: Option<&std::ffi::OsStr>) -> bool {
+    let Some(text) = value.and_then(std::ffi::OsStr::to_str) else {
+        return true;
+    };
+    let text = text.trim();
+    let text = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).map_or(text, str::trim);
+    !["0", "off", "false", "no"].iter().any(|w| w.eq_ignore_ascii_case(text))
+}
+
+#[test]
+fn plain_branches_are_on_unless_turned_off() {
+    use std::ffi::OsStr;
+    assert!(plain_branches_on(None));
+    for on in ["1", "on", "yes", "TRUE", " 1 "] {
+        assert!(plain_branches_on(Some(OsStr::new(on))), "{on:?}");
+    }
+    for off in ["0", "off", "OFF", "false", "no", "0 ", "\"0\""] {
+        assert!(!plain_branches_on(Some(OsStr::new(off))), "{off:?}");
+    }
+}
+
 /// Whether a lane-skipped compute program is widened on an AMD host too
 /// (`CLANCY_AMD_WIDEN=1`; off by default: AMD's compiler crashed on the
 /// widened form on an RX 9070 XT, compute c1eee35dbc50a9ef, the AMD fork's
@@ -14985,23 +15029,60 @@ impl<'a> Lower<'a> {
                         // two texels beside the first one's place, so a
                         // meshlet three or four texels wide was tested
                         // against a quarter of what it covers.
-                        // shortcut: the level is rounded to a whole one and
-                        // coordinates past the edge are clamped, whatever
-                        // the sampler says.
+                        // A sampler known here (its words constant) gives the
+                        // level its bias and its least and greatest levels,
+                        // and on an axis of border addressing a texel past the
+                        // edge reads the border colour, as the console's
+                        // gather does: clamped, an occluder at the screen's
+                        // edge was read again past it. The level is then
+                        // rounded to a whole one, within the view's levels;
+                        // on any other axis, and with no sampler known,
+                        // coordinates past the edge are clamped.
+                        let sampler = match ss {
+                            Source::Constant(w) if w.len() >= 4 => {
+                                Some(super::StaticSampler::from_words([w[0], w[1], w[2], w[3]]))
+                            }
+                            _ => None,
+                        };
+                        let ch = dmask.trailing_zeros();
                         let lod = addr_packed(self, coord_base, coords)?;
-                        let lod = to_float(self, lod);
+                        let mut lod = to_float(self, lod);
                         let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
                         let zero = self.s.m.f32(0);
+                        if let Some(s) = sampler {
+                            if s.mip_lod_bias != 0.0 {
+                                let bias = self.s.m.f32(s.mip_lod_bias.to_bits());
+                                lod = self.s.m.bin(c, Bin::Add, lod, bias);
+                            }
+                            let (least, most) = (self.s.m.f32(s.min_lod.to_bits()), self.s.m.f32(s.max_lod.to_bits()));
+                            lod = self.binary(36, lod, most); // minimum
+                            lod = self.binary(35, lod, least); // maximum
+                        }
                         let lod = self.binary(35, lod, zero); // maximum
+                        // Below 2^32 before the conversion, which has no result past it.
+                        let top = self.s.m.f32(31.0f32.to_bits());
+                        let lod = self.binary(36, lod, top); // minimum
                         let lod = self.unary(26, lod); // round to nearest
-                        let mip = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
+                        let named = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
                         let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                        // Within the view's levels: a level past the last reads nothing.
+                        let (zero_i, one_i) = (self.s.m.i32(0), self.s.m.i32(1));
+                        let base = self
+                            .s
+                            .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, zero_i]);
+                        let levels = self.s.m.extract(c, base, 3);
+                        let levels = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 39, &[levels, one_i]); // umax
+                        let last_level = self.s.m.bin(c, Bin::Sub, levels, one_i);
+                        let mip = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[named, last_level]); // umin
                         let d = self
                             .s
                             .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, mip]);
                         let half = self.s.m.f32(0.5f32.to_bits());
                         let one = self.s.m.f32(1.0f32.to_bits());
+                        // Border addressing (D3D's 4) on u and v.
+                        let border = [0, 1].map(|k| sampler.is_some_and(|s| s.address[k] == 4));
                         let (mut lo, mut hi) = ([iu; 2], [iu; 2]);
+                        let (mut lo_in, mut hi_in) = ([None; 2], [None; 2]);
                         for k in 0..2 {
                             let n = self.s.m.extract(c, d, k as u32);
                             let n = self.s.m.cast(c, Cast::UiToFp, n, f32t);
@@ -15013,16 +15094,31 @@ impl<'a> Lower<'a> {
                             let by = self.s.m.cast(c, Cast::SiToFp, os[k], f32t);
                             let first = self.s.m.bin(c, Bin::Add, first, by);
                             let next = self.s.m.bin(c, Bin::Add, first, one);
-                            for (slot, x) in [(&mut lo[k], first), (&mut hi[k], next)] {
+                            for (slot, inside, x) in [(&mut lo[k], &mut lo_in[k], first), (&mut hi[k], &mut hi_in[k], next)] {
+                                if border[k] {
+                                    let from_start = self.s.m.cmp(c, pred::OGE, x, zero);
+                                    let before_end = self.s.m.cmp(c, pred::OLT, x, n);
+                                    *inside = Some(self.s.m.bin(c, Bin::And, from_start, before_end));
+                                }
                                 let x = self.binary(35, x, zero); // maximum
                                 let x = self.binary(36, x, last); // minimum
                                 *slot = self.s.m.cast(c, Cast::FpToSi, x, i32t);
                             }
                         }
-                        let ch = dmask.trailing_zeros();
+                        // The border colour's channel: transparent black 0, opaque
+                        // black 0 but for alpha, opaque white 1.
+                        let border_colour = match sampler {
+                            Some(s) if s.border == 2 || s.border == 1 && ch == 3 => one,
+                            _ => zero,
+                        };
                         let mut g = [fu; 4];
-                        let texels = [(lo[0], hi[1]), (hi[0], hi[1]), (hi[0], lo[1]), (lo[0], lo[1])];
-                        for (slot, (x, y)) in g.iter_mut().zip(texels) {
+                        let texels = [
+                            (lo[0], hi[1], lo_in[0], hi_in[1]),
+                            (hi[0], hi[1], hi_in[0], hi_in[1]),
+                            (hi[0], lo[1], hi_in[0], lo_in[1]),
+                            (lo[0], lo[1], lo_in[0], lo_in[1]),
+                        ];
+                        for (slot, (x, y, x_in, y_in)) in g.iter_mut().zip(texels) {
                             let r = self.s.op(
                                 c,
                                 "textureLoad.f32",
@@ -15031,7 +15127,15 @@ impl<'a> Lower<'a> {
                                 66,
                                 &[h, mip, x, y, iu, iu, iu, iu],
                             );
-                            *slot = self.s.m.extract(c, r, ch);
+                            let texel = self.s.m.extract(c, r, ch);
+                            let inside = match (x_in, y_in) {
+                                (Some(a), Some(b)) => Some(self.s.m.bin(c, Bin::And, a, b)),
+                                (a, b) => a.or(b),
+                            };
+                            *slot = match inside {
+                                Some(inside) => self.s.m.select(c, inside, texel, border_colour),
+                                None => texel,
+                            };
                         }
                         gathered = Some(g);
                         None

@@ -362,6 +362,16 @@ code came from:
   DirectStorage worker keeps its source and inflate buffers, up to 16 MiB,
   from one request to the next (crates/clancy-hle/src/modules/dstorage.rs,
   after VIne-xmem's idea, written anew).
+- VODKA (https://github.com/skuza-oss/vodka, by skuza and its contributors),
+  commit 7e28100 by VGLALALA and merge 0673050 (#1158), after iceboerg00's
+  larp-amd 5414ec2, GPL-3.0-or-later, in 1.9.6: on AMD cards a branch on the
+  negation of a condition branches on the condition, its two ways exchanged
+  (crates/clancy-shader/src/emit/bitcode/opt.rs, CLANCY_AMD_PLAIN_BRANCHES).
+  And larp (https://git.larpcity.xyz/larpcity/larp), commit b824b0d2 by
+  Logan1h (#171), GPL-3.0-or-later, in 1.9.6: a gather at a named level
+  (image_gather4_l) reads the sampler's border colour past the edge on an
+  axis of border addressing, and keeps its level within the sampler's and
+  the view's (crates/clancy-shader/src/emit/lower.rs).
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
