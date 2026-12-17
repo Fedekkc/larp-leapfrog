@@ -78,11 +78,12 @@ pub(crate) struct Pending {
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
     dropped: Mutex<Option<(u64, u64, u64)>>,
-    /// A budgeted wait already dropped a draw or dispatch with this
-    /// pipeline: never budget-drop it again (`ready` waits in full), so a
-    /// one-time draw unknown to [`Pending::lasting`] can only be lost once
-    /// per pipeline, not forever (#335).
-    dropped_once: AtomicBool,
+    /// The frame a budgeted wait first dropped a draw with this pipeline in
+    /// (`u64::MAX`: none): the rest of that frame's draws with it are
+    /// dropped too, and from the next frame on `ready` waits in full, so a
+    /// one-time draw unknown to [`Pending::lasting`] can only be lost in one
+    /// frame per pipeline, not forever (#335) ([`dropped_before`]).
+    dropped_in: AtomicU64,
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
     /// made with its graphics state.
     base: Option<Arc<Pending>>,
@@ -148,7 +149,7 @@ impl Pending {
             world: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
-            dropped_once: AtomicBool::new(false),
+            dropped_in: AtomicU64::new(u64::MAX),
             base: None,
             used: AtomicU64::new(0),
             first: AtomicBool::new(false),
@@ -173,7 +174,7 @@ impl Pending {
             world: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
-            dropped_once: AtomicBool::new(false),
+            dropped_in: AtomicU64::new(u64::MAX),
             base: Some(base.clone()),
             used: AtomicU64::new(0),
             first: AtomicBool::new(false),
@@ -866,7 +867,8 @@ fn dispatched_list() -> &'static HashSet<String> {
 ///   priority ([`role`], `CLANCY_PIPELINE_BACKGROUND_THREADS`). A draw with
 ///   one of them not made yet asks for it ahead of the rest and waits for
 ///   it as with `all` ([`ready`]); with `CLANCY_PIPELINE_WAIT_MS` it is
-///   dropped for a frame instead, never a draw or dispatch whose loss would
+///   dropped for a frame instead (from the next frame on it waits as with
+///   `all`, [`dropped_before`]), never a draw or dispatch whose loss would
 ///   last ([`Pending::lasting`]).
 ///
 /// `drawn` stands as `all` when the drawn list has fewer than
@@ -1190,7 +1192,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         match budgeted_wait(
             p.lasting(),
             p.base.is_some(),
-            p.dropped_once.load(Ordering::Relaxed),
+            dropped_before(p.dropped_in.load(Ordering::Relaxed), frame),
             pipeline_wait_budget(),
             quad_variant_waits(),
         ) {
@@ -1203,10 +1205,12 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             BudgetedWait::Wait(budget) => {
                 wait_budgeted(p, frame, budget);
                 if p.made.get().is_none() {
-                    // This pipeline has now lost a draw to the budget once;
-                    // the next ask waits in full (below), so an unknown
-                    // one-time draw can only be lost once, never forever.
-                    p.dropped_once.store(true, Ordering::Relaxed);
+                    // This pipeline has now lost a draw to the budget: the
+                    // rest of this frame's draws with it are budgeted (and
+                    // dropped) too, and the first ask of a later frame
+                    // waits in full (below), so an unknown one-time draw
+                    // can only be lost in one frame, never forever.
+                    let _ = p.dropped_in.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed);
                 }
             }
             BudgetedWait::DefaultPath => {
@@ -1240,7 +1244,7 @@ enum BudgetedWait {
 fn budgeted_wait(
     lasting: bool,
     is_quad_variant: bool,
-    dropped_once: bool,
+    dropped_before: bool,
     budget: Option<Duration>,
     quad_variant_waits: bool,
 ) -> BudgetedWait {
@@ -1252,9 +1256,20 @@ fn budgeted_wait(
     }
     match budget {
         Some(_) if !lasting && is_quad_variant => BudgetedWait::SkipQuadVariant,
-        Some(d) if !lasting && !dropped_once => BudgetedWait::Wait(d),
+        Some(d) if !lasting && !dropped_before => BudgetedWait::Wait(d),
         _ => BudgetedWait::DefaultPath,
     }
+}
+
+/// Whether a budgeted wait dropped a draw with a pipeline in a frame before
+/// `frame` (`dropped_in`, [`Pending`]'s; `u64::MAX`: never): its draws wait
+/// in full from then on ([`budgeted_wait`]). In the frame of the first drop
+/// they stay budgeted, so `CLANCY_PIPELINE_WAIT_MS` skips the pipeline's
+/// draws for that frame as it says, not only the first of them: with the
+/// first drop alone, the very next draw with it (a few microseconds later,
+/// the same frame) waited however long the pipeline took.
+fn dropped_before(dropped_in: u64, frame: u64) -> bool {
+    dropped_in != u64::MAX && dropped_in != frame
 }
 
 /// Whether a draw waits for its quad mask variant (`Pending::quad_of`)
@@ -1316,8 +1331,10 @@ fn waits_for_all() -> bool {
         let on = HEARTBEAT.load(Ordering::Relaxed) != 0;
         tracing::info!(
             on,
+            wait_budget_ms = pipeline_wait_budget().map(|d| d.as_millis() as u64),
             "pipelines: draws and dispatches wait for every pipeline being made, however long (where the title's \
-             watchdog is fed)"
+             watchdog is fed); with CLANCY_PIPELINE_WAIT_MS a graphics draw whose loss does not last is skipped in \
+             the frame its pipeline is first not ready, and waits from the next frame on"
         );
         on
     })
@@ -5351,6 +5368,23 @@ mod tests {
             BudgetedWait::Wait(Duration::from_millis(8))
         );
         assert_eq!(budgeted_wait(false, false, true, b, true), BudgetedWait::DefaultPath);
+    }
+
+    #[test]
+    fn a_budget_drop_skips_the_pipeline_for_its_frame_then_waits_in_full() {
+        let b = Some(Duration::from_millis(8));
+        // Never dropped: budgeted.
+        assert!(!dropped_before(u64::MAX, 40));
+        // Dropped in this frame: the frame's later draws stay budgeted.
+        assert!(!dropped_before(40, 40));
+        assert_eq!(
+            budgeted_wait(false, false, dropped_before(40, 40), b, false),
+            BudgetedWait::Wait(Duration::from_millis(8))
+        );
+        // A later frame (or a thread still on an older one): waits in full.
+        assert!(dropped_before(40, 41));
+        assert!(dropped_before(40, 39));
+        assert_eq!(budgeted_wait(false, false, dropped_before(40, 41), b, false), BudgetedWait::DefaultPath);
     }
 
     #[test]
