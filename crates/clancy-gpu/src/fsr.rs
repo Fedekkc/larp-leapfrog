@@ -252,7 +252,7 @@ fn past_maxima(render: [u32; 2], upscale: [u32; 2], max_render: [u32; 2], max_up
 /// refused it. The next one the runtime records then restarts the history,
 /// as DLSS does (`crate::dlss`'s `History`): what it holds is of a frame
 /// that is not the one before, and FSR would carry it on (smears of bright,
-/// moving lights). After VODKA and VIctory Bogdy.
+/// moving lights).
 #[derive(Default)]
 struct Gap(AtomicBool);
 
@@ -591,8 +591,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         // The host resources first: finding an input may record the copy
         // that fills a view placed over another texture in another format
         // (`crate::texture::alias`), which has to stand before the
-        // transitions below, not after them (vodka-rdna 1.4.1-pre.2,
-        // through VIctory Bogdy).
+        // transitions below, not after them.
         let host: Vec<_> = (0..7)
             .map(|i| match i {
                 OUTPUT => crate::dlss::output_resource(list, named[i]),

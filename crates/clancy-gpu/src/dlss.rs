@@ -1796,8 +1796,7 @@ pub(crate) fn output_resource<'a>(list: &crate::host::HostList, resource: This) 
     crate::resource::host_resource(resource)
 }
 
-// Adapted from ZerefDragnee1l's LarpCity #1558 (via VODKA 0585b408) through
-// funkyraptorzz/funk-larp 32cefbc76. The title can leave the reactive mask in
+// The title can leave the reactive mask in
 // its producer's UAV layout. input_resource() states the use; the transitions
 // go through barriers::title_transition, which takes the states as legacy
 // states and records them as enhanced barriers (barriers.rs:1433-1445).

@@ -592,7 +592,7 @@ pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, grap
 
 /// Whether the title's name of the shader in `container` ([`entry_name`])
 /// says it draws shadows: cascaded, cached, local and tiled
-/// (`MS_VS_CascadeShadows_draw`, ...). From vodka-rdna 35afbfb.
+/// (`MS_VS_CascadeShadows_draw`, ...).
 fn shadow_named(container: &[u8]) -> bool {
     entry_name(container).is_some_and(|n| n.contains("Shadow"))
 }
@@ -604,7 +604,6 @@ fn shadow_named(container: &[u8]) -> bool {
 /// skipped there stayed missing until the cascade was drawn again (on an
 /// RX 7900 XT, 209 draws dropped, `MS_VS_CascadeShadows_draw` among them).
 /// The cost: a short hitch the first time such a pipeline is not ready.
-/// After vodka-rdna 35afbfb (VGLALALA's `LARP_SHADOW_WAIT`).
 fn shadow_wait() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -1022,7 +1021,7 @@ fn keep_drawn_pipeline(key: &str) -> bool {
 /// The card's use, in tenths of its budget, past which the drawn pipelines
 /// made while the title is held at its menu are no longer kept: the rest are
 /// made at their first draw. The drawn list grows with every session (one
-/// player's went from 12 to 3,804 entries after 2.5 h, in vodka-rdna's
+/// player's went from 12 to 3,804 entries after 2.5 h, in a player's
 /// report), and a kept pipeline's code lies in the card's memory, which no
 /// guard of the PC's commit sees: kept at the warm start, they took the room
 /// the world's copies of title memory are placed in (`crate::cardmem`

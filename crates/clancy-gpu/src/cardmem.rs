@@ -982,7 +982,7 @@ fn pressure_figures(f: Option<Figures>, amd: bool) -> Option<Figures> {
 /// targets again while the old ones are still being let go, so for seconds the
 /// use reads past four fifths of the budget, and every copy made then went to
 /// the PC's memory for the rest of the run (31-33 fps before the change, 19
-/// after, in jaxe's report). What is placed over the grace is counted against
+/// after, in a player's report). What is placed over the grace is counted against
 /// that line from the reset on, so it holds the use the reset left under the
 /// target. `CLANCY_PLACE_AT_RESET=0` keeps the four fifths throughout.
 pub(crate) fn may_place(bytes: u64) -> bool {

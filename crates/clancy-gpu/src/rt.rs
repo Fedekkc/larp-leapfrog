@@ -332,7 +332,7 @@ const PERFORM_UPDATE: u32 = 0x20;
 /// `CLANCY_RT_NO_UPDATE=1` builds every structure whole where the title updates one in place
 /// (`PERFORM_UPDATE` dropped; if the stops go, an update in place is what stops the card), and
 /// `CLANCY_RT_FAST_BUILD=1` asks the driver for `PREFER_FAST_BUILD` in place of
-/// `PREFER_FAST_TRACE`. After jaxe's (MrEikka) `JAXE_RT_NO_UPDATE` and `JAXE_RT_FAST_BUILD`.
+/// `PREFER_FAST_TRACE`.
 fn test_flags(flags: u32) -> u32 {
     static ON: OnceLock<(bool, bool)> = OnceLock::new();
     let (no_update, fast_build) = *ON.get_or_init(|| {
@@ -1873,8 +1873,7 @@ const RT_GATHERS: [&str; 2] = ["3592426e3e9142d8", "b58eb3ca6ee46427"];
 /// passes after it start. On AMD cards the device was seen removed (0x887A0006) on the way into
 /// the world, after the structures were first built (an RX 7900 GRE). This acts after the hold
 /// ([`rt_held`], `CLANCY_RT_HOLD_FRAMES`), whose dispatches never reach the card, and each can be
-/// turned off on its own. Other cards: never, `CLANCY_RT_GATHER_BARRIER` is not read. After the
-/// Kelvaroq contributors' 0.3.1-test.46.
+/// turned off on its own. Other cards: never, `CLANCY_RT_GATHER_BARRIER` is not read.
 pub(crate) fn gather_barrier(hash: &str) -> bool {
     RT_GATHERS.contains(&hash) && gather_barrier_on()
 }

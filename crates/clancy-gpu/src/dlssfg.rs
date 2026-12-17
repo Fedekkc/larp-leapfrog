@@ -465,7 +465,7 @@ fn fsr_hold_frames_for(amd: bool, asked: Option<&str>) -> u32 {
 /// inputs after the start or a loading screen (more than [`FSR_HOLD_GAP`] presents with none) —
 /// the device was seen hung about 40 ms after the world's first frame with it on RX 6000 and
 /// RX 9000 cards. Other generators, and other cards, are not held. `CLANCY_FSR_FG_HOLD_FRAMES`
-/// says the frames on any card (`0` none). After vodka-AMD's FSR_FG_HOLD_FRAMES (80ed268).
+/// says the frames on any card (`0` none).
 fn fsr_held(generator: Generator, inputs: bool) -> bool {
     if generator != Generator::Fsr {
         return false;

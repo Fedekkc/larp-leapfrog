@@ -688,8 +688,7 @@ const BOUNDED: &[(&str, Bound)] = &[
 /// with `CLANCY_GUARD_RT_DISPATCH=1` ([`guard_rt_dispatch`]), which by
 /// default run as the title made them ([`bounded`]): the ones a card that
 /// stopped was found in (RayBinning, GatherVBuffer, ScreenProbes_TraceRays)
-/// and their kin. After vodka-rdna's (lalatarkas) `GUARDED`, from
-/// shadow9owo's larp-amd #873. By hash, in order.
+/// and their kin. By hash, in order.
 const GUARDED: &[&str] = &[
     "08e50a381bf0a55d", // RaytraceVBuffer_RayBinning_ShaderBinning_Shared
     "0f9382de73901605", // ScreenProbes_TraceRays_BVH_Shared_ShaderBinning
