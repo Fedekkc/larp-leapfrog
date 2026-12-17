@@ -51,6 +51,7 @@ use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES
 mod barriers;
 mod dom_loads;
 mod fences;
+mod licm;
 mod ranges;
 
 /// Dead-code elimination.
@@ -92,8 +93,10 @@ pub const MEMFENCE: u32 = 1 << 15;
 /// constants (thread and lane indices bounded by the group's and the wave's
 /// size, branches taken above).
 pub const RANGES: u32 = 1 << 12;
+/// What a loop computes the same on every pass is computed once before it.
+pub const LICM: u32 = 1 << 8;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM;
 
 /// What the further passes know of the program beyond its module.
 #[derive(Debug, Clone, Copy, Default)]
@@ -678,6 +681,9 @@ impl Module {
         let mut changed = false;
         if extra & RANGES != 0 && passes & FOLD != 0 {
             changed |= self.fold_by_ranges(ctx);
+        }
+        if extra & LICM != 0 {
+            changed |= self.licm();
         }
         if extra & DOM_LOADS != 0 && passes & LOADS != 0 {
             // Within `merge`, with the usual passes.
