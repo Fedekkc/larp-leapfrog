@@ -52,6 +52,7 @@ mod barriers;
 mod dom_loads;
 mod fences;
 mod guarded;
+mod hoist;
 mod licm;
 mod ranges;
 
@@ -99,8 +100,11 @@ pub const LICM: u32 = 1 << 8;
 /// What holds wherever a value is read decides the selects and `and`s that
 /// make it.
 pub const GUARDED: u32 = 1 << 9;
+/// A heap handle of a group-uniform bounded index made on several sides of a
+/// branch is made once above them.
+pub const HOIST: u32 = 1 << 7;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST;
 
 /// What the further passes know of the program beyond its module.
 #[derive(Debug, Clone, Copy, Default)]
@@ -691,6 +695,9 @@ impl Module {
         }
         if extra & LICM != 0 {
             changed |= self.licm();
+        }
+        if extra & HOIST != 0 {
+            changed |= self.hoist_heap_handles();
         }
         if extra & DOM_LOADS != 0 && passes & LOADS != 0 {
             // Within `merge`, with the usual passes.

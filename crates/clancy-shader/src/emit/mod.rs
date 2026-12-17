@@ -317,6 +317,7 @@ pub fn shader_extra() -> u32 {
             .iter()
             .filter(|(name, _)| switch_said_on(std::env::var(name).ok().as_deref()))
             .fold(0, |passes, &(_, bit)| passes | bit)
+            & bitcode::opt::EXTRA
     })
 }
 
@@ -334,6 +335,7 @@ pub const SHADER_EXTRA_SWITCHES: &[(&str, u32)] = &[
     ("CLANCY_SHADER_RANGES", bitcode::opt::RANGES),
     ("CLANCY_SHADER_LICM", bitcode::opt::LICM),
     ("CLANCY_SHADER_GUARDED", bitcode::opt::GUARDED),
+    ("CLANCY_SHADER_HOIST", bitcode::opt::HOIST),
 ];
 
 /// Whether a switch's value turns it on: `1`, `on`, `true` or `yes` (any case,
