@@ -51,6 +51,7 @@ use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES
 mod barriers;
 mod dom_loads;
 mod fences;
+mod guarded;
 mod licm;
 mod ranges;
 
@@ -95,8 +96,11 @@ pub const MEMFENCE: u32 = 1 << 15;
 pub const RANGES: u32 = 1 << 12;
 /// What a loop computes the same on every pass is computed once before it.
 pub const LICM: u32 = 1 << 8;
+/// What holds wherever a value is read decides the selects and `and`s that
+/// make it.
+pub const GUARDED: u32 = 1 << 9;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED;
 
 /// What the further passes know of the program beyond its module.
 #[derive(Debug, Clone, Copy, Default)]
@@ -681,6 +685,9 @@ impl Module {
         let mut changed = false;
         if extra & RANGES != 0 && passes & FOLD != 0 {
             changed |= self.fold_by_ranges(ctx);
+        }
+        if extra & GUARDED != 0 && passes & FOLD != 0 {
+            changed |= self.simplify_guarded_uses();
         }
         if extra & LICM != 0 {
             changed |= self.licm();

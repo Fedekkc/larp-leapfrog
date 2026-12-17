@@ -45,7 +45,7 @@ const MAX_PER_LOOP: usize = 64;
 
 /// Whether block `a` dominates block `b` (`idom` of the tree; a block not
 /// reached is dominated by none).
-fn dominates(idom: &[usize], a: usize, mut b: usize) -> bool {
+pub(super) fn dominates(idom: &[usize], a: usize, mut b: usize) -> bool {
     loop {
         if a == b {
             return true;
@@ -58,6 +58,19 @@ fn dominates(idom: &[usize], a: usize, mut b: usize) -> bool {
 }
 
 impl Module {
+    /// Whether the call of `short` (its name past `dx.op.`) with `args` is a
+    /// derivative: `unary` opcodes 83 to 86, which read the quad's other lanes.
+    pub(super) fn is_derivative(&self, short: &str, args: &[V]) -> bool {
+        short.starts_with("unary.")
+            && args.first().and_then(|&op| self.int_k(op)).is_some_and(|(_, code)| (83..=86).contains(&code))
+    }
+
+    /// Whether the call of `short` with `args` computes from its operands
+    /// alone and cannot fail ([`SPECULATABLE`], not a derivative).
+    pub(super) fn is_speculatable_call(&self, short: &str, args: &[V]) -> bool {
+        SPECULATABLE.iter().any(|p| short.starts_with(p)) && !self.is_derivative(short, args)
+    }
+
     /// Whether instruction `i` may be computed before its loop (`in_header`:
     /// it is in the loop's header), its operands aside.
     fn may_hoist(&self, effects: &[Effect], i: u32, in_header: bool) -> bool {
@@ -72,12 +85,12 @@ impl Module {
             Op::Bin(..) | Op::Cast(..) | Op::Cmp(..) | Op::Select(..) | Op::Extract(..) | Op::Gep(..) => true,
             // A constant table: the index may be out of range where the read did not run.
             Op::Load(_) => in_header,
-            Op::Call(f, _) => {
+            Op::Call(f, args) => {
                 let short = self.dx_name(*f);
-                if short.starts_with("deriv") || short.starts_with("wave") || short.starts_with("quad") {
+                if short.starts_with("deriv") || short.starts_with("wave") || short.starts_with("quad") || self.is_derivative(short, args) {
                     return false;
                 }
-                in_header || SPECULATABLE.iter().any(|p| short.starts_with(p))
+                in_header || self.is_speculatable_call(short, args)
             }
             Op::Phi(_) | Op::Store(..) | Op::AtomicRmw(..) | Op::CmpXchg(..) => false,
         }
