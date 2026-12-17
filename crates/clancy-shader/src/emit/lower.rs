@@ -10585,7 +10585,9 @@ impl<'a> Lower<'a> {
     /// On an AMD host a texture's size query gets its own handle too, as the same crash comes
     /// from a texture's (`+0x861b9f`); other hosts keep the texture's handle as before, and so
     /// do the programs `by_hash::SHARED_TEXTURE_SIZES` names, whose pipelines the same
-    /// compiler crashes on with the handle of their own.
+    /// compiler crashes on with the handle of their own. An RX 6000 host ([`host_rdna2`]) keeps
+    /// the texture's handle for every program, as before 1.9.6: its compiler crashes making
+    /// many compute pipelines whose texture size queries take a handle of their own.
     fn size_view_handle(
         &mut self,
         site: Site,
@@ -10594,7 +10596,8 @@ impl<'a> Lower<'a> {
         props: (u32, u32),
         buffer: bool,
     ) -> Result<V, Why> {
-        let own_texture_size = host_is_amd() && !super::by_hash::current_lowering().shared_texture_sizes;
+        let own_texture_size =
+            host_is_amd() && !host_rdna2() && !super::by_hash::current_lowering().shared_texture_sizes;
         if !(buffer || own_texture_size) || self.x.res.waterfall.loads.contains(&site) {
             return self.handle(site, src, false, props);
         }
