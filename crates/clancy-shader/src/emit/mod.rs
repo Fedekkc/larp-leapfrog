@@ -298,6 +298,61 @@ pub fn shader_opt() -> u32 {
     *PASSES.get_or_init(|| parse_shader_opt(std::env::var("CLANCY_SHADER_OPT").ok().as_deref()))
 }
 
+/// The further clean-up passes, each off unless its own switch turns it on
+/// (`CLANCY_SHADER_<NAME>=1`, [`SHADER_EXTRA_SWITCHES`]); a set of
+/// `bitcode::opt` pass bits outside [`bitcode::opt::ALL`]. They run after the
+/// passes of [`shader_opt`] and only where those run. Each is exact, as those
+/// are; they are off until an A/B shows one is worth it. Part of the
+/// translation: the shader cache keys on each switch only when it is set
+/// ([`crate::LATER_SWITCHES`]), so with all of them unset every key and every
+/// translation is as before.
+pub fn shader_extra() -> u32 {
+    #[cfg(test)]
+    if let Some(passes) = TEST_SHADER_EXTRA.get() {
+        return passes;
+    }
+    static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *PASSES.get_or_init(|| {
+        SHADER_EXTRA_SWITCHES
+            .iter()
+            .filter(|(name, _)| switch_said_on(std::env::var(name).ok().as_deref()))
+            .fold(0, |passes, &(_, bit)| passes | bit)
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`shader_extra`], whatever the environment says.
+    pub(crate) static TEST_SHADER_EXTRA: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The switches of [`shader_extra`] and the pass each turns on.
+pub const SHADER_EXTRA_SWITCHES: &[(&str, u32)] = &[
+    ("CLANCY_SHADER_BARRIER_DEDUP", bitcode::opt::BARRIERS),
+];
+
+/// Whether a switch's value turns it on: `1`, `on`, `true` or `yes` (any case,
+/// surrounding whitespace ignored); unset and anything else is off.
+fn switch_said_on(value: Option<&str>) -> bool {
+    value.is_some_and(|v| ["1", "on", "true", "yes"].iter().any(|w| v.trim().eq_ignore_ascii_case(w)))
+}
+
+#[test]
+fn the_further_passes_are_each_their_own_later_switch_and_off_by_default() {
+    let mut seen = 0;
+    for &(name, bit) in SHADER_EXTRA_SWITCHES {
+        assert!(crate::LATER_SWITCHES.contains(&name), "{name} not keyed when set");
+        assert!(!crate::SWITCHES.contains(&name), "{name} keyed when unset");
+        assert_eq!(bit.count_ones(), 1, "{name}");
+        assert_eq!(bit & bitcode::opt::ALL, 0, "{name} runs by default");
+        assert_eq!(bit & seen, 0, "{name} shares a pass");
+        seen |= bit;
+    }
+    assert_eq!(seen, bitcode::opt::EXTRA);
+    assert!(switch_said_on(Some(" On ")) && switch_said_on(Some("1")) && switch_said_on(Some("yes")));
+    assert!(!switch_said_on(None) && !switch_said_on(Some("0")) && !switch_said_on(Some("2")));
+}
+
 /// Whether pixel-shader discard calls are deferred to a unified exit block.
 /// This is an opt-in workaround for an AMD RDNA 2 DXIL compiler miscompile;
 /// it leaves translations unchanged unless CLANCY_DEFER_DISCARDS=1.

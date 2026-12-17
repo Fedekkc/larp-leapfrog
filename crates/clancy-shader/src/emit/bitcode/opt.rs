@@ -48,6 +48,8 @@ use super::{
 };
 use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES};
 
+mod barriers;
+
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
 /// Constants folded, identities removed.
@@ -70,6 +72,15 @@ pub const FIRST: u32 = 32;
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
+
+// The further passes, outside [`ALL`]: each runs only where its own switch
+// turns it on (`emit::shader_extra()`), after the passes above
+// ([`Module::optimise_extra`]).
+
+/// Back-to-back barriers with no memory access between them are one barrier.
+pub const BARRIERS: u32 = 1 << 10;
+/// Every further pass.
+pub const EXTRA: u32 = BARRIERS;
 
 /// [`Module::heap_index_kinds`]: the index of a heap handle that is not marked non-uniform.
 const UNIFORM_INDEX: u8 = 1;
@@ -620,6 +631,19 @@ impl Module {
             }
             self.drop_unused_functions();
             self.drop_unused_tables();
+        }
+    }
+
+    /// Runs the further passes named in `extra` (bits outside [`ALL`]) after
+    /// [`Module::optimise`] ran `passes`, and that clean-up again where one of
+    /// them changed the module. Nothing in `extra`: nothing changes.
+    pub(crate) fn optimise_extra(&mut self, passes: u32, extra: u32) {
+        let mut changed = false;
+        if extra & BARRIERS != 0 {
+            changed |= self.dedup_barriers();
+        }
+        if changed && passes != 0 {
+            self.optimise(passes);
         }
     }
 

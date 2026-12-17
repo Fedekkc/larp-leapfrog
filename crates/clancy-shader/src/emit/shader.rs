@@ -916,6 +916,11 @@ impl Shader {
             if super::lower::host_is_amd() && super::by_hash::current_hash() == 0xdd24_ff46_af3a_e6ee && self.m.fold_repeated_count_test() {
                 self.m.optimise(passes);
             }
+            // The further passes, each only where its switch is on: with none on, nothing here.
+            let extra = super::shader_extra();
+            if extra != 0 {
+                self.m.optimise_extra(passes, extra);
+            }
             let used = self.m.usage();
             for (flag, used) in [
                 (flags::WAVE_OPS, used.wave_ops),
