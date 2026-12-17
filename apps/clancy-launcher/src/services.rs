@@ -17,13 +17,30 @@ pub struct Crash {
     pub build: Option<String>,
 }
 
+/// The build this launcher belongs to, as a crash entry names it (`v1.9.8`; a release may add a
+/// suffix of its own, `v1.9.8-amd`).
+fn current_build() -> String {
+    format!("v{}", env!("CARGO_PKG_VERSION"))
+}
+
+impl Crash {
+    /// Whether the entry is of `build` (`v1.9.8`, or `v1.9.8-<suffix>`).
+    fn is_of(&self, build: &str) -> bool {
+        self.build.as_deref().is_some_and(|b| b == build || b.strip_prefix(build).is_some_and(|rest| rest.starts_with('-')))
+    }
+}
+
+/// The newest crash of the game now installed: of the current build where any entry names it,
+/// else the newest of all (before 1.9.6 an entry names no build). Over every title's
+/// `crashes.log`.
 pub fn last_crash(layer: Option<&Layer>) -> Option<Crash> {
     let data = layer?.data.clone();
+    let build = current_build();
     let mut best: Option<Crash> = None;
     for title in std::fs::read_dir(&data).ok()?.flatten() {
         let Ok(text) = std::fs::read_to_string(title.path().join("crashes.log")) else { continue };
-        if let Some(c) = newest_in(&text)
-            && best.as_ref().is_none_or(|b| c.when > b.when)
+        if let Some(c) = newest_in(&text, &build)
+            && best.as_ref().is_none_or(|b| (c.is_of(&build), c.when) > (b.is_of(&build), b.when))
         {
             best = Some(c);
         }
@@ -61,11 +78,15 @@ pub fn crash_hint(what: &str) -> &'static str {
     }
 }
 
-/// The newest entry of `text` that is Clancy's: its crash line starts with `clancy:` (another
-/// program may write the same file in the same data folder, with lines of its own).
-fn newest_in(text: &str) -> Option<Crash> {
+/// The entry of `text` to report: the newest that is Clancy's and of `build` where there is one,
+/// else the newest that is Clancy's. Its crash line starts with `clancy:` (another program may
+/// write the same file in the same data folder, with lines of its own). The newest by the time
+/// the entry says, whatever its place in the file (a file put together from two, or a clock set
+/// back, has them out of order); of two at the same second the later one.
+fn newest_in(text: &str, build: &str) -> Option<Crash> {
     let lines: Vec<&str> = text.lines().collect();
     let mut end = lines.len();
+    let mut best: Option<Crash> = None;
     for i in (0..lines.len()).rev() {
         if let Some(rest) = lines[i].strip_prefix("unix time ")
             && let Some((n, fields)) = rest.split_once(',')
@@ -81,15 +102,19 @@ fn newest_in(text: &str) -> Option<Crash> {
             if let Some(read) = entry.iter().find_map(|l| l.trim().strip_prefix("the read that failed: ")) {
                 what.push_str(&format!(" ({read})"));
             }
-            let build = fields
+            let built = fields
                 .split(',')
                 .find_map(|f| f.trim().strip_prefix("build "))
                 .map(|b| b.trim().to_owned())
                 .filter(|b| !b.is_empty());
-            return Some(Crash { when, what, build });
+            let found = Crash { when, what, build: built };
+            // Walking back from the end: a later entry wins a tie, so only a newer one replaces.
+            if best.as_ref().is_none_or(|b| (found.is_of(build), found.when) > (b.is_of(build), b.when)) {
+                best = Some(found);
+            }
         }
     }
-    None
+    best
 }
 
 /// `text` percent-encoded as .NET's `Uri.EscapeDataString` does (unreserved characters kept).
@@ -363,7 +388,7 @@ mod tests {
     #[test]
     fn the_newest_crash_of_a_log() {
         let text = "unix time 100, process 1\nclancy: old\nunix time 200, process 2\nclancy: host GPU failure: device removed\n";
-        assert_eq!(newest_in(text), Some(Crash { when: 200, what: "clancy: host GPU failure: device removed".into(), build: None }));
+        assert_eq!(newest_in(text, "v1.9.6"), Some(Crash { when: 200, what: "clancy: host GPU failure: device removed".into(), build: None }));
         assert!(is_gpu_crash("clancy: host GPU failure: device removed after 1 submissions"));
         assert!(is_gpu_crash("A instância (0x887A0005)"));
         assert!(!is_gpu_crash("clancy: unhandled exception 0xc0000005"));
@@ -373,18 +398,45 @@ mod tests {
     fn a_crash_entry_names_its_build_and_other_programs_entries_are_skipped() {
         // Before 1.9.6: no build.
         let old = "unix time 100, process 1\nclancy: unhandled exception 0xc0000005 at x.dll+0x10\n  rax 0x0\n";
-        assert_eq!(newest_in(old).map(|c| (c.when, c.build)), Some((100, None)));
+        assert_eq!(newest_in(old, "v1.9.6").map(|c| (c.when, c.build)), Some((100, None)));
         // Since: the build after the process.
         let new = format!("{old}unix time 300, process 3, build v1.9.6-amd\nclancy: panic on thread \"main\": x\n");
-        let c = newest_in(&new).unwrap();
+        let c = newest_in(&new, "v1.9.6").unwrap();
         assert_eq!((c.when, c.what.as_str(), c.build.as_deref()), (300, "clancy: panic on thread \"main\": x", Some("v1.9.6-amd")));
         // Another program's newer entry, with a read line of its own, is passed over.
         let other = format!(
             "{new}unix time 400, process 4, build v2\nlarp: unhandled exception 0xc0000005\n  the read that failed: b.rpf at 0, gone\n"
         );
-        let c = newest_in(&other).unwrap();
+        let c = newest_in(&other, "v1.9.6").unwrap();
         assert_eq!((c.when, c.what.as_str(), c.build.as_deref()), (300, "clancy: panic on thread \"main\": x", Some("v1.9.6-amd")));
-        assert_eq!(newest_in("unix time 5, process 1\nlarp: x\n"), None);
+        assert_eq!(newest_in("unix time 5, process 1\nlarp: x\n", "v1.9.6"), None);
+    }
+
+    #[test]
+    fn the_report_is_of_the_newest_crash_of_the_build_installed() {
+        // #1163's file: entries of 1.9.4 and 1.9.5 with no build, then five of 1.9.6.
+        let mut text = String::new();
+        for (when, what) in [(1797115755_i64, "host GPU failure: device removed"), (1797484010, "host GPU failure: a placed texture's creation on a removed device")] {
+            text.push_str(&format!("unix time {when}, process 1\nclancy: {what}\n"));
+        }
+        for (n, when) in [1797516545_i64, 1797516634, 1797516655, 1797516701, 1797516736].into_iter().enumerate() {
+            text.push_str(&format!("unix time {when}, process {n}, build v1.9.6\nclancy: pipelines: the driver's compiler crashed 5 times\n"));
+        }
+        let c = newest_in(&text, "v1.9.6").unwrap();
+        assert_eq!((c.when, c.build.as_deref()), (1797516736, Some("v1.9.6")));
+        // The entries are where they are written, not in the order of their times.
+        let shuffled = "unix time 300, process 3, build v1.9.7\nclancy: new\nunix time 100, process 1\nclancy: old\nunix time 200, process 2, build v1.9.7\nclancy: middle\n";
+        assert_eq!(newest_in(shuffled, "v1.9.7").map(|c| c.when), Some(300));
+        // A newer entry of another build does not take the place of the current build's.
+        let after = "unix time 100, process 1, build v1.9.7\nclancy: this build\nunix time 200, process 2, build v1.9.6\nclancy: the one before\n";
+        assert_eq!(newest_in(after, "v1.9.7").map(|c| c.when), Some(100));
+        // None of this build: the newest of all, as before.
+        assert_eq!(newest_in(after, "v1.9.8").map(|c| c.when), Some(200));
+        // A suffix of the release counts as the same build; another version that starts alike does not.
+        let named = |build: &str| Crash { when: 1, what: "clancy: x".into(), build: Some(build.into()) };
+        assert!(named("v1.9.8").is_of("v1.9.8") && named("v1.9.8-amd").is_of("v1.9.8"));
+        assert!(!named("v1.9.80").is_of("v1.9.8") && !named("v1.9.7").is_of("v1.9.8"));
+        assert!(!Crash { build: None, ..named("") }.is_of("v1.9.8"));
     }
 
     #[test]
@@ -460,7 +512,7 @@ mod hint_tests {
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image.dll+0x1234567"), "hint_generic");
         assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315"), "hint_game_file");
         let log = "unix time 5, process 1\nclancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315\n  known cause: x\n  the read that failed: a.rpf at 64, the drive stopped answering (0x800701b1)\n  rax 0x2\n";
-        let crash = super::newest_in(log).unwrap();
+        let crash = super::newest_in(log, "v1.9.6").unwrap();
         assert!(crash.what.ends_with("+0x4da6315 (a.rpf at 64, the drive stopped answering (0x800701b1))"), "{}", crash.what);
         assert_eq!(crash_hint(&crash.what), "hint_drive_gone");
     }

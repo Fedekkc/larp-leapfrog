@@ -178,8 +178,10 @@ pub struct App {
     /// Windows' GPU timeout as last read (`None` inside: not set, 2 s), and the answer of the
     /// Administrator run that changes it, while it runs (on a thread of its own).
     tdr: (Option<Option<u32>>, Option<Receiver<Option<u32>>>),
-    /// The game's last crash (of three days) as Support read it, once.
-    last_crash: Option<Option<services::Crash>>,
+    /// The game's last crash (of three days) as Support read it, and when: read again once it is a
+    /// few seconds old, as the game may have crashed since the page was first shown (#1163: the
+    /// report of a crash of the day before was opened with five newer ones in the log).
+    last_crash: Option<(std::time::Instant, Option<services::Crash>)>,
     /// The supporters' running line of the side bar (empty: none to show), and the list being
     /// fetched (on a thread of its own, once, beside the update check).
     donors: (Vec<donors::Donor>, Option<Receiver<Vec<donors::Donor>>>),
