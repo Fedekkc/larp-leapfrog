@@ -1402,6 +1402,69 @@ pub struct Hooks {
     pub constant_alignments: &'static [usize],
     pub population: Option<Population>,
     pub title_guards: Option<TitleGuards>,
+    /// Bit 28 of a strand-hair draw's flags, which puts a box of type 4
+    /// around the hair in the list the sun's tile classifier reads, so the
+    /// hair's tiles go to the four hair shadow programs. The title composes it
+    /// from three bytes it sets once at boot, and only when the settings'
+    /// `rt_local_shadows` is above Low; at Low the hair's tiles go through the
+    /// alpha program and hair lit from behind glows through its whole volume.
+    /// `old` is the whole block that composes the bit, up to its `jmp` to
+    /// where both paths meet; `new` writes the bit whatever the three bytes
+    /// say and jumps there, the block's other bytes left as they were
+    /// (`apps/clancy` `hooks::hair_tile_shadows`, `CLANCY_HAIR_TILE_SHADOWS`).
+    pub hair_tile_shadows: Option<Load>,
+    /// The queue the render thread hands its parallel render phases to the
+    /// recording threads through (`apps/clancy` `phase_order`,
+    /// `CLANCY_SUBRENDER_ORDER` and `CLANCY_SUBRENDER_BOOST`).
+    pub phase_order: Option<PhaseOrder>,
+}
+
+/// `frame_run_render_phases` (title+0x43C38A0) and the recording threads'
+/// loop (title+0x43C4140) share a ring of 128 task pointers under one lock.
+/// For each parallel phase the render thread pushes a task (`[task]` is the
+/// phase: `[phase]` its dependency semaphore or 0, a count that is negative
+/// once the phase it waits for is done; `+0x08` its function; `+0x1C` its
+/// id) and, at the first of a batch, sets each thread's start event. At the
+/// batch's end it pushes one null per thread (each thread that pops one
+/// stops), then waits for every task in the order pushed and submits their
+/// lists in that order, so the order the threads take the tasks in changes
+/// no list and no submission. A thread pops under the lock, waits on the
+/// phase's semaphore if it has one, runs the task and sets its event.
+#[derive(Debug, Clone, Copy)]
+pub struct PhaseOrder {
+    /// Offsets in the image of the ring (128 qwords), its write index, read
+    /// index and count (u32 each: the next push goes at write + 1, the next
+    /// pop at read + 1, both modulo 128).
+    pub ring: usize,
+    pub write_at: usize,
+    pub read_at: usize,
+    pub count_at: usize,
+    /// The ring's lock and unlock (`fn(lock)`), the title's `SetEvent`
+    /// thunk and the task runner `subrender_exec_task(task, context,
+    /// async_context)`.
+    pub lock: usize,
+    pub unlock: usize,
+    pub set_event: usize,
+    pub exec: usize,
+    /// The lock of the batch's end, before its first null is pushed.
+    pub flush_lock: CallSite,
+    /// The two unlocks of the batch's end: after a null is pushed, and when
+    /// the ring is full.
+    pub flush_unlocks: [CallSite; 2],
+    /// `SetEvent` of a thread's start event, at the batch's first task.
+    pub start_wake: CallSite,
+    /// The lock of a thread's pop.
+    pub pop_lock: CallSite,
+    /// A thread's call of the task runner.
+    pub exec_call: CallSite,
+    /// The function of the lighting phase (id 1) and the id and function of
+    /// the ray-tracing structures' phase: the frame's two longest.
+    pub lighting: usize,
+    pub ray_tracing: (u32, usize),
+    /// What a phase was seen to take in the open world (function, id or
+    /// `u32::MAX` for any, tenths of a millisecond), the weight a phase has
+    /// before it is timed; the first match counts.
+    pub seeds: &'static [(usize, u32, u16)],
 }
 
 /// Three places in the title's own code (`apps/clancy` `hooks::title_guards`)
@@ -2207,6 +2270,67 @@ const HOOKS: &[Hooks] = &[Hooks {
         road_vehicles: Function { rva: 0x513_F300, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05], rip_relative: &[4] },
         parked_vehicles: Function { rva: 0x4F5_66A0, entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05], rip_relative: &[4] },
     }),
+    // In the strand-hair submit (+0x3B0180), entered only at its first byte (a `jmp` from
+    // +0x3B10A1 and the fall-through). `cmp byte [rip+d32], 0; je +0x1A; mov cl, [rip+d32];
+    // or cl, [rip+d32]; mov eax, [rbp-10h]; movzx ecx, cl; and ecx, 1; shl ecx, 1Ch; jmp +5`,
+    // both ends at +0x3B10CD (`and eax, 0EFFFFFFFh; ...; or eax, ecx`). The first fifteen bytes
+    // (three whole instructions) become `mov eax, [rbp-10h]; mov ecx, 10000000h; jmp +0x1E;
+    // nop5`, which lands at +0x3B10CD as well.
+    phase_order: Some(PhaseOrder {
+        ring: 0x9C3_BA30,
+        write_at: 0x9C3_BE48,
+        read_at: 0x9C3_BE4C,
+        count_at: 0x9C3_BE50,
+        lock: 0x4E9_B640,
+        unlock: 0x4E9_B630,
+        set_event: 0x5930,
+        exec: 0x43C_4370,
+        flush_lock: CallSite { rva: 0x43C_3B41, bytes: [0xE8, 0xFA, 0x7A, 0xAD, 0x00] },
+        flush_unlocks: [
+            CallSite { rva: 0x43C_3B96, bytes: [0xE8, 0x95, 0x7A, 0xAD, 0x00] },
+            CallSite { rva: 0x43C_3C08, bytes: [0xE8, 0x23, 0x7A, 0xAD, 0x00] },
+        ],
+        start_wake: CallSite { rva: 0x43C_407A, bytes: [0xE8, 0xB1, 0x18, 0xC4, 0xFB] },
+        pop_lock: CallSite { rva: 0x43C_42AC, bytes: [0xE8, 0x8F, 0x73, 0xAD, 0x00] },
+        exec_call: CallSite { rva: 0x43C_430F, bytes: [0xE8, 0x5C, 0x00, 0x00, 0x00] },
+        lighting: 0x15B_4AA0,
+        ray_tracing: (0x4E, 0x93_CD10),
+        seeds: &[
+            (0x15B_4AA0, u32::MAX, 230),
+            (0x125_8AD0, u32::MAX, 100),
+            (0xF0_8D20, u32::MAX, 95),
+            (0x111_C540, 25, 92),
+            (0x111_C540, 24, 62),
+            (0x111_C540, u32::MAX, 37),
+            (0x93_CD10, u32::MAX, 79),
+            (0xDC_0120, u32::MAX, 59),
+            (0xFD_2D80, u32::MAX, 57),
+            (0x47_DF60, 84, 55),
+            (0x47_DF60, u32::MAX, 25),
+            (0x4A_DB60, u32::MAX, 41),
+            (0x135_3D40, u32::MAX, 36),
+            (0xD3_AC60, u32::MAX, 34),
+            (0xC0_2530, u32::MAX, 30),
+            (0x130_4DD0, u32::MAX, 28),
+            (0x11C_E190, u32::MAX, 25),
+            (0x107_CBB0, u32::MAX, 24),
+            (0x115_44B0, u32::MAX, 22),
+            (0x122_D9C0, u32::MAX, 20),
+            (0xD0_1B10, u32::MAX, 19),
+            (0x65_7280, u32::MAX, 14),
+        ],
+    }),
+    hair_tile_shadows: Some(Load {
+        rva: 0x3B_10A5,
+        old: &[
+            0x80, 0x3D, 0x34, 0x9A, 0x9C, 0x08, 0x00, 0x74, 0x1A, 0x8A, 0x0D, 0x75, 0x8B, 0x9A, 0x08, 0x0A, 0x0D, 0x6E,
+            0x8B, 0x9A, 0x08, 0x8B, 0x45, 0xF0, 0x0F, 0xB6, 0xC9, 0x83, 0xE1, 0x01, 0xC1, 0xE1, 0x1C, 0xEB, 0x05,
+        ],
+        new: &[
+            0x8B, 0x45, 0xF0, 0xB9, 0x00, 0x00, 0x00, 0x10, 0xEB, 0x1E, 0x0F, 0x1F, 0x44, 0x00, 0x00, 0x0A, 0x0D, 0x6E,
+            0x8B, 0x9A, 0x08, 0x8B, 0x45, 0xF0, 0x0F, 0xB6, 0xC9, 0x83, 0xE1, 0x01, 0xC1, 0xE1, 0x1C, 0xEB, 0x05,
+        ],
+    }),
 }];
 
 /// The title's first-person view, which no control of its reaches
@@ -2278,6 +2402,64 @@ mod tests {
             .expect("the build's stream pager");
         assert_eq!(p.mip_job_alloc.rva, 0x20C_F700);
         assert_eq!(p.mip_job_alloc.entry, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCF]);
+    }
+
+    /// The hair patch: the bytes it writes are whole instructions over whole instructions, set
+    /// bit 28 alone, and jump to where the title's own block ends; the rest of the block stays.
+    #[test]
+    fn the_hair_patch_sets_bit_28_and_lands_where_the_block_ends() {
+        let p = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.hair_tile_shadows)
+            .expect("the build's entry");
+        assert_eq!(p.old.len(), p.new.len());
+        // `cmp byte [rip+d32], 0` (7), `je rel8` (2), `mov cl, [rip+d32]` (6) give way to
+        // `mov eax, [rbp-10h]` (3), `mov ecx, imm32` (5), `jmp rel8` (2), `nop5` (5).
+        assert_eq!(p.old[..2], [0x80, 0x3D]);
+        assert_eq!(p.old[7], 0x74);
+        assert_eq!(p.old[9..11], [0x8A, 0x0D]);
+        assert_eq!(p.new[..3], p.old[21..24], "the flags load of the block");
+        assert_eq!(p.new[3], 0xB9);
+        assert_eq!(u32::from_le_bytes(p.new[4..8].try_into().unwrap()), 1 << 28);
+        assert_eq!(p.new[11..15], [0x1F, 0x44, 0x00, 0x00]);
+        assert_eq!(p.new[15..], p.old[15..], "the rest of the block is left as it was");
+        let meet = 0x3B_10CD;
+        assert_eq!(p.new[8], 0xEB);
+        assert_eq!(p.rva + 10 + p.new[9] as usize, meet);
+        assert_eq!(p.old[33], 0xEB);
+        assert_eq!(p.rva + p.old.len() + p.old[34] as usize, meet);
+        // The title's own flags-off path (the `je`) meets there too, five bytes on.
+        assert_eq!(p.rva + 9 + p.old[8] as usize + 5, meet);
+    }
+
+    /// The phase queue's call sites call what the table says they call: a
+    /// `call rel32` whose target is the lock, the unlock, the `SetEvent`
+    /// thunk or the task runner.
+    #[test]
+    fn the_phase_queue_s_calls_reach_their_functions() {
+        let q = hooks("b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93")
+            .and_then(|h| h.phase_order)
+            .expect("the build's entry");
+        let target = |c: &CallSite| {
+            assert_eq!(c.bytes[0], 0xE8);
+            (c.rva as i64 + 5 + i32::from_le_bytes(c.bytes[1..].try_into().unwrap()) as i64) as usize
+        };
+        assert_eq!(target(&q.flush_lock), q.lock);
+        assert_eq!(target(&q.pop_lock), q.lock);
+        for c in &q.flush_unlocks {
+            assert_eq!(target(c), q.unlock);
+        }
+        assert_eq!(target(&q.start_wake), q.set_event);
+        assert_eq!(target(&q.exec_call), q.exec);
+        // The indices and the count follow the ring's 128 qwords and its lock.
+        assert_eq!(q.write_at, q.ring + 128 * 8 + 0x18);
+        assert_eq!((q.read_at, q.count_at), (q.write_at + 4, q.write_at + 8));
+        // A phase with an id of its own is found before the same function's
+        // entry for any id.
+        for (i, &(function, pid, _)) in q.seeds.iter().enumerate() {
+            if pid == u32::MAX {
+                assert!(q.seeds[i + 1..].iter().all(|&(f, _, _)| f != function), "{function:#x}");
+            }
+        }
     }
 
     #[test]

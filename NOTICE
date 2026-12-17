@@ -295,17 +295,25 @@ code came from:
 - larp-more-better (https://git.gtahub.st/larp-more-better/larp-more-better,
   commit af6892c), GPL-3.0-or-later, a branch of larp-frontier
   (https://git.gtahub.st/cuddlyblanket/larp-frontier, by CuddlyBlanket,
-  GPL-3.0-or-later), both descended from larp; carried here in 1.9.6: the
-  culling's pixel passes waited for (CLANCY_CULL_FIRST), the depth planes'
-  views in the bound view heap (CLANCY_PLANE_MAIN_HEAP), physical pages
-  committed as mapped (CLANCY_XMEM_LAZY_COMMIT), zeros for the alias pool's
-  committed targets (CLANCY_POOL_ZEROS_COMMITTED), the streamed pool raised on
-  large cards with the mip job's clamp (CLANCY_STREAM_POOL_12G), the pool of
-  three fifths and the spill guard (CLANCY_STREAM_AUTO_FIFTHS,
-  CLANCY_SPILL_GUARD), textures paged in the background (CLANCY_ASYNC_RESIDENT),
-  the pipeline blobs' pack (crates/clancy-pipeline/src/packfile.rs,
-  CLANCY_PIPELINE_PACK) and the idle making of released pipelines
-  (CLANCY_PSO_IDLE_HYDRATE).
+  GPL-3.0-or-later), both descended from larp; carried here in 1.9.6, each
+  behind its own switch, off by default but the first: the culling's pixel
+  passes waited for (CLANCY_CULL_FIRST), the depth planes' views in the bound
+  view heap (CLANCY_PLANE_MAIN_HEAP), physical pages committed as mapped
+  (CLANCY_XMEM_LAZY_COMMIT), zeros for the alias pool's committed targets
+  (CLANCY_POOL_ZEROS_COMMITTED), the streamed pool raised on large cards with
+  the mip job's clamp (CLANCY_STREAM_POOL_12G), the pool of three fifths and
+  the spill guard (CLANCY_STREAM_AUTO_FIFTHS, CLANCY_SPILL_GUARD), textures
+  paged in the background (CLANCY_ASYNC_RESIDENT), the pipeline blobs' pack
+  (crates/clancy-pipeline/src/packfile.rs, CLANCY_PIPELINE_PACK) and the idle
+  making of released pipelines (CLANCY_PSO_IDLE_HYDRATE); the strand hair's
+  tile shadows at Low ray-traced local shadows (CLANCY_HAIR_TILE_SHADOWS); the
+  recording threads' order of the render phases, longest ready first with two
+  threads in the title's order (CLANCY_SUBRENDER_ORDER), and the priority of
+  the lighting and ray-tracing structures' phases (CLANCY_SUBRENDER_BOOST);
+  the XMA inverse transform with AVX2 chosen at run time, here in double
+  precision without fused multiply-add so it gives the plain transform's
+  bits (CLANCY_XMA_SIMD); the job workers woken at the main thread's task
+  graph joins and descriptor waits (CLANCY_JOIN_WAKE).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 

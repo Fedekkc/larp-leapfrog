@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 119] = [
+const RUNTIME_ONLY: [&str; 124] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -78,6 +78,18 @@ const RUNTIME_ONLY: [&str; 119] = [
     // The title's recording-thread count (`apps/clancy` `subrender`): it does
     // not reach a pipeline's description, so a live A/B of it keeps the manifest.
     "CLANCY_SUBRENDER_WORKERS",
+    // Whether strand hair goes to the sun's hair tile shadows (`apps/clancy`
+    // `hooks::hair_tile_shadows`): a byte of the title's draw flags, not how a
+    // pipeline is made.
+    "CLANCY_HAIR_TILE_SHADOWS",
+    // The order the recording threads take the title's render phases in, and
+    // the priority of its two longest (`apps/clancy` `phase_order`): when a
+    // phase is recorded, not how a pipeline is made.
+    "CLANCY_SUBRENDER_ORDER",
+    "CLANCY_SUBRENDER_BOOST",
+    // Whether the job workers are woken at the main thread's joins
+    // (`clancy_hle`'s `joinwake`): when work runs, not how a pipeline is made.
+    "CLANCY_JOIN_WAKE",
     // How many mip levels' bytes are kept (`crate::mips`), and the folder the
     // translated shaders are written to for a look: neither reaches a
     // pipeline's description, and a run with either set threw the manifest away.
@@ -126,6 +138,9 @@ const RUNTIME_ONLY: [&str; 119] = [
     // Whether our audio decoder threads flush denormal floats (`clancy_hle`'s
     // `audio`): no pipeline.
     "CLANCY_AUDIO_FTZ",
+    // Whether the XMA decoders' inverse transform runs with AVX2 (`clancy_formats`'
+    // `xma`): the same samples, no pipeline.
+    "CLANCY_XMA_SIMD",
     // Whether the title's game saves are written on a thread of ours
     // (`clancy_hle`'s `xgamesave`): no pipeline.
     "CLANCY_ASYNC_SAVES",
