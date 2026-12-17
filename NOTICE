@@ -450,6 +450,29 @@ code came from:
   linkoovosh, GPL-3.0, 0.48.14 (commit 2fd4e88), in 1.9.8: a script's fault
   through a null object in a call the game made ends that call instead of
   the run (crates/clancy-loader/src/script_vm.rs, CLANCY_SCRIPT_FAULT).
+- LinkoArts-build (https://github.com/linkoovosh/LinkoArts-build), by
+  linkoovosh, GPL-3.0, 0.48.15 (commit 1af84a4), in 1.9.8: the title's
+  entity test leaves by its own "no match" for an entity whose model the
+  title does not know (+0x4aad563) instead of ending the run
+  (crates/clancy-loader/src/entity_test.rs, hooks.rs `entity`,
+  CLANCY_ENTITY_FAULT).
+- LinkoArts-build (https://github.com/linkoovosh/LinkoArts-build), by
+  linkoovosh, GPL-3.0, 0.48.32 and 0.48.32.1 (commits aaa1a95 and 03a5b27),
+  in 1.9.8: the finding that shadow_alpha_tinted_shadows,
+  shadow_long_shadows and shadow_particle_shadows (+0x7b5799) and the
+  upscaler and its mode (+0x577d480) crash the title when changed while it
+  runs; they take effect at the next start
+  (crates/clancy-game/src/settings.rs, SHADOW_TEXTURE_AT_START and
+  UPSCALER_AT_START).
+- VODKA (https://github.com/skuza-oss/vodka), by skuza, GPL-3.0-or-later,
+  v0.7.0 (commit ad61e45), in 1.9.8: 8 MiB of stack reserved for the
+  pipeline workers on Windows (crates/clancy-gpu/src/pipeline/make.rs,
+  default_worker_stack, CLANCY_WORKER_STACK_MB).
+- LumeGX-RDNA1 (https://github.com/gabztoo/LumeGX-RDNA1), by gabztoo,
+  GPL-3.0, commit 5a31cc3, in 1.9.8: before the copies back stop for a
+  texture with no host copy, a removed host device ends the run as a host
+  GPU failure (crates/clancy-gpu/src/copyback/buffers.rs, before_stopping;
+  apps/clancy/src/copyback.rs, stop).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
