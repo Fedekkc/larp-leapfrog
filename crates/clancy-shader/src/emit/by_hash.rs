@@ -494,6 +494,14 @@ pub(super) fn set_test_lowering(l: Option<Lowering>) -> Option<Lowering> {
 }
 
 fn lowering_of(h: u64) -> Lowering {
+    lowering_with(h, shadow_uint())
+}
+
+/// [`lowering_of`] with the shadow programs' unsigned forms ([`UINT_TILE_LISTS`],
+/// [`UINT_CASCADES`]) given (`uint`) or not.
+fn lowering_with(h: u64, uint: bool) -> Lowering {
+    let tile_lists = uint && (UINT_TILE_LISTS.contains(&h) || UINT_CASCADES.contains(&h));
+    let cascades = uint && UINT_CASCADES.contains(&h);
     Lowering {
         alike: ALIKE.contains(&h),
         halves: HALF_WAVE_LDS.contains(&h),
@@ -506,9 +514,50 @@ fn lowering_of(h: u64) -> Lowering {
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
         rounded_points: ROUNDED_POINT_SAMPLES.contains(&h),
         // The shadow programs access packed tile flags (and the cascades' view) through R32_UINT.
-        uint_buffer: (UINT_TILE_LISTS.contains(&h) || UINT_CASCADES.contains(&h)).then_some((4, 480)),
-        uint_srv: UINT_CASCADES.contains(&h).then_some((4, 40)),
+        uint_buffer: tile_lists.then_some((4, 480)),
+        uint_srv: cascades.then_some((4, 40)),
     }
+}
+
+/// Whether the shadow programs of [`UINT_TILE_LISTS`] and [`UINT_CASCADES`] read and write
+/// their packed tile lists and cascade views as unsigned integers on this host:
+/// `CLANCY_SHADOW_CLASSIFY_UINT` (read once) as [`shadow_uint_for`] takes it.
+fn shadow_uint() -> bool {
+    #[cfg(test)]
+    if let Some(uint) = TEST_SHADOW_UINT.get() {
+        return uint;
+    }
+    static MODE: std::sync::OnceLock<ShadowUint> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| shadow_uint_asked(std::env::var("CLANCY_SHADOW_CLASSIFY_UINT").ok().as_deref()));
+    shadow_uint_for(mode, super::lower::host_is_amd())
+}
+
+/// Where the shadow programs take their unsigned forms (`CLANCY_SHADOW_CLASSIFY_UINT`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShadowUint {
+    /// On every host (`all`, the default): the forms that fixed the checkered shadows.
+    All,
+    /// On AMD hosts only (`amd`): every other host keeps the float access of the title's typed
+    /// views in all of these programs, as before any of them had the unsigned form (missing
+    /// tile shadows were reported on an RTX 5060 with it).
+    Amd,
+}
+
+/// A `CLANCY_SHADOW_CLASSIFY_UINT` value: `amd` (any case, the spaces around it left out), or
+/// [`ShadowUint::All`] for anything else or none.
+fn shadow_uint_asked(value: Option<&str>) -> ShadowUint {
+    if value.is_some_and(|v| v.trim().eq_ignore_ascii_case("amd")) { ShadowUint::Amd } else { ShadowUint::All }
+}
+
+/// Whether `mode` gives the unsigned forms on a host that is AMD's (`amd`) or not.
+fn shadow_uint_for(mode: ShadowUint, amd: bool) -> bool {
+    mode == ShadowUint::All || amd
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`shadow_uint`], for its thread only.
+    static TEST_SHADOW_UINT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 thread_local! {
@@ -1048,6 +1097,41 @@ mod tests {
         }
         assert!(!lowering_of(0xfd67_a8f1_ed9d_bd53).bounded_scalar_reads);
         assert_eq!(BOUNDED_SCALAR_READS.len(), 2);
+    }
+
+    /// `CLANCY_SHADOW_CLASSIFY_UINT`: `all` (or unset, or another word) gives the shadow
+    /// programs their unsigned forms on every host, `amd` on AMD hosts only; no other program
+    /// changes either way, and each listed program's digest follows its forms.
+    #[test]
+    fn the_shadow_programs_unsigned_forms_follow_the_switch() {
+        assert_eq!(shadow_uint_asked(None), ShadowUint::All);
+        assert_eq!(shadow_uint_asked(Some("all")), ShadowUint::All);
+        assert_eq!(shadow_uint_asked(Some("nvidia")), ShadowUint::All);
+        assert_eq!(shadow_uint_asked(Some(" AMD ")), ShadowUint::Amd);
+        for amd in [false, true] {
+            assert!(shadow_uint_for(ShadowUint::All, amd));
+        }
+        assert!(shadow_uint_for(ShadowUint::Amd, true));
+        assert!(!shadow_uint_for(ShadowUint::Amd, false));
+        for &h in UINT_TILE_LISTS.iter().chain(UINT_CASCADES) {
+            let on = lowering_with(h, true);
+            let off = lowering_with(h, false);
+            assert_eq!(on.uint_buffer, Some((4, 480)), "{h:016x}");
+            assert_eq!(on.uint_srv, UINT_CASCADES.contains(&h).then_some((4, 40)), "{h:016x}");
+            assert_eq!((off.uint_buffer, off.uint_srv), (None, None), "{h:016x}");
+            assert_eq!(Lowering { uint_buffer: None, uint_srv: None, ..on }, off, "{h:016x}: nothing else");
+            let digest = |uint: bool| {
+                let was = TEST_SHADOW_UINT.replace(Some(uint));
+                let d = rules_digest(h, None, Rules::default(), false, None);
+                TEST_SHADOW_UINT.set(was);
+                d
+            };
+            assert_ne!(digest(true), digest(false), "{h:016x}");
+        }
+        // A program in neither list: the same either way.
+        for h in [0, 0x71883e40620a567a] {
+            assert_eq!(lowering_with(h, true), lowering_with(h, false));
+        }
     }
 
     #[test]
