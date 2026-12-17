@@ -50,6 +50,7 @@ use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES
 
 mod barriers;
 mod dom_loads;
+mod fences;
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -83,8 +84,11 @@ pub const BARRIERS: u32 = 1 << 10;
 /// [`LOADS`] over the blocks below a read, for raw buffer reads through a
 /// read-only view, while no path between holds a write.
 pub const DOM_LOADS: u32 = 1 << 17;
+/// Memory fences that order nothing go; fences in a row with no access of
+/// their memory between are one.
+pub const MEMFENCE: u32 = 1 << 15;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE;
 
 /// [`Module::heap_index_kinds`]: the index of a heap handle that is not marked non-uniform.
 const UNIFORM_INDEX: u8 = 1;
@@ -649,6 +653,9 @@ impl Module {
         }
         if extra & BARRIERS != 0 {
             changed |= self.dedup_barriers();
+        }
+        if extra & MEMFENCE != 0 {
+            changed |= self.coalesce_fences();
         }
         if changed && passes != 0 {
             self.optimise(passes);
