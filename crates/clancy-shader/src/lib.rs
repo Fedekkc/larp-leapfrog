@@ -105,6 +105,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/lower/dot.rs"),
         include_str!("emit/made.rs"),
         include_str!("emit/mod.rs"),
+        include_str!("emit/postfx.rs"),
         include_str!("emit/sampler.rs"),
         include_str!("emit/shader.rs"),
         include_str!("emit/sites.rs"),
@@ -146,6 +147,7 @@ pub fn scoped_sources() -> &'static [&'static str] {
 pub fn aux_sources() -> &'static [&'static str] {
     &[
         include_str!("emit/buffer_tests.rs"),
+        include_str!("emit/gi_reflect_tests.rs"),
         include_str!("emit/host.rs"),
         include_str!("emit/omm.rs"),
         include_str!("emit/omm_bake.rs"),
@@ -180,6 +182,7 @@ pub const SWITCHES: &[&str] = &[
 /// every player's kept translations stay as they were.
 pub const LATER_SWITCHES: &[&str] = &[
     "CLANCY_AMD_PLAIN_BRANCHES",
+    "CLANCY_AMD_REPEAT_FIX",
     "CLANCY_MEMORY_40BIT",
     "CLANCY_PS_KEEP_WATERFALL",
     "CLANCY_RT_TMIN",

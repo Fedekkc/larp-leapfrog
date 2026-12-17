@@ -60,11 +60,12 @@ const S_NOP: u32 = 0xBF80_0000;
 
 /// The rules of [`CODE`] for a program's GFX10 code as stored, on this host, in the table's
 /// order: a program may have several, each a stretch of its own.
-fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
+pub(super) fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
     CODE.iter()
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
+        .filter(|r| switched_on(r.len, r.fnv))
 }
 
 /// `code` (a program's GFX10 code as stored) with what [`CODE`] replaces in that program on
@@ -85,6 +86,64 @@ pub fn code_key(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
     })
+}
+
+/// The reflections' temporal resolves (CS_TemporalResolve2_Opaque_FrameStatistics
+/// 71883e40620a567a and TemporalResolve1_Alpha 34992f2b65a789a5), by the length and FNV-1a of
+/// their code: their [`CODE`] rules and [`LDS_BYTES`] entries give their cache of reflection
+/// texels the room full-resolution reflections read (`global_illumination_quality` ultra), and
+/// hold only while [`gi_reflect_fix`] is on.
+pub(super) const GI_REFLECT: [(usize, u64); 2] = [(8512, 0x425f_4f8e_ab8c_7578), (9728, 0x4a91_3b36_d8c4_f41d)];
+
+/// Whether the reflections' temporal resolves get the cache their reads at full resolution
+/// need ([`GI_REFLECT`]): on unless `CLANCY_GI_REFLECT_FIX` is `0`, `off` or `false` (read
+/// once). Each of the two programs' cache keys takes its rules ([`rules_for`]), so the switch
+/// changes those two keys and no other.
+pub fn gi_reflect_fix() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_GI_REFLECT_FIX.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| gi_reflect_fix_asked(std::env::var("CLANCY_GI_REFLECT_FIX").ok().as_deref()))
+}
+
+/// A `CLANCY_GI_REFLECT_FIX` value: off for `0`, `off` or `false` (any case, the spaces around
+/// it left out), on for anything else or none.
+pub(super) fn gi_reflect_fix_asked(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| ["0", "off", "false"].iter().any(|off| v.trim().eq_ignore_ascii_case(off)))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`gi_reflect_fix`], for its thread only.
+    pub(super) static TEST_GI_REFLECT_FIX: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the rules by code of the program of `len` bytes and FNV-1a `fnv` hold: all of them
+/// but those [`gi_reflect_fix`] turns off.
+pub(super) fn switched_on(len: usize, fnv: u64) -> bool {
+    !GI_REFLECT.contains(&(len, fnv)) || gi_reflect_fix()
+}
+
+/// Group memory a program's replaced code takes beyond what its header allocates, by the same
+/// key as [`CODE`] (length and FNV-1a of the code as stored): (length, FNV-1a, bytes).
+pub(super) const LDS_BYTES: &[(usize, u64, u32)] = include!("by_hash/lds_bytes.rs");
+
+/// The group memory [`LDS_BYTES`] gives the program of `len` bytes and FNV-1a `fnv`, if it
+/// holds.
+pub(super) fn lds_rule(len: usize, fnv: u64) -> Option<u32> {
+    LDS_BYTES.iter().find(|e| e.0 == len && e.1 == fnv).map(|e| e.2).filter(|_| switched_on(len, fnv))
+}
+
+/// The group memory, in bytes, of the compute program of `code` (its GFX10 code as stored) and
+/// header `cs`: [`LDS_BYTES`]' where it names the program, else the header's.
+pub(super) fn lds_bytes(code: &[u8], cs: &crate::native::ComputeIo) -> u32 {
+    // (the FNV only of a code of a length the table has)
+    if !LDS_BYTES.iter().any(|e| e.0 == code.len()) {
+        return cs.lds_bytes();
+    }
+    lds_rule(code.len(), code_key(code)).unwrap_or_else(|| cs.lds_bytes())
 }
 
 /// What is overridden for one program. The default overrides nothing.
@@ -435,6 +494,14 @@ pub(super) fn set_test_lowering(l: Option<Lowering>) -> Option<Lowering> {
 }
 
 fn lowering_of(h: u64) -> Lowering {
+    lowering_with(h, shadow_uint())
+}
+
+/// [`lowering_of`] with the shadow programs' unsigned forms ([`UINT_TILE_LISTS`],
+/// [`UINT_CASCADES`]) given (`uint`) or not.
+fn lowering_with(h: u64, uint: bool) -> Lowering {
+    let tile_lists = uint && (UINT_TILE_LISTS.contains(&h) || UINT_CASCADES.contains(&h));
+    let cascades = uint && UINT_CASCADES.contains(&h);
     Lowering {
         alike: ALIKE.contains(&h),
         halves: HALF_WAVE_LDS.contains(&h),
@@ -447,9 +514,50 @@ fn lowering_of(h: u64) -> Lowering {
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
         rounded_points: ROUNDED_POINT_SAMPLES.contains(&h),
         // The shadow programs access packed tile flags (and the cascades' view) through R32_UINT.
-        uint_buffer: (UINT_TILE_LISTS.contains(&h) || UINT_CASCADES.contains(&h)).then_some((4, 480)),
-        uint_srv: UINT_CASCADES.contains(&h).then_some((4, 40)),
+        uint_buffer: tile_lists.then_some((4, 480)),
+        uint_srv: cascades.then_some((4, 40)),
     }
+}
+
+/// Whether the shadow programs of [`UINT_TILE_LISTS`] and [`UINT_CASCADES`] read and write
+/// their packed tile lists and cascade views as unsigned integers on this host:
+/// `CLANCY_SHADOW_CLASSIFY_UINT` (read once) as [`shadow_uint_for`] takes it.
+fn shadow_uint() -> bool {
+    #[cfg(test)]
+    if let Some(uint) = TEST_SHADOW_UINT.get() {
+        return uint;
+    }
+    static MODE: std::sync::OnceLock<ShadowUint> = std::sync::OnceLock::new();
+    let mode = *MODE.get_or_init(|| shadow_uint_asked(std::env::var("CLANCY_SHADOW_CLASSIFY_UINT").ok().as_deref()));
+    shadow_uint_for(mode, super::lower::host_is_amd())
+}
+
+/// Where the shadow programs take their unsigned forms (`CLANCY_SHADOW_CLASSIFY_UINT`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShadowUint {
+    /// On every host (`all`, the default): the forms that fixed the checkered shadows.
+    All,
+    /// On AMD hosts only (`amd`): every other host keeps the float access of the title's typed
+    /// views in all of these programs, as before any of them had the unsigned form (missing
+    /// tile shadows were reported on an RTX 5060 with it).
+    Amd,
+}
+
+/// A `CLANCY_SHADOW_CLASSIFY_UINT` value: `amd` (any case, the spaces around it left out), or
+/// [`ShadowUint::All`] for anything else or none.
+fn shadow_uint_asked(value: Option<&str>) -> ShadowUint {
+    if value.is_some_and(|v| v.trim().eq_ignore_ascii_case("amd")) { ShadowUint::Amd } else { ShadowUint::All }
+}
+
+/// Whether `mode` gives the unsigned forms on a host that is AMD's (`amd`) or not.
+fn shadow_uint_for(mode: ShadowUint, amd: bool) -> bool {
+    mode == ShadowUint::All || amd
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`shadow_uint`], for its thread only.
+    static TEST_SHADOW_UINT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 thread_local! {
@@ -611,7 +719,22 @@ fn rules_for_with(container: &[u8], scoped_sources: bool) -> [u8; 32] {
     let program = super::translated_program(&c).ok();
     let r = rules(&c);
     let may_retry_wave32 = super::lower::host_runs_wave64() && !super::host_uses_wave32();
-    host_rules_digest_with(h, program.as_ref(), r, may_retry_wave32, scoped_sources)
+    let digest = host_rules_digest_with(h, program.as_ref(), r, may_retry_wave32, scoped_sources);
+    postfx_digest(digest, super::postfx::strips_for(container, super::postfx::asked()))
+}
+
+/// `digest` with the screen effects left out of the program (`super::postfx`): unchanged when
+/// none is, so every other program keeps its key whatever the switches; else a digest of its
+/// own for each set of them.
+fn postfx_digest(digest: [u8; 32], strips: super::Strips) -> [u8; 32] {
+    if !strips.any() {
+        return digest;
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(&digest);
+    hash.update(b"postfx strips");
+    hash.update(&[u8::from(strips.vignette), u8::from(strips.gradient), u8::from(strips.dof), u8::from(strips.heat_haze)]);
+    *hash.finalize().as_bytes()
 }
 
 /// [`host_rules_digest_with`] with the scoped sources' text, as [`rules_for`] takes it.
@@ -747,6 +870,12 @@ fn rules_digest_with_scoped(
         f.usize(*to);
         f.list(words, |f, &w| f.u32(w));
         f.bool(*every_host);
+        any = true;
+    }
+    // [`LDS_BYTES`], by the same code
+    if let Some(bytes) = program.and_then(|p| lds_rule(p.code.len(), code_key(&p.code))) {
+        push_tag!(18);
+        f.u32(bytes);
         any = true;
     }
     // [`TABLE`], by the code's key
@@ -985,6 +1114,69 @@ mod tests {
         assert_eq!(BOUNDED_SCALAR_READS.len(), 2);
     }
 
+    /// `CLANCY_SHADOW_CLASSIFY_UINT`: `all` (or unset, or another word) gives the shadow
+    /// programs their unsigned forms on every host, `amd` on AMD hosts only; no other program
+    /// changes either way, and each listed program's digest follows its forms.
+    #[test]
+    fn the_shadow_programs_unsigned_forms_follow_the_switch() {
+        assert_eq!(shadow_uint_asked(None), ShadowUint::All);
+        assert_eq!(shadow_uint_asked(Some("all")), ShadowUint::All);
+        assert_eq!(shadow_uint_asked(Some("nvidia")), ShadowUint::All);
+        assert_eq!(shadow_uint_asked(Some(" AMD ")), ShadowUint::Amd);
+        for amd in [false, true] {
+            assert!(shadow_uint_for(ShadowUint::All, amd));
+        }
+        assert!(shadow_uint_for(ShadowUint::Amd, true));
+        assert!(!shadow_uint_for(ShadowUint::Amd, false));
+        for &h in UINT_TILE_LISTS.iter().chain(UINT_CASCADES) {
+            let on = lowering_with(h, true);
+            let off = lowering_with(h, false);
+            assert_eq!(on.uint_buffer, Some((4, 480)), "{h:016x}");
+            assert_eq!(on.uint_srv, UINT_CASCADES.contains(&h).then_some((4, 40)), "{h:016x}");
+            assert_eq!((off.uint_buffer, off.uint_srv), (None, None), "{h:016x}");
+            assert_eq!(Lowering { uint_buffer: None, uint_srv: None, ..on }, off, "{h:016x}: nothing else");
+            let digest = |uint: bool| {
+                let was = TEST_SHADOW_UINT.replace(Some(uint));
+                let d = rules_digest(h, None, Rules::default(), false, None);
+                TEST_SHADOW_UINT.set(was);
+                d
+            };
+            assert_ne!(digest(true), digest(false), "{h:016x}");
+        }
+        // A program in neither list: the same either way.
+        for h in [0, 0x71883e40620a567a] {
+            assert_eq!(lowering_with(h, true), lowering_with(h, false));
+        }
+    }
+
+    /// The screen effects left out key a program apart only when one changes it, and each set
+    /// of them apart from every other.
+    #[test]
+    fn postfx_strips_key_only_the_programs_they_change() {
+        use super::super::Strips;
+        let none = Strips::default();
+        assert_eq!(postfx_digest([7; 32], none), [7; 32]);
+        assert_eq!(postfx_digest(NO_RULES, none), NO_RULES);
+        let sets = [
+            Strips { vignette: true, ..none },
+            Strips { gradient: true, ..none },
+            Strips { dof: true, ..none },
+            Strips { heat_haze: true, ..none },
+            Strips { vignette: true, gradient: true, dof: true, heat_haze: true },
+        ];
+        let keys: Vec<[u8; 32]> = sets.iter().map(|&s| postfx_digest([7; 32], s)).collect();
+        for (i, a) in keys.iter().enumerate() {
+            assert_ne!(*a, [7; 32]);
+            for b in &keys[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_ne!(postfx_digest([8; 32], sets[0]), keys[0]);
+        // Asked or not, what is not a container changes nothing.
+        let all = sets[4];
+        assert_eq!(super::super::with_postfx_strips(all, || rules_for(b"Composite CoC")), NO_RULES);
+    }
+
     #[test]
     fn scoped_and_core_sources_are_disjoint_and_unparsed_rules_stay_empty() {
         let core = crate::sources();
@@ -992,7 +1184,7 @@ mod tests {
         let aux = crate::aux_sources();
         assert!(!core.is_empty());
         assert_eq!(scoped.len(), 8);
-        assert_eq!(aux.len(), 6);
+        assert_eq!(aux.len(), 7);
         for s in scoped {
             assert!(!core.contains(s), "scoped source leaked into core sources");
             assert!(!aux.contains(s), "scoped source overlapped aux sources");
