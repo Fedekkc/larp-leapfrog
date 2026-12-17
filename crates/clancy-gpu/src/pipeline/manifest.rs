@@ -196,6 +196,9 @@ const RUNTIME_ONLY: [&str; 133] = [
     "CLANCY_OPT_RELEASE_HELD",
     "CLANCY_OPT_FENCE_WAIT",
     "CLANCY_FAST_HEAP_TABLES",
+    // When placed textures, heaps, host copies and ray tracing's structures
+    // that are let go of are released (`crate::host::retire_as`).
+    "CLANCY_RETIRE_HOLD_HEAPS",
     // The long-session report (`crate::sessionwatch`) and the residency
     // priorities set on allocations already made (`crate::residency`): a log
     // line and the driver's eviction order.
@@ -1006,7 +1009,7 @@ mod tests {
         let kept = [
             "CLANCY_DESCRIPTOR_STRIPES", "CLANCY_COPY_MEMO", "CLANCY_OPT_SKIP_UNTOUCHED_LISTS",
             "CLANCY_OPT_COPY_BATCH", "CLANCY_OPT_VIEW_MIRROR", "CLANCY_OPT_LIST_REUSE",
-            "CLANCY_OPT_RELEASE_HELD", "CLANCY_OPT_FENCE_WAIT", "CLANCY_FAST_HEAP_TABLES",
+            "CLANCY_OPT_RELEASE_HELD", "CLANCY_OPT_FENCE_WAIT", "CLANCY_FAST_HEAP_TABLES", "CLANCY_RETIRE_HOLD_HEAPS",
             "CLANCY_SESSION_WATCH", "CLANCY_RESIDENCY_PRIORITY", "CLANCY_RESIDENCY_ALIAS_POOL",
             "CLANCY_TITLE_MEMORY", "CLANCY_SKIP_INTRO", "CLANCY_SKIP_BINK", "CLANCY_PERF_OVERLAY",
             "CLANCY_PANEL_SCALE", "CLANCY_PANEL_CORNER", "CLANCY_PANEL_OPACITY", "CLANCY_PANEL_COLOR",

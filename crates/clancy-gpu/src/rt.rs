@@ -1254,7 +1254,7 @@ fn unless_same<T>(old: &Option<Arc<T>>, new: &Option<Arc<T>>) -> Option<Arc<T>> 
 /// at the record, those could lose their memory under that list (their slab ranges another
 /// structure's, their chunks unmapped): a page fault on the card, and the device removed.
 fn keep_until_run<T: Clone + Send + 'static>(l: &HostList, kept: T) {
-    l.defer_host(move || crate::host::retire(kept.clone()));
+    l.defer_host(move || crate::host::retire_as(crate::host::Retiring::RtStructure, 0, kept.clone()));
 }
 
 /// Appends bottom-level entries and their optional holds. The table and offsets have one
@@ -1442,7 +1442,7 @@ fn ended(at: u64, gone: Option<Structure>) {
     // The heap slots that show it keep it until the title writes them again. (Its micromap arrays
     // are the top levels' that were built over it, [`Holds`].)
     if let Some(old) = heap_slots().as_mut().and_then(|s| s.built.remove(&at)) {
-        crate::host::retire(old);
+        crate::host::retire_as(crate::host::Retiring::RtStructure, 0, old);
     }
     if gone.as_ref().is_some_and(|s| !s.top) {
         forget_deferred_omm(at);
@@ -2274,7 +2274,9 @@ impl Drop for Lease {
         };
         if let Some(b) = emptied {
             C[C_SLABS_RELEASED].fetch_add(1, Ordering::Relaxed);
-            crate::host::retire(b.resource);
+            // With the hold of heaps on, once every list live now has run as well: one
+            // recorded but not submitted yet may trace a top level whose instances are in it.
+            crate::host::retire_as(crate::host::Retiring::RtPrebuilt, b.len, b.resource);
         }
     }
 }
@@ -2475,7 +2477,7 @@ pub(crate) fn freed(at: u64) -> bool {
         arrays_end(at, block.len);
         C[C_BLOCKS_RELEASED].fetch_add(1, Ordering::Relaxed);
         // (a reserved block's memory goes once no span of it is left either)
-        crate::host::retire((block.resource, block.sparse));
+        crate::host::retire_as(crate::host::Retiring::RtStructure, block.width, (block.resource, block.sparse));
         return false;
     }
     if !title {
@@ -2669,7 +2671,7 @@ pub(crate) fn show(handle: u64, title: u64, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> 
     let resource = shown.resource.clone();
     // What it showed before goes once the submissions running now have finished.
     if let Some((_, Some(old))) = s.by_handle.insert(handle, (title, Some(shown))) {
-        crate::host::retire(old);
+        crate::host::retire_as(crate::host::Retiring::RtStructure, 0, old);
     }
     Some(resource)
 }
@@ -2734,7 +2736,7 @@ impl Drop for Remake {
             let s = s.get_or_insert_with(Slots::default);
             let gpu = shown.gpu;
             if let Some(old) = s.built.insert(self.dest, shown) {
-                crate::host::retire(old);
+                crate::host::retire_as(crate::host::Retiring::RtStructure, 0, old);
             }
             s.by_handle
                 .iter()
@@ -2751,7 +2753,7 @@ impl Drop for Remake {
             if let Some(s) = s.as_mut() {
                 for h in &stale {
                     if let Some((_, Some(old))) = s.by_handle.remove(h) {
-                        crate::host::retire(old);
+                        crate::host::retire_as(crate::host::Retiring::RtStructure, 0, old);
                     }
                 }
             }
@@ -2793,7 +2795,7 @@ pub(crate) fn heap_structures(list: &HostList, hash: &str) -> Result<(), Dropped
         let s = s.get_or_insert_with(Slots::default);
         for h in &stale {
             if let Some((_, Some(old))) = s.by_handle.remove(h) {
-                crate::host::retire(old);
+                crate::host::retire_as(crate::host::Retiring::RtStructure, 0, old);
             }
         }
         s.by_handle.iter().filter(|(_, (_, now))| now.is_none()).map(|(&h, _)| h).collect()

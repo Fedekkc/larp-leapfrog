@@ -2162,6 +2162,11 @@ fn host_bytes(desc: windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC) -
 }
 
 impl HostTexture {
+    /// The bytes the host gives it.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
     /// The host copy of a title texture, made in host layout `layout`.
     fn new(texture: windows::Win32::Graphics::Direct3D12::ID3D12Resource, layout: u32) -> HostTexture {
         use std::sync::atomic::Ordering::Relaxed;
@@ -2909,9 +2914,15 @@ impl Drop for Resource {
             if let Some(twin) = &twin {
                 crate::descriptor::released(&twin.colour.texture);
             }
-            crate::host::retire(host);
+            // Its memory is a piece of a heap of placed textures where it fits there: held
+            // until every list live now has run where the hold of heaps is on. Counted only
+            // where this is its last holder (a list not yet reset holds it as well).
+            let last = |t: &std::sync::Arc<HostTexture>| if std::sync::Arc::strong_count(t) == 1 { t.bytes() } else { 0 };
+            let bytes = last(&host);
+            crate::host::retire_as(crate::host::Retiring::PlacedTexture, bytes, host);
             if let Some(twin) = twin {
-                crate::host::retire(twin);
+                let bytes = if std::sync::Arc::strong_count(&twin) == 1 { last(&twin.colour) } else { 0 };
+                crate::host::retire_as(crate::host::Retiring::PlacedTexture, bytes, twin);
             }
         }
         if let Backing::Address(at) = self.backing {

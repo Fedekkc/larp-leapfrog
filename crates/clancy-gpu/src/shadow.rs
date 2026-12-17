@@ -3928,7 +3928,7 @@ fn insert(resource: usize, start: u64, len: u64, class: Registered) {
         crate::descriptor::stage::changed(start, told);
     }
     for shadow in stale {
-        crate::host::retire(shadow);
+        retire_copy(shadow);
     }
     if take.is_some() {
         let windows = {
@@ -3963,7 +3963,7 @@ pub(crate) fn let_go_object(object: &Arc<crate::bufobj::Object>) {
             .collect()
     };
     for shadow in gone {
-        crate::host::retire(shadow);
+        retire_copy(shadow);
     }
 }
 
@@ -4060,7 +4060,7 @@ pub(crate) fn let_go_taken(start: u64) -> bool {
     };
     let any = !gone.is_empty();
     for shadow in gone.into_iter().flatten() {
-        crate::host::retire(shadow);
+        retire_copy(shadow);
     }
     any
 }
@@ -4347,6 +4347,16 @@ fn insert_entry<S>(
     }
 }
 
+/// Lets go of a host copy the table no longer holds ([`crate::host::retire_as`]):
+/// with the hold of heaps on, once every list live now has run too, as a list
+/// recorded but not submitted yet may name its buffer (a small copy's is a
+/// piece of a heap shared with others, `crate::copyheaps`). Counted at its
+/// bytes only where this is its last holder.
+pub(crate) fn retire_copy(shadow: Arc<Shadow>) {
+    let bytes = if Arc::strong_count(&shadow) == 1 { shadow.len } else { 0 };
+    crate::host::retire_as(crate::host::Retiring::CopyHeap, bytes, shadow);
+}
+
 fn unregister_from<'a, S: 'a>(
     lock: impl FnOnce() -> std::sync::RwLockWriteGuard<'a, BTreeMap<(u64, usize), Entry<S>>>,
     resource: usize,
@@ -4376,7 +4386,7 @@ pub(crate) fn unregister(resource: usize, start: u64) {
         resource,
         start,
         crate::descriptor::stage::changed,
-        crate::host::retire,
+        retire_copy,
     );
 }
 
@@ -5073,7 +5083,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
                 (None, None) => {}
             }
             if let Some(old) = old {
-                crate::host::retire(old);
+                retire_copy(old);
             }
             note_small(&copy);
             return Some(copy);

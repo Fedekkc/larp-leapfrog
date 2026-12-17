@@ -643,7 +643,9 @@ impl Evicting {
 impl Drop for Evicting {
     fn drop(&mut self) {
         for heap in self.0.drain(..) {
-            crate::host::retire(Evicted(heap));
+            // SAFETY: a plain query of a live heap.
+            let bytes = unsafe { heap.GetDesc() }.SizeInBytes;
+            crate::host::retire_as(crate::host::Retiring::PlacedHeap, bytes, Evicted(heap));
         }
     }
 }
