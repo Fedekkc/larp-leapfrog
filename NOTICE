@@ -280,6 +280,20 @@ code came from:
   finn, after VODKA #939 and larp #5603, GPL-3.0-or-later, in 1.9.4: the
   shadow tile mark of shaders/replace 191ecaed66eea3b1 made atomic
   (InterlockedOr), so no mark is lost.
+- VODKA (https://github.com/skuza-oss/vodka, by skuza), GPL-3.0-or-later,
+  in 1.9.6, written for this tree after its commits, each behind a switch
+  off by default: the log's lines written by a thread of the log's own
+  (3f1f5ef; crates/clancy-core/src/logging/queue.rs, CLANCY_ASYNC_LOG); BCPack
+  decoded by the fast-bcpack crate, as its 0.7.3 does (CLANCY_FAST_BCPACK,
+  the crate named below); the owned host copies' ranges placed again once
+  freed and cleared on the card (f6426ea and 41441a0;
+  crates/clancy-gpu/src/ownedslab.rs, CLANCY_SLAB_REUSE); smaller card heaps
+  of placed buffers and reserved buffers' tiles on cards under 10 GB, and
+  an empty card heap let go sooner past the budget (7132b81, after larp's
+  pull request #3521 and vodka-rdna's 9cd83d0; crates/clancy-gpu/src/heaps.rs,
+  CLANCY_SMALL_HEAPS); and neighbouring texture barriers of a call joined
+  (60e4ffd, its 0.7.2, which names frizzynero's Whiskey v0.1.1 for it;
+  crates/clancy-gpu/src/barriers.rs, CLANCY_BARRIER_BATCH).
 - M-Jardim (Marco, https://github.com/Jardiim, the NVIDIA side of this
   project): in 1.9.3, the lock-order deadlock between the retired objects and
   the retired lists found and fixed (2ac0241), the card wait's 60 s watchdog
