@@ -675,6 +675,12 @@ pub(crate) fn use_counts(frames: u64) -> [u64; 2] {
     make::use_counts(frames)
 }
 
+/// Host pipelines kept for the rest of the run (`make::kept`); not
+/// [`kept`], the shaders kept.
+pub(crate) fn pipelines_kept() -> u64 {
+    make::kept()
+}
+
 /// Host pipelines queued and not made yet.
 pub(crate) fn making() -> u64 {
     make::waiting()
