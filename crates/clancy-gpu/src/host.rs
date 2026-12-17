@@ -2163,6 +2163,57 @@ pub(crate) fn frame_thread() {
     }
 }
 
+/// Calls of [`removed_reason`] begun (0) and ended (1): one that stays
+/// begun is a thread held inside the query (`crate::stall`'s card watch).
+static REMOVAL_QUERIES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Set once [`removed_reason`] has answered that the device is removed.
+static REMOVAL_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The device's removal reason, counted ([`removal_queries`], [`removal_seen`]).
+///
+/// The query can hold its caller while the host takes the device away: in three
+/// runs a card wait ended 12.6 to 14.6 s into a stall, the relay then stood inside
+/// this query (its landing's check) with the title waiting behind it, and one of
+/// them was told "device removed" 17 s later; the other two were ended by the
+/// title's watchdog first. A call that stays begun is seen as a removal under
+/// way, during which the watchdog is fed (`crate::stall`).
+pub(crate) fn removed_reason(device: &ID3D12Device) -> windows::core::Result<()> {
+    REMOVAL_QUERIES[0].fetch_add(1, Ordering::Relaxed);
+    // SAFETY: a plain query.
+    let reason = unsafe { device.GetDeviceRemovedReason() };
+    REMOVAL_QUERIES[1].fetch_add(1, Ordering::Relaxed);
+    if reason.is_err() {
+        REMOVAL_SEEN.store(true, Ordering::Relaxed);
+    }
+    reason
+}
+
+/// Calls of [`removed_reason`] begun and ended so far.
+pub(crate) fn removal_queries() -> (u64, u64) {
+    // Ended first: a call that begins and ends between the two loads is then
+    // counted as begun and not yet ended, never as ended without having begun.
+    let ended = REMOVAL_QUERIES[1].load(Ordering::Relaxed);
+    (REMOVAL_QUERIES[0].load(Ordering::Relaxed), ended)
+}
+
+/// Whether [`removed_reason`] has answered that the device is removed.
+pub(crate) fn removal_seen() -> bool {
+    REMOVAL_SEEN.load(Ordering::Relaxed)
+}
+
+/// The graphics queue's fence: what the card has finished (`u64::MAX` once the
+/// device is removed) and the last value signalled on the queue. No call that
+/// waits: a fence's value is read, not the device's state.
+pub(crate) fn graphics_fence_look() -> Option<(u64, u64)> {
+    let host = host_if_initialized()?;
+    let g = crate::queues::GRAPHICS;
+    let sent = host.signalled[g].load(Ordering::Acquire);
+    // SAFETY: a plain query of a fence of ours.
+    let done = unsafe { host.fences[g].GetCompletedValue() };
+    Some((done, sent))
+}
+
 /// Ends the run on a host GPU failure: what failed, the removal reason and
 /// the debug layer's first error, if any (`CLANCY_D3D12_DEBUG=1` names
 /// the command, on a D3D12 that has the layer).
@@ -2170,8 +2221,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     let mut text = what.to_string();
     let mut removed = false;
     if let Some(host) = host() {
-        // SAFETY: a plain query.
-        if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
+        if let Err(e) = removed_reason(&host.device) {
             removed = true;
             text.push_str(&format!("; device removed: {e}"));
             // A copy/upload/view thread can discover the removal before a
@@ -2290,8 +2340,7 @@ pub(crate) fn creation_lost(e: &windows::core::Error, what: &str) -> bool {
     if lost() {
         return true;
     }
-    // SAFETY: a plain query of the live device.
-    let removed = || host_if_initialized().map_or(Ok(()), |host| unsafe { host.device.GetDeviceRemovedReason() });
+    let removed = || host_if_initialized().map_or(Ok(()), |host| removed_reason(&host.device));
     if !loss_of(e, removed) {
         return false;
     }
@@ -11264,8 +11313,7 @@ impl Host {
                 })
                 .collect();
             if !flights.is_empty() {
-                // SAFETY: a plain query.
-                if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
+                if removed_reason(&self.device).is_err() {
                     // A removed device's fences read as reached (vkd3d-proton
                     // with its fault report and breadcrumbs off), so these are
                     // every flight the line held, the ones the card finished
@@ -12857,7 +12905,7 @@ impl Host {
                                     tracing::warn!(ms = started.elapsed().as_millis(), submission = this_submission, "host submission: finished after all");
                                 }
                                 WaitSlice::Failed(code) => {
-                                    if host_if_initialized().is_some_and(|h| h.device.GetDeviceRemovedReason().is_err()) {
+                                    if host_if_initialized().is_some_and(|h| removed_reason(&h.device).is_err()) {
                                         fail(format_args!("host GPU device removed while a host submission waited for the card"));
                                     }
                                     fail(format_args!(
@@ -12933,8 +12981,7 @@ impl Host {
                 .collect();
             tracing::warn!(ms = gpu.as_millis(), lists = runs.len(), ?pipelines, "host submission: slow, over 250 ms");
         }
-        // SAFETY: a plain query.
-        if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
+        if removed_reason(&self.device).is_err() {
             // Flights sent ahead were settled before this submission was
             // sent: the card stood in one of these lists.
             for (n, run) in runs.iter().enumerate() {
@@ -15721,7 +15768,7 @@ fn wait_long(event: HANDLE, what: &str) {
         match wait_card_bounded(
             60,
             |_| WaitSlice::from_win32(unsafe { WaitForSingleObject(event, 1_000) }),
-            || host_if_initialized().is_some_and(|h| unsafe { h.device.GetDeviceRemovedReason() }.is_err()),
+            || host_if_initialized().is_some_and(|h| removed_reason(&h.device).is_err()),
         ) {
             CardWaitOutcome::Signaled => return,
             CardWaitOutcome::DeviceRemoved => {
@@ -15813,10 +15860,7 @@ fn wait_card(event: HANDLE, what: &'static str) {
                 }
                 res
             },
-            || {
-                // SAFETY: a plain query.
-                host_if_initialized().is_some_and(|h| unsafe { h.device.GetDeviceRemovedReason() }.is_err())
-            },
+            || host_if_initialized().is_some_and(|h| removed_reason(&h.device).is_err()),
         );
         match outcome {
             CardWaitOutcome::Signaled => {

@@ -350,6 +350,9 @@ const RUNTIME_ONLY: [&str; 133] = [
     // Whether neighbouring texture barriers of a call are joined
     // (`crate::barriers`): barriers on the list, not how a pipeline is made.
     "CLANCY_BARRIER_BATCH",
+    // Whether the title's watchdog is fed while the card stands still
+    // (`crate::stall`): the watchdog, not how a pipeline is made.
+    "CLANCY_STALL_FEEDS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
