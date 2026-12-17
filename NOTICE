@@ -302,7 +302,8 @@ code came from:
   the lighting and ray-tracing structures' phases (CLANCY_SUBRENDER_BOOST);
   the XMA inverse transform with AVX2 chosen at run time, here in double
   precision without fused multiply-add so it gives the plain transform's
-  bits (CLANCY_XMA_SIMD).
+  bits (CLANCY_XMA_SIMD); the job workers woken at the main thread's task
+  graph joins and descriptor waits (CLANCY_JOIN_WAKE).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
