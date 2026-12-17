@@ -2,9 +2,9 @@
 # `clancy shader-manifest` (docs/shader-cache.md), never by hand: a damaged one keys every
 # program on the translator's sources again.
 format 1
-sources b05d9cd5f951148dda3507a5e39c6290ecc6fb61efc85222d5e53aaad9a4de1c
+sources f583ad2e3035d82ea14316618d88a140e8427d6caf730ff03c7b5b46a99ba7d1
 baseline 290cb6fb8c87a80dccd8a0b58843ab64
-epoch 8
+epoch 9
 profile amd 6ca1441e9851eb5fa57edc258a6a56c5 diagnostics=0 wave=64 wave32=0 amd=1 rdna2=0 nvidia=0 wine=0 float=0 view_heap=2097151 view_title=1703934 single_return=0 bvh_fences=1 heap_first_lane=1 quad_live=1 coherent_views=0 loop_exit=1 join_edges=1 heap_nonuniform= no_live_quads=35dff73759428365,43fc2af1f70920f1,59b1ba494f18c894,b37565055f2f7d3b,c10e7d95d8266d2a rt_omm=0 shader_opt=127 loop_limit=1048576 CLANCY_AMD_WIDEN=- CLANCY_BVH_FENCES=- CLANCY_COHERENT_VIEWS=- CLANCY_DEFER_DISCARDS=- CLANCY_HEAP_FIRST_LANE=- CLANCY_HEAP_NONUNIFORM=- CLANCY_HOST_WAVE=- CLANCY_JOIN_EDGES=- CLANCY_LOOP_EXIT=- CLANCY_LOOP_REPORT=- CLANCY_MESH_COUNTS=- CLANCY_MESH_EDGE_FLAGS=- CLANCY_QUAD_LIVE=- CLANCY_SHADER_LOOP_LIMIT=- CLANCY_SHADER_OPT=- CLANCY_WAVE32_PROGRAMS=-
 profile amd-rdna2 cc45c41b14ac032767b2be756889dda0 diagnostics=0 wave=64 wave32=0 amd=1 rdna2=1 nvidia=0 wine=0 float=0 view_heap=2097151 view_title=1703934 single_return=0 bvh_fences=1 heap_first_lane=1 quad_live=1 coherent_views=0 loop_exit=1 join_edges=1 heap_nonuniform=3e28ebd6128bd351 no_live_quads=35dff73759428365,43fc2af1f70920f1,59b1ba494f18c894,b37565055f2f7d3b,c10e7d95d8266d2a rt_omm=0 shader_opt=127 loop_limit=1048576 CLANCY_AMD_WIDEN=- CLANCY_BVH_FENCES=- CLANCY_COHERENT_VIEWS=- CLANCY_DEFER_DISCARDS=- CLANCY_HEAP_FIRST_LANE=- CLANCY_HEAP_NONUNIFORM=- CLANCY_HOST_WAVE=- CLANCY_JOIN_EDGES=- CLANCY_LOOP_EXIT=- CLANCY_LOOP_REPORT=- CLANCY_MESH_COUNTS=- CLANCY_MESH_EDGE_FLAGS=- CLANCY_QUAD_LIVE=- CLANCY_SHADER_LOOP_LIMIT=- CLANCY_SHADER_OPT=- CLANCY_WAVE32_PROGRAMS=-
 profile nvidia 2428b3a60213505f91617c0749483769 diagnostics=0 wave=32 wave32=1 amd=0 rdna2=0 nvidia=1 wine=0 float=0 view_heap=999999 view_title=606782 single_return=0 bvh_fences=0 heap_first_lane=0 quad_live=1 coherent_views=0 loop_exit=1 join_edges=1 clamp_hdr=1 heap_nonuniform= no_live_quads= rt_omm=0 shader_opt=127 loop_limit=1048576 CLANCY_AMD_WIDEN=- CLANCY_BVH_FENCES=- CLANCY_COHERENT_VIEWS=- CLANCY_DEFER_DISCARDS=- CLANCY_HEAP_FIRST_LANE=- CLANCY_HEAP_NONUNIFORM=- CLANCY_HOST_WAVE=- CLANCY_JOIN_EDGES=- CLANCY_LOOP_EXIT=- CLANCY_LOOP_REPORT=- CLANCY_MESH_COUNTS=- CLANCY_MESH_EDGE_FLAGS=- CLANCY_QUAD_LIVE=- CLANCY_SHADER_LOOP_LIMIT=- CLANCY_SHADER_OPT=- CLANCY_WAVE32_PROGRAMS=-
@@ -5380,7 +5380,7 @@ programs 25985
 349493bfe6b68a87 5
 3495834946afbc48 7
 3496b6a01693b99d 7
-34992f2b65a789a5 7
+34992f2b65a789a5 9
 349b369241a4a2c0 7
 349dac4fccad3db4 4
 34a256b6aa5b7db4 7
@@ -11614,7 +11614,7 @@ programs 25985
 717eaf2c5c443369 7
 7182cc8f35982bb9 4
 7183055dd6f599f7 4
-71883e40620a567a 4
+71883e40620a567a 9
 718b3c7d00457d99 7
 718caeb534badba6 7
 719118fa685103f6 4
