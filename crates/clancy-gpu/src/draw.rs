@@ -430,6 +430,10 @@ pub(crate) struct State {
     views: Views,
     /// What the host list has: pipeline, root signature, heaps.
     host_pipeline: usize,
+    /// The host list's count of rest pipelines bound in a mesh pipeline's
+    /// place (`HostList::rests`) when this state last bound: a change says
+    /// the pipeline must be bound again.
+    host_rests: u64,
     /// Graphics, compute.
     host_roots: [usize; 2],
     /// The root arguments the host list has under those root signatures.
@@ -2925,6 +2929,7 @@ impl State {
             #[cfg(feature = "diagnostics")]
             views,
             host_pipeline,
+            host_rests,
             host_roots,
             sent: _,
             host_heaps,
@@ -2987,6 +2992,7 @@ impl State {
         #[cfg(feature = "diagnostics")]
         views.reuse();
         *host_pipeline = 0;
+        *host_rests = 0;
         *host_roots = [0; 2];
         *host_heaps = [0; 2];
         *heap_tables = [(0, [0; 2], 0); 2];
@@ -3069,6 +3075,26 @@ impl State {
     pub(crate) fn set_topology(&mut self, list: &HostList, topology: u32) {
         if self.cache_topology(topology) {
             emit_topology(list, topology);
+        }
+    }
+
+    /// The rest pipeline took a mesh pipeline's place on `list` since this
+    /// state last bound (`crate::arc`, `CLANCY_MESH_REST`): its pipeline is
+    /// bound again, and with `draw` (which sets a root signature and a
+    /// topology of its own) the graphics root signature and the topology
+    /// too. Nothing where the rest is off: the list counts none.
+    fn rested(&mut self, list: &HostList) {
+        let rests = list.rests();
+        if self.host_rests == rests {
+            return;
+        }
+        self.host_rests = rests;
+        self.host_pipeline = 0;
+        if crate::arc::mesh_rest() == crate::arc::MeshRest::Draw {
+            self.host_roots[0] = 0;
+            if self.topology_set {
+                emit_topology(list, self.topology);
+            }
         }
     }
 
@@ -3967,6 +3993,12 @@ impl State {
         CAST_USE.with_borrow_mut(CastUse::clear);
         #[cfg(feature = "diagnostics")]
         self.watch_picks(p, compute);
+        // With `CLANCY_MESH_REST` (`crate::arc`): a mesh pipeline is not left bound when the
+        // heaps change or a pipeline that is no mesh pipeline comes; nothing where it is off.
+        if !p.mesh || self.host_heaps != self.heaps {
+            list.leave_mesh();
+        }
+        self.rested(list);
         // Heaps first: a root signature with directly indexed heaps must be
         // set after them.
         if self.host_heaps != self.heaps {
@@ -4010,6 +4042,9 @@ impl State {
             // SAFETY: an open list and a live pipeline.
             unsafe { l.SetPipelineState(&p.pso) };
             self.host_pipeline = p.pso.as_raw() as usize;
+            if p.mesh {
+                list.mesh_bound();
+            }
             list.used_pipeline(&p.name);
             // The title may release the pipeline before it submits the list.
             list.keep(&p.pso);

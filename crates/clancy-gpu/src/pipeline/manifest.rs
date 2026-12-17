@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 139] = [
+const RUNTIME_ONLY: [&str; 145] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -335,6 +335,14 @@ const RUNTIME_ONLY: [&str; 139] = [
     // How many resets a command allocator is kept for under Wine
     // (`crate::allocators`): host memory use, not how a pipeline is made.
     "CLANCY_ALLOCATOR_RESETS",
+    // Intel cards' workarounds (`crate::arc`): how lists are recorded, kept and cut, not how
+    // a pipeline is made.
+    "CLANCY_MESH_REST",
+    "CLANCY_ALLOCATOR_PER_LIST",
+    "CLANCY_LIST_CUT",
+    "CLANCY_LIST_CUT_MESH",
+    "CLANCY_COMMAND_MEMORY",
+    "CLANCY_D3D12_BACKGROUND",
     // Whether the title's reactive and transparency masks are given to FSR
     // (`crate::fsr`): an upscaler's input, not how a pipeline is made.
     "CLANCY_FSR_MASKS",

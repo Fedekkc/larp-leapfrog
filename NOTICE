@@ -494,6 +494,13 @@ code came from:
   heap of their own instead of committed, initialised on a queue of their
   own (crates/clancy-gpu/src/placedrt.rs, resource.rs host_texture,
   CLANCY_PLACED_RT).
+- larp (https://github.com/larpcity/larp, main, GPL-3.0-or-later), its Arc
+  build options from MaxiMaster3557's cnf-larp-arc-b580, in 1.9.9: the rest
+  pipeline after a mesh pipeline, an allocator a list, the length cut of
+  lists, the command memory kept and the runtime's background work off on
+  Intel cards (crates/clancy-gpu/src/arc.rs, allocators.rs open_with,
+  list.rs maybe_cut, keep_parts and recycle, host.rs leave_mesh, draw.rs
+  rested).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
