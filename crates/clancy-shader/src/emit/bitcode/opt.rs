@@ -48,6 +48,17 @@ use super::{
 };
 use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES};
 
+mod barriers;
+mod bounded_loops;
+mod dom_loads;
+mod fences;
+mod guarded;
+mod hoist;
+mod legacy_mul;
+mod licm;
+mod ranges;
+mod wave;
+
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
 /// Constants folded, identities removed.
@@ -70,6 +81,59 @@ pub const FIRST: u32 = 32;
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
+
+// The further passes, outside [`ALL`]: each runs only where its own switch
+// turns it on (`emit::shader_extra()`), after the passes above
+// ([`Module::optimise_extra`]).
+
+/// Back-to-back barriers with no memory access between them are one barrier.
+pub const BARRIERS: u32 = 1 << 10;
+/// [`LOADS`] over the blocks below a read, for raw buffer reads through a
+/// read-only view, while no path between holds a write.
+pub const DOM_LOADS: u32 = 1 << 17;
+/// Memory fences that order nothing go; fences in a row with no access of
+/// their memory between are one.
+pub const MEMFENCE: u32 = 1 << 15;
+/// Comparisons and unsigned clamps the ranges of their operands decide are
+/// constants (thread and lane indices bounded by the group's and the wave's
+/// size, branches taken above).
+pub const RANGES: u32 = 1 << 12;
+/// What a loop computes the same on every pass is computed once before it.
+pub const LICM: u32 = 1 << 8;
+/// What holds wherever a value is read decides the selects and `and`s that
+/// make it.
+pub const GUARDED: u32 = 1 << 9;
+/// A heap handle of a group-uniform bounded index made on several sides of a
+/// branch is made once above them.
+pub const HOIST: u32 = 1 << 7;
+/// A wave operation that gives its operand where that is the same in every
+/// lane of the group is that operand.
+pub const WAVE_UNIFORM: u32 = 1 << 13;
+/// A float compared equal to zero where it is bounded away from zero: the
+/// legacy multiply's zero tests of such factors.
+pub const LEGACY_MUL: u32 = 1 << 19;
+/// The iteration limit's test of a loop whose own counter ends it first.
+pub const BOUNDED_LOOPS: u32 = 1 << 20;
+/// Every further pass.
+pub const EXTRA: u32 =
+    BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST | WAVE_UNIFORM | LEGACY_MUL | BOUNDED_LOOPS;
+
+/// What the further passes know of the program beyond its module.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct OptContext {
+    /// The thread group's size as the module declares it (compute and mesh).
+    pub threads: Option<[u32; 3]>,
+    /// The wave size the module requires, if it does.
+    pub wave_size: Option<u32>,
+}
+
+impl OptContext {
+    /// The most lanes a wave of the program can have: its required size, else
+    /// the most D3D12 allows.
+    pub(crate) fn max_wave(&self) -> u32 {
+        self.wave_size.filter(|&w| w > 0).unwrap_or(128)
+    }
+}
 
 /// [`Module::heap_index_kinds`]: the index of a heap handle that is not marked non-uniform.
 const UNIFORM_INDEX: u8 = 1;
@@ -620,6 +684,60 @@ impl Module {
             }
             self.drop_unused_functions();
             self.drop_unused_tables();
+        }
+    }
+
+    /// [`Module::optimise_extra_with`], knowing nothing of the program.
+    #[cfg(test)]
+    pub(crate) fn optimise_extra(&mut self, passes: u32, extra: u32) {
+        self.optimise_extra_with(passes, extra, &OptContext::default());
+    }
+
+    /// Runs the further passes named in `extra` (bits outside [`ALL`]) after
+    /// [`Module::optimise`] ran `passes`, and that clean-up again where one of
+    /// them changed the module, with what `ctx` says of the program. Nothing in
+    /// `extra`: nothing changes.
+    pub(crate) fn optimise_extra_with(&mut self, passes: u32, extra: u32, ctx: &OptContext) {
+        let mut changed = false;
+        if extra & WAVE_UNIFORM != 0 {
+            changed |= self.fold_uniform_wave_ops();
+        }
+        if extra & RANGES != 0 && passes & FOLD != 0 {
+            changed |= self.fold_by_ranges(ctx);
+        }
+        if extra & LEGACY_MUL != 0 && passes & FOLD != 0 {
+            changed |= self.fold_nonzero_compares();
+        }
+        if extra & BOUNDED_LOOPS != 0 && passes & FOLD != 0 {
+            changed |= self.drop_bounded_loop_limits();
+        }
+        if extra & GUARDED != 0 && passes & FOLD != 0 {
+            changed |= self.simplify_guarded_uses();
+        }
+        // What those decided folds away before anything moves.
+        if changed && passes != 0 {
+            self.optimise(passes);
+            changed = false;
+        }
+        if extra & LICM != 0 {
+            changed |= self.licm();
+        }
+        if extra & HOIST != 0 {
+            changed |= self.hoist_heap_handles();
+        }
+        if extra & DOM_LOADS != 0 && passes & LOADS != 0 {
+            // Within `merge`, with the usual passes (and so the clean-up of the above).
+            self.optimise(passes | DOM_LOADS);
+            changed = false;
+        }
+        if extra & BARRIERS != 0 {
+            changed |= self.dedup_barriers();
+        }
+        if extra & MEMFENCE != 0 {
+            changed |= self.coalesce_fences();
+        }
+        if changed && passes != 0 {
+            self.optimise(passes);
         }
     }
 
@@ -1184,7 +1302,8 @@ impl Module {
         let mut kinds = vec![0u8; self.insts.len()];
         for inst in &self.insts {
             let Op::Call(f, args) = &inst.op else { continue };
-            if !self.funcs[*f as usize].name.starts_with("dx.op.createHandleFromHeap") {
+            // (An instruction a clean-up left out may name a function it then dropped.)
+            if !self.funcs.get(*f as usize).is_some_and(|f| f.name.starts_with("dx.op.createHandleFromHeap")) {
                 continue;
             }
             // (opcode, index, samplerHeap, nonUniformIndex)
@@ -1225,6 +1344,10 @@ impl Module {
         let mut alt_joins: FxHashMap<(u32, u8), u32> = FxHashMap::default();
         let tree = &*tree.get_or_insert_with(|| self.dominator_tree());
         let fixed = (passes & FIXED != 0).then(|| (!self.stores_to_buffers(), self.fixed_funcs()));
+        // [`DOM_LOADS`]: raw reads by memory region, over the blocks below them.
+        let regions = (passes & DOM_LOADS != 0).then(|| self.memory_regions(tree, effects));
+        let mut dom_reads: FxHashMap<(usize, u32, Vec<V>), V> = FxHashMap::default();
+        let mut dom_undo: Vec<(usize, u32, Vec<V>)> = Vec::new();
         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
         let mut changed = false;
         // Joins of one value: until none is left (one gone can leave
@@ -1288,13 +1411,16 @@ impl Module {
         let (yes, no) = (self.bool(true), self.bool(false));
         enum Step {
             Enter(usize),
-            Leave(usize, usize, usize, usize),
+            Leave(usize, usize, usize, usize, usize),
         }
         let mut steps = vec![Step::Enter(0)];
         while let Some(step) = steps.pop() {
             let b = match step {
                 Step::Enter(b) => b,
-                Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark) => {
+                Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark, dom_mark) => {
+                    for key in dom_undo.drain(dom_mark..) {
+                        dom_reads.remove(&key);
+                    }
                     for (hash, idx) in known_undo.drain(known_mark..) {
                         known.remove(hash, idx);
                     }
@@ -1314,6 +1440,8 @@ impl Module {
             let bits_mark = facts.bits_undo.len();
             let cmp_mark = facts.compares_undo.len();
             let alt_mark = alt_known_undo.len();
+            let dom_mark = dom_undo.len();
+            let mut region = regions.as_ref().map_or(0, |r| r[b]);
             // Reached from one block alone, by one side of its branch: the
             // condition is that side's, here and in every block below.
             if passes & FACTS != 0
@@ -1469,9 +1597,32 @@ impl Module {
                     }
                     alt_read.insert(slot, i);
                 }
+                if regions.is_some()
+                    && class == Effect::Reads
+                    && self.raw_srv_load(i)
+                    && let Op::Call(f, args) = &self.insts[i as usize].op
+                {
+                    let key = (region, *f, args.clone());
+                    match dom_reads.get(&key) {
+                        Some(&first) if !kinds_apart(&index_kinds, i, first) => {
+                            if let V::Inst(f) = first {
+                                index_kinds[f as usize] |= index_kinds[i as usize];
+                            }
+                            repl[i as usize] = Some(first);
+                            changed = true;
+                            continue;
+                        }
+                        Some(_) => {}
+                        None => {
+                            dom_reads.insert(key.clone(), V::Inst(i));
+                            dom_undo.push(key);
+                        }
+                    }
+                }
                 if class == Effect::Writes {
                     read.clear();
                     alt_read.clear();
+                    region = self.blocks.len() + i as usize;
                 }
                 kept.push(i);
             }
@@ -1481,7 +1632,7 @@ impl Module {
                 let c = if has_bits { known_bit(&facts.bits, c) } else { c };
                 self.blocks[b].term = Some(Term::CondBr(c, t, f));
             }
-            steps.push(Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark));
+            steps.push(Step::Leave(known_mark, bits_mark, cmp_mark, alt_mark, dom_mark));
             for &c in tree.children[b].iter().rev() {
                 steps.push(Step::Enter(c));
             }

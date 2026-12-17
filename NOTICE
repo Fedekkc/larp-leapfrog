@@ -313,7 +313,21 @@ code came from:
   the XMA inverse transform with AVX2 chosen at run time, here in double
   precision without fused multiply-add so it gives the plain transform's
   bits (CLANCY_XMA_SIMD); the job workers woken at the main thread's task
-  graph joins and descriptor waits (CLANCY_JOIN_WAKE).
+  graph joins and descriptor waits (CLANCY_JOIN_WAKE). The further clean-up
+  passes of the shader translator, each behind its own switch and off by
+  default (crates/clancy-shader/src/emit/bitcode/opt/), carried from its code
+  and adapted to this translator: covered barriers
+  (CLANCY_SHADER_BARRIER_DEDUP), raw reads over the dominator tree by memory
+  region (CLANCY_SHADER_DOM_LOADS), memory fences (CLANCY_SHADER_MEM_FENCE),
+  the unsigned value ranges (CLANCY_SHADER_RANGES) and the facts that hold
+  where a value is read (CLANCY_SHADER_GUARDED). Written anew after its
+  passes: loop-invariant code motion (CLANCY_SHADER_LICM), heap handles made
+  once above a branch (CLANCY_SHADER_HOIST) and wave operations on
+  group-uniform values (CLANCY_SHADER_WAVE_UNIFORM). The legacy multiply's
+  zero tests (CLANCY_SHADER_LEGACY_MUL) and the loops whose own counter ends
+  them before the iteration limit (CLANCY_SHADER_BOUNDED_LOOPS) were written
+  here from the idea alone, no code taken: the code of them it carries came
+  from a tree whose licence could not be found.
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
