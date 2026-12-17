@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 114] = [
+const RUNTIME_ONLY: [&str; 116] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -278,6 +278,11 @@ const RUNTIME_ONLY: [&str; 114] = [
     // Whether the streamed pool is raised past the title's budget on large
     // cards (`crate::pager`): streaming memory, not how a pipeline is made.
     "CLANCY_STREAM_POOL_12G",
+    // The automatic streamed pool of 7 to 10 GiB cards, and the guard that
+    // lets go of spare card heaps past the budget (`crate::pager`,
+    // `crate::cardmem`): memory, not how a pipeline is made.
+    "CLANCY_STREAM_AUTO_FIFTHS",
+    "CLANCY_SPILL_GUARD",
     // How many resets a command allocator is kept for under Wine
     // (`crate::allocators`): host memory use, not how a pipeline is made.
     "CLANCY_ALLOCATOR_RESETS",

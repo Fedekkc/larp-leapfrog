@@ -333,6 +333,34 @@ fn auto_stream_budget_for_adapter(
     budget
 }
 
+/// The most [`fifths_budget`] gives, in bytes.
+const FIFTHS_MOST: u64 = 4000 << 20;
+/// The least [`fifths_budget`] gives (at most half the process's budget).
+const FIFTHS_LEAST: u64 = 2880 << 20;
+
+/// `CLANCY_STREAM_AUTO_FIFTHS` (off; `1` turns it on): the automatic pool
+/// budget of a card from 7 to 10 GiB is [`fifths_budget`] instead of
+/// [`AUTO_MEDIUM_MB`]. Read once.
+fn stream_auto_fifths() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| clancy_core::switch::on("CLANCY_STREAM_AUTO_FIFTHS"))
+}
+
+/// The automatic pool budget of a card of `memory` bytes from 7 to 10 GiB
+/// with the process's card budget `process` (`CLANCY_STREAM_AUTO_FIFTHS`):
+/// three fifths of the smaller of the two, at most [`FIFTHS_MOST`] and at
+/// least [`FIFTHS_LEAST`] (or half the process's budget, if less), and never
+/// past two thirds of the process's budget; a multiple of 64 KiB. `None` for
+/// another card, or with no process budget.
+fn fifths_budget(process: u64, memory: u64) -> Option<u64> {
+    if process == 0 || !((7 << 30)..(10 << 30)).contains(&memory) {
+        return None;
+    }
+    let least = FIFTHS_LEAST.min(process / 2);
+    let target = (process.min(memory) * 3 / 5).min(FIFTHS_MOST).max(least);
+    Some(target.min(process - process.div_ceil(3)) & !0xFFFF)
+}
+
 /// Whether the automatic budget is sized by the card ([`auto_stream_budget`]): on unless
 /// `CLANCY_STREAM_AUTO=third`.
 fn auto_sized() -> bool {
@@ -560,7 +588,20 @@ fn lower_budget() {
     } else {
         let dedicated = host.map_or(0, crate::host::Host::adapter_memory);
         let named = crate::cardmem::asked();
-        auto_stream_budget_for_adapter(crate::cardmem::figures(), dedicated, named, uma, auto_sized())
+        let figures = crate::cardmem::figures();
+        let fifths = (uma == Some(false) && auto_sized() && stream_auto_fifths())
+            .then(|| {
+                let card = if named != 0 && named < dedicated { named } else { dedicated };
+                fifths_budget(figures.map_or(0, |f| f.budget), card)
+            })
+            .flatten();
+        match fifths {
+            Some(fifths) => {
+                tracing::info!(mb = fifths >> 20, "streamed memory: the automatic budget at three fifths of the card's (CLANCY_STREAM_AUTO_FIFTHS)");
+                fifths
+            }
+            None => auto_stream_budget_for_adapter(figures, dedicated, named, uma, auto_sized()),
+        }
     };
     if asked == 0 {
         return;
@@ -2564,6 +2605,24 @@ mod tests {
         assert_eq!(elastic_next(raised, base, most, 1500 * MB, 0, 10, 4000 * MB, 0, target), raised);
         // At the lowered budget nothing goes lower.
         assert_eq!(elastic_next(base, base, most, 100 * MB, 0, ELASTIC_CALM, 6000 * MB, 0, target), base);
+    }
+
+    /// Three fifths of an 8 GB card's budget, at most 4000 MiB and two thirds of the
+    /// process's budget, at least 2880 MiB (or half the process's budget); other cards none.
+    #[test]
+    fn fifths_budget_of_7_to_10_gib_cards() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(fifths_budget(7_400 * MIB, 8 << 30), Some(4000 * MIB));
+        assert_eq!(fifths_budget(6_000 * MIB, 8 << 30), Some(3600 * MIB));
+        assert_eq!(fifths_budget(4_000 * MIB, 8 << 30), Some(2400 * MIB));
+        assert_eq!(fifths_budget(9_000 * MIB, 7 << 30), Some(4000 * MIB), "by the card's memory, at most 4000");
+        assert_eq!(fifths_budget(1_000 * MIB, 8 << 30), Some(600 * MIB));
+        assert_eq!(fifths_budget(8 << 30, 6 << 30), None);
+        assert_eq!(fifths_budget(10 << 30, 10 << 30), None);
+        assert_eq!(fifths_budget(0, 8 << 30), None);
+        for p in [5_123_456_789u64, 7_777_777_777] {
+            assert_eq!(fifths_budget(p, 8 << 30).unwrap() & 0xFFFF, 0);
+        }
     }
 
     /// The raised pool: 12 GiB within three fifths of the card and three quarters of the

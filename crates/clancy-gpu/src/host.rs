@@ -912,6 +912,7 @@ fn sweep() {
     // The commit headroom, with the low-RAM mode on, before what it shortens.
     crate::lowram::look();
     crate::shadow::let_go_idle();
+    crate::cardmem::trim_spill();
     crate::heaps::let_go_quiet_spares();
     let finished = finished();
     crate::shadow::trim_uploads(finished, now);
