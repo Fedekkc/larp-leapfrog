@@ -1590,11 +1590,14 @@ impl Dropped {
 /// structure nothing has built ([`skip_unbuilt`]) has the texture views it would write cleared
 /// in its place, on the same list (`crate::draw`), so what the title's temporal passes read
 /// there is no ray-traced light rather than what the memory held before (coloured grain over
-/// the first picture after a load). Off unless asked.
+/// the first picture after a load). On unless `CLANCY_RT_DROP_CLEAR=0`.
 pub(crate) fn drop_clear_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = clancy_core::switch::on("CLANCY_RT_DROP_CLEAR");
+        // On unless turned off: only dropped dispatches are cleared, and a dispatch is dropped
+        // by default on AMD cards only (unbuilt structures), where unwritten outputs showed as
+        // coloured grain on the first picture after a load.
+        let on = std::env::var_os("CLANCY_RT_DROP_CLEAR").is_none() || clancy_core::switch::on("CLANCY_RT_DROP_CLEAR");
         tracing::info!(
             on,
             "host ray tracing: a dispatch dropped for the hold or for unbuilt structures has the textures it writes \
