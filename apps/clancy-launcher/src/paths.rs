@@ -400,7 +400,22 @@ pub fn open(target: &str) {
 
 /// An Explorer window with `file` selected.
 pub fn show_in_folder(file: &Path) {
-    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", file.display())).spawn();
+    use std::os::windows::process::CommandExt;
+    // Explorer reads its command line on its own: `/select,` must lead and only the path be
+    // quoted. Given as one argument, the whole of it was quoted where the path had a space,
+    // and Explorer opened Documents instead (#1076).
+    let _ = std::process::Command::new("explorer.exe").raw_arg(select_arg(file)).spawn();
+}
+
+/// Explorer's argument to show `file` selected.
+fn select_arg(file: &Path) -> String {
+    format!("/select,\"{}\"", file.display())
+}
+
+#[cfg(test)]
+#[test]
+fn explorer_is_given_the_path_quoted_after_select() {
+    assert_eq!(select_arg(Path::new(r"C:\Games\My Clancy\logs\x.zip")), r#"/select,"C:\Games\My Clancy\logs\x.zip""#);
 }
 
 /// The buttons of a message box.
