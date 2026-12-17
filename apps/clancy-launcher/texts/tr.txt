@@ -300,6 +300,7 @@ mods_none = Bu klasörlerde mod yok. Bir modun .dll veya .asi dosyasını ilk kl
 mods_trust = Bir mod, oyunun içinde sizin yetkilerinizle kendi kodunu çalıştırır. Yalnızca güvendiğiniz kaynaklardan mod yükleyin: Clancy onlara kefil olamaz.
 monitor = Monitör
 monitor_note = İki veya daha fazla monitörlü bilgisayarda oyunun açılacağı monitör
+motion_blur = Hareket bulanıklığı
 native_keys = Yerel klavye ve fare
 native_keys_note = Klavye ve fareyle oynayanlar için: tuşlar oyunun kendi eylemlerini gönderir, ekranda doğru tuşlar görünür. Açıkken oyun kumandaya geçmez; kapatılınca oyunun dosyaları geri gelir
 native_series_s = Son oyun açılışta Xbox Series S olarak yerel boyutta (DLAA veya yerel FSR) kapandı: şimdilik OYNA Kalite kullanıyor. Yerel boyut için Ana sayfada Konsol’u Xbox Series X yapın (daha fazla ekran kartı belleği kullanır).

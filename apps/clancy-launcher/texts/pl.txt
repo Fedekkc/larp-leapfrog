@@ -300,6 +300,7 @@ mods_none = Brak modów w tych folderach. Umieść plik .dll lub .asi moda w pie
 mods_trust = Mod uruchamia własny kod wewnątrz gry, z Twoimi uprawnieniami. Instaluj mody tylko ze źródeł, którym ufasz: Clancy nie może za nie ręczyć.
 monitor = Monitor
 monitor_note = Gdzie otwiera się gra, na komputerze z dwoma lub więcej monitorami
+motion_blur = Rozmycie ruchu
 native_keys = Natywna klawiatura i mysz
 native_keys_note = Dla grających na klawiaturze i myszy: klawisze wysyłają akcje samej gry, z właściwymi klawiszami na ekranie. Z nim gra nie przełącza się na kontroler; po wyłączeniu wracają pliki gry
 native_series_s = Ostatnia gra zamknęła się przy starcie jako Xbox Series S w rozmiarze natywnym (DLAA lub FSR natywny): na razie GRAJ używa Jakości. Aby mieć rozmiar natywny, wybierz Xbox Series X w Konsoli na stronie głównej (zużywa więcej pamięci karty).

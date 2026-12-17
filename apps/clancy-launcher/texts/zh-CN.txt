@@ -300,6 +300,7 @@ mods_none = 这些文件夹中没有模组。请将模组的 .dll 或 .asi 放�
 mods_trust = 模组会以你的权限在游戏内运行它自己的代码。请只安装来自你信任来源的模组：Clancy 无法为它们担保。
 monitor = 显示器
 monitor_note = 在有两台或以上显示器的电脑上，游戏在哪台显示器上打开
+motion_blur = 动态模糊
 native_keys = 原生键鼠
 native_keys_note = 适合用键盘和鼠标游玩的玩家：按键直接发送游戏自己的操作，屏幕上显示正确的按键。开启后游戏不会切换到手柄；关闭后恢复游戏原文件
 native_series_s = 上次游戏以 Xbox Series S 原生尺寸（DLAA 或 FSR 原生）启动时关闭了：目前“开始游戏”改用“质量”。如需原生尺寸，请在主页把主机设为 Xbox Series X（会使用更多显存）。
