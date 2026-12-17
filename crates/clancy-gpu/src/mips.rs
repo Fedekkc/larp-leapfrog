@@ -1322,6 +1322,19 @@ fn subresource(shape: &Shape, hosted: &Hosted, level: u32, slice: u32) -> Option
 /// The footprint of subresource `sub` of a texture of description `d`, its
 /// rows, the bytes of a row with no padding, and its bytes.
 fn footprint(d: &D3D12_RESOURCE_DESC, sub: u32) -> Option<(D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u32, u64, u64)> {
+    type Answer = (D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u32, u64, u64);
+    /// Answers kept, the newest last: layout arithmetic only, no resource
+    /// or data kept, and the same on any device.
+    const KEPT: usize = 32;
+    thread_local! {
+        /// This thread's last [`KEPT`] answers, by description and subresource.
+        static ANSWERS: std::cell::RefCell<Vec<(D3D12_RESOURCE_DESC, u32, Answer)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let known = ANSWERS.with_borrow(|a| a.iter().rev().find(|(key, s, _)| key == d && *s == sub).map(|e| e.2));
+    if known.is_some() {
+        return known;
+    }
     let host = crate::host::host()?;
     let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
     let (mut rows, mut row_bytes, mut bytes) = (0u32, 0u64, 0u64);
@@ -1338,7 +1351,16 @@ fn footprint(d: &D3D12_RESOURCE_DESC, sub: u32) -> Option<(D3D12_PLACED_SUBRESOU
             Some(&mut bytes),
         );
     }
-    (bytes != u64::MAX && bytes > 0).then_some((footprint, rows, row_bytes, bytes))
+    let answer = (bytes != u64::MAX && bytes > 0).then_some((footprint, rows, row_bytes, bytes));
+    if let Some(answer) = answer {
+        ANSWERS.with_borrow_mut(|a| {
+            if a.len() >= KEPT {
+                a.remove(0);
+            }
+            a.push((*d, sub, answer));
+        });
+    }
+    answer
 }
 
 /// `layout` with the levels `pieces` names of slice `slice` placed where they

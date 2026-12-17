@@ -224,7 +224,8 @@ pub(crate) fn is_texture_view(view: &View) -> bool {
 }
 
 /// Buffer views left null because the host would refuse them
-/// ([`buffer_view_ok`]), since the start.
+/// ([`buffer_view_ok`]) or refused one by byte offset
+/// (`crate::byteviews::srv`), since the start.
 pub(crate) static REFUSED_VIEWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Whether the host device is gone, and why (the first time it is asked
@@ -1368,7 +1369,12 @@ impl HostHeap {
         let (buffer, from, len) = crate::heapfeed::card_buffer()?;
         *tried = true;
         let len = len.min(clancy_shader::emit::CONSTANTS_REACH);
-        self.raw_at(self.dynamic_base, &buffer, 0, len);
+        if !self.raw_at(self.dynamic_base, &buffer, 0, len) {
+            // Refused, the slot a null view: no range is given, and the
+            // tables' constants are read through views made at each bind.
+            range[0].store(u64::MAX, Release);
+            return None;
+        }
         tracing::debug!(
             "heap view: a raw view of {from:#x}+{len:#x} of the title's graphics heap fed in the card's memory at \
              view heap slot {}; tables' constants there are read through it by offset",
@@ -1853,9 +1859,11 @@ impl HostHeap {
     /// Makes slot `index` (a dynamic one) a raw buffer view of `len` bytes
     /// of `buffer` from byte `offset` (a multiple of 16): a root SRV with a
     /// size, whose reads past it return zeros instead of reaching whatever
-    /// the host placed after the buffer.
-    pub(crate) fn raw_at(&self, index: u32, buffer: &ID3D12Resource, offset: u64, len: u64) {
-        let Some(host) = host() else { return };
+    /// the host placed after the buffer. Returns whether the slot shows
+    /// `buffer`: false when the view was refused and the slot made a null
+    /// view (`crate::byteviews::srv`), or with no host.
+    pub(crate) fn raw_at(&self, index: u32, buffer: &ID3D12Resource, offset: u64, len: u64) -> bool {
+        let Some(host) = host() else { return false };
         let elements = (len / 4).clamp(1, u64::from(u32::MAX)) as u32;
         let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT_R32_TYPELESS,
@@ -1870,9 +1878,15 @@ impl HostHeap {
                 },
             },
         };
-        crate::byteviews::srv(&host.device, buffer, &desc, 4, self.cpu(index));
+        let shown = crate::byteviews::srv(&host.device, buffer, &desc, 4, self.cpu(index));
         self.set_shift(index, 0);
-        self.keep_shown(index, buffer);
+        if shown {
+            self.keep_shown(index, buffer);
+        } else {
+            // A null view (refused): the slot keeps nothing.
+            self.keep(index, None);
+        }
+        shown
     }
 
     /// Makes slot `index` (a dynamic one) a raw buffer view that reads
@@ -3551,6 +3565,10 @@ fn buffer_uav(
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
     use buffer_null as w;
+    // Shaders may write through it: a buffer object of the uploaded class
+    // there leaves it now, so the view shows the copy later readers find
+    // (`crate::bufobj::shader_writable`).
+    crate::bufobj::shader_writable(address as usize, len as usize);
     let Some(shadow) = (if copy_memo() {
         find_in_list(address, len).map(crate::shadow::Found::Shared)
     } else {

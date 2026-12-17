@@ -10,8 +10,6 @@
 //! first for all three ([`hdr_wanted`], [`nits_wanted`]); the variable is
 //! read here only with nothing asked (a value the settings do not take,
 //! the old `DARNER_*` names).
-//!
-//! Ported from Darner (`host/hdr.rs`, GPL-3.0-or-later).
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};

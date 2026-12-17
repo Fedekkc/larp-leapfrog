@@ -4297,6 +4297,11 @@ impl State {
     fn root_uav(&mut self, list: &HostList, address: Option<u64>, param: u32, compute: bool, writes: bool) -> bool {
         const UNORDERED: i32 = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0;
         let find = |a: u64| {
+            // A buffer object of the uploaded class the shader writes leaves
+            // it before the lookup (`crate::bufobj::shader_writable`).
+            if writes {
+                crate::bufobj::shader_writable(a as usize, 1);
+            }
             let s = crate::descriptor::host::find_in_list(a, 1)?;
             let flags = s.host_shape().1;
             if flags.0 & UNORDERED == 0 {
@@ -6693,7 +6698,12 @@ impl State {
             let view = self.single(heap_key, host)?;
             // SAFETY: a live buffer.
             let width = unsafe { buffer.GetDesc() }.Width;
-            host.raw_at(view, &buffer, 0, width);
+            if !host.raw_at(view, &buffer, 0, width) {
+                // Refused: a null view, not kept for the chunk's later
+                // lists, which would read no table through it.
+                once!("draw: dropped, the view of a stage's table lists in scratch memory was refused");
+                return None;
+            }
             self.list_views.insert((heap_key, chunk), view);
         }
         Some((chunk, offset, to.cast()))

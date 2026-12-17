@@ -1503,15 +1503,17 @@ fn execute_once(request: &Request, into: Option<&Destination>) -> Result<Served,
         let bytes = if options & MEMORY_SOURCE == 0 {
             Some(read_file_bytes(request).map_err(|hr| fail(hr, "reading the plain source"))?)
         } else { None };
-        return stats::timed(Phase::Write, || {
+        let written = stats::timed(Phase::Write, || {
             into_destination(request, into, size, |out| {
                 if let Some(data) = &bytes { out.copy_from_slice(data); }
                 else { read_into(request, out)?; }
                 Ok(size)
             })
-        })
-        .map(|()| Served::Plain)
-        .map_err(|hr| fail(hr, "copying"));
+        });
+        if let Some(bytes) = bytes {
+            kept::give(bytes);
+        }
+        return written.map(|()| Served::Plain).map_err(|hr| fail(hr, "copying"));
     }
     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
     // The store: a BCPack request from a file it holds is written from
@@ -1547,6 +1549,9 @@ fn execute_once(request: &Request, into: Option<&Destination>) -> Result<Served,
             Ok(n)
         })
     })?;
+    if let Cow::Owned(source) = source {
+        kept::give(source);
+    }
     if let (Some(wanted), Some(kept)) = (wanted, kept) {
         wanted.put(kept);
     }
@@ -1577,9 +1582,12 @@ fn file_id(request: &Request) -> Option<&store::FileId> {
 fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRESULT> {
     let source = read_source(request).map_err(|hr| fail(request, hr, "reading the source"))?;
     if bc != 0 && request.options & ZLIB != 0 {
-        let mut packed = vec![0; request.intermediate_size as usize];
+        let mut packed = kept::take(request.intermediate_size as usize);
         let n = inflate(&source, &mut packed).map_err(|hr| fail(request, hr, "zlib"))?;
         packed.truncate(n);
+        if let Cow::Owned(source) = source {
+            kept::give(source);
+        }
         return Ok(Cow::Owned(packed));
     }
     Ok(source)
@@ -1700,9 +1708,106 @@ fn read_file_once(request: &Request) -> Result<Vec<u8>, HRESULT> {
     {
         return Err(END_OF_FILE);
     }
-    let mut bytes = vec![0; size];
+    let mut bytes = kept::take(size);
     read_into(request, &mut bytes)?;
     Ok(bytes)
+}
+
+/// Each worker's byte buffers for a request's source and its inflated bytes, kept from one
+/// request to the next: a new zeroed `Vec` a request cost its allocation and the system's
+/// zeroing of fresh pages, seconds of a weak processor's time over minutes of driving
+/// downtown. A buffer taken holds an earlier request's bytes, or zeros past them;
+/// every caller writes it whole (a read fills it or fails, and of an inflate only what it wrote
+/// is used). Buffers over [`kept::MOST`] are not kept, and at most [`kept::KEPT`] a thread.
+mod kept {
+    use std::cell::RefCell;
+
+    pub(super) const MOST: usize = 16 << 20;
+    pub(super) const KEPT: usize = 2;
+
+    thread_local! {
+        static BUFFERS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// A buffer of `len` bytes: the least kept one large enough, else a new one.
+    pub(super) fn take(len: usize) -> Vec<u8> {
+        let found = if len <= MOST {
+            BUFFERS.with_borrow_mut(|kept| {
+                let at = kept
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.capacity() >= len)
+                    .min_by_key(|(_, b)| b.capacity())
+                    .map(|(i, _)| i)?;
+                Some(kept.swap_remove(at))
+            })
+        } else {
+            None
+        };
+        match found {
+            Some(mut buffer) => {
+                // Shorter keeps its bytes; longer is zeroed past what it had.
+                buffer.resize(len, 0);
+                buffer
+            }
+            None => vec![0; len],
+        }
+    }
+
+    /// `buffer` is done with: kept for the thread's next [`take`] where there is room.
+    pub(super) fn give(buffer: Vec<u8>) {
+        if buffer.capacity() == 0 || buffer.capacity() > MOST {
+            return;
+        }
+        BUFFERS.with_borrow_mut(|kept| {
+            if kept.len() < KEPT {
+                kept.push(buffer);
+            } else if let Some(least) = kept.iter_mut().min_by_key(|b| b.capacity())
+                && least.capacity() < buffer.capacity()
+            {
+                *least = buffer;
+            }
+        });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{KEPT, MOST, give, take};
+
+        #[test]
+        fn a_buffer_is_kept_for_the_threads_next_request() {
+            std::thread::spawn(|| {
+                let mut a = take(4096);
+                assert_eq!(a.len(), 4096);
+                a.fill(7);
+                let at = a.as_ptr();
+                give(a);
+                // Smaller: the same memory, an earlier request's bytes.
+                let b = take(1000);
+                assert_eq!((b.len(), b.as_ptr()), (1000, at));
+                assert!(b.iter().all(|&x| x == 7));
+                give(b);
+                // Larger than its length now, within its capacity: zeros past what it had.
+                let c = take(4096);
+                assert_eq!(c.as_ptr(), at);
+                assert!(c[..1000].iter().all(|&x| x == 7) && c[1000..].iter().all(|&x| x == 0));
+                give(c);
+                // Larger than any kept: a new one, zeroed.
+                let d = take(8192);
+                assert!(d.iter().all(|&x| x == 0));
+                // Over the most: never kept.
+                give(vec![0; MOST + 1]);
+                for _ in 0..KEPT + 2 {
+                    give(vec![0; 64]);
+                }
+                assert_eq!(super::BUFFERS.with_borrow(Vec::len), KEPT);
+                // The larger kept rather than a smaller one.
+                assert!(super::BUFFERS.with_borrow(|k| k.iter().any(|b| b.capacity() >= 4096)));
+            })
+            .join()
+            .unwrap();
+        }
+    }
 }
 
 /// A compressed request's source: borrowed from memory, or read from the

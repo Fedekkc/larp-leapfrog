@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 124] = [
+const RUNTIME_ONLY: [&str; 127] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -267,6 +267,13 @@ const RUNTIME_ONLY: [&str; 124] = [
     // Whether Windows' commit headroom counts the page files' growth
     // (`crate::pagefile`): which pipelines are kept, not how one is made.
     "CLANCY_COMMIT_GROWTH",
+    // Whether a commit Windows refuses for its limit is asked again
+    // (`clancy_hle` xmem): the title's memory, not how a pipeline is made.
+    "CLANCY_COMMIT_RETRY",
+    // Whether a buffer object leaves its class when a writable view of it
+    // is made (`crate::bufobj`): which copy a view shows, not how a
+    // pipeline is made.
+    "CLANCY_BUFOBJ_WRITE_EARLY",
     // Whether AMD cards put a global UAV barrier before and after the
     // ray-traced gathers' dispatches (`crate::rt`): barriers on the list,
     // not how a pipeline is made.
@@ -321,6 +328,9 @@ const RUNTIME_ONLY: [&str; 124] = [
     // (`clancy-loader` `crashdump`): after the run, not how a pipeline is
     // made.
     "CLANCY_CRASH_MINIDUMP",
+    // Whether the alias pool's heaps let go of are evicted (`crate::poolheap`):
+    // card memory, not how a pipeline is made.
+    "CLANCY_ALIAS_EVICT",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
