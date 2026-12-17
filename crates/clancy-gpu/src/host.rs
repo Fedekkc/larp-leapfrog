@@ -2667,6 +2667,7 @@ fn refuse_unsupported_gpu(refusal: &str) {
         return;
     }
     say_before_stopping(refusal);
+    clancy_core::logging::close();
     std::process::exit(EXIT_UNSUPPORTED_GPU);
 }
 

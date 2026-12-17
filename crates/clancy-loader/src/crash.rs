@@ -39,6 +39,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
     if LOG.set(file).is_ok() {
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            clancy_core::logging::flush();
             print(info);
             append_to_log(&format!(
                 "clancy: panic on thread {:?}: {info}\n{}",
@@ -52,6 +53,7 @@ pub fn log_crashes_to(file: std::path::PathBuf) {
 /// Appends a failure that is not an exception (the host GPU's) to the crash
 /// log, with the title's last debug output, and prints it.
 pub fn log_crash(text: &str) {
+    clancy_core::logging::flush();
     let text = format!("{text}
 {}", title_output());
     eprint!("{text}");
@@ -561,6 +563,9 @@ fn fault_before(last: Option<&(String, std::time::Instant)>, now: std::time::Ins
 /// # Safety
 /// See [`report_unhandled`].
 unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
+    // The lines logged before it, ahead of it (bounded; no lock, no
+    // allocation).
+    clancy_core::logging::flush();
     if info.is_null() {
         let text = format!("clancy: {what}: null exception pointers\n");
         eprint!("{text}");

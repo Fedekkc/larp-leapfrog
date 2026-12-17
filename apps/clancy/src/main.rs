@@ -503,9 +503,20 @@ fn main() -> Result<()> {
     let _ = PURGE_DELAY_SET.set(tune_mimalloc());
     agility::choose();
     clancy_core::logging::init();
+    // The lines left in the log's queue (`CLANCY_ASYNC_LOG`) when `main` returns.
+    struct FlushLog;
+    impl Drop for FlushLog {
+        fn drop(&mut self) {
+            clancy_core::logging::flush();
+        }
+    }
+    let _flush_log = FlushLog;
     clancy_tracy::thread_name("clancy-main");
     clancy_tracy::wait_for_profiler();
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        clancy_core::logging::flush();
+        e.exit()
+    });
     clancy_core::i18n::initialize(cli.lang.as_deref());
     match cli.command {
         Command::Inspect {
