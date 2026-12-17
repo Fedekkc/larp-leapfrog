@@ -111,9 +111,9 @@ const RUNTIME_ONLY: [&str; 136] = [
     // so a change there threw the warm manifest away and compiled everything
     // again.
     "CLANCY_TITLE_WATCHDOG",
-    // A script's read of a null object's field taken as 0 (`clancy_loader`
-    // `script_vm`): the title's CPU code, never a pipeline.
-    "CLANCY_SCRIPT_NULL_READS",
+    // A script's fault through a null object left to end the run
+    // (`clancy_loader` `script_vm`): the title's CPU code, never a pipeline.
+    "CLANCY_SCRIPT_FAULT",
     "CLANCY_EVEN_PACING",
     "CLANCY_FSR_VERSION",
     "CLANCY_ALIAS_SHARE",

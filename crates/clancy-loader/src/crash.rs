@@ -418,9 +418,9 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
-    // a script's read of a null object's field, read as 0 when asked for (a test)
+    // a script's fault through a null object in a call the game made: that call ends, the run goes on
     // SAFETY: the system passes valid exception pointers, both checked non-null above.
-    if unsafe { crate::script_vm::null_read(info) } {
+    if unsafe { crate::script_vm::past_null_object(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
     // SAFETY: as above.
