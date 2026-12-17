@@ -605,6 +605,11 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if unsafe { crate::script_vm::past_null_object(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
+    // the entity test's read of a model the title does not know: that entity is no match, the run goes on
+    // SAFETY: as above.
+    if unsafe { crate::entity_test::past_unknown_model(info) } {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
     // SAFETY: as above.
     if FATAL.contains(&unsafe { (*(*info).ExceptionRecord).ExceptionCode }) {
         // SAFETY: as above.

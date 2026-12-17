@@ -57,6 +57,7 @@ mod console_insn;
 mod crash;
 mod crashdump;
 mod detour;
+mod entity_test;
 mod hooks;
 pub mod prepare;
 pub mod ps5_rumble;

@@ -280,6 +280,47 @@ pub(crate) mod script {
     pub(crate) const NULL_CALL_METHODS: [usize; 2] = [0, 3];
 }
 
+/// The title's test of one entity in a search of the entities near a place,
+/// in 1.0.2.1 (`+0x4aad3a0`). The closest-vehicle native's loop calls it at
+/// +0x4ab3863 and three other searches at +0x4aad2f8, +0x4aad346 and
+/// +0x4aad833; each only tests `al` after the call.
+///
+/// After its filters it looks up the entity's model (`[entity+0x9c]`, by
+/// +0x4eb3780) into r14 and r15 (r15 then +0x40), and the loop over the
+/// model's parts starts at +0x4aad563 by reading `[r14+8]`. r14 does not
+/// change in that loop. A model the lookup does not know gives 0: a read of
+/// address 8 on the loop's first pass. The function's own "no match"
+/// (+0x4aad5e9: `xor ebp, ebp; mov eax, ebp`, then the epilogue) is where
+/// its filters leave for an entity that does not fit, and `rsp` at
+/// +0x4aad563 is the one that epilogue expects: past the prologue (eight
+/// pushes, `sub rsp, 0x78`) nothing pushes, pops or saves an xmm register,
+/// and nothing between is taken that would need giving back.
+pub(crate) mod entity {
+    /// The read of the model's field, and the address it faults on when the model is none.
+    pub(crate) const MODEL_READ: usize = 0x4aad563;
+    pub(crate) const MODEL_FIELD: usize = 0x8;
+    /// The function's own "no match".
+    pub(crate) const NO_MATCH: usize = 0x4aad5e9;
+    /// The title's code all this was read from: where, and its bytes.
+    pub(crate) const CODE: &[(usize, &[u8])] = &[
+        // eight pushes and sub rsp, 0x78
+        (0x4aad3a0, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x78]),
+        // call (the model lookup); mov r15, rax; mov r14, rax
+        (0x4aad519, &[0xe8, 0x62, 0x62, 0x40, 0x00, 0x49, 0x89, 0xc7, 0x49, 0x89, 0xc6]),
+        // mov rcx, [r14+8]; call (the count of the model's parts)
+        (0x4aad563, &[0x49, 0x8b, 0x4e, 0x08, 0xe8, 0x14, 0x8d, 0x30, 0x00]),
+        // inc ebx; jmp back to the read: the loop
+        (0x4aad5c6, &[0xff, 0xc3, 0xeb, 0x99]),
+        // xor ebp, ebp; mov eax, ebp; add rsp, 0x78; the eight pops; ret
+        (
+            0x4aad5e9,
+            &[0x31, 0xed, 0x89, 0xe8, 0x48, 0x83, 0xc4, 0x78, 0x5b, 0x5d, 0x5f, 0x5e, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x41, 0x5f, 0xc3],
+        ),
+        // the closest-vehicle native's loop: call the test; test al, al; je
+        (0x4ab3863, &[0xe8, 0x38, 0x9b, 0xff, 0xff, 0x84, 0xc0, 0x74, 0x15]),
+    ];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
