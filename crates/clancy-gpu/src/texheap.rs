@@ -84,8 +84,8 @@ unsafe extern "C" {
 
 /// Whether the pools keep the heaps that empty, under a ceiling in bytes set
 /// once a frame by the card's room ([`keep_empty`]), instead of giving one
-/// back the moment its last texture goes (`CLANCY_TEXHEAP_KEEP_EMPTY=1`;
-/// off by default, for testing). A page fault inside a freed heap of placed
+/// back the moment its last texture goes (`CLANCY_TEXHEAP_KEEP_EMPTY`, on by
+/// default; `0` gives them back as before). A page fault inside a freed heap of placed
 /// textures (#1215, on an RX 6600 with heaps of 16 MB) is the case: the title
 /// cuts its textures from ranges it owns on the console, where a late read of
 /// a texture gone finds old data and never faults; here the heap given back
@@ -94,10 +94,8 @@ unsafe extern "C" {
 pub(crate) fn keep_empty_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = clancy_core::switch::on("CLANCY_TEXHEAP_KEEP_EMPTY");
-        if on {
-            tracing::info!("placed textures: empty heaps kept under a ceiling by the card's room (CLANCY_TEXHEAP_KEEP_EMPTY)");
-        }
+        let on = std::env::var_os("CLANCY_TEXHEAP_KEEP_EMPTY").is_none() || clancy_core::switch::on("CLANCY_TEXHEAP_KEEP_EMPTY");
+        tracing::info!(on, "placed textures: empty heaps kept under a ceiling by the card's room (CLANCY_TEXHEAP_KEEP_EMPTY)");
         on
     })
 }
