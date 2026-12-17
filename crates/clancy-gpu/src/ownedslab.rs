@@ -626,8 +626,10 @@ impl Tag {
             let mut tag = unsafe { Box::from_raw(this.cast::<Tag>()) };
             if let Some(slot) = tag.slot.take() {
                 // Freed once the submissions running now have finished: a
-                // list of theirs may still use the bytes.
-                crate::host::retire(Freed(Some(slot)));
+                // list of theirs may still use the bytes (and, with the hold
+                // of heaps, once every list live now has run).
+                let bytes = slot.bytes;
+                crate::host::retire_as(crate::host::Retiring::CopyHeap, bytes, Freed(Some(slot)));
             }
         }
         left

@@ -1235,23 +1235,114 @@ fn retire_at() -> Option<u64> {
 /// What [`retire`] let go while a list made live at or before its stamp
 /// (`crate::descriptor::stage::list_watermark`) had not run yet: such a list
 /// may name it and be submitted later, out of the order of submissions. Moved
-/// to [`RETIRED`] by [`bury`] once no such list is live.
-static RETIRED_LISTS: Mutex<std::collections::VecDeque<(u64, Retired)>> =
+/// to [`RETIRED`] by [`bury`] once no such list is live. With each, the bytes
+/// it was counted at ([`HELD_FOR_LISTS`]).
+static RETIRED_LISTS: Mutex<std::collections::VecDeque<(u64, u64, Retired)>> =
     Mutex::new(std::collections::VecDeque::new());
+
+/// What [`retire_as`] lets go of, for the hold of heaps
+/// ([`crate::perf_flags::retire_hold_heaps`]): the kinds whose early release
+/// the removal dumps named (page faults inside a freed heap of placed
+/// textures, a heap of small host copies, ray tracing's prebuilt structures
+/// and structure memory) wait for every list live then to have run; the
+/// rest only for the submissions running, as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Retiring {
+    /// Anything else: upload memory, a list's own objects, readback buffers,
+    /// descriptor heaps, a slot's kept view.
+    Other,
+    /// A title texture's host copy (and a depth texture's twin), placed in
+    /// the layer's heaps of textures (`crate::texheap`) where it fits there,
+    /// and a texture object's texture (`crate::texevents`).
+    PlacedTexture,
+    /// A heap of the title's alias pool (`crate::poolheap`), its textures and
+    /// buffers placed in it.
+    PlacedHeap,
+    /// A host copy of title memory (`crate::shadow`; the small ones packed in
+    /// shared heaps, `crate::copyheaps`) or a range of a heap of owned copies
+    /// (`crate::ownedslab`).
+    CopyHeap,
+    /// Ray tracing: a block of structure memory (a piece of a heap of placed
+    /// buffers, or a reserved buffer and its pieces), a heap slot's view of a
+    /// top level, what a top level held before a build over it.
+    RtStructure,
+    /// Ray tracing: a slab of prebuilt structures.
+    RtPrebuilt,
+}
+
+impl Retiring {
+    /// Whether the hold of heaps holds this kind.
+    pub(crate) const fn held_by_heaps_hold(self) -> bool {
+        !matches!(self, Retiring::Other)
+    }
+}
+
+/// Whether an object of `kind` waits for every list live now: with the
+/// whole hold (`CLANCY_RETIRE_HOLD`, `all`) every kind does, with the hold
+/// of heaps (`heaps`) only the kinds it names.
+fn waits_for_lists(kind: Retiring, all: bool, heaps: bool) -> bool {
+    all || (heaps && kind.held_by_heaps_hold())
+}
+
+/// What waits in [`RETIRED_LISTS`] now: objects and the bytes they were
+/// counted at (an object a list or a slot holds as well counts its bytes
+/// all the same, so this is what is held longer at most); the most bytes
+/// ever; and since the start, objects and bytes that waited there. For the
+/// card memory summary ([`held_for_lists`]).
+static HELD_FOR_LISTS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+const HELD_N: usize = 0;
+const HELD_BYTES: usize = 1;
+const HELD_PEAK: usize = 2;
+const HELD_TOTAL_N: usize = 3;
+const HELD_TOTAL_BYTES: usize = 4;
+
+/// Bytes waiting for lists past which a warning is said, once: a list the
+/// title keeps live holds back every held object let go after it.
+const HELD_WARN_BYTES: u64 = 512 << 20;
+
+/// [`HELD_FOR_LISTS`]: objects and bytes waiting for live lists now, the
+/// most bytes ever, and objects and bytes that waited since the start.
+pub(crate) fn held_for_lists() -> [u64; 5] {
+    std::array::from_fn(|i| HELD_FOR_LISTS[i].load(Ordering::Relaxed))
+}
 
 /// Drops `object` once every list that may name it has run: every list
 /// live now ([`RETIRED_LISTS`]), then every submission running then; with
 /// none running, once the next one has (`CLANCY_RETIRE_HOLD=1`). By default,
 /// once the submissions running now have finished, at once if none is.
 pub(crate) fn retire<T: 'static>(object: T) {
-    if crate::perf_flags::retire_hold() {
+    retire_as(Retiring::Other, 0, object);
+}
+
+/// [`retire`] for an object of `kind`, counted at `bytes` while it waits for
+/// live lists: one of the kinds of the hold of heaps
+/// ([`crate::perf_flags::retire_hold_heaps`], on AMD cards by default) waits
+/// for every list live now, as every kind does with `CLANCY_RETIRE_HOLD=1`.
+pub(crate) fn retire_as<T: 'static>(kind: Retiring, bytes: u64, object: T) {
+    let heaps = kind.held_by_heaps_hold() && crate::perf_flags::retire_hold_heaps();
+    if waits_for_lists(kind, crate::perf_flags::retire_hold(), heaps) {
         let (stamp, oldest) = crate::descriptor::stage::list_watermark();
         if oldest <= stamp {
             RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
+            HELD_FOR_LISTS[HELD_N].fetch_add(1, Ordering::Relaxed);
+            HELD_FOR_LISTS[HELD_TOTAL_N].fetch_add(1, Ordering::Relaxed);
+            if bytes != 0 {
+                HELD_FOR_LISTS[HELD_TOTAL_BYTES].fetch_add(bytes, Ordering::Relaxed);
+                let now = HELD_FOR_LISTS[HELD_BYTES].fetch_add(bytes, Ordering::Relaxed) + bytes;
+                let before = HELD_FOR_LISTS[HELD_PEAK].fetch_max(now, Ordering::Relaxed);
+                if now > HELD_WARN_BYTES && before <= HELD_WARN_BYTES {
+                    tracing::warn!(
+                        held_mb = now >> 20,
+                        objects = HELD_FOR_LISTS[HELD_N].load(Ordering::Relaxed),
+                        "objects let go wait for a list live long ago: card memory held longer \
+                         (CLANCY_RETIRE_HOLD_HEAPS=0 frees them sooner)"
+                    );
+                }
+            }
             RETIRED_LISTS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .push_back((stamp, Retired(Box::new(object))));
+                .push_back((stamp, bytes, Retired(Box::new(object))));
             return;
         }
     }
@@ -1371,10 +1462,17 @@ fn bury(finished: u64) {
             // this read carries a stamp at or above a list live then.
             let (_, oldest) = crate::descriptor::stage::list_watermark();
             let at = retire_at().unwrap_or(STARTED.load(Ordering::Acquire) + 1);
-            while lists.front().is_some_and(|(stamp, _)| *stamp < oldest) {
-                if let Some((_, object)) = lists.pop_front() {
+            let (mut n, mut bytes) = (0u64, 0u64);
+            while lists.front().is_some_and(|(stamp, ..)| *stamp < oldest) {
+                if let Some((_, b, object)) = lists.pop_front() {
+                    n += 1;
+                    bytes += b;
                     promoted.push((at, object));
                 }
+            }
+            if n != 0 {
+                HELD_FOR_LISTS[HELD_N].fetch_sub(n, Ordering::Relaxed);
+                HELD_FOR_LISTS[HELD_BYTES].fetch_sub(bytes, Ordering::Relaxed);
             }
             // (A list that stays live holds back everything let go after
             // it: said once.)
@@ -1383,7 +1481,7 @@ fn bury(finished: u64) {
                 ONCE.call_once(|| {
                     tracing::warn!(
                         waiting = lists.len(),
-                        "retired objects wait for a list made live long ago (unset CLANCY_RETIRE_HOLD frees them sooner)"
+                        "retired objects wait for a list made live long ago (unset CLANCY_RETIRE_HOLD, or CLANCY_RETIRE_HOLD_HEAPS=0, frees them sooner)"
                     )
                 });
             }
@@ -21314,6 +21412,31 @@ mod retired_lock_order_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
+    /// The hold of heaps holds the heaps' kinds and nothing else; the whole
+    /// hold holds every kind; with neither, nothing waits for live lists.
+    #[test]
+    fn the_hold_of_heaps_holds_only_its_kinds() {
+        use super::{Retiring, waits_for_lists};
+        let heaps = [
+            Retiring::PlacedTexture,
+            Retiring::PlacedHeap,
+            Retiring::CopyHeap,
+            Retiring::RtStructure,
+            Retiring::RtPrebuilt,
+        ];
+        for kind in heaps {
+            assert!(kind.held_by_heaps_hold(), "{kind:?}");
+            assert!(waits_for_lists(kind, false, true), "{kind:?}");
+            assert!(waits_for_lists(kind, true, false), "{kind:?}");
+            assert!(!waits_for_lists(kind, false, false), "{kind:?}");
+        }
+        assert!(!Retiring::Other.held_by_heaps_hold());
+        assert!(!waits_for_lists(Retiring::Other, false, true));
+        assert!(waits_for_lists(Retiring::Other, true, false));
+        assert!(waits_for_lists(Retiring::Other, true, true));
+        assert!(!waits_for_lists(Retiring::Other, false, false));
+    }
+
     /// The memory line (`retired_waiting`, on the frame thread) and `bury`
     /// (on the submitting and the landing threads) both take `RETIRED` and
     /// `RETIRED_LISTS`: with one taken inside the other in opposite orders,
@@ -21337,7 +21460,7 @@ mod retired_lock_order_tests {
                 RETIRED_LISTS
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .push_back((0, Retired(Box::new(0u8))));
+                    .push_back((0, 0, Retired(Box::new(0u8))));
                 bury(u64::MAX);
             }
             stop.store(true, Ordering::Relaxed);
@@ -21366,7 +21489,7 @@ mod retired_lock_order_tests {
         for (i, c) in counts.iter().enumerate() {
             let object = Counted(c.clone());
             match i % 4 {
-                0 => RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push_back((0, Retired(Box::new(object)))),
+                0 => RETIRED_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push_back((0, 0, Retired(Box::new(object)))),
                 1 => RETIRED.lock().unwrap_or_else(|e| e.into_inner()).push((i as u64, Retired(Box::new(object)))),
                 2 => RETIRED_RELEASE.lock().unwrap_or_else(|e| e.into_inner()).push((i as u64, 0, Box::new(object))),
                 _ => retire(object),

@@ -761,6 +761,9 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         .collect::<Vec<_>>()
         .join(", ");
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
+    // What waits for live lists before it goes (`crate::host::retire_as`, the hold of heaps):
+    // objects and bytes now, the most bytes ever, bytes that waited since the start.
+    let [held, held_bytes, held_peak, _, held_total] = crate::host::held_for_lists();
     tracing::info!(
         pools = %pools,
         free_in_layer_heaps_mb = free,
@@ -781,6 +784,10 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64) {
         // (Each host pipeline's code lies in the card's memory in no pool:
         // what the driver holds grows with them.)
         pipelines = { let [made, loaded, ..] = crate::pipeline::host_counts(); made + loaded },
+        held_for_lists = held,
+        held_for_lists_mb = mb(held_bytes),
+        held_for_lists_peak_mb = mb(held_peak),
+        held_for_lists_total_mb = mb(held_total),
         "card memory summary"
     );
 }
