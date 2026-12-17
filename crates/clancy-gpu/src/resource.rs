@@ -2716,6 +2716,9 @@ fn host_texture(
             Some((t, casts.into_boxed_slice(), pool_token.filter(|_| pooled.get())))
         }
         made => {
+            if let Err(e) = &made {
+                crate::host::note_out_of_memory(e, "a host texture");
+            }
             tracing::warn!(error = ?made.err(), desc = ?d, layout = state, "no host texture");
             None
         }

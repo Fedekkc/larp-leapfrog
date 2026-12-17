@@ -2325,6 +2325,9 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         if let Err(e) = removed_reason(&host.device) {
             removed = true;
             text.push_str(&format!("; device removed: {e}"));
+            if let Some(kind) = removal_kind(e.code()) {
+                text.push_str(&format!(" [{kind}]"));
+            }
             // A copy/upload/view thread can discover the removal before a
             // submitting thread does. Collect DRED here too, or that first
             // failure loses the fault address and command-list breadcrumbs.
@@ -2380,6 +2383,32 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         Some(report) => report(&text),
         None => std::process::abort(),
     }
+}
+
+/// The removal reason by name, with what it means, for the failure text.
+/// Windows' own text for DEVICE_RESET says another application sent invalid
+/// commands, which reads as if something else on the PC were to blame (#1216);
+/// the name lets the reports be grouped by reason.
+fn removal_kind(code: windows::core::HRESULT) -> Option<&'static str> {
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    };
+    Some(match code {
+        c if c == DXGI_ERROR_DEVICE_HUNG => "DEVICE_HUNG: the card stopped on a command or faulted and was reset",
+        c if c == DXGI_ERROR_DEVICE_RESET => "DEVICE_RESET: the driver or Windows reset the card after a bad command",
+        c if c == DXGI_ERROR_DRIVER_INTERNAL_ERROR => "DRIVER_INTERNAL_ERROR: the card's driver failed",
+        c if c == DXGI_ERROR_DEVICE_REMOVED => "DEVICE_REMOVED: the card was taken away (driver update, restart or unplugged)",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn removal_kinds_are_named() {
+    use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_RESET};
+    assert!(removal_kind(DXGI_ERROR_DEVICE_HUNG).is_some_and(|k| k.starts_with("DEVICE_HUNG:")));
+    assert!(removal_kind(DXGI_ERROR_DEVICE_RESET).is_some_and(|k| k.starts_with("DEVICE_RESET:")));
+    assert!(removal_kind(windows::Win32::Foundation::E_FAIL).is_none());
 }
 
 /// Whether the failure text already includes a DRED report from a submission path.
@@ -2441,6 +2470,7 @@ pub(crate) fn creation_lost(e: &windows::core::Error, what: &str) -> bool {
     if lost() {
         return true;
     }
+    note_out_of_memory(e, what);
     let removed = || host_if_initialized().map_or(Ok(()), |host| removed_reason(&host.device));
     if !loss_of(e, removed) {
         return false;
@@ -2459,6 +2489,31 @@ pub(crate) fn creation_lost(e: &windows::core::Error, what: &str) -> bool {
         }
     }
     true
+}
+
+/// Says once per run, at the first creation refused with `E_OUTOFMEMORY`,
+/// what `what` was and how much of the card's own memory and of the PC's
+/// memory shared with it the system counted for this process right then.
+/// A burst of such refusals for objects of 256 bytes, with the card at 9.8 of
+/// 15.2 GB and 98 GB of commit left, came 5 s before a DEVICE_RESET (#1216):
+/// the numbers at the first refusal tell a real shortage from a driver that
+/// refuses with room left.
+pub(crate) fn note_out_of_memory(e: &windows::core::Error, what: &str) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if e.code() != windows::Win32::Foundation::E_OUTOFMEMORY || SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    match host_if_initialized().and_then(Host::video_memory_groups) {
+        Some([own, shared]) => tracing::error!(
+            "first creation refused for want of memory: {what}; the card's own memory: in use {} of a {} MB budget; \
+             the PC's memory shared with the card: in use {} of a {} MB budget",
+            own[1] >> 20,
+            own[0] >> 20,
+            shared[1] >> 20,
+            shared[0] >> 20
+        ),
+        None => tracing::error!("first creation refused for want of memory: {what}; the system gave no memory counts"),
+    }
 }
 
 /// The flights in [`LINE`] and their lists, if the line is free: a
@@ -19068,6 +19123,7 @@ impl Host {
                 data.cast(),
             )),
             Err(e) => {
+                note_out_of_memory(&e, "a shared buffer");
                 tracing::warn!(error = %e, size, "host buffers: no shared buffer");
                 None
             }
@@ -19213,6 +19269,7 @@ impl Host {
                 data.cast(),
             )),
             Err(e) => {
+                note_out_of_memory(&e, "a buffer in the card's memory that the CPU maps");
                 tracing::warn!(error = %e, size, "host buffers: no buffer in the card's memory that the CPU maps");
                 None
             }
