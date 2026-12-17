@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 111] = [
+const RUNTIME_ONLY: [&str; 112] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -268,6 +268,9 @@ const RUNTIME_ONLY: [&str; 111] = [
     // its views (`crate::host`): which heap is bound, not how a pipeline is
     // made.
     "CLANCY_PLANE_MAIN_HEAP",
+    // Whether physical pages' sections are committed whole or as they are
+    // mapped (`clancy_hle` xmem): host memory, not how a pipeline is made.
+    "CLANCY_XMEM_LAZY_COMMIT",
     // How many resets a command allocator is kept for under Wine
     // (`crate::allocators`): host memory use, not how a pipeline is made.
     "CLANCY_ALLOCATOR_RESETS",

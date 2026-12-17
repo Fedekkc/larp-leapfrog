@@ -1139,6 +1139,30 @@ fn physical() -> MutexGuard<'static, Physical> {
     PHYSICAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `CLANCY_XMEM_LAZY_COMMIT` (off; `1` turns it on): every section of
+/// physical pages but the alias pool's is made reserved, its pages
+/// committed as they are mapped (`commit`), as one is today when Windows
+/// refuses to commit it whole. Windows charges a section committed whole
+/// to the commit limit at once (the title asks for 6.1 GiB at a time), pages
+/// the title never maps among them. Read once.
+fn lazy_commit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on("CLANCY_XMEM_LAZY_COMMIT");
+        if on {
+            tracing::info!("physical pages: sections reserved, their pages committed as they are mapped (CLANCY_XMEM_LAZY_COMMIT)");
+        }
+        on
+    })
+}
+
+/// Whether a section of physical pages is made reserved, its pages
+/// committed as they are mapped: the alias pool's always, the others with
+/// [`lazy_commit`].
+fn reserved_section(pool: bool, lazy: bool) -> bool {
+    pool || lazy
+}
+
 /// `count` is in and out (pages wanted, pages given); all or nothing here.
 pub extern "system" fn XMemAllocatePhysicalPages(
     flags: u64,
@@ -1158,7 +1182,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     // charged to the commit limit at once, and the title asks for 6.1 GiB
     // at a time, which a busy host may not have (errors 1450, 1455): then a
     // reserved section, its pages committed when first mapped or written
-    // (`commit`).
+    // (`commit`), as every one is with `CLANCY_XMEM_LAZY_COMMIT`.
     let make = |kind| {
         // SAFETY: plain section creation.
         unsafe {
@@ -1173,9 +1197,10 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         }
     };
     let pool = n == ALIAS_POOL_PAGES.load(std::sync::atomic::Ordering::Relaxed);
-    let mut handle = if pool { make(SEC_RESERVE) } else { make(SEC_COMMIT) };
-    let whole = !pool && !handle.is_null();
-    if !whole && !pool {
+    let reserved = reserved_section(pool, lazy_commit());
+    let mut handle = if reserved { make(SEC_RESERVE) } else { make(SEC_COMMIT) };
+    let whole = !reserved && !handle.is_null();
+    if !whole && !reserved {
         let error = std::io::Error::last_os_error();
         tracing::warn!(
             n,
@@ -2017,6 +2042,15 @@ pub(crate) fn release_module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The alias pool's section is always reserved; the others only with the switch.
+    #[test]
+    fn sections_reserved_with_lazy_commit() {
+        assert!(reserved_section(true, false));
+        assert!(reserved_section(true, true));
+        assert!(!reserved_section(false, false));
+        assert!(reserved_section(false, true));
+    }
 
     /// Serializes the tests that snapshot and mutate the global
     /// `HEAP_BYTES` counter: unit tests run in parallel, so without this
