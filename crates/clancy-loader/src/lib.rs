@@ -55,6 +55,7 @@ macro_rules! eprint {
 
 mod console_insn;
 mod crash;
+mod crashdump;
 mod detour;
 mod hooks;
 pub mod prepare;

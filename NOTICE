@@ -288,6 +288,10 @@ code came from:
   default of CLANCY_TITLE_PRIORITY_CAP (dd4a19d, 31e1334, as in his 7c7c12c),
   and the A/B of 1.9.2 against 1.9.3 on an RTX 5080; in 1.9.4, CLAMP_HDR
   (his commit, by its author line) and the NVIDIA checks of each change.
+- An idea read in VIctory Bogdy (https://git.gtahub.st/ByBogdy/victory-bogdy,
+  by ByBogdy), GPL-3.0-or-later, written anew here in 1.9.6, no code taken: a
+  small crash dump beside the crash log (crates/clancy-loader/src/crashdump.rs,
+  CLANCY_CRASH_MINIDUMP).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 

@@ -36,7 +36,9 @@ static LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new()
 /// Also appends every unhandled-exception report and panic to `file`, so a
 /// crash can be read after the console is gone.
 pub fn log_crashes_to(file: std::path::PathBuf) {
+    let dump = file.with_file_name("crash.dmp");
     if LOG.set(file).is_ok() {
+        crate::crashdump::prepare(&dump);
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             print(info);
@@ -722,7 +724,32 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
         let said = title_output();
         eprint!("{said}");
         text.push_str(&said);
+        if let Some(card) = card_line() {
+            eprintln!("{card}");
+            text.push_str(&card);
+            text.push('\n');
+        }
         append_to_log(&text);
+        if let Some(file) = LOG.get() {
+            // SAFETY: forwarded from the caller.
+            unsafe { crate::crashdump::dump(info, &file.with_file_name("crash.dmp")) };
+        }
+    }
+}
+
+/// The card the run is on (its name, driver and memory, said at start)
+/// and the last look at its memory's budget and use, as one report line;
+/// `None` when neither is known. Never waits: another thread may hold them.
+fn card_line() -> Option<String> {
+    card_line_of(clancy_core::runinfo::get("gpu"), clancy_core::runinfo::get("card memory"))
+}
+
+fn card_line_of(gpu: Option<String>, memory: Option<String>) -> Option<String> {
+    match (gpu, memory) {
+        (None, None) => None,
+        (Some(gpu), None) => Some(format!("  card: {gpu}")),
+        (None, Some(memory)) => Some(format!("  card: {memory}")),
+        (Some(gpu), Some(memory)) => Some(format!("  card: {gpu}; last look: {memory}")),
     }
 }
 
@@ -1087,6 +1114,17 @@ fn memory_at(address: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_card_line_has_what_is_known_of_the_card() {
+        assert_eq!(card_line_of(None, None), None);
+        assert_eq!(card_line_of(Some("RX 7800 XT, driver 1.2.3.4".into()), None).as_deref(), Some("  card: RX 7800 XT, driver 1.2.3.4"));
+        assert_eq!(
+            card_line_of(Some("RX 7800 XT".into()), Some("card memory: 9 of 15 GB".into())).as_deref(),
+            Some("  card: RX 7800 XT; last look: card memory: 9 of 15 GB")
+        );
+        assert_eq!(card_line_of(None, Some("card memory".into())).as_deref(), Some("  card: card memory"));
+    }
 
     #[test]
     fn a_breakpoint_names_the_fault_from_the_last_ten_seconds_only() {

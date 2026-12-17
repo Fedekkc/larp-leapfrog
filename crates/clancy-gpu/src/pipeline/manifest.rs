@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 108] = [
+const RUNTIME_ONLY: [&str; 109] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -269,6 +269,10 @@ const RUNTIME_ONLY: [&str; 108] = [
     // A test that removes the host device after some seconds
     // (`crate::host`): no pipeline changes.
     "CLANCY_TEST_REMOVE_DEVICE",
+    // Whether a crash writes a small dump beside the crash log
+    // (`clancy-loader` `crashdump`): after the run, not how a pipeline is
+    // made.
+    "CLANCY_CRASH_MINIDUMP",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
