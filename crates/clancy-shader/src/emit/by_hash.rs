@@ -398,6 +398,18 @@ const BOUNDED_SCALAR_READS: &[u64] = include!("by_hash/bounded_scalar_reads.rs")
 /// what reading the texel before them breaks.
 const ROUNDED_POINT_SAMPLES: &[u64] = include!("by_hash/rounded_point_samples.rs");
 
+/// Programs whose texture size queries keep the texture's own heap handle on an AMD host
+/// (`Lower::size_view_handle`), as on every other host. AMD's shader compiler crashes making
+/// their pipelines when the size query takes a handle of its own, which every other program
+/// gets there; with the shared handle their pipelines are made. The four ray-traced resolves
+/// of the characters' heads (ped_standard_head and ped_standard_lod_head), each in two builds.
+const SHARED_TEXTURE_SIZES: &[u64] = &[
+    0xa1266cc7391ae0d6, // ped_standard_head:CS_RaytracingResolve_b1139868
+    0xa73284b60aa303ed, // ped_standard_head:CS_RaytracingResolve_ae7b7f3c
+    0x203f78efece5bbdf, // ped_standard_lod_head:CS_RaytracingResolve_b1139868
+    0x4e69dc8770bf27fc, // ped_standard_lod_head:CS_RaytracingResolve_ae7b7f3c
+];
+
 /// The shadow programs that read and write the packed tile list and flags (an `R32_UINT` buffer)
 /// through the typed view of table 0 dword 480 (user data 4): the tile classifiers, the raster
 /// classifiers and the tiled distant-shadow traces. Their typed accesses there are unsigned
@@ -464,6 +476,8 @@ pub(super) struct Lowering {
     pub bounded_scalar_reads: bool,
     /// [`ROUNDED_POINT_SAMPLES`].
     pub rounded_points: bool,
+    /// [`SHARED_TEXTURE_SIZES`].
+    pub shared_texture_sizes: bool,
     /// Table view containing a scalar unsigned UAV: user-data index and table dword.
     pub uint_buffer: Option<(u8, u32)>,
     /// Table view of a scalar unsigned SRV read through a typed load: user-data index and table
@@ -513,6 +527,7 @@ fn lowering_with(h: u64, uint: bool) -> Lowering {
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
         rounded_points: ROUNDED_POINT_SAMPLES.contains(&h),
+        shared_texture_sizes: SHARED_TEXTURE_SIZES.contains(&h),
         // The shadow programs access packed tile flags (and the cascades' view) through R32_UINT.
         uint_buffer: tile_lists.then_some((4, 480)),
         uint_srv: cascades.then_some((4, 40)),
@@ -574,6 +589,7 @@ thread_local! {
             exchanged_adds: false,
             bounded_scalar_reads: false,
             rounded_points: false,
+            shared_texture_sizes: false,
             uint_buffer: None,
             uint_srv: None,
         }) };
@@ -1020,7 +1036,7 @@ fn rules_digest_with_scoped(
     if l != Lowering::default() {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
-            bounded_scalar_reads, rounded_points, uint_buffer, uint_srv,
+            bounded_scalar_reads, rounded_points, shared_texture_sizes, uint_buffer, uint_srv,
         } = l;
         push_tag!(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -1052,6 +1068,9 @@ fn rules_digest_with_scoped(
             f.u64(11);
             f.u64(u64::from(user_data));
             f.u32(dword);
+        }
+        if shared_texture_sizes {
+            f.u64(12);
         }
         any = true;
     }
@@ -1193,9 +1212,20 @@ mod tests {
         assert!(!lowering_of(0).rounded_points);
     }
 
+    /// The four head resolves keep the texture's handle for their size queries, and only they.
+    #[test]
+    fn shared_texture_sizes_are_the_head_resolves() {
+        assert_eq!(SHARED_TEXTURE_SIZES.len(), 4);
+        for &h in SHARED_TEXTURE_SIZES {
+            assert!(lowering_of(h).shared_texture_sizes, "{h:016x}");
+        }
+        assert!(!lowering_of(0x3f1c_61d9_54b4_6f31).shared_texture_sizes);
+        assert!(!lowering_of(0).shared_texture_sizes);
+    }
+
     #[test]
     fn tables_name_each_program_once() {
-        let tables: [(&str, Vec<u64>); 14] = [
+        let tables: [(&str, Vec<u64>); 15] = [
             ("TABLE", TABLE.iter().map(|e| e.0).collect()),
             ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
             ("OWN_BARRIERS", OWN_BARRIERS.iter().map(|e| e.0).collect()),
@@ -1210,6 +1240,7 @@ mod tests {
             ("BOUNDED_SCALAR_READS", BOUNDED_SCALAR_READS.to_vec()),
             ("ROUNDED_POINT_SAMPLES", ROUNDED_POINT_SAMPLES.to_vec()),
             ("STRIPPED_GONE", STRIPPED_GONE.to_vec()),
+            ("SHARED_TEXTURE_SIZES", SHARED_TEXTURE_SIZES.to_vec()),
         ];
         for (name, table) in tables {
             let mut seen = std::collections::HashSet::new();
@@ -1606,6 +1637,7 @@ mod tests {
             .chain(ORDERED_VIEWS.iter().copied())
             .chain(EXCHANGED_ADDS.iter().copied())
             .chain(ROUNDED_POINT_SAMPLES.iter().copied())
+            .chain(SHARED_TEXTURE_SIZES.iter().copied())
             .chain(STRIPPED_GONE.iter().copied())
             .chain([0x9991e29feaa26e3e, 0x67353810417f6c19, 0x4e9b58cc637d9272])
             .chain(super::super::sites::table_hashes())
