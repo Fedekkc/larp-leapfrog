@@ -157,19 +157,21 @@ unsafe impl std::alloc::GlobalAlloc for Heap {
     #[inline]
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         // SAFETY: as the caller's.
-        unsafe { if system_heap() { std::alloc::System.alloc(layout) } else { mimalloc::MiMalloc.alloc(layout) } }
+        let at = unsafe { if system_heap() { std::alloc::System.alloc(layout) } else { mimalloc::MiMalloc.alloc(layout) } };
+        refused_if_null(at, layout.size())
     }
 
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
         // SAFETY: as the caller's.
-        unsafe {
+        let at = unsafe {
             if system_heap() {
                 std::alloc::System.alloc_zeroed(layout)
             } else {
                 mimalloc::MiMalloc.alloc_zeroed(layout)
             }
-        }
+        };
+        refused_if_null(at, layout.size())
     }
 
     #[inline]
@@ -187,14 +189,32 @@ unsafe impl std::alloc::GlobalAlloc for Heap {
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
         // SAFETY: as the caller's; given by the same allocator.
-        unsafe {
+        let at = unsafe {
             if system_heap() {
                 std::alloc::System.realloc(ptr, layout, new_size)
             } else {
                 mimalloc::MiMalloc.realloc(ptr, layout, new_size)
             }
-        }
+        };
+        refused_if_null(at, new_size)
     }
+}
+
+/// `at`, after saying in the crash log, where it is null, that the allocator refused `size`
+/// bytes (`clancy_loader::log_out_of_memory`, once per process; it allocates nothing): the
+/// standard library ends the process right after, and the end is no exception any filter sees.
+#[inline(always)]
+fn refused_if_null(at: *mut u8, size: usize) -> *mut u8 {
+    if at.is_null() {
+        refused(size);
+    }
+    at
+}
+
+#[cold]
+#[inline(never)]
+fn refused(size: usize) {
+    clancy_loader::log_out_of_memory(size);
 }
 
 #[cfg(test)]

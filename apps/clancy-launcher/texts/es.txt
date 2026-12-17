@@ -139,6 +139,7 @@ hero_driver = Driver
 hero_missing = Falta algo para jugar
 hero_ready = Listo para jugar
 hero_sub = Clancy {0}  ·  capa de compatibilidad Xbox Series para Windows
+hint_commit_limit = Qué probar: el PC se quedó sin memoria: se alcanzó el límite de confirmación de Windows (RAM y archivo de paginación juntos). Amplía el archivo de paginación (deja que Windows administre su tamaño, en una unidad con espacio libre, o pon al menos 16 GB) y cierra otros programas, como navegadores, antes de jugar.
 hint_device_removed = Qué probar: la tarjeta gráfica se detuvo (device removed). Prueba PC débil en Gráficos o las texturas un nivel más bajo, y actualiza el controlador de vídeo. Alargar el tiempo límite de la GPU no ayuda aquí: solo cambia el cierre por 30 s de imagen congelada, así que deja el valor de Windows en Soporte.
 hint_drive_gone = Qué probar: el disco donde está el juego dejó de responder durante la partida. Revisa el cable o el puerto USB y el estado del disco, o mueve el juego a otro disco.
 hint_game_file = Qué probar: no se pudo leer un archivo del juego porque está dañado. Restaura los archivos del juego desde una copia completa. Si vuelve a pasar con archivos buenos, prueba la memoria RAM del PC.

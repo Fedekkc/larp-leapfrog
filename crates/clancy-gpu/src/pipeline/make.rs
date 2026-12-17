@@ -1121,7 +1121,12 @@ impl SystemCommit {
     /// The commit left: under today's limit, and what the page files can
     /// still grow by (`CLANCY_COMMIT_GROWTH`, `crate::pagefile`).
     pub(crate) fn headroom(&self) -> u64 {
-        self.limit.saturating_sub(self.used).saturating_add(self.growth)
+        self.left_now().saturating_add(self.growth)
+    }
+
+    /// The commit left under today's limit alone, whatever the page files may grow by.
+    pub(crate) fn left_now(&self) -> u64 {
+        self.limit.saturating_sub(self.used)
     }
 
     fn report(&self, threshold: u64, phase: &str) {

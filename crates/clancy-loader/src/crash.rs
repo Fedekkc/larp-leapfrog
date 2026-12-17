@@ -36,7 +36,9 @@ static LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new()
 /// Also appends every unhandled-exception report and panic to `file`, so a
 /// crash can be read after the console is gone.
 pub fn log_crashes_to(file: std::path::PathBuf) {
+    use std::os::windows::ffi::OsStrExt;
     let dump = file.with_file_name("crash.dmp");
+    let _ = LOG_WIDE.set(file.as_os_str().encode_wide().chain([0]).collect());
     if LOG.set(file).is_ok() {
         crate::crashdump::prepare(&dump);
         let print = std::panic::take_hook();
@@ -60,6 +62,186 @@ pub fn log_crash(text: &str) {
 {}", title_output());
     eprint!("{text}");
     append_to_log(&text);
+}
+
+/// [`LOG`] as a NUL-terminated wide path, made with it: [`log_out_of_memory`] opens the file
+/// without allocating.
+static LOG_WIDE: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+
+/// Says, once per process, that the allocator refused `size` bytes: in the crash log and on the
+/// error output, with Windows' commit (in use, limit) and this process's private bytes. The
+/// standard library ends the process right after a refused allocation (a fast fail no exception
+/// filter sees), so without this nothing reaches the crash log (#1203: the page file was full,
+/// `os error 1455`). Allocates nothing: it runs where the allocator just failed.
+pub fn log_out_of_memory(size: usize) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_ALWAYS,
+    };
+    use windows_sys::Win32::Storage::FileSystem::WriteFile;
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let figures = commit_figures();
+    // A few callers live through a refusal (a large reservation, a resource
+    // the title is told it cannot have); say only the refusals that end the
+    // run: a small one, or any one at the commit limit.
+    if !said_as_fatal(size, figures) || SAID.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let mut buf = [0u8; 512];
+    let mut out = Fixed { buf: &mut buf, len: 0 };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let _ = writeln!(out, "unix time {now}, process {}, build {}", std::process::id(), build_name());
+    let head = out.len;
+    let _ = out_of_memory_line(&mut out, size, figures);
+    let _ = writeln!(out);
+    let (len, line) = (out.len, head);
+    let write = |handle, bytes: &[u8]| {
+        let mut written = 0u32;
+        // SAFETY: an open handle and a buffer of the length given.
+        unsafe { WriteFile(handle, bytes.as_ptr(), bytes.len() as u32, &mut written, null_mut()) };
+    };
+    // SAFETY: the process's own error output handle, written to only.
+    let err = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    if !err.is_null() && err != INVALID_HANDLE_VALUE {
+        write(err, &buf[line..len]);
+    }
+    let Some(path) = LOG_WIDE.get() else { return };
+    // SAFETY: a NUL-terminated path; the handle is closed below.
+    let file = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            null_mut(),
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            null_mut(),
+        )
+    };
+    if file != INVALID_HANDLE_VALUE {
+        write(file, &buf[..len]);
+        // SAFETY: the handle opened above.
+        unsafe { CloseHandle(file) };
+    }
+}
+
+use std::fmt::Write as _;
+
+/// A writer into a fixed buffer that drops what does not fit.
+struct Fixed<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl std::fmt::Write for Fixed<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let n = s.len().min(self.buf.len() - self.len);
+        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
+/// Windows' commit in use and its limit (the PC's memory and the page files as they are now),
+/// and this process's private bytes; asked without allocating.
+fn commit_figures() -> Option<(u64, u64, u64)> {
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: plain data the call fills in.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized, writable MEMORYSTATUSEX.
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 || m.ullTotalPageFile == 0 {
+        return None;
+    }
+    // SAFETY: plain data the call fills in.
+    let mut p: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
+    p.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    // SAFETY: the process's own pseudo handle and a sized, writable structure.
+    let private = if unsafe {
+        K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut p).cast::<PROCESS_MEMORY_COUNTERS>(), p.cb)
+    } != 0
+    {
+        p.PrivateUsage as u64
+    } else {
+        0
+    };
+    Some((m.ullTotalPageFile.saturating_sub(m.ullAvailPageFile), m.ullTotalPageFile, private))
+}
+
+/// The crash line of a refused allocation of `size` bytes, given the commit `(in use, limit,
+/// this process)` in bytes. It says the commit limit was reached where less than the request and
+/// 1 GiB were left under it (the launcher's hint to enlarge the page file goes by those words).
+/// Whether a refused allocation is one the run does not live through: under
+/// 1 MiB, or with the commit limit within the request plus 1 GiB.
+fn said_as_fatal(size: usize, figures: Option<(u64, u64, u64)>) -> bool {
+    size < (1 << 20) || figures.is_none_or(|(used, limit, _)| at_commit_limit(size, used, limit))
+}
+
+fn at_commit_limit(size: usize, used: u64, limit: u64) -> bool {
+    limit.saturating_sub(used) < (size as u64).saturating_add(1 << 30)
+}
+
+fn out_of_memory_line(out: &mut impl std::fmt::Write, size: usize, figures: Option<(u64, u64, u64)>) -> std::fmt::Result {
+    write!(out, "clancy: out of memory: an allocation of {size} bytes was refused")?;
+    let Some((used, limit, private)) = figures else { return Ok(()) };
+    let mb = |b: u64| b >> 20;
+    if at_commit_limit(size, used, limit) {
+        write!(out, "; the PC's commit limit was reached")?;
+    }
+    write!(
+        out,
+        " (commit in use {} MB of a limit of {} MB, RAM and page file together; this process {} MB)",
+        mb(used),
+        mb(limit),
+        mb(private)
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn a_refused_allocation_names_the_commit() {
+    let line = |size, figures| {
+        let mut s = String::new();
+        out_of_memory_line(&mut s, size, figures).unwrap();
+        s
+    };
+    // #1203: 16 GB of RAM, a limit of 23960 MB reached, the process at 9693 MB.
+    let full = line(116_736, Some((23_900 << 20, 23_960 << 20, 9_693 << 20)));
+    assert_eq!(
+        full,
+        "clancy: out of memory: an allocation of 116736 bytes was refused; the PC's commit limit was reached \
+         (commit in use 23900 MB of a limit of 23960 MB, RAM and page file together; this process 9693 MB)"
+    );
+    let room = line(64 << 30, Some((10_000 << 20, 98_000 << 20, 9_000 << 20)));
+    assert!(room.starts_with("clancy: out of memory: an allocation of 68719476736 bytes was refused (commit in use 10000 MB"), "{room}");
+    assert_eq!(line(10, None), "clancy: out of memory: an allocation of 10 bytes was refused");
+    // What does not fit the buffer is dropped, not an error.
+    let mut buf = [0u8; 16];
+    let mut fixed = Fixed { buf: &mut buf, len: 0 };
+    assert!(out_of_memory_line(&mut fixed, 1, None).is_ok());
+    assert_eq!(&buf, b"clancy: out of m");
+}
+
+/// The report reaches the crash log as an entry the launcher reads, once per process.
+#[cfg(test)]
+#[test]
+fn a_refused_allocation_is_an_entry_of_the_crash_log() {
+    use std::os::windows::ffi::OsStrExt;
+    let file = std::env::temp_dir().join(format!("clancy-oom-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    LOG_WIDE.set(file.as_os_str().encode_wide().chain([0]).collect()).unwrap();
+    log_out_of_memory(116_736);
+    log_out_of_memory(5);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let _ = std::fs::remove_file(&file);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].starts_with("unix time ") && lines[0].contains(&format!(", process {}, build ", std::process::id())), "{text}");
+    assert!(lines[1].starts_with("clancy: out of memory: an allocation of 116736 bytes was refused"), "{text}");
 }
 
 fn append_to_log(text: &str) {
@@ -1487,5 +1669,19 @@ mod path_name_tests {
         assert_eq!(path_name(&buf, 300).len(), 260);
         assert_eq!(path_name(&buf, 260).len(), 260);
         assert_eq!(path_name(&buf, 0).len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::said_as_fatal;
+
+    #[test]
+    fn only_refusals_that_end_the_run_are_said() {
+        const G: u64 = 1 << 30;
+        assert!(said_as_fatal(116_736, Some((10 * G, 40 * G, 5 * G))));
+        assert!(said_as_fatal(256 << 20, Some((39 * G + G / 2, 40 * G, 5 * G))));
+        assert!(!said_as_fatal(256 << 20, Some((10 * G, 40 * G, 5 * G))));
+        assert!(said_as_fatal(256 << 20, None));
     }
 }

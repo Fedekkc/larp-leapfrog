@@ -139,6 +139,7 @@ hero_driver = Sterownik
 hero_missing = Czegoś brakuje
 hero_ready = Gotowe do gry
 hero_sub = Clancy {0}  ·  warstwa zgodności Xbox Series dla Windows
+hint_commit_limit = Co spróbować: w komputerze zabrakło pamięci: osiągnięto limit zadeklarowanej pamięci Windows (RAM i plik stronicowania razem). Powiększ plik stronicowania (pozwól Windows zarządzać jego rozmiarem, na dysku z wolnym miejscem, albo ustaw co najmniej 16 GB) i przed grą zamknij inne programy, np. przeglądarki.
 hint_device_removed = Co spróbować: karta graficzna przestała działać (device removed). Spróbuj Słaby PC w Grafice albo tekstur o poziom niżej i zaktualizuj sterownik karty. Dłuższy limit czasu GPU tu nie pomaga: zamienia tylko awarię na 30 s zamrożonego obrazu, więc zostaw domyślny limit Windows w Pomocy.
 hint_drive_gone = Co zrobić: dysk z grą przestał odpowiadać w trakcie gry. Sprawdź kabel lub port USB i stan dysku albo przenieś grę na inny dysk.
 hint_game_file = Co zrobić: plik gry jest uszkodzony i nie dało się go odczytać. Przywróć pliki gry z pełnej kopii. Jeśli problem wróci przy dobrych plikach, sprawdź pamięć RAM komputera.

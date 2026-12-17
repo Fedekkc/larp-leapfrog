@@ -12,7 +12,8 @@
 //! is on by itself, and those holders keep less:
 //! - a host copy with a side in the PC's memory goes after 5 s with nothing
 //!   asking for it, not 10 ([`idle_ms`]), and after 2 s while Windows'
-//!   commit headroom is under [`TIGHT_HEADROOM`] ([`look`]);
+//!   commit headroom is under [`TIGHT_HEADROOM`], or the commit left under
+//!   today's limit is under [`TIGHT_LEFT_NOW`] ([`look`]);
 //! - an empty spare heap of placed buffers in the PC's memory (upload,
 //!   read-back, shared) goes once it has stayed empty for 5 s, as the card's
 //!   spares go when the card is full;
@@ -36,6 +37,13 @@ const SMALL_PC_GIB: u64 = 16;
 /// after the shortest wait: the floor under which the drawn pipelines stop
 /// being kept as well (`crate::pipeline` make).
 const TIGHT_HEADROOM: u64 = 4 << 30;
+
+/// The commit left under today's limit alone (the page files' growth not
+/// counted) under which the headroom is tight too: the growth counted in the
+/// headroom comes after a refusal, not ahead of it (#1203: commits refused
+/// with `os error 1455` at 23960 MB, the limit of 16 GB of memory and a page
+/// file Windows manages, with no tight look before).
+const TIGHT_LEFT_NOW: u64 = 1 << 30;
 
 /// How often the commit headroom is asked for, in milliseconds, with the
 /// mode on: the call also counts the system's processes, threads and
@@ -118,10 +126,11 @@ static TIGHT: AtomicBool = AtomicBool::new(false);
 static LOOKED: AtomicU64 = AtomicU64::new(0);
 static TIGHT_SAID: AtomicBool = AtomicBool::new(false);
 
-/// Whether a look `headroom` (bytes; `None`: not to be had) finds the
-/// commit headroom tight, the mode `on` or not.
-fn tight_for(on: bool, headroom: Option<u64>) -> bool {
-    on && headroom.is_some_and(|h| h < TIGHT_HEADROOM)
+/// Whether a look finds the commit headroom tight, the mode `on` or not:
+/// `figures` are the headroom with the page files' growth and the commit
+/// left under today's limit, in bytes (`None`: not to be had).
+fn tight_for(on: bool, figures: Option<(u64, u64)>) -> bool {
+    on && figures.is_some_and(|(headroom, left_now)| headroom < TIGHT_HEADROOM || left_now < TIGHT_LEFT_NOW)
 }
 
 /// From the host's sweep, once a second, before the holders are swept:
@@ -141,18 +150,21 @@ pub(crate) fn look() {
         return;
     }
     let commit = crate::pipeline::SystemCommit::sample();
-    let tight = tight_for(true, commit.as_ref().map(|c| c.headroom()));
+    let tight = tight_for(true, commit.as_ref().map(|c| (c.headroom(), c.left_now())));
     let was = TIGHT.swap(tight, Relaxed);
     if tight && !was {
         let headroom_mib = commit.as_ref().map_or(0, |c| c.headroom() >> 20);
+        let left_now_mib = commit.as_ref().map_or(0, |c| c.left_now() >> 20);
         if !TIGHT_SAID.swap(true, Relaxed) {
             tracing::info!(
                 headroom_mib,
+                left_now_mib,
                 floor_mib = TIGHT_HEADROOM >> 20,
+                left_now_floor_mib = TIGHT_LEFT_NOW >> 20,
                 "memory: Windows commit headroom is low (CLANCY_LOW_RAM); idle host copies of title memory let go after 2 s"
             );
         } else {
-            tracing::debug!(headroom_mib, "memory: Windows commit headroom is low again (CLANCY_LOW_RAM)");
+            tracing::debug!(headroom_mib, left_now_mib, "memory: Windows commit headroom is low again (CLANCY_LOW_RAM)");
         }
     }
 }
@@ -215,11 +227,22 @@ mod tests {
 
     #[test]
     fn the_commit_headroom_is_tight_only_with_the_mode_on_and_under_the_floor() {
-        assert!(tight_for(true, Some(TIGHT_HEADROOM - 1)));
-        assert!(tight_for(true, Some(0)));
-        assert!(!tight_for(true, Some(TIGHT_HEADROOM)));
+        const ROOM: u64 = 8 << 30;
+        assert!(tight_for(true, Some((TIGHT_HEADROOM - 1, ROOM))));
+        assert!(tight_for(true, Some((0, 0))));
+        assert!(!tight_for(true, Some((TIGHT_HEADROOM, ROOM))));
         assert!(!tight_for(true, None));
-        assert!(!tight_for(false, Some(0)));
+        assert!(!tight_for(false, Some((0, 0))));
+    }
+
+    #[test]
+    fn the_commit_left_under_todays_limit_is_tight_whatever_the_page_file_may_grow_by() {
+        // #1203: a page file Windows manages could grow by many GB, but the commits were refused
+        // at the limit of the moment.
+        assert!(tight_for(true, Some((20 << 30, (1 << 30) - 1))));
+        assert!(tight_for(true, Some((20 << 30, 200 << 20))));
+        assert!(!tight_for(true, Some((20 << 30, 1 << 30))));
+        assert!(!tight_for(false, Some((20 << 30, 0))));
     }
 
     #[test]

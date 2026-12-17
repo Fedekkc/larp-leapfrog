@@ -139,6 +139,7 @@ hero_driver = Treiber
 hero_missing = Es fehlt noch etwas
 hero_ready = Bereit zum Spielen
 hero_sub = Clancy {0}  ·  Xbox-Series-Kompatibilitätsschicht für Windows
+hint_commit_limit = Was hilft: Dem PC ist der Speicher ausgegangen: Das Zusicherungslimit von Windows (RAM und Auslagerungsdatei zusammen) war erreicht. Vergrößere die Auslagerungsdatei (Größe von Windows verwalten lassen, auf einem Laufwerk mit freiem Platz, oder mindestens 16 GB einstellen) und schließe vor dem Spielen andere Programme wie Browser.
 hint_device_removed = Was hilft: Die Grafikkarte ist stehen geblieben (device removed). Versuchen Sie Schwacher PC unter Grafik oder Texturen eine Stufe niedriger und aktualisieren Sie den Grafiktreiber. Ein längeres GPU-Zeitlimit hilft hier nicht: Es macht aus dem Absturz nur 30 s Standbild, lassen Sie also unter Support den Windows-Standard.
 hint_drive_gone = Was du versuchen kannst: Das Laufwerk mit dem Spiel hat während des Spielens nicht mehr geantwortet. Prüfe Kabel oder USB-Anschluss und den Zustand des Laufwerks, oder verschiebe das Spiel auf ein anderes.
 hint_game_file = Was du versuchen kannst: Eine Spieldatei ist beschädigt und konnte nicht gelesen werden. Stelle die Spieldateien aus einer vollständigen Kopie wieder her. Passiert es mit intakten Dateien erneut, teste den Arbeitsspeicher des PCs.
