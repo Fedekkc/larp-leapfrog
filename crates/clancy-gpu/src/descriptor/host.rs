@@ -110,6 +110,11 @@ pub(crate) struct HostHeap {
     /// The first dynamic slot: the slot after the null slot that ends the
     /// title's ([`HostHeap::title_null`]).
     dynamic_base: u32,
+    /// View heaps with `CLANCY_PLANE_MAIN_HEAP`: the last
+    /// [`crate::host::PLANE_VIEWS`] single slots, never handed out, where the
+    /// pass that draws a depth plane's twin into the plane makes its views
+    /// while this heap is bound ([`HostHeap::plane_ring`]).
+    ring: Option<std::sync::Arc<crate::host::PlaneRing>>,
     sampler: bool,
     /// View heaps: the title memory the raw view at the first dynamic slot
     /// shows, its first address and its end (both 0: no view), and under
@@ -460,6 +465,19 @@ fn bump_chunk(run: &mut (u32, u32), n: u32) -> Option<u32> {
     })
 }
 
+/// The single slots handed out to lists, and where among them the ring of
+/// the depth planes' pass begins when it is in the view heaps
+/// (`CLANCY_PLANE_MAIN_HEAP`): the last [`crate::host::PLANE_VIEWS`] of them.
+/// The heap's layout is the same either way.
+fn split_singles(planes: bool) -> (u32, Option<u32>) {
+    if planes {
+        let handed_out = SINGLES - crate::host::PLANE_VIEWS;
+        (handed_out, Some(handed_out))
+    } else {
+        (SINGLES, None)
+    }
+}
+
 /// The slots of the view heap made first that hold the staged views
 /// (`super::stage`), past the single slots.
 const STAGED: u32 = 1 << 18;
@@ -637,12 +655,16 @@ impl HostHeap {
             .map(|(buffer, gpu, data)| (gpu, std::sync::Arc::new(Shifts::new(buffer, data as *mut u32))));
         // A view heap: [0, count) the title's, `title_null` null, the single
         // slots, the staged views, null to the end.
-        let (dynamic, dynamic_base) = if sampler {
-            (0, count)
+        let (dynamic, dynamic_base, ring_at) = if sampler {
+            (0, count, None)
         } else {
             let end = if null == 0 { count } else { title_end(size) };
-            (SINGLES, end + 1)
+            let (dynamic, ring_at) = split_singles(crate::host::plane_main_heap());
+            (dynamic, end + 1, ring_at.map(|at| end + 1 + at))
         };
+        let ring = ring_at.map(|at| {
+            crate::host::PlaneRing::new(cpu + at as usize * step as usize, gpu + u64::from(at) * u64::from(step), step)
+        });
         let slots_end = if sampler { count } else { dynamic_base + SINGLES + STAGED };
         // The dynamic slots that are never handed out.
         let fixed = if cfg!(feature = "diagnostics") && clancy_shader::emit::loop_report() { 2 } else { 1 };
@@ -659,6 +681,7 @@ impl HostHeap {
             count,
             dynamic,
             dynamic_base,
+            ring,
             sampler,
             heap_view: Default::default(),
             made_locks: (0..stripes.len()).map(|_| MadeStripe(Mutex::new(()))).collect(),
@@ -1922,6 +1945,12 @@ impl HostHeap {
         crate::shows::wrote(self.cpu(index), None, "null");
         // Last: a submission that starts before the view is written may read what it showed.
         self.keep(index, None);
+    }
+
+    /// The ring of the depth planes' pass in this view heap, if it has one
+    /// (`CLANCY_PLANE_MAIN_HEAP`, [`split_singles`]).
+    pub(crate) fn plane_ring(&self) -> Option<std::sync::Arc<crate::host::PlaneRing>> {
+        self.ring.clone()
     }
 
     /// The shader-visible handle of slot `index`.
@@ -4700,6 +4729,15 @@ fn give_back<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The depth planes' ring takes the last single slots and leaves the heap's layout as it is.
+    #[test]
+    fn plane_ring_is_the_last_single_slots() {
+        assert_eq!(split_singles(false), (SINGLES, None));
+        let (handed_out, at) = split_singles(true);
+        assert_eq!(handed_out + crate::host::PLANE_VIEWS, SINGLES);
+        assert_eq!(at, Some(handed_out));
+    }
 
     /// A freed buffer view slot's hold: set only for the slot named, ended
     /// once (the second end finds none, so the slot is not named changed

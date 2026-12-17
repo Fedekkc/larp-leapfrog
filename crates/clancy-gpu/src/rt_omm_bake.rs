@@ -1622,7 +1622,7 @@ pub(crate) fn record_prepared_on_host(
     if !back_all.is_empty() {
         crate::barriers::record_textures(&host.list, &back_all);
     }
-    state.host_heaps_and_compute_lost();
+    state.host_heaps_and_compute_lost(host);
     host.keep(&prepared.bake_heap);
     host.keep(&prepared.inputs_slab);
     host.keep(&prepared.scratch_slab);
