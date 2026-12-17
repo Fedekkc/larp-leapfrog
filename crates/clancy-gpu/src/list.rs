@@ -3713,7 +3713,8 @@ mod pix_table_tests {
             vec![
                 MockListPixOp::BeginEvent("Frame".to_owned()),
                 MockListPixOp::BeginEvent("Shadows".to_owned()),
-                MockListPixOp::SetMarker("Cascade0".to_owned()),
+                // With device-removed data on (the default) the marker says it is the title's.
+                MockListPixOp::SetMarker(if crate::host::dred_on() { "pix: Cascade0" } else { "Cascade0" }.to_owned()),
                 MockListPixOp::EndEvent,
                 MockListPixOp::EndEvent,
                 MockListPixOp::Close,
