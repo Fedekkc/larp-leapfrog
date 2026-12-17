@@ -919,7 +919,8 @@ impl Shader {
             // The further passes, each only where its switch is on: with none on, nothing here.
             let extra = super::shader_extra();
             if extra != 0 {
-                self.m.optimise_extra(passes, extra);
+                let ctx = super::bitcode::opt::OptContext { threads: self.host_threads(), wave_size: self.wave_size };
+                self.m.optimise_extra_with(passes, extra, &ctx);
             }
             let used = self.m.usage();
             for (flag, used) in [

@@ -51,6 +51,7 @@ use crate::emit::shader::{ROOT_CBV_SPACE, SLOT_SHIFTS, SLOT_STRIDES, SLOT_TABLES
 mod barriers;
 mod dom_loads;
 mod fences;
+mod ranges;
 
 /// Dead-code elimination.
 pub const DEAD: u32 = 1;
@@ -87,8 +88,29 @@ pub const DOM_LOADS: u32 = 1 << 17;
 /// Memory fences that order nothing go; fences in a row with no access of
 /// their memory between are one.
 pub const MEMFENCE: u32 = 1 << 15;
+/// Comparisons and unsigned clamps the ranges of their operands decide are
+/// constants (thread and lane indices bounded by the group's and the wave's
+/// size, branches taken above).
+pub const RANGES: u32 = 1 << 12;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES;
+
+/// What the further passes know of the program beyond its module.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct OptContext {
+    /// The thread group's size as the module declares it (compute and mesh).
+    pub threads: Option<[u32; 3]>,
+    /// The wave size the module requires, if it does.
+    pub wave_size: Option<u32>,
+}
+
+impl OptContext {
+    /// The most lanes a wave of the program can have: its required size, else
+    /// the most D3D12 allows.
+    pub(crate) fn max_wave(&self) -> u32 {
+        self.wave_size.filter(|&w| w > 0).unwrap_or(128)
+    }
+}
 
 /// [`Module::heap_index_kinds`]: the index of a heap handle that is not marked non-uniform.
 const UNIFORM_INDEX: u8 = 1;
@@ -642,11 +664,21 @@ impl Module {
         }
     }
 
+    /// [`Module::optimise_extra_with`], knowing nothing of the program.
+    #[cfg(test)]
+    pub(crate) fn optimise_extra(&mut self, passes: u32, extra: u32) {
+        self.optimise_extra_with(passes, extra, &OptContext::default());
+    }
+
     /// Runs the further passes named in `extra` (bits outside [`ALL`]) after
     /// [`Module::optimise`] ran `passes`, and that clean-up again where one of
-    /// them changed the module. Nothing in `extra`: nothing changes.
-    pub(crate) fn optimise_extra(&mut self, passes: u32, extra: u32) {
+    /// them changed the module, with what `ctx` says of the program. Nothing in
+    /// `extra`: nothing changes.
+    pub(crate) fn optimise_extra_with(&mut self, passes: u32, extra: u32, ctx: &OptContext) {
         let mut changed = false;
+        if extra & RANGES != 0 && passes & FOLD != 0 {
+            changed |= self.fold_by_ranges(ctx);
+        }
         if extra & DOM_LOADS != 0 && passes & LOADS != 0 {
             // Within `merge`, with the usual passes.
             self.optimise(passes | DOM_LOADS);

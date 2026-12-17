@@ -331,6 +331,7 @@ pub const SHADER_EXTRA_SWITCHES: &[(&str, u32)] = &[
     ("CLANCY_SHADER_BARRIER_DEDUP", bitcode::opt::BARRIERS),
     ("CLANCY_SHADER_DOM_LOADS", bitcode::opt::DOM_LOADS),
     ("CLANCY_SHADER_MEM_FENCE", bitcode::opt::MEMFENCE),
+    ("CLANCY_SHADER_RANGES", bitcode::opt::RANGES),
 ];
 
 /// Whether a switch's value turns it on: `1`, `on`, `true` or `yes` (any case,
