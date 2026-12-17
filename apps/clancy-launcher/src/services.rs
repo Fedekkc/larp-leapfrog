@@ -7,12 +7,14 @@ use crate::paths::{Layer, Root};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// The newest crash `crashes.log` holds (`unix time <n>, process <pid>` and the next line), if
-/// it is under three days old.
+/// The newest of Clancy's crashes a `crashes.log` holds (`unix time <n>, process <pid>`, with
+/// `, build <name>` since 1.9.6, and the next line), if it is under three days old.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crash {
     pub when: i64,
     pub what: String,
+    /// The build that crashed, where the entry says it (none before 1.9.6).
+    pub build: Option<String>,
 }
 
 pub fn last_crash(layer: Option<&Layer>) -> Option<Crash> {
@@ -59,19 +61,32 @@ pub fn crash_hint(what: &str) -> &'static str {
     }
 }
 
+/// The newest entry of `text` that is Clancy's: its crash line starts with `clancy:` (another
+/// program may write the same file in the same data folder, with lines of its own).
 fn newest_in(text: &str) -> Option<Crash> {
     let lines: Vec<&str> = text.lines().collect();
+    let mut end = lines.len();
     for i in (0..lines.len()).rev() {
         if let Some(rest) = lines[i].strip_prefix("unix time ")
-            && let Some((n, _)) = rest.split_once(',')
+            && let Some((n, fields)) = rest.split_once(',')
             && let Ok(when) = n.trim().parse::<i64>()
         {
-            let mut what = lines.get(i + 1).map_or(String::new(), |l| l.trim().to_owned());
+            let entry = &lines[i + 1..end];
+            end = i;
+            let mut what = entry.first().map_or(String::new(), |l| l.trim().to_owned());
+            if !what.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("clancy:")) {
+                continue;
+            }
             // Which read of the game's files failed, where the report says it (1.9.1).
-            if let Some(read) = lines[i + 1..].iter().find_map(|l| l.trim().strip_prefix("the read that failed: ")) {
+            if let Some(read) = entry.iter().find_map(|l| l.trim().strip_prefix("the read that failed: ")) {
                 what.push_str(&format!(" ({read})"));
             }
-            return Some(Crash { when, what });
+            let build = fields
+                .split(',')
+                .find_map(|f| f.trim().strip_prefix("build "))
+                .map(|b| b.trim().to_owned())
+                .filter(|b| !b.is_empty());
+            return Some(Crash { when, what, build });
         }
     }
     None
@@ -106,8 +121,9 @@ fn quoted(what: &str) -> String {
     format!("{} [...] (cut here; the whole line is in crashes.log in the zip)", &what[..end])
 }
 
-/// The address of a new issue on GitHub filled in for `crash`.
-pub fn report_url(crash: &Crash, version: &str, gpu: &str, vram_gb: f64, ram_gb: f64, when: &str, zip: Option<&Path>) -> String {
+/// The address of a new issue on GitHub filled in for `crash`, with the build its entry names
+/// (the version installed now may be another).
+pub fn report_url(crash: &Crash, gpu: &str, vram_gb: f64, ram_gb: f64, when: &str, zip: Option<&Path>) -> String {
     let mut what = crash.what.clone();
     let stripped = what.trim_start();
     if stripped.len() >= 7 && stripped[..7].eq_ignore_ascii_case("clancy:") {
@@ -115,6 +131,7 @@ pub fn report_url(crash: &Crash, version: &str, gpu: &str, vram_gb: f64, ram_gb:
     }
     let title: String = format!("Crash: {what}").chars().take(120).collect();
     let zip_name = zip.and_then(|z| z.file_name()).map_or_else(|| "from the logs folder".to_owned(), |n| n.to_string_lossy().into_owned());
+    let version = crash.build.as_deref().unwrap_or("unknown (the crash log does not say)");
     let body = format!(
         "**Clancy** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n\n> Clancy never asks you to paste commands into PowerShell: a comment with `iex (irm ...)` or the like is a password stealer, do not run it (#354). / O Clancy nunca pede para colar comandos no PowerShell: um comentário com `iex (irm ...)` ou parecido rouba senhas, não rode (#354).\n",
         vram_gb.round(),
@@ -258,30 +275,52 @@ mod tests {
     #[test]
     fn the_newest_crash_of_a_log() {
         let text = "unix time 100, process 1\nclancy: old\nunix time 200, process 2\nclancy: host GPU failure: device removed\n";
-        assert_eq!(newest_in(text), Some(Crash { when: 200, what: "clancy: host GPU failure: device removed".into() }));
+        assert_eq!(newest_in(text), Some(Crash { when: 200, what: "clancy: host GPU failure: device removed".into(), build: None }));
         assert!(is_gpu_crash("clancy: host GPU failure: device removed after 1 submissions"));
         assert!(is_gpu_crash("A instância (0x887A0005)"));
         assert!(!is_gpu_crash("clancy: unhandled exception 0xc0000005"));
     }
 
     #[test]
+    fn a_crash_entry_names_its_build_and_other_programs_entries_are_skipped() {
+        // Before 1.9.6: no build.
+        let old = "unix time 100, process 1\nclancy: unhandled exception 0xc0000005 at x.dll+0x10\n  rax 0x0\n";
+        assert_eq!(newest_in(old).map(|c| (c.when, c.build)), Some((100, None)));
+        // Since: the build after the process.
+        let new = format!("{old}unix time 300, process 3, build v1.9.6-amd\nclancy: panic on thread \"main\": x\n");
+        let c = newest_in(&new).unwrap();
+        assert_eq!((c.when, c.what.as_str(), c.build.as_deref()), (300, "clancy: panic on thread \"main\": x", Some("v1.9.6-amd")));
+        // Another program's newer entry, with a read line of its own, is passed over.
+        let other = format!(
+            "{new}unix time 400, process 4, build v2\nlarp: unhandled exception 0xc0000005\n  the read that failed: b.rpf at 0, gone\n"
+        );
+        let c = newest_in(&other).unwrap();
+        assert_eq!((c.when, c.what.as_str(), c.build.as_deref()), (300, "clancy: panic on thread \"main\": x", Some("v1.9.6-amd")));
+        assert_eq!(newest_in("unix time 5, process 1\nlarp: x\n"), None);
+    }
+
+    #[test]
     fn the_report_address_is_escaped_and_named() {
-        let c = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into() };
-        let url = report_url(&c, "1.5.6", "AMD Radeon RX 7800 XT", 15.9, 31.8, "08/12/2026 12:00", Some(Path::new("C:\\x\\clancy-logs-1.zip")));
+        let c = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into(), build: Some("v1.5.6".into()) };
+        let url = report_url(&c, "AMD Radeon RX 7800 XT", 15.9, 31.8, "08/12/2026 12:00", Some(Path::new("C:\\x\\clancy-logs-1.zip")));
         assert!(url.starts_with("https://github.com/ka1qux/clancy-larp/issues/new?title=Crash%3A%20unhandled%20exception%200x80000003&body="));
         assert!(url.contains("%2A%2AGPU%2A%2A%20AMD%20Radeon%20RX%207800%20XT%20%2816%20GB%29"));
         assert!(url.contains("clancy-logs-1.zip"));
+        assert!(url.contains("%2A%2AClancy%2A%2A%20v1.5.6%0A"));
+        let old = Crash { build: None, ..c };
+        let url = report_url(&old, "AMD Radeon RX 7800 XT", 15.9, 31.8, "08/12/2026 12:00", None);
+        assert!(url.contains("%2A%2AClancy%2A%2A%20unknown%20"), "{url}");
         assert_eq!(escape("a b~é"), "a%20b~%C3%A9");
     }
 
     #[test]
     fn a_long_crash_line_is_cut_so_the_address_stays_short_enough() {
         let what = format!("clancy: host GPU failure: device removed; page fault at 0x426fb0000; {}", "рамка é 设备; ".repeat(800));
-        let c = Crash { when: 0, what };
-        let url = report_url(&c, "1.9.2", "AMD Radeon RX 6700 XT", 12.0, 32.0, "15/12/2026 14:00", None);
+        let c = Crash { when: 0, what, build: None };
+        let url = report_url(&c, "AMD Radeon RX 6700 XT", 12.0, 32.0, "15/12/2026 14:00", None);
         assert!(url.len() < 7000, "{}", url.len());
         assert!(url.contains("crashes.log"));
-        let short = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into() };
+        let short = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into(), build: None };
         assert_eq!(quoted(&short.what), short.what);
     }
 }

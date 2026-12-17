@@ -68,11 +68,35 @@ fn append_to_log(text: &str) {
         .map_or(0, |d| d.as_secs());
     // One write of the whole report: `write!` on the file wrote each piece
     // apart, and two threads failing at once interleaved them (#987).
-    let report = format!("unix time {now}, process {}\n{text}\n", std::process::id());
+    let report = format!("{}\n{text}\n", entry_head(now, std::process::id(), build_name()));
     let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
     if let Ok(mut f) = opened {
         let _ = f.write_all(report.as_bytes());
     }
+}
+
+/// The release this executable was built as, as the run's log says it
+/// (`CLANCY_BUILD` at compile time, as `v1.2.4-amd`), else `v` and the
+/// workspace's version.
+fn build_name() -> &'static str {
+    match option_env!("CLANCY_BUILD") {
+        Some(name) if !name.trim().is_empty() => name.trim(),
+        _ => concat!("v", env!("CARGO_PKG_VERSION")),
+    }
+}
+
+/// A crash log entry's first line: when, which process and which build.
+/// Readers of the older `unix time <n>, process <pid>` take the time up to
+/// the first comma, so the build comes last.
+fn entry_head(now: u64, process: u32, build: &str) -> String {
+    format!("unix time {now}, process {process}, build {build}")
+}
+
+#[cfg(test)]
+#[test]
+fn an_entry_names_its_build_after_the_time_and_process() {
+    assert_eq!(entry_head(7, 42, "v1.9.6"), "unix time 7, process 42, build v1.9.6");
+    assert!(build_name().starts_with('v') || option_env!("CLANCY_BUILD").is_some());
 }
 
 /// The title's last lines of debug output, kept for crash reports.

@@ -2300,14 +2300,53 @@ pub(crate) fn creation_lost(e: &windows::core::Error, what: &str) -> bool {
         // with nothing made. Everything gated on `lost()` makes nothing more meanwhile.
         // Should no thread be had, the report is made here: with `LOST` set and no report,
         // nothing would ever end the run.
-        let text = format!("host GPU failure: {what} on a removed device: {e}");
-        let inline = text.clone();
-        if std::thread::Builder::new().name("clancy-device-lost".into()).spawn(move || fail(format_args!("{text}"))).is_err()
-        {
-            fail(format_args!("{inline}"));
+        let found = format!("{what}: {e}");
+        let inline = found.clone();
+        let report = |found: &str| -> ! { fail(format_args!("{}", removed_by_creation(flights_in_line(), found))) };
+        if std::thread::Builder::new().name("clancy-device-lost".into()).spawn(move || report(&found)).is_err() {
+            report(&inline);
         }
     }
     true
+}
+
+/// The flights in [`LINE`] and their lists, if the line is free: a
+/// creation that finds the device removed may be made by the thread that
+/// holds it.
+fn flights_in_line() -> Option<(usize, usize)> {
+    let line = match LINE.try_lock() {
+        Ok(line) => line,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    let flights = flights_of(&line);
+    Some((flights.len(), flights.iter().map(|f| f.order.len()).sum()))
+}
+
+/// The headline of a removal a creation found (`found`: what was being made
+/// and its error): worded as a submission's, so reports of either start
+/// alike, with the creation after it.
+fn removed_by_creation(flights: Option<(usize, usize)>, found: &str) -> String {
+    match flights {
+        Some((flights, lists)) => {
+            format!("host GPU device removed after {flights} submissions sent ahead of {lists} lists; found by {found}")
+        }
+        None => format!("host GPU device removed after submissions not counted (the line was busy); found by {found}"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_removal_found_by_a_creation_is_worded_as_a_submissions() {
+    let text = removed_by_creation(Some((2, 14)), "a placed buffer's creation: 0x887A0005");
+    assert_eq!(
+        text,
+        "host GPU device removed after 2 submissions sent ahead of 14 lists; found by a placed buffer's creation: 0x887A0005"
+    );
+    assert!(text.starts_with("host GPU device removed after "));
+    let busy = removed_by_creation(None, "an upload buffer's creation: 0x887A0006");
+    assert!(busy.starts_with("host GPU device removed after "), "{busy}");
+    assert!(busy.ends_with("found by an upload buffer's creation: 0x887A0006"), "{busy}");
 }
 
 #[cfg(test)]

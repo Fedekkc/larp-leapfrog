@@ -763,7 +763,7 @@ impl App {
             self.say(self.t("m_no_zip"), Kind::Warning);
         }
         let hw = self.hw.clone().unwrap_or_else(|| system::hardware(Some(&layer)));
-        let url = services::report_url(crash, &self.root.version, &hw.gpu, hw.vram_gb, hw.ram_gb, when, zip.as_deref());
+        let url = services::report_url(crash, &hw.gpu, hw.vram_gb, hw.ram_gb, when, zip.as_deref());
         paths::open(&url);
     }
 

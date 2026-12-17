@@ -286,7 +286,7 @@ pub fn report_host_aborts() {
             .collect();
         let thread = std::thread::current();
         clancy_loader::log_crash(&format!(
-            "host abort (the process exits with code 3) on thread {:?} ({}): {}",
+            "clancy: host abort (the process exits with code 3) on thread {:?} ({}): {}",
             thread.id(),
             thread.name().unwrap_or("unnamed"),
             stack.join(" < ")
