@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 135] = [
+const RUNTIME_ONLY: [&str; 136] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -111,6 +111,9 @@ const RUNTIME_ONLY: [&str; 135] = [
     // so a change there threw the warm manifest away and compiled everything
     // again.
     "CLANCY_TITLE_WATCHDOG",
+    // A script's fault through a null object left to end the run
+    // (`clancy_loader` `script_vm`): the title's CPU code, never a pipeline.
+    "CLANCY_SCRIPT_FAULT",
     "CLANCY_EVEN_PACING",
     "CLANCY_FSR_VERSION",
     "CLANCY_ALIAS_SHARE",

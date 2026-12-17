@@ -64,6 +64,7 @@ mod after;
 pub mod callhook;
 mod relocate;
 mod replay;
+mod script_vm;
 pub mod resolve;
 mod stacks;
 mod threads;
