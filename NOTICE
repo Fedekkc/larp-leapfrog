@@ -446,6 +446,10 @@ code came from:
   reads its ballots, its count of lanes below and its lanes read at a
   computed number in its own half of the wave
   (crates/clancy-shader/src/emit/lower.rs, console_halves).
+- LinkoArts-build (https://github.com/linkoovosh/LinkoArts-build), by
+  linkoovosh, GPL-3.0, 0.48.14 (commit 2fd4e88), in 1.9.8: a script's fault
+  through a null object in a call the game made ends that call instead of
+  the run (crates/clancy-loader/src/script_vm.rs, CLANCY_SCRIPT_FAULT).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
