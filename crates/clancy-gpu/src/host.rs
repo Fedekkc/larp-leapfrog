@@ -2559,6 +2559,70 @@ pub(crate) fn mesh_shaders_supported(device: &ID3D12Device) -> Option<bool> {
     asked.is_ok().then_some(model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0)
 }
 
+/// Asks the device for one `D3D12_FEATURE_DATA_*` struct; `None` if the
+/// query fails.
+fn feature_data<T: Default>(device: &ID3D12Device, feature: D3D12_FEATURE) -> Option<T> {
+    let mut data = T::default();
+    // SAFETY: a plain query into a struct of its size, `T` being the struct
+    // the caller names for `feature`.
+    unsafe { device.CheckFeatureSupport(feature, (&raw mut data).cast(), size_of::<T>() as u32) }
+        .ok()
+        .map(|()| data)
+}
+
+/// The highest shader model the device and runtime report, as "6.x"; `None`
+/// if no query is answered. An older runtime refuses a model it does not
+/// know, so the ask steps down from the newest one this build names.
+fn highest_shader_model(device: &ID3D12Device) -> Option<String> {
+    (D3D_SHADER_MODEL_6_0.0..=D3D_SHADER_MODEL_6_9.0).rev().find_map(|asked| {
+        let mut model = D3D12_FEATURE_DATA_SHADER_MODEL {
+            HighestShaderModel: D3D_SHADER_MODEL(asked),
+        };
+        // SAFETY: a plain query into a struct of its size.
+        unsafe {
+            device.CheckFeatureSupport(
+                D3D12_FEATURE_SHADER_MODEL,
+                (&raw mut model).cast(),
+                size_of_val(&model) as u32,
+            )
+        }
+        .ok()
+        .map(|()| format!("{}.{}", model.HighestShaderModel.0 >> 4, model.HighestShaderModel.0 & 0xf))
+    })
+}
+
+/// "yes", "no" or "unknown" (the query failed) for one capability.
+fn cap_word(answer: Option<bool>) -> &'static str {
+    match answer {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    }
+}
+
+/// One start-up line with what the device reports of the capabilities a
+/// crash or a wrong picture may turn on: wave lanes, 64-bit integers and
+/// doubles in shaders, 64-bit atomics, the binding tier and the shader model.
+/// Log only: nothing is decided from it.
+fn log_host_capabilities(device: &ID3D12Device) {
+    let options = feature_data::<D3D12_FEATURE_DATA_D3D12_OPTIONS>(device, D3D12_FEATURE_D3D12_OPTIONS);
+    let options1 = feature_data::<D3D12_FEATURE_DATA_D3D12_OPTIONS1>(device, D3D12_FEATURE_D3D12_OPTIONS1);
+    let options9 = feature_data::<D3D12_FEATURE_DATA_D3D12_OPTIONS9>(device, D3D12_FEATURE_D3D12_OPTIONS9);
+    let options11 = feature_data::<D3D12_FEATURE_DATA_D3D12_OPTIONS11>(device, D3D12_FEATURE_D3D12_OPTIONS11);
+    let unknown = || "unknown".to_owned();
+    tracing::info!(
+        wave_lanes_min = options1.as_ref().map_or_else(unknown, |o| o.WaveLaneCountMin.to_string()),
+        wave_lanes_max = options1.as_ref().map_or_else(unknown, |o| o.WaveLaneCountMax.to_string()),
+        int64_shader_ops = cap_word(options1.as_ref().map(|o| o.Int64ShaderOps.as_bool())),
+        double_shader_ops = cap_word(options.as_ref().map(|o| o.DoublePrecisionFloatShaderOps.as_bool())),
+        atomic64_typed = cap_word(options9.as_ref().map(|o| o.AtomicInt64OnTypedResourceSupported.as_bool())),
+        atomic64_heap = cap_word(options11.as_ref().map(|o| o.AtomicInt64OnDescriptorHeapResourceSupported.as_bool())),
+        binding_tier = options.as_ref().map_or_else(unknown, |o| o.ResourceBindingTier.0.to_string()),
+        shader_model = highest_shader_model(device).unwrap_or_else(unknown),
+        "host device: capabilities"
+    );
+}
+
 /// What a host device's non-optional D3D12 shader capabilities
 /// (`SV_Barycentrics` and mesh shaders at SM 6.6) mean for a run.
 #[derive(Debug, PartialEq, Eq)]
@@ -3241,6 +3305,7 @@ fn create() -> windows::core::Result<Host> {
             );
             clancy_shader::emit::set_host_max_wave(effective_wave);
         }
+        log_host_capabilities(&device);
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -18073,7 +18138,7 @@ impl Host {
         let now = [own.Budget, own.CurrentUsage, shared.CurrentUsage];
         let last = [0, 1, 2].map(|i| LAST[i].swap(now[i], Ordering::Relaxed));
         if last[0] != 0 && last[0].abs_diff(own.Budget) >= (256u64 << 20) {
-            tracing::debug!(
+            tracing::info!(
                 "card memory: the system changed its budget from {} MB to {} MB (frame {}); at the last look {} MB of \
                  the card's and {} MB of the PC's shared memory were in use",
                 last[0] >> 20,
