@@ -299,7 +299,10 @@ code came from:
   shadows at Low ray-traced local shadows (CLANCY_HAIR_TILE_SHADOWS); the
   recording threads' order of the render phases, longest ready first with two
   threads in the title's order (CLANCY_SUBRENDER_ORDER), and the priority of
-  the lighting and ray-tracing structures' phases (CLANCY_SUBRENDER_BOOST).
+  the lighting and ray-tracing structures' phases (CLANCY_SUBRENDER_BOOST);
+  the XMA inverse transform with AVX2 chosen at run time, here in double
+  precision without fused multiply-add so it gives the plain transform's
+  bits (CLANCY_XMA_SIMD).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
