@@ -395,7 +395,9 @@ code came from:
   measured on an RTX 5080 with stalls of 4, 35 and 100 s), the small-processor
   default of CLANCY_TITLE_PRIORITY_CAP (dd4a19d, 31e1334, as in his 7c7c12c),
   and the A/B of 1.9.2 against 1.9.3 on an RTX 5080; in 1.9.4, CLAMP_HDR
-  (his commit, by its author line) and the NVIDIA checks of each change.
+  (his commit, by its author line) and the NVIDIA checks of each change; in
+  1.9.6, the PC latency stats provider and its ping message for NVIDIA
+  Reflex (his commit, by its author line; crates/clancy-gpu/src/pclstats.rs).
 - larp-more-better (https://git.gtahub.st/larp-more-better/larp-more-better,
   commit af6892c), GPL-3.0-or-later, a branch of larp-frontier
   (https://git.gtahub.st/cuddlyblanket/larp-frontier, by CuddlyBlanket,
