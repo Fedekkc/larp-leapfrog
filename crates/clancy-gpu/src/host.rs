@@ -3704,7 +3704,7 @@ fn create() -> windows::core::Result<Host> {
             .ok();
         let is_amd = adapter
             .as_ref()
-            .and_then(|a| a.GetDesc1().ok())
+            .and_then(|a| crate::realcard::desc1(a).ok())
             .is_some_and(|d| d.VendorId == 0x1002);
         clancy_shader::emit::set_host_amd(is_amd);
         if is_amd {
@@ -3729,7 +3729,7 @@ fn create() -> windows::core::Result<Host> {
         }
         let nvidia = adapter
             .as_ref()
-            .and_then(|a| a.GetDesc1().ok())
+            .and_then(|a| crate::realcard::desc1(a).ok())
             .is_some_and(|d| d.VendorId == 0x10de);
         clancy_shader::emit::set_host_nvidia(nvidia);
         if nvidia && clancy_shader::emit::host_float_bits() != 0 {
@@ -3743,7 +3743,7 @@ fn create() -> windows::core::Result<Host> {
         }
         // AMD (VendorId 0x1002): the AMD-only translation workarounds (BVH builder
         // atomic UAV fences, `clancy_shader::emit::bvh_fences_enabled`); NVIDIA unaffected.
-        let ids = adapter.as_ref().and_then(|a| a.GetDesc1().ok()).map(|d| (d.VendorId, d.DeviceId));
+        let ids = adapter.as_ref().and_then(|a| crate::realcard::desc1(a).ok()).map(|d| (d.VendorId, d.DeviceId));
         let is_amd = ids.is_some_and(|(vendor, _)| vendor == 0x1002);
         clancy_shader::emit::set_host_amd(is_amd);
         // The RX 6000 workarounds (AMD RDNA 2 under Windows): by the card's generation, its PCI
@@ -3875,7 +3875,7 @@ fn card_line(name: &str, vendor: u32, device: u32, driver: Option<u64>, own_mb: 
 fn say_card(adapter: Option<&IDXGIAdapter3>) {
     // SAFETY: plain queries of a live adapter that fill our structures.
     let line = adapter.and_then(|adapter| unsafe {
-        let desc = adapter.GetDesc1().ok()?;
+        let desc = crate::realcard::desc1(adapter).ok()?;
         let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         let name = String::from_utf16_lossy(&desc.Description[..end]);
         let driver = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64);
@@ -3950,14 +3950,13 @@ pub fn host_adapter() -> Option<(String, u64, u32, bool, Option<bool>, bool, Car
         None => {
             // The default adapter's description, by its LUID.
             // SAFETY: plain queries.
-            unsafe {
+            let adapter = unsafe {
                 CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
                     .ok()?
                     .EnumAdapterByLuid::<IDXGIAdapter1>(device.GetAdapterLuid())
                     .ok()?
-                    .GetDesc1()
-                    .ok()?
-            }
+            };
+            crate::realcard::desc1(&adapter).ok()?
         }
     };
     let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
@@ -3990,7 +3989,7 @@ unsafe fn select_host_adapter() -> windows::core::Result<(ID3D12Device, Option<D
             factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
         } {
             idx += 1;
-            let desc = unsafe { adapter.GetDesc1() }.ok();
+            let desc = crate::realcard::desc1(&adapter).ok();
             if let Some(ref d) = desc
                 && (d.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0
             {
@@ -18859,12 +18858,22 @@ impl Host {
     pub(crate) fn is_amd(&self) -> bool {
         self.adapter
             .as_ref()
-            .and_then(|a| unsafe { a.GetDesc1() }.ok())
+            .and_then(|a| crate::realcard::desc1(a).ok())
             .is_some_and(|d| d.VendorId == 0x1002)
     }
 
     /// Whether the host GPU adapter is an NVIDIA GPU (`VendorId == 0x10de`).
     pub(crate) fn is_nvidia(&self) -> bool {
+        self.adapter
+            .as_ref()
+            .and_then(|a| crate::realcard::desc1(a).ok())
+            .is_some_and(|d| d.VendorId == 0x10de)
+    }
+
+    /// Whether DXGI describes the host adapter as an NVIDIA GPU, whatever the card is
+    /// ([`Self::is_nvidia`] goes by the card, `crate::realcard`). For NVIDIA's interfaces a
+    /// program that disguises the card answers for (Reflex), as before the card's own id was read.
+    pub(crate) fn reports_nvidia(&self) -> bool {
         self.adapter
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
@@ -18875,7 +18884,7 @@ impl Host {
     pub(crate) fn is_discrete_nvidia(&self) -> bool {
         self.adapter
             .as_ref()
-            .and_then(|a| unsafe { a.GetDesc1() }.ok())
+            .and_then(|a| crate::realcard::desc1(a).ok())
             .is_some_and(|d| d.VendorId == 0x10de && d.DedicatedVideoMemory > 0)
     }
 
@@ -18890,8 +18899,8 @@ impl Host {
             let Some(adapter) = self.adapter.as_ref() else {
                 return false;
             };
-            // SAFETY: plain DXGI descriptor query on live adapter.
-            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            // By the card's own vendor id (`crate::realcard`): a disguised card keeps its name.
+            let Ok(desc) = crate::realcard::desc1(adapter) else {
                 return false;
             };
             if desc.VendorId != 0x10de {
@@ -18923,8 +18932,8 @@ impl Host {
                 return None;
             }
             let adapter = self.adapter.as_ref()?;
-            // SAFETY: plain DXGI descriptor query on live adapter.
-            let desc = unsafe { adapter.GetDesc1() }.ok()?;
+            // By the card's own vendor id (`crate::realcard`).
+            let desc = crate::realcard::desc1(adapter).ok()?;
             if desc.VendorId != 0x10de {
                 return None;
             }

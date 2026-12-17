@@ -116,7 +116,8 @@ pub fn first_card_vendor() -> Option<u32> {
     first_card().map(|(vendor, _)| vendor)
 }
 
-/// The vendor and device ids of the first high-performance adapter that is not software.
+/// The vendor and device ids of the first high-performance adapter that is not software: the
+/// card's own ids (`crate::realcard`), not the ones DXGI may give for a disguised card.
 fn first_card() -> Option<(u32, u32)> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIFactory6};
     // SAFETY: plain DXGI enumeration; nothing is kept.
@@ -125,7 +126,7 @@ fn first_card() -> Option<(u32, u32)> {
         let mut n = 0;
         while let Ok(adapter) = factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(n, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) {
             n += 1;
-            let Ok(d) = adapter.GetDesc1() else { continue };
+            let Ok(d) = crate::realcard::desc1(&adapter) else { continue };
             if d.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 {
                 continue;
             }

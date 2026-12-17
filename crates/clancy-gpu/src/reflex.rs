@@ -208,7 +208,7 @@ fn effective_mode(
 /// The mode asked for; at least on while NVIDIA frame generation (Streamline
 /// or direct NGX DLSS-G) generates frames, which needs Reflex.
 fn wanted_now() -> u8 {
-    let is_nvidia = crate::host::host().is_some_and(|h| h.is_nvidia());
+    let is_nvidia = crate::host::host().is_some_and(|h| h.reports_nvidia());
     let streamline_fg = crate::slfg::live() && crate::dlssfg::asked_count() != 0;
     let ngx_fg = is_nvidia && crate::dlssfg::ngx_fg_active();
     let guard_tripped = SLEEP_GUARD_TRIPPED.load(Relaxed);
@@ -283,7 +283,7 @@ fn give(wanted: u8) {
 fn load() -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let host = crate::host::host().ok_or("no host device")?;
-    if !host.is_nvidia() {
+    if !host.reports_nvidia() {
         return Err("host adapter is not NVIDIA".into());
     }
     if crate::slfg::reflex_ready() {
@@ -661,7 +661,7 @@ impl Present {
 /// `swap_chain.Present`. Returns [`Present::inactive`] on non-NVIDIA hosts
 /// or when Reflex is off.
 pub(crate) fn present_begin() -> Present {
-    if !crate::host::host().is_some_and(|h| h.is_nvidia()) {
+    if !crate::host::host().is_some_and(|h| h.reports_nvidia()) {
         return Present::inactive();
     }
     if api().is_none() {
