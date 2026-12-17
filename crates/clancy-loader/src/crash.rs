@@ -82,7 +82,11 @@ pub fn log_out_of_memory(size: usize) {
     use windows_sys::Win32::Storage::FileSystem::WriteFile;
     use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
     static SAID: AtomicBool = AtomicBool::new(false);
-    if SAID.swap(true, Ordering::Relaxed) {
+    let figures = commit_figures();
+    // A few callers live through a refusal (a large reservation, a resource
+    // the title is told it cannot have); say only the refusals that end the
+    // run: a small one, or any one at the commit limit.
+    if !said_as_fatal(size, figures) || SAID.swap(true, Ordering::Relaxed) {
         return;
     }
     let mut buf = [0u8; 512];
@@ -90,7 +94,7 @@ pub fn log_out_of_memory(size: usize) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let _ = writeln!(out, "unix time {now}, process {}, build {}", std::process::id(), build_name());
     let head = out.len;
-    let _ = out_of_memory_line(&mut out, size, commit_figures());
+    let _ = out_of_memory_line(&mut out, size, figures);
     let _ = writeln!(out);
     let (len, line) = (out.len, head);
     let write = |handle, bytes: &[u8]| {
@@ -171,11 +175,21 @@ fn commit_figures() -> Option<(u64, u64, u64)> {
 /// The crash line of a refused allocation of `size` bytes, given the commit `(in use, limit,
 /// this process)` in bytes. It says the commit limit was reached where less than the request and
 /// 1 GiB were left under it (the launcher's hint to enlarge the page file goes by those words).
+/// Whether a refused allocation is one the run does not live through: under
+/// 1 MiB, or with the commit limit within the request plus 1 GiB.
+fn said_as_fatal(size: usize, figures: Option<(u64, u64, u64)>) -> bool {
+    size < (1 << 20) || figures.is_none_or(|(used, limit, _)| at_commit_limit(size, used, limit))
+}
+
+fn at_commit_limit(size: usize, used: u64, limit: u64) -> bool {
+    limit.saturating_sub(used) < (size as u64).saturating_add(1 << 30)
+}
+
 fn out_of_memory_line(out: &mut impl std::fmt::Write, size: usize, figures: Option<(u64, u64, u64)>) -> std::fmt::Result {
     write!(out, "clancy: out of memory: an allocation of {size} bytes was refused")?;
     let Some((used, limit, private)) = figures else { return Ok(()) };
     let mb = |b: u64| b >> 20;
-    if limit.saturating_sub(used) < (size as u64).saturating_add(1 << 30) {
+    if at_commit_limit(size, used, limit) {
         write!(out, "; the PC's commit limit was reached")?;
     }
     write!(
@@ -1655,5 +1669,19 @@ mod path_name_tests {
         assert_eq!(path_name(&buf, 300).len(), 260);
         assert_eq!(path_name(&buf, 260).len(), 260);
         assert_eq!(path_name(&buf, 0).len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::said_as_fatal;
+
+    #[test]
+    fn only_refusals_that_end_the_run_are_said() {
+        const G: u64 = 1 << 30;
+        assert!(said_as_fatal(116_736, Some((10 * G, 40 * G, 5 * G))));
+        assert!(said_as_fatal(256 << 20, Some((39 * G + G / 2, 40 * G, 5 * G))));
+        assert!(!said_as_fatal(256 << 20, Some((10 * G, 40 * G, 5 * G))));
+        assert!(said_as_fatal(256 << 20, None));
     }
 }
