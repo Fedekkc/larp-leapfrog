@@ -65,6 +65,7 @@ fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     CODE.iter()
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
+        .filter(|r| switched_on(r.len, r.fnv))
 }
 
 /// `code` (a program's GFX10 code as stored) with what [`CODE`] replaces in that program on
@@ -85,6 +86,64 @@ pub fn code_key(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
     })
+}
+
+/// The reflections' temporal resolves (CS_TemporalResolve2_Opaque_FrameStatistics
+/// 71883e40620a567a and TemporalResolve1_Alpha 34992f2b65a789a5), by the length and FNV-1a of
+/// their code: their [`CODE`] rules and [`LDS_BYTES`] entries give their cache of reflection
+/// texels the room full-resolution reflections read (`global_illumination_quality` ultra), and
+/// hold only while [`gi_reflect_fix`] is on.
+pub(super) const GI_REFLECT: [(usize, u64); 2] = [(8512, 0x425f_4f8e_ab8c_7578), (9728, 0x4a91_3b36_d8c4_f41d)];
+
+/// Whether the reflections' temporal resolves get the cache their reads at full resolution
+/// need ([`GI_REFLECT`]): on unless `CLANCY_GI_REFLECT_FIX` is `0`, `off` or `false` (read
+/// once). Each of the two programs' cache keys takes its rules ([`rules_for`]), so the switch
+/// changes those two keys and no other.
+pub fn gi_reflect_fix() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_GI_REFLECT_FIX.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| gi_reflect_fix_asked(std::env::var("CLANCY_GI_REFLECT_FIX").ok().as_deref()))
+}
+
+/// A `CLANCY_GI_REFLECT_FIX` value: off for `0`, `off` or `false` (any case, the spaces around
+/// it left out), on for anything else or none.
+pub(super) fn gi_reflect_fix_asked(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| ["0", "off", "false"].iter().any(|off| v.trim().eq_ignore_ascii_case(off)))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`gi_reflect_fix`], for its thread only.
+    pub(super) static TEST_GI_REFLECT_FIX: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the rules by code of the program of `len` bytes and FNV-1a `fnv` hold: all of them
+/// but those [`gi_reflect_fix`] turns off.
+pub(super) fn switched_on(len: usize, fnv: u64) -> bool {
+    !GI_REFLECT.contains(&(len, fnv)) || gi_reflect_fix()
+}
+
+/// Group memory a program's replaced code takes beyond what its header allocates, by the same
+/// key as [`CODE`] (length and FNV-1a of the code as stored): (length, FNV-1a, bytes).
+pub(super) const LDS_BYTES: &[(usize, u64, u32)] = include!("by_hash/lds_bytes.rs");
+
+/// The group memory [`LDS_BYTES`] gives the program of `len` bytes and FNV-1a `fnv`, if it
+/// holds.
+pub(super) fn lds_rule(len: usize, fnv: u64) -> Option<u32> {
+    LDS_BYTES.iter().find(|e| e.0 == len && e.1 == fnv).map(|e| e.2).filter(|_| switched_on(len, fnv))
+}
+
+/// The group memory, in bytes, of the compute program of `code` (its GFX10 code as stored) and
+/// header `cs`: [`LDS_BYTES`]' where it names the program, else the header's.
+pub(super) fn lds_bytes(code: &[u8], cs: &crate::native::ComputeIo) -> u32 {
+    // (the FNV only of a code of a length the table has)
+    if !LDS_BYTES.iter().any(|e| e.0 == code.len()) {
+        return cs.lds_bytes();
+    }
+    lds_rule(code.len(), code_key(code)).unwrap_or_else(|| cs.lds_bytes())
 }
 
 /// What is overridden for one program. The default overrides nothing.
@@ -749,6 +808,12 @@ fn rules_digest_with_scoped(
         f.bool(*every_host);
         any = true;
     }
+    // [`LDS_BYTES`], by the same code
+    if let Some(bytes) = program.and_then(|p| lds_rule(p.code.len(), code_key(&p.code))) {
+        push_tag!(18);
+        f.u32(bytes);
+        any = true;
+    }
     // [`TABLE`], by the code's key
     if r != Rules::default() {
         let Rules { swizzle_exec, unread } = r;
@@ -992,7 +1057,7 @@ mod tests {
         let aux = crate::aux_sources();
         assert!(!core.is_empty());
         assert_eq!(scoped.len(), 8);
-        assert_eq!(aux.len(), 6);
+        assert_eq!(aux.len(), 7);
         for s in scoped {
             assert!(!core.contains(s), "scoped source leaked into core sources");
             assert!(!aux.contains(s), "scoped source overlapped aux sources");

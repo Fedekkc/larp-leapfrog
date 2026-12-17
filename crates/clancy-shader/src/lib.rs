@@ -136,6 +136,7 @@ pub fn scoped_sources() -> &'static [&'static str] {
 pub fn aux_sources() -> &'static [&'static str] {
     &[
         include_str!("emit/buffer_tests.rs"),
+        include_str!("emit/gi_reflect_tests.rs"),
         include_str!("emit/host.rs"),
         include_str!("emit/omm.rs"),
         include_str!("emit/omm_bake.rs"),
