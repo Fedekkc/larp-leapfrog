@@ -163,8 +163,12 @@ impl App {
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if button(ui, self.t("b_donate"), true, 0.0, 34.0).clicked() {
+                if button(ui, self.t("b_donate"), true, 0.0, 34.0).on_hover_text(self.t("donate_tip")).clicked() {
                     paths::open(paths::DONATE_URL);
+                }
+                ui.add_space(8.0);
+                if button(ui, self.t("donate_kofi"), true, 0.0, 34.0).on_hover_text(self.t("donate_kofi_tip")).clicked() {
+                    paths::open(paths::KOFI_URL);
                 }
                 ui.add_space(8.0);
                 ui.label(RichText::new(self.t("donors_note")).font(desc()).color(c::SUB));
