@@ -65,6 +65,7 @@ mod lowram;
 mod pagefile;
 mod drivercache;
 mod poolheap;
+mod placedrt;
 mod ownedslab;
 mod copyheaps;
 pub mod heapfeed;
