@@ -139,6 +139,7 @@ hero_driver = Driver
 hero_missing = Manca qualcosa
 hero_ready = Pronto per giocare
 hero_sub = Clancy {0}  ·  livello di compatibilità Xbox Series per Windows
+hint_commit_limit = Cosa provare: il PC ha esaurito la memoria: è stato raggiunto il limite di commit di Windows (RAM e file di paging insieme). Ingrandisci il file di paging (lascia che Windows ne gestisca la dimensione, su un disco con spazio libero, o imposta almeno 16 GB) e chiudi gli altri programmi, come i browser, prima di giocare.
 hint_device_removed = Cosa provare: la scheda video si è fermata (device removed). Prova PC debole in Grafica o le texture un livello più basso, e aggiorna il driver video. Allungare il timeout della GPU qui non aiuta: trasforma solo l'arresto in 30 s di immagine ferma, quindi lascia il valore di Windows in Supporto.
 hint_drive_gone = Cosa provare: il disco su cui si trova il gioco ha smesso di rispondere durante la partita. Controlla il cavo o la porta USB e lo stato del disco, oppure sposta il gioco su un altro disco.
 hint_game_file = Cosa provare: un file del gioco è danneggiato e non è stato possibile leggerlo. Ripristina i file del gioco da una copia completa. Se succede ancora con file integri, controlla la memoria RAM del PC.

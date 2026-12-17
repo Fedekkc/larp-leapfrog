@@ -140,6 +140,7 @@ hero_driver = Driver
 hero_missing = Something is missing
 hero_ready = Ready to play
 hero_sub = Clancy {0}  ·  Xbox Series compatibility layer for Windows
+hint_commit_limit = What to try: the PC ran out of memory: Windows' commit limit (RAM and page file together) was reached. Enlarge the page file (let Windows manage its size, on a drive with free space, or set at least 16 GB) and close other programs, such as browsers, before playing.
 hint_device_removed = What to try: the graphics card stopped (device removed). Try Weak PC on Graphics or textures one level lower, and update the graphics driver. A longer GPU timeout does not help here: it only turns the stop into a 30 s freeze, so keep Windows' default in Support.
 hint_drive_gone = What to try: the drive the game is on stopped answering while playing. Check its cable or USB port and the drive's health, or move the game to another drive.
 hint_game_file = What to try: a game file could not be read because it is damaged. Restore the game's files from a complete copy. If it happens again with good files, test the PC's memory.

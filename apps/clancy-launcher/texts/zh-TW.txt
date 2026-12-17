@@ -139,6 +139,7 @@ hero_driver = 驅動程式
 hero_missing = 缺少某些內容
 hero_ready = 可以開始遊戲
 hero_sub = Clancy {0}  ·  適用於 Windows 的 Xbox Series 相容層
+hint_commit_limit = 可以嘗試：電腦記憶體耗盡：已達到 Windows 的認可限制（記憶體與分頁檔合計）。請加大分頁檔（在有可用空間的磁碟上由 Windows 自動管理大小，或設為至少 16 GB），並在遊戲前關閉瀏覽器等其他程式。
 hint_device_removed = 可以嘗試：顯示卡停止了運作（device removed）。試試「圖形」裡的「低配電腦」或把材質降低一級，並更新顯示卡驅動程式。延長 GPU 逾時在這裡沒有幫助：它只會把當機變成 30 秒的畫面卡住，所以請在「支援」裡保持 Windows 預設值。
 hint_drive_gone = 可以嘗試：遊戲所在的磁碟在遊玩過程中停止回應。請檢查傳輸線或 USB 連接埠以及磁碟的健康狀況，或把遊戲移到另一個磁碟。
 hint_game_file = 可以嘗試：一個遊戲檔案已損壞，無法讀取。請用完整的副本還原遊戲檔案。如果檔案完好仍再次出現，請檢測電腦的記憶體。

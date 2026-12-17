@@ -71,6 +71,10 @@ pub fn crash_hint(what: &str) -> &'static str {
     } else if w.contains("msvcp140") || w.contains("vcruntime140") {
         // An old Visual C++ runtime on the PC (MSVCP140.dll+0x18c34 at the first lock).
         "hint_vc_runtime"
+    } else if w.contains("commit limit was reached") {
+        // The allocator's report of a refusal with Windows' commit at its limit (1.9.8): the page
+        // file is too small for the game and what else runs.
+        "hint_commit_limit"
     } else if ["0x8007000e", "out of memory", "e_outofmemory"].iter().any(|k| w.contains(k)) {
         "hint_memory"
     } else {
@@ -509,6 +513,11 @@ mod hint_tests {
         assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image-b99f876b74d4a77f.dll+0x2237178"), "hint_rpf_mount");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x1ce6e13"), "hint_game_file");
         assert_eq!(crash_hint("allocation failed: E_OUTOFMEMORY"), "hint_memory");
+        assert_eq!(
+            crash_hint("clancy: out of memory: an allocation of 116736 bytes was refused; the PC's commit limit was reached (commit in use 23900 MB of a limit of 23960 MB, RAM and page file together; this process 9693 MB)"),
+            "hint_commit_limit"
+        );
+        assert_eq!(crash_hint("clancy: out of memory: an allocation of 10 bytes was refused (commit in use 1 MB of a limit of 9 MB)"), "hint_memory");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image.dll+0x1234567"), "hint_generic");
         assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315"), "hint_game_file");
         let log = "unix time 5, process 1\nclancy: unhandled exception 0x80000003 at clancy-image.dll+0x4da6315\n  known cause: x\n  the read that failed: a.rpf at 64, the drive stopped answering (0x800701b1)\n  rax 0x2\n";

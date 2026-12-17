@@ -139,6 +139,7 @@ hero_driver = Sürücü
 hero_missing = Bir şey eksik
 hero_ready = Oynamaya hazır
 hero_sub = Clancy {0}  ·  Windows için Xbox Series uyumluluk katmanı
+hint_commit_limit = Ne denenmeli: bilgisayarın belleği bitti: Windows'un kayıt sınırına (RAM ve disk belleği birlikte) ulaşıldı. Disk belleğini büyütün (boyutunu boş alanı olan bir sürücüde Windows yönetsin ya da en az 16 GB ayarlayın) ve oynamadan önce tarayıcılar gibi diğer programları kapatın.
 hint_device_removed = Denenecekler: ekran kartı durdu (device removed). Grafik'te Zayıf PC'yi ya da dokuları bir seviye düşük deneyin ve ekran kartı sürücüsünü güncelleyin. Daha uzun bir GPU zaman aşımı burada işe yaramaz: çökmeyi yalnızca 30 sn donmuş görüntüye çevirir, bu yüzden Destek'te Windows varsayılanını bırakın.
 hint_drive_gone = Ne denenebilir: Oyunun bulunduğu disk oynarken yanıt vermeyi bıraktı. Kablosunu veya USB bağlantı noktasını ve diskin sağlığını denetleyin ya da oyunu başka bir diske taşıyın.
 hint_game_file = Ne denenebilir: Bir oyun dosyası hasarlı olduğu için okunamadı. Oyun dosyalarını eksiksiz bir kopyadan geri yükleyin. Sağlam dosyalarla yine olursa bilgisayarın belleğini (RAM) test edin.

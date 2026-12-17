@@ -76,7 +76,7 @@ mod windows;
 pub mod zeroloops;
 
 pub use crash::{
-    locate, log_crash, log_crashes_to, note_title_output, read_failed, report_crashes, report_unhandled,
+    locate, log_crash, log_crashes_to, log_out_of_memory, note_title_output, read_failed, report_crashes, report_unhandled,
 };
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
