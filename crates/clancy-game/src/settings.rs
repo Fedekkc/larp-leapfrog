@@ -126,7 +126,7 @@ impl Target {
             Target::DlssRr => Some("off"),
             Target::TitleDenoisers => Some("on"),
             Target::UpscalerScale => Some("performance"),
-            Target::Sharpening => Some("off"),
+            Target::Sharpening => Some("0.2"),
             Target::Exposure => Some("0.0 EV"),
             Target::Borderless => Some("as the window is (Alt+Enter switches)"),
             Target::HdrOutput => Some("off"),
@@ -144,7 +144,8 @@ impl Target {
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
             Target::WeatherFix => Some("off"),
-            Target::Vignette | Target::FilmGrain | Target::LensFlares | Target::DepthOfField => Some("on"),
+            Target::Vignette => Some("off"),
+            Target::FilmGrain | Target::LensFlares | Target::DepthOfField => Some("on"),
             Target::VSync => Some("off"),
             Target::Fov(_) => Some("the title's own"),
             Target::Crowd | Target::Traffic => Some("100%"),
@@ -727,7 +728,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "vignette",
         page: Page::Picture,
         label: "Vignette",
-        about: "The darkened corners and edges of the picture, also when aiming or moving fast. Off removes them. Game build 1.0.2.1 only.",
+        about: "The darkened corners and edges of the picture, also when aiming or moving fast. Off (the default) removes them; on draws them as the title does. Game build 1.0.2.1 only.",
         target: Target::Vignette,
         choices: SWITCH,
         when: When::Now,
@@ -1000,8 +1001,9 @@ mod picture_effect_tests {
             assert_eq!(s.env, None);
             assert_eq!(s.when, When::Now);
             assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)]);
-            // Left at default, the effect is as the title draws it.
-            assert_eq!(target.layer_default(), Some("on"));
+            // Left at default, the effect is as the title draws it, but for the vignette,
+            // which is left out unless asked for.
+            assert_eq!(target.layer_default(), Some(if key == "vignette" { "off" } else { "on" }));
             assert!(!target.in_block());
         }
     }
