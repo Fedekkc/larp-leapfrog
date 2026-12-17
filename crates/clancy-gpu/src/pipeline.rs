@@ -1057,6 +1057,12 @@ pub(crate) fn removal_note() -> String {
     blobs::removal_note()
 }
 
+/// The host device was found removed: the pipelines the workers were creating at that moment
+/// go on the list of those left out from the next runs on (`make::removed_while_making`).
+pub(crate) fn removed_while_making() {
+    make::removed_while_making();
+}
+
 /// `dump` prints every thread's stack (`clancy_loader::dump_stacks`); the
 /// stall observer calls it once a run, at its second report of a stall
 /// (`crate::stall`).

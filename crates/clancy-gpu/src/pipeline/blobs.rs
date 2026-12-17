@@ -755,6 +755,12 @@ pub(crate) fn removal_note() -> String {
     text
 }
 
+/// The threads that are inside a driver creation call (a make, a load from a blob, a hydrate)
+/// now, as the Windows thread ids [`crate::host::thread_id`] gives.
+pub(crate) fn creating_threads() -> Vec<u32> {
+    CALLS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|c| c.0).collect()
+}
+
 /// A pipeline's name on disk: the hash of what its host
 /// description holds.
 pub(crate) fn name(kind: &str, root: &[u8], code: &[&[u8]], state: &str) -> String {

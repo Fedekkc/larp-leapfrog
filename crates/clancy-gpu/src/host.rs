@@ -1599,6 +1599,9 @@ pub(crate) fn log_removal_context() {
         return;
     }
     tracing::error!("device removal: {}", removal_context());
+    // The pipelines being created now are noted for the next runs (a driver that removes the device
+    // as it compiles one: Intel Arc B580, #1151 and #1154).
+    crate::pipeline::removed_while_making();
     crate::tdr::note_removal();
     let line = match LINE.try_lock() {
         Ok(line) => line,

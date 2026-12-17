@@ -3894,11 +3894,11 @@ fn parse_bad_keys(text: &str, fingerprint: &str) -> HashSet<String> {
     keys
 }
 
-/// A first crash of `key`'s pipeline under `fingerprint`: a comment line, so
-/// it leaves nothing out by itself ([`parse_bad_keys`] and older builds skip
-/// `#` lines).
-fn strike_line(key: &str, fingerprint: &str, shaders: &str) -> String {
-    format!("# strike {key} fp={fingerprint} ended the compiler once: {shaders}")
+/// A first crash of `key`'s pipeline under `fingerprint` (`once`: what ended it, in words,
+/// [`Ended::words`]): a comment line, so it leaves nothing out by itself ([`parse_bad_keys`]
+/// and older builds skip `#` lines).
+fn strike_line(key: &str, fingerprint: &str, once: &str, shaders: &str) -> String {
+    format!("# strike {key} fp={fingerprint} {once}: {shaders}")
 }
 
 /// Whether `listed` holds a strike for `key` under `fingerprint`.
@@ -3908,6 +3908,97 @@ fn has_strike(listed: &str, key: &str, fingerprint: &str) -> bool {
         let mut parts = line.trim_start().strip_prefix("# strike ").into_iter().flat_map(str::split_whitespace);
         parts.next() == Some(key) && parts.next() == Some(tag.as_str())
     })
+}
+
+/// What a pipeline was in the middle of when a run was cut short, for [`note_bad_pipeline`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    /// The driver's compiler crashed under it (caught by the guard).
+    Compiler,
+    /// The host device was removed while it was being made.
+    Removal,
+}
+
+impl Ended {
+    /// The words of the strike (the first time) and of the entry (the second, in a later run).
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Ended::Compiler => ("ended the compiler once", "ended the compiler in two runs"),
+            Ended::Removal => (
+                "was being made when the device was removed, once",
+                "was being made when the device was removed, in two runs",
+            ),
+        }
+    }
+}
+
+/// The line `warm-bad.txt` takes for `key`'s pipeline (`shaders`: what it is made of) ended by
+/// `what`, given what the file holds (`listed`): a strike the first time under `fingerprint`
+/// (a comment, which no reader of the file takes as an entry), the entry that leaves the
+/// pipeline out from then on the second time, in a later run. What ends a compile this way
+/// depends on load and does not hit the same pipelines every run, and a lasting pipeline left
+/// out stays broken in every later run.
+fn bad_line(listed: &str, key: &str, fingerprint: &str, shaders: &str, what: Ended) -> String {
+    let (once, twice) = what.words();
+    if has_strike(listed, key, fingerprint) {
+        format_bad_entry(key, fingerprint, &format!("{twice}: {shaders}"))
+    } else {
+        strike_line(key, fingerprint, once, shaders)
+    }
+}
+
+/// Notes in `warm-bad.txt` that `key`'s pipeline was in the making when the run was ended
+/// (`what`): by [`bad_line`]'s rule, for the next runs.
+fn note_bad_pipeline(key: &str, shaders: &str, what: Ended) {
+    let Some(dir) = super::blobs::dir() else {
+        return;
+    };
+    let path = dir.join(WARM_BAD_FILE);
+    let listed = std::fs::read_to_string(&path).unwrap_or_default();
+    let line = bad_line(&listed, key, &warm_fingerprint(), shaders, what);
+    if let Err(e) = append_line(&path, &line) {
+        tracing::warn!(error = %e, path = %path.display(), "pipelines: the crash could not be noted for later runs");
+    }
+}
+
+/// The host device was found removed (by whichever thread found it first): the pipelines the
+/// workers were inside the driver's creation call for at that moment are noted in
+/// `warm-bad.txt`, as the ones the driver's compiler crashed under are ([`lost`]). An Intel Arc
+/// B580's driver removes the device while it compiles a mesh pipeline (#1151, #1154: eight or
+/// nine of them in the driver, two of them the same in both reports); a strike for each, and a
+/// second removal with the same one in the making leaves it out from the run after, which is
+/// what lets the run get past the load. A pipeline made by a title thread is not among them
+/// (only the workers' are noted).
+pub(crate) fn removed_while_making() {
+    if warm_bad_disabled() || !guard_on() {
+        return;
+    }
+    let creating = super::blobs::creating_threads();
+    // Not waited for: the lock is held for a moment by a worker as it begins or ends a pipeline.
+    let jobs = match ACTIVE_JOBS.try_lock() {
+        Ok(jobs) => jobs,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    let making: Vec<Arc<Pending>> = jobs
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, job)| {
+            let thread = ACTIVE_THREADS.get(slot)?.load(Ordering::Relaxed);
+            job.as_ref().filter(|_| thread != 0 && creating.contains(&thread)).cloned()
+        })
+        .collect();
+    drop(jobs);
+    for p in &making {
+        note_bad_pipeline(&p.key, &format!("{:?}", p.shaders), Ended::Removal);
+    }
+    if !making.is_empty() {
+        tracing::error!(
+            pipelines = making.len(),
+            "pipelines: the device was removed with these inside the driver's creation call, noted in {WARM_BAD_FILE} \
+             (one that is in it in two runs is left out from the next run on)"
+        );
+    }
 }
 
 /// Appends `line` to the list at `path` on a line of its own, in one write. A run that ended
@@ -3983,6 +4074,9 @@ static CRASHED: [AtomicBool; MAX_SLOTS] = [const { AtomicBool::new(false) }; MAX
 static FAULT_ADDR: [AtomicU64; MAX_SLOTS] = [const { AtomicU64::new(0) }; MAX_SLOTS];
 static FAULT_RIP: [AtomicU64; MAX_SLOTS] = [const { AtomicU64::new(0) }; MAX_SLOTS];
 static NEXT_SLOT: AtomicUsize = AtomicUsize::new(0);
+/// Per worker slot: the Windows id of the thread that is making a pipeline there now (0: none),
+/// to tell which of them are inside the driver's creation call ([`removed_while_making`]).
+static ACTIVE_THREADS: [std::sync::atomic::AtomicU32; MAX_SLOTS] = [const { std::sync::atomic::AtomicU32::new(0) }; MAX_SLOTS];
 /// The event the handler signals (a Win32 handle).
 static CRASH_EVENT: AtomicUsize = AtomicUsize::new(0);
 /// What each slot's worker is making. Never locked by the handler.
@@ -4008,6 +4102,7 @@ impl Compile {
                 jobs.resize(MAX_SLOTS, None);
             }
             jobs[slot] = Some(p.clone());
+            ACTIVE_THREADS[slot].store(crate::host::thread_id(), Ordering::Relaxed);
             COMPILING.set(true);
         }
         Compile { slot }
@@ -4017,6 +4112,7 @@ impl Compile {
 impl Drop for Compile {
     fn drop(&mut self) {
         if COMPILING.replace(false) && self.slot < MAX_SLOTS {
+            ACTIVE_THREADS[self.slot].store(0, Ordering::Relaxed);
             let mut jobs = ACTIVE_JOBS.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(job) = jobs.get_mut(self.slot) {
                 *job = None;
@@ -4367,25 +4463,8 @@ fn lost(slot: usize) {
     );
     // Left out for the rest of this run either way.
     let known = bad_keys(|keys| !keys.insert(p.key.clone()));
-    if !known
-        && let Some(dir) = super::blobs::dir()
-    {
-        let path = dir.join(WARM_BAD_FILE);
-        let fingerprint = warm_fingerprint();
-        // These crashes depend on load and do not hit the same pipelines
-        // every run, and a lasting pipeline left out stays broken in every
-        // later run: the first crash is only a strike (a comment, which no
-        // reader of the file takes as an entry); a second crash of the same
-        // pipeline under the same fingerprint, in a later run, lists it.
-        let listed = std::fs::read_to_string(&path).unwrap_or_default();
-        let line = if has_strike(&listed, &p.key, &fingerprint) {
-            format_bad_entry(&p.key, &fingerprint, &format!("ended the compiler in two runs: {:?}", p.shaders))
-        } else {
-            strike_line(&p.key, &fingerprint, &format!("{:?}", p.shaders))
-        };
-        if let Err(e) = append_line(&path, &line) {
-            tracing::warn!(error = %e, path = %path.display(), "pipelines: the crash could not be noted for later runs");
-        }
+    if !known {
+        note_bad_pipeline(&p.key, &format!("{:?}", p.shaders), Ended::Compiler);
     }
     let _ = p.made.set(None);
     std::sync::atomic::fence(Ordering::SeqCst);
@@ -5185,7 +5264,7 @@ mod tests {
     fn a_first_compiler_crash_is_a_strike_that_leaves_nothing_out() {
         let key = "0123456789abcdef0123456789abcdef";
         let fp = "8899aabbccddeeff";
-        let strike = strike_line(key, fp, "[\"aa\", \"bb\"]");
+        let strike = strike_line(key, fp, "ended the compiler once", "[\"aa\", \"bb\"]");
         // A strike alone quarantines nothing, for this reader and older ones.
         assert!(parse_bad_keys(&strike, fp).is_empty());
         assert!(has_strike(&strike, key, fp));
@@ -5195,6 +5274,39 @@ mod tests {
         // The second crash's entry, with the strike before it, lists the key.
         let both = format!("{strike}\n{}\n", format_bad_entry(key, fp, "ended the compiler in two runs"));
         assert_eq!(parse_bad_keys(&both, fp), HashSet::from([key.to_owned()]));
+    }
+
+    #[test]
+    fn a_pipeline_in_the_making_at_a_device_removal_is_left_out_after_two_runs() {
+        let key = "7a5221c05c1908c7794569cf035a3e8d";
+        let other = "10837189576e9c64bb0020eada6c0bd9";
+        let fp = "8899aabbccddeeff";
+        let shaders = "[mesh ab56a3caa428829c, pixel edd1598d58e33e4f]";
+        // The first removal: a strike, which leaves nothing out.
+        let mut file = String::new();
+        let first = bad_line(&file, key, fp, shaders, Ended::Removal);
+        assert!(first.starts_with("# strike "), "{first}");
+        assert!(first.contains("was being made when the device was removed, once"), "{first}");
+        assert!(parse_bad_keys(&first, fp).is_empty());
+        file.push_str(&format!("{first}\n"));
+        // Another pipeline's removal is its own first.
+        assert!(bad_line(&file, other, fp, shaders, Ended::Removal).starts_with("# strike "));
+        // The same pipeline in a later run, under the same fingerprint: listed, with the compiler's
+        // guard's own entries beside it as before.
+        let second = bad_line(&file, key, fp, shaders, Ended::Removal);
+        assert!(!second.starts_with('#'), "{second}");
+        assert_eq!(second.split(' ').next(), Some(key));
+        assert!(second.contains("was being made when the device was removed, in two runs"), "{second}");
+        file.push_str(&format!("{second}\n"));
+        assert_eq!(parse_bad_keys(&file, fp), HashSet::from([key.to_owned()]));
+        // A translator or driver update (another fingerprint) tries it again.
+        assert!(parse_bad_keys(&file, "0011223344556677").is_empty());
+        assert!(bad_line(&file, key, "0011223344556677", shaders, Ended::Removal).starts_with("# strike "));
+        // The compiler guard's lines are the ones they were.
+        let crash = bad_line("", key, fp, shaders, Ended::Compiler);
+        assert_eq!(crash, format!("# strike {key} fp={fp} ended the compiler once: {shaders}"));
+        let twice = bad_line(&format!("{crash}\n"), key, fp, shaders, Ended::Compiler);
+        assert_eq!(twice, format!("{key} fp={fp} ended the compiler in two runs: {shaders}"));
     }
 
     #[test]
