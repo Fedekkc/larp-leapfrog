@@ -48,6 +48,10 @@ walkdir = "2.5.1"
 sevenz-rust2 = { version = "0.20.2", default-features = false }
 # Opus decoding for the console's audio decoder (BSD-3-Clause, pure Rust).
 opus-pure = "0.2.4"
+# BCPack decoding with AVX2 picked at run time (MIT OR Apache-2.0, pure
+# Rust, no dependencies), behind CLANCY_FAST_BCPACK; pinned: its tests in
+# clancy-formats compare this version's bytes with clancy's own decoder.
+fast-bcpack = "=0.2.0"
 # The `clancy` binary's global allocator (MIT; Microsoft's mimalloc, built
 # from C++ source with the host compiler, no malloc override).
 mimalloc = { version = "0.1.52", default-features = false }

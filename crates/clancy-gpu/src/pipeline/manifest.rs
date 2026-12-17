@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 109] = [
+const RUNTIME_ONLY: [&str; 110] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -272,6 +272,9 @@ const RUNTIME_ONLY: [&str; 109] = [
     // Whether the log's lines are written by a thread of their own
     // (`clancy_core::logging`): logging only.
     "CLANCY_ASYNC_LOG",
+    // Which decoder unpacks the DirectStorage BCPack textures
+    // (`clancy_formats::bcpack_fast`): the same bytes, no pipeline changes.
+    "CLANCY_FAST_BCPACK",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];
