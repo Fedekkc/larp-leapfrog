@@ -480,6 +480,13 @@ code came from:
   longest given back first, behind CLANCY_TEXHEAP_KEEP_EMPTY
   (crates/clancy-gpu/d3d12ma/D3D12MemAlloc.cpp marked "clancy:",
   d3d12ma/shim.cpp, src/texheap.rs, src/cardmem.rs spare_bytes).
+- larp (https://github.com/larpcity/larp), pull request #4573, GPL-3.0-or-later,
+  as merged in LinkoArts-build (https://github.com/linkoovosh/LinkoArts-build,
+  by linkoovosh, GPL-3.0, commit e0f93ebbf, with its default for RTX 50
+  cards), in 1.9.9: render targets of four formats placed at offset 0 of a
+  heap of their own instead of committed, initialised on a queue of their
+  own (crates/clancy-gpu/src/placedrt.rs, resource.rs host_texture,
+  CLANCY_PLACED_RT).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
