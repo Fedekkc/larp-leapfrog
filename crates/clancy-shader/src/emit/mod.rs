@@ -337,6 +337,7 @@ pub const SHADER_EXTRA_SWITCHES: &[(&str, u32)] = &[
     ("CLANCY_SHADER_GUARDED", bitcode::opt::GUARDED),
     ("CLANCY_SHADER_HOIST", bitcode::opt::HOIST),
     ("CLANCY_SHADER_WAVE_UNIFORM", bitcode::opt::WAVE_UNIFORM),
+    ("CLANCY_SHADER_LEGACY_MUL", bitcode::opt::LEGACY_MUL),
 ];
 
 /// Whether a switch's value turns it on: `1`, `on`, `true` or `yes` (any case,

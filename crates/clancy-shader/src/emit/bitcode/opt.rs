@@ -53,6 +53,7 @@ mod dom_loads;
 mod fences;
 mod guarded;
 mod hoist;
+mod legacy_mul;
 mod licm;
 mod ranges;
 mod wave;
@@ -107,8 +108,11 @@ pub const HOIST: u32 = 1 << 7;
 /// A wave operation that gives its operand where that is the same in every
 /// lane of the group is that operand.
 pub const WAVE_UNIFORM: u32 = 1 << 13;
+/// A float compared equal to zero where it is bounded away from zero: the
+/// legacy multiply's zero tests of such factors.
+pub const LEGACY_MUL: u32 = 1 << 19;
 /// Every further pass.
-pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST | WAVE_UNIFORM;
+pub const EXTRA: u32 = BARRIERS | DOM_LOADS | MEMFENCE | RANGES | LICM | GUARDED | HOIST | WAVE_UNIFORM | LEGACY_MUL;
 
 /// What the further passes know of the program beyond its module.
 #[derive(Debug, Clone, Copy, Default)]
@@ -696,6 +700,9 @@ impl Module {
         }
         if extra & RANGES != 0 && passes & FOLD != 0 {
             changed |= self.fold_by_ranges(ctx);
+        }
+        if extra & LEGACY_MUL != 0 && passes & FOLD != 0 {
+            changed |= self.fold_nonzero_compares();
         }
         if extra & GUARDED != 0 && passes & FOLD != 0 {
             changed |= self.simplify_guarded_uses();
