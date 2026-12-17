@@ -473,6 +473,13 @@ code came from:
   texture with no host copy, a removed host device ends the run as a host
   GPU failure (crates/clancy-gpu/src/copyback/buffers.rs, before_stopping;
   apps/clancy/src/copyback.rs, stop).
+- larp (https://github.com/larpcity/larp), pull request #4256, GPL-3.0-or-later,
+  as merged in LinkoArts-build (https://github.com/linkoovosh/LinkoArts-build,
+  by linkoovosh, GPL-3.0, commit a26e43ac8), in 1.9.9: empty heaps of placed
+  textures kept under a ceiling by the card's room, the one empty the
+  longest given back first, behind CLANCY_TEXHEAP_KEEP_EMPTY
+  (crates/clancy-gpu/d3d12ma/D3D12MemAlloc.cpp marked "clancy:",
+  d3d12ma/shim.cpp, src/texheap.rs, src/cardmem.rs spare_bytes).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 

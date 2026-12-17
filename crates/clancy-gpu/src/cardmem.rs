@@ -238,7 +238,30 @@ fn look() -> (Option<Figures>, u64) {
     if spill_guard_on() && host.uma() == Some(false) {
         spill_look(host.adapter_memory(), l.figures);
     }
-    (l.figures, l.heaps)
+    let looked = (l.figures, l.heaps);
+    drop(l);
+    // Heaps given back with the look let go of: the other callers of this frame need not wait.
+    if crate::texheap::keep_empty_on() {
+        crate::texheap::keep_empty(spare_bytes(looked.0, crate::texheap::empty_bytes(), crate::texheap::block()));
+    }
+    looked
+}
+
+/// The most bytes of empty heaps the placed textures' pools keep together
+/// (`CLANCY_TEXHEAP_KEEP_EMPTY`), however much room the card has.
+const SPARE_MOST: u64 = 1 << 30;
+
+/// How many bytes of empty heaps the placed textures' pools keep together
+/// (`crate::texheap::keep_empty`), by the card's room: half of what the use
+/// other than the `kept` empty heaps leaves under the target, between two
+/// heaps of `block` bytes and [`SPARE_MOST`]; with no figures, the two heaps.
+/// The kept heaps are left out of the use so that keeping them does not
+/// shrink their own allowance; held to half the room, they leave the other
+/// half to the textures to come.
+fn spare_bytes(figures: Option<Figures>, kept: u64, block: u64) -> u64 {
+    let least = 2 * block;
+    let room = figures.map_or(0, |f| f.target().saturating_sub(f.used.saturating_sub(kept)));
+    (room / 2).clamp(least, SPARE_MOST.max(least))
 }
 
 /// `CLANCY_SPILL_GUARD` (off; `1` turns it on): on a card of 7 to 17 GiB, a
@@ -1260,7 +1283,15 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
             mb(taken),
             mb(all.saturating_sub(pooled)),
             mb(moved_bytes)
-        )
+        ) + &crate::texheap::empty_since_line().map_or(String::new(), |[most, ceiling, oldest]| {
+            format!(
+                "; empty heaps kept: at most {} MB at a look since the last line, under a ceiling of {} MB now, \
+                 the oldest empty for {} s",
+                mb(most),
+                mb(ceiling),
+                oldest / 1000
+            )
+        })
     });
     format!(
         "; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
@@ -1630,5 +1661,58 @@ mod placement_budget_tests {
             run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
         }
         assert!(p.bounces <= MOST_BOUNCES);
+    }
+}
+
+#[cfg(test)]
+mod spare_tests {
+    use super::*;
+
+    const GB: u64 = 1 << 30;
+    const MB: u64 = 1 << 20;
+    const BLOCK: u64 = 32 * MB;
+
+    fn figures(budget: u64, used: u64) -> Option<Figures> {
+        Some(Figures { budget, system: budget, used })
+    }
+
+    fn target(budget: u64) -> u64 {
+        figures(budget, 0).unwrap().target()
+    }
+
+    #[test]
+    fn the_ceiling_is_half_the_room_and_at_most_a_gigabyte() {
+        assert_eq!(spare_bytes(figures(8 * GB, 6 * GB), 0, BLOCK), (target(8 * GB) - 6 * GB) / 2);
+        assert_eq!(spare_bytes(figures(16 * GB, 4 * GB), 0, BLOCK), SPARE_MOST);
+    }
+
+    #[test]
+    fn at_the_target_or_with_no_figures_two_heaps_are_kept() {
+        for budget in [4 * GB, 8 * GB, 16 * GB] {
+            for used in [target(budget), budget, 2 * budget] {
+                assert_eq!(spare_bytes(figures(budget, used), 0, BLOCK), 2 * BLOCK);
+            }
+        }
+        assert_eq!(spare_bytes(None, GB, 16 * MB), 32 * MB);
+    }
+
+    #[test]
+    fn the_heaps_kept_do_not_shrink_their_own_ceiling() {
+        let without = spare_bytes(figures(8 * GB, 6 * GB), 0, BLOCK);
+        assert_eq!(spare_bytes(figures(8 * GB, 6 * GB + without), without, BLOCK), without);
+    }
+
+    /// With the heaps kept at the ceiling, the use stays under the target
+    /// wherever half the room is more than two heaps.
+    #[test]
+    fn heaps_kept_at_the_ceiling_leave_the_use_under_the_target() {
+        for budget in [4 * GB, 8 * GB, 16 * GB] {
+            for other in (0..=target(budget)).step_by(32 << 20) {
+                let kept = spare_bytes(figures(budget, other), 0, BLOCK);
+                if (target(budget) - other) / 2 >= 2 * BLOCK {
+                    assert!(other + kept <= target(budget), "{} GiB, {} MB besides", budget / GB, other / MB);
+                }
+            }
+        }
     }
 }
