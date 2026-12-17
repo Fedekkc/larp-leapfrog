@@ -501,6 +501,17 @@ code came from:
   Intel cards (crates/clancy-gpu/src/arc.rs, allocators.rs open_with,
   list.rs maybe_cut, keep_parts and recycle, host.rs leave_mesh, draw.rs
   rested).
+- VODKA (https://github.com/skuza-oss/vodka, by skuza), GPL-3.0-or-later, in
+  1.9.9: from commit a40d8cf, the NVIDIA driver's shader cache mapped at the
+  end of the loading by a small pipeline of each start's own code, behind
+  CLANCY_DRIVER_CACHE_WARM (crates/clancy-gpu/src/drivercache.rs
+  warm_after_phases, compile_probe; pipeline/make.rs); from commit 468eb24,
+  the root signature flags that deny the stages a pipeline does not run,
+  behind CLANCY_ROOT_FLAGS (crates/clancy-gpu/src/pipeline/host.rs
+  root_flags); from commit 658fe2e, the table of ray tracing's bottom levels
+  let go after a sweep stale, behind CLANCY_RT_TRIM_LIVE
+  (crates/clancy-gpu/src/rt.rs take_stale, let_go_stale_table; host.rs
+  sweep).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 

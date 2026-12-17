@@ -2360,6 +2360,7 @@ pub fn wait_until_all_made() {
     }
     AT_PHASES.store(false, Ordering::Relaxed);
     PHASES_DONE.store(true, Ordering::Relaxed);
+    crate::drivercache::warm_after_phases();
     if drawn {
         tracing::info!(
             queued_at_its_start = waiting,

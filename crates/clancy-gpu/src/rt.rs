@@ -1383,6 +1383,45 @@ fn live() -> Arc<Live> {
     live
 }
 
+/// Whether the host's sweep lets go of a [`Live`] table no top level can use any more
+/// (`CLANCY_RT_TRIM_LIVE`, on unless `0`).
+fn trim_live_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("CLANCY_RT_TRIM_LIVE").is_none() || clancy_core::switch::on("CLANCY_RT_TRIM_LIVE");
+        tracing::info!(on, "host ray tracing: a table of bottom levels left stale for a sweep is let go (CLANCY_RT_TRIM_LIVE)");
+        on
+    })
+}
+
+/// Stale [`Live`]s let go, for the report.
+static TABLES_LET_GO: AtomicU64 = AtomicU64::new(0);
+
+/// Takes the table kept in `cache` out if it was made before the count of bottom levels the
+/// sweep before this one saw (`previous`, which becomes `current`): it has been stale since
+/// then at least, and no top level was built in between (a build makes a table at the count
+/// of now). A table still current is kept, and so is one locked now (a build making one).
+fn take_stale<T>(cache: &Mutex<Option<(u64, Arc<T>)>>, current: u64, previous: &AtomicU64) -> Option<Arc<T>> {
+    let cutoff = previous.swap(current, Ordering::Relaxed).min(current);
+    let mut kept = cache.try_lock().ok()?;
+    if kept.as_ref().is_some_and(|(at, _)| *at < cutoff) { kept.take().map(|(_, live)| live) } else { None }
+}
+
+/// Once a host sweep: after the bottom levels change, a menu, a load or a scene with no ray
+/// tracing builds no top level, and the last [`Live`] would keep the buffers, slab ranges and
+/// spans of bottom levels gone. Let go of it, through the retirement, outside the lock; a top
+/// level built from it, and a list that built or used one, hold what they need on their own.
+pub(crate) fn let_go_stale_table() {
+    static PREVIOUS: AtomicU64 = AtomicU64::new(0);
+    if !trim_live_on() {
+        return;
+    }
+    if let Some(old) = take_stale(&LIVE, BOTTOMS.load(Ordering::Relaxed), &PREVIOUS) {
+        TABLES_LET_GO.fetch_add(1, Ordering::Relaxed);
+        crate::host::retire(old);
+    }
+}
+
 /// What a top level holds of the bottom levels alive when it was built ([`Live`]): the buffers
 /// they lie in, each once (the arena's [`Block`], the [`Slab`]s), the prebuilt ones'
 /// ranges ([`Lease`]), the spans of the others' bytes in a reserved block ([`Span`]) and their
@@ -6548,7 +6587,7 @@ pub(crate) fn report(frames: f64) {
     let lp = |k: usize| format!("{:.1} ({})", leaves[k] as f64 / frames, all[k]);
     tracing::debug!(
         "  host ray tracing (tier {}.{}), per frame: builds {:.2}, updates {:.2}, top-level builds \
-         {:.2} (the table of the bottom levels made again {:.2} times), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2} (taken by updates from their structure {:.2}), quantised \
+         {:.2} (the table of the bottom levels made again {:.2} times; let go stale {} times since the start), rehydrates {:.2}, copies {:.2}, rehydrates in the range of the structure they replace {:.2}, packed index buffers decoded {:.2} (taken by updates from their structure {:.2}), quantised \
          (format 16) geometries decoded {:.2} with {:.0} vertices; updates without a structure (full builds) {:.2}, \
          updates of a compacted structure given no compacted size {:.2}, \
          copies without a source {:.2}; refused: {}; instances naming no host structure {:.1}; structures alive \
@@ -6563,6 +6602,7 @@ pub(crate) fn report(frames: f64) {
         per(C_UPDATES),
         per(C_TOPS),
         TABLES.swap(0, Ordering::Relaxed) as f64 / frames,
+        TABLES_LET_GO.load(Ordering::Relaxed),
         per(C_REHYDRATES),
         per(C_COPIES),
         per(C_IN_PLACE),
@@ -7912,5 +7952,49 @@ mod compaction_tests {
             assert!(new.upgrade().is_none());
         }
         end(at);
+    }
+}
+
+#[cfg(test)]
+mod stale_table_tests {
+    use super::take_stale;
+    use std::sync::atomic::AtomicU64;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_table_goes_only_once_stale_for_a_whole_sweep() {
+        let cache = Mutex::new(Some((5u64, Arc::new(7u8))));
+        let previous = AtomicU64::new(0);
+        // Current at the first sweep: kept.
+        assert!(take_stale(&cache, 5, &previous).is_none());
+        // The bottom levels changed: stale now, but not at the sweep before.
+        assert!(take_stale(&cache, 6, &previous).is_none());
+        assert!(cache.lock().unwrap().is_some());
+        // Still stale a sweep later, with no table made in between: let go.
+        assert_eq!(take_stale(&cache, 6, &previous).map(|l| *l), Some(7));
+        assert!(cache.lock().unwrap().is_none());
+        // Nothing left to let go.
+        assert!(take_stale(&cache, 7, &previous).is_none());
+    }
+
+    #[test]
+    fn a_table_made_since_the_last_sweep_is_kept() {
+        let cache = Mutex::new(Some((1u64, Arc::new(1u8))));
+        let previous = AtomicU64::new(1);
+        // The count moved to 3 and a build made a table at 3 before this sweep.
+        *cache.lock().unwrap() = Some((3, Arc::new(2)));
+        assert!(take_stale(&cache, 3, &previous).is_none());
+        assert!(take_stale(&cache, 3, &previous).is_none());
+        assert!(cache.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_locked_table_is_left_alone() {
+        let cache = Mutex::new(Some((1u64, Arc::new(1u8))));
+        let previous = AtomicU64::new(9);
+        let held = cache.lock().unwrap();
+        assert!(take_stale(&cache, 9, &previous).is_none());
+        drop(held);
+        assert!(take_stale(&cache, 9, &previous).is_some());
     }
 }
