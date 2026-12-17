@@ -1302,7 +1302,8 @@ impl Module {
         let mut kinds = vec![0u8; self.insts.len()];
         for inst in &self.insts {
             let Op::Call(f, args) = &inst.op else { continue };
-            if !self.funcs[*f as usize].name.starts_with("dx.op.createHandleFromHeap") {
+            // (An instruction a clean-up left out may name a function it then dropped.)
+            if !self.funcs.get(*f as usize).is_some_and(|f| f.name.starts_with("dx.op.createHandleFromHeap")) {
                 continue;
             }
             // (opcode, index, samplerHeap, nonUniformIndex)
