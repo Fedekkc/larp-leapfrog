@@ -313,7 +313,7 @@ fn clwb_loop(code: &[u8]) -> Option<ClwbLoop> {
 }
 
 /// The general register numbered `n` as instructions encode it.
-fn gpr(context: &mut CONTEXT, n: u8) -> &mut u64 {
+pub(crate) fn gpr(context: &mut CONTEXT, n: u8) -> &mut u64 {
     match n & 15 {
         0 => &mut context.Rax,
         1 => &mut context.Rcx,
@@ -416,6 +416,11 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
+    // a script's read of a null object's field, read as 0 when asked for (a test)
+    // SAFETY: the system passes valid exception pointers, both checked non-null above.
+    if unsafe { crate::script_vm::null_read(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
     // SAFETY: as above.
@@ -659,6 +664,11 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
             line(l);
         }
     }
+    if to_file && let Some((image, rva)) = module_and_offset(at) {
+        for l in crate::script_vm::report_lines(&image, at - rva, rva, context) {
+            line(l);
+        }
+    }
     if to_file && let Some(read) = READ_FAILED.get() {
         line(format!("  the read that failed: {read}"));
     }
@@ -789,7 +799,7 @@ const WORDS_NEAR: usize = 16;
 /// Whether `len` bytes at `address` are committed memory that reads do not
 /// fault on (no guard page, some access), by the address space's
 /// bookkeeping: nothing at `address` is read.
-fn readable(address: usize, len: usize) -> bool {
+pub(crate) fn readable(address: usize, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
     };
@@ -1053,7 +1063,7 @@ fn module_of(address: usize) -> Option<String> {
 
 /// The file name of the module `address` is in, and the address's offset
 /// in it.
-fn module_and_offset(address: usize) -> Option<(String, usize)> {
+pub(crate) fn module_and_offset(address: usize) -> Option<(String, usize)> {
     let mut module: HMODULE = std::ptr::null_mut();
     // SAFETY: looks up the module containing `address`; no reference taken.
     let found = unsafe {

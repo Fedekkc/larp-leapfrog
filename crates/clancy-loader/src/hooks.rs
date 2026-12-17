@@ -129,15 +129,59 @@ const KNOWN_ENDS: &[KnownEnd] = &[
 /// build); `None` for another module, another build, or a place not in
 /// [`KNOWN_ENDS`].
 pub(crate) fn known_end(image: &str, rva: usize) -> Option<&'static KnownEnd> {
-    let build = image
-        .to_ascii_lowercase()
-        .strip_prefix("clancy-image-")?
-        .strip_suffix(".dll")?
-        .to_owned();
-    if build != BUILD_1_0_2_1 {
+    if !is_1_0_2_1(image) {
         return None;
     }
     KNOWN_ENDS.iter().find(|end| end.rvas.contains(&rva))
+}
+
+/// Whether the module named `image` is the title's copy of build 1.0.2.1
+/// (the name `PreparedImage::file_name` gives it, any case).
+pub(crate) fn is_1_0_2_1(image: &str) -> bool {
+    image
+        .to_ascii_lowercase()
+        .strip_prefix("clancy-image-")
+        .and_then(|rest| rest.strip_suffix(".dll"))
+        == Some(BUILD_1_0_2_1)
+}
+
+/// The title's script interpreter in 1.0.2.1: one function (`.pdata`
+/// `0x3de2550..0x3de9bab`) of which every opcode's handler is a piece. A
+/// thread's interpreter context is in `rbp` all through it: its stack
+/// pointer at +0x90, its frame at +0x48 (+0x8 the program, +0x10 the
+/// arguments, +0x18 the locals). Opcodes that call (`+0x3de6e06`) or make
+/// an object (`+0x3de8760`) name a method by a word: the class in the high
+/// byte, the method in the low one.
+pub(crate) mod script {
+    use std::ops::Range;
+
+    pub(crate) const INTERPRETER: Range<usize> = 0x3de2550..0x3de9bab;
+    /// `mov edx, [rdx]`: the opcode that reads a 32-bit field through the
+    /// address on top of the script's stack. Issues of the videogame mission
+    /// (#426 and its eight duplicates) fault here reading 0x2c: the field at
+    /// +0x24 of an object that is null. The four opcodes before it (the
+    /// same bytes in every report) store a call's result in a field of the
+    /// running object, read it back and take that field's address. The call
+    /// is class 2's method 3 with that field and an object of class 2 just
+    /// made from one of the function's arguments and a constant of the
+    /// program: `this.f = method3(this.f, new class2(argument, constant))`.
+    pub(crate) const NULL_FIELD_LOAD: usize = 0x3de5030;
+    /// The class table: 0x88 bytes a class, +0x28 its methods (32 bytes
+    /// each; +0x15 the count of arguments). Class 2 is one of the engine's
+    /// own, made at start by the title's code (`+0x3decd53`, 13 methods
+    /// described by `+0x5db31c0`): a path, a list of 24-byte parts (two
+    /// u32 and 16 bytes) at +0x10. Its method 3 (`+0x1565380`, the work in
+    /// `+0x1565460`) looks for the second path at the end of the first and
+    /// gives the first without it: null when the first is null or the two
+    /// are equal, the first itself when it is not found.
+    pub(crate) const CLASSES: usize = 0xabc3cb0;
+    pub(crate) const CLASS_SIZE: usize = 0x88;
+    /// The functions of each class: 16 bytes a class (u32 room, u32 count,
+    /// the address of an array of 8-byte entries the call opcode calls).
+    pub(crate) const FUNCTIONS: usize = 0x98c41e0;
+    /// The class and methods of [`NULL_FIELD_LOAD`]'s call.
+    pub(crate) const NULL_CALL_CLASS: usize = 2;
+    pub(crate) const NULL_CALL_METHODS: [usize; 2] = [0, 3];
 }
 
 #[cfg(test)]
