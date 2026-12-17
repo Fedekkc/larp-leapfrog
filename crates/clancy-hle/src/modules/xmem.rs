@@ -1789,9 +1789,16 @@ fn commit(base: usize, len: usize, slice: &Slice) -> bool {
     false
 }
 
+/// Whether a refused commit is worth asking again: only `ERROR_COMMITMENT_LIMIT` (1455, the
+/// page file is too small), which a page file that grows can lift. `ERROR_NOT_ENOUGH_MEMORY` (8)
+/// and `ERROR_OUTOFMEMORY` (14) are not the commit limit: asked again they only hold the thread
+/// up to 10 s and fail the same way.
+fn commit_limit_refusal(error: u32) -> bool {
+    error == ERROR_COMMITMENT_LIMIT
+}
+
 /// `CLANCY_COMMIT_RETRY` (`0`: off; default on). A commit Windows refuses for its commit limit
-/// (`ERROR_COMMITMENT_LIMIT`, `ERROR_NOT_ENOUGH_MEMORY`, `ERROR_OUTOFMEMORY`) while it grows a
-/// page file that has not grown yet is asked again, up to 12 asks within 10 s, 20 ms apart at
+/// (`ERROR_COMMITMENT_LIMIT` only: the page file is too small and may still grow) is asked again, up to 12 asks within 10 s, 20 ms apart at
 /// first and doubling to 500 ms, before the caller gets its failure (and the crash note). `once`
 /// is the call; the refusal that made the caller come here is the thread's last error. Returns
 /// the call's pointer, or null with the last refusal's error set again. The calling thread waits
@@ -1801,8 +1808,7 @@ fn commit_again(mut once: impl FnMut() -> *mut c_void) -> *mut c_void {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     const ASKS: u32 = 12;
     const MOST: std::time::Duration = std::time::Duration::from_secs(10);
-    // ERROR_COMMITMENT_LIMIT, ERROR_NOT_ENOUGH_MEMORY, ERROR_OUTOFMEMORY
-    let spent = |error: u32| matches!(error, 1455 | 8 | 14);
+    let spent = commit_limit_refusal;
     // SAFETY: reads this thread's last error.
     let mut last = unsafe { GetLastError() };
     if !*ON.get_or_init(|| std::env::var("CLANCY_COMMIT_RETRY").map_or(true, |v| v.trim() != "0")) || !spent(last) {
@@ -2090,6 +2096,15 @@ mod tests {
 
     fn heap_bytes_guard() -> MutexGuard<'static, ()> {
         HEAP_BYTES_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn commit_is_asked_again_only_at_the_commit_limit() {
+        assert!(commit_limit_refusal(1455));
+        // ERROR_NOT_ENOUGH_MEMORY, ERROR_OUTOFMEMORY, ERROR_INVALID_PARAMETER, success.
+        for error in [8, 14, 87, 0] {
+            assert!(!commit_limit_refusal(error), "error {error}");
+        }
     }
 
     #[test]
