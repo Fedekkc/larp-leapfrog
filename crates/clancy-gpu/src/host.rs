@@ -3807,6 +3807,7 @@ fn create() -> windows::core::Result<Host> {
         // `crate::byteviews`). An RX 9000 card with an old driver lacks them too (#80).
         let generation = ids.filter(|_| is_amd).and_then(|(_, device)| crate::amdgen::generation(device));
         crate::amdgen::set_host(generation);
+        crate::arc::set_host(ids, native, &device);
         let byte_offset_views = {
             let mut options = [0i32; 4];
             device
@@ -4208,6 +4209,11 @@ pub(crate) struct HostList {
     /// signature, pipeline, target, viewport, scissor and topology
     /// ([`HostList::pass_state_left`]).
     pass_state: std::sync::atomic::AtomicBool,
+    /// A mesh pipeline is bound on this list and the rest pipeline is due
+    /// before anything else is recorded (`crate::arc`, `CLANCY_MESH_REST`).
+    mesh_bound: std::sync::atomic::AtomicBool,
+    /// How many times the rest pipeline took a mesh pipeline's place here.
+    mesh_rests: std::sync::atomic::AtomicU64,
     /// With `pass_state`: the pass kept the list's descriptor heaps
     /// (`CLANCY_PLANE_MAIN_HEAP`).
     pass_heaps_kept: std::sync::atomic::AtomicBool,
@@ -9434,6 +9440,8 @@ impl Host {
                 dirty: std::sync::atomic::AtomicBool::new(lease.is_some()),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
+                mesh_bound: std::sync::atomic::AtomicBool::new(false),
+                mesh_rests: std::sync::atomic::AtomicU64::new(0),
                 pass_heaps_kept: std::sync::atomic::AtomicBool::new(false),
                 views_bound: Mutex::new(None),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
@@ -13710,6 +13718,7 @@ impl HostList {
     }
 
     pub(crate) fn close(&self) {
+        self.leave_mesh();
         crate::query::close(self);
         self.card_budget_out();
         // The fills held for the close (`crate::fillclose`), on the thread
@@ -13831,6 +13840,7 @@ impl HostList {
         self.dirty.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
+        self.mesh_bound.store(false, Ordering::Relaxed);
         self.pass_heaps_kept.store(false, Ordering::Relaxed);
         self.views_unbound();
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -14186,6 +14196,7 @@ impl HostList {
         #[cfg(feature = "diagnostics")]
         crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
         let Some(plane) = &twin.plane else { return };
+        self.leave_mesh();
         let ring = if plane_main_heap() { self.bound_ring() } else { None };
         let mut lease = None;
         crate::query::outside(self, || {
@@ -14204,6 +14215,36 @@ impl HostList {
         }
         self.pass_heaps_kept.store(kept, Ordering::Relaxed);
         self.pass_state.store(true, Ordering::Relaxed);
+    }
+
+    /// A mesh pipeline was just bound on this list (`crate::arc`): with
+    /// `CLANCY_MESH_REST` on, the rest pipeline takes its place before
+    /// anything else is recorded ([`HostList::leave_mesh`]). Nothing on a
+    /// host where it is off.
+    pub(crate) fn mesh_bound(&self) {
+        if crate::arc::mesh_rest() != crate::arc::MeshRest::Off {
+            crate::arc::note_mesh_bind();
+            self.mesh_bound.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Where a mesh pipeline is bound ([`HostList::mesh_bound`]), the rest
+    /// pipeline in its place, before a command other than that pipeline's
+    /// own mesh draws is recorded. One relaxed load where none is bound.
+    pub(crate) fn leave_mesh(&self) {
+        if !self.mesh_bound.load(Ordering::Relaxed) || !self.mesh_bound.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        if crate::arc::record_rest(&self.list) {
+            self.mesh_rests.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// How many times the rest pipeline took a mesh pipeline's place on
+    /// this list: a draw state that sees it change binds its pipeline (and
+    /// with `draw`, root signature and topology) again.
+    pub(crate) fn rests(&self) -> u64 {
+        self.mesh_rests.load(Ordering::Relaxed)
     }
 
     /// Before a draw or dispatch sets anything on the list: whether the
@@ -16999,6 +17040,9 @@ impl Meter {
             );
         }
         late_line(frames);
+        if let Some(line) = crate::arc::line(frames) {
+            tracing::info!("{line}");
+        }
         #[cfg(feature = "diagnostics")]
         crate::queues::line(frames);
         #[cfg(feature = "diagnostics")]
@@ -21502,6 +21546,8 @@ pub(crate) mod pix_test_support {
             dirty: std::sync::atomic::AtomicBool::new(false),
             twins: Mutex::default(),
             pass_state: std::sync::atomic::AtomicBool::new(false),
+            mesh_bound: std::sync::atomic::AtomicBool::new(false),
+            mesh_rests: std::sync::atomic::AtomicU64::new(0),
             pass_heaps_kept: std::sync::atomic::AtomicBool::new(false),
             views_bound: Mutex::new(None),
             uses_changed: std::sync::atomic::AtomicU64::new(0),

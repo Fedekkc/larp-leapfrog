@@ -48,6 +48,7 @@ pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;
+mod arc;
 pub mod amdgen;
 mod askwhy;
 mod texheap;
