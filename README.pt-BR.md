@@ -197,3 +197,7 @@ resolução menor, ou com um processador mais lento, aparece como mais FPS.
 
 O resto da documentação (opções avançadas, como funciona, compilar a partir
 do código) está no [README em inglês](README.md).
+
+## Apoie
+
+O Clancy é gratuito e de código aberto. Se quiser apoiar o desenvolvimento: https://ko-fi.com/ka1qux

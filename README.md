@@ -45,6 +45,7 @@ card. Where the code came from is in [NOTICE](NOTICE).
 - [Running without the launcher](#running-without-the-launcher)
 - [Troubleshooting](#troubleshooting)
 - [Documentation](#documentation)
+- [Apoie / Support](#apoie--support)
 
 ## What it does
 
@@ -445,3 +446,9 @@ files in [docs/launchers](docs/launchers) are ready-made examples.
 - [docs/controls-and-input.md](docs/controls-and-input.md): keyboard, mouse, pads, mods
 - [docs/controls.example.ini](docs/controls.example.ini): a commented `controls.ini`
 - [NOTICE](NOTICE): where the code came from, and the licences
+
+## Apoie / Support
+
+Clancy is free and open source. If you want to support development: https://ko-fi.com/ka1qux
+
+O Clancy é gratuito e de código aberto. Se quiser apoiar o desenvolvimento: https://ko-fi.com/ka1qux
