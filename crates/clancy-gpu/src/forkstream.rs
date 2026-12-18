@@ -478,7 +478,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tiles_priority_is_upstreams_low_unless_asked() {
+    fn tiles_priority_is_high_unless_low_is_asked() {
         assert_eq!(parse_tiles(None), TilesPrio::High);
         assert_eq!(parse_tiles(Some("")), TilesPrio::High);
         assert_eq!(parse_tiles(Some("0")), TilesPrio::Low);
