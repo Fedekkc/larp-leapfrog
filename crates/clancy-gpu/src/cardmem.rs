@@ -242,7 +242,10 @@ fn look() -> (Option<Figures>, u64) {
     drop(l);
     // Heaps given back with the look let go of: the other callers of this frame need not wait.
     if crate::texheap::keep_empty_on() {
-        crate::texheap::keep_empty(spare_bytes(looked.0, crate::texheap::empty_bytes(), crate::texheap::block()));
+        let block = crate::texheap::block();
+        let most = spare_bytes(looked.0, crate::texheap::empty_bytes(), block);
+        // Little Windows commit headroom left: the floor (`crate::lowram::Commit`).
+        crate::texheap::keep_empty(crate::lowram::empty_heaps_under(most, spare_floor(block), crate::lowram::commit()));
     }
     looked
 }
@@ -250,6 +253,14 @@ fn look() -> (Option<Figures>, u64) {
 /// The most bytes of empty heaps the placed textures' pools keep together
 /// (`CLANCY_TEXHEAP_KEEP_EMPTY`), however much room the card has.
 const SPARE_MOST: u64 = 1 << 30;
+
+/// The fewest bytes of empty heaps the placed textures' pools keep together
+/// ([`spare_bytes`]), heaps of `block` bytes: two heaps, the ones emptied
+/// last, for a late read of their textures. Also the ceiling under Windows
+/// commit pressure (`crate::lowram::Commit`).
+fn spare_floor(block: u64) -> u64 {
+    2 * block
+}
 
 /// How many bytes of empty heaps the placed textures' pools keep together
 /// (`crate::texheap::keep_empty`), by the card's room: half of what the use
@@ -259,7 +270,7 @@ const SPARE_MOST: u64 = 1 << 30;
 /// shrink their own allowance; held to half the room, they leave the other
 /// half to the textures to come.
 fn spare_bytes(figures: Option<Figures>, kept: u64, block: u64) -> u64 {
-    let least = 2 * block;
+    let least = spare_floor(block);
     let room = figures.map_or(0, |f| f.target().saturating_sub(f.used.saturating_sub(kept)));
     (room / 2).clamp(least, SPARE_MOST.max(least))
 }
@@ -502,8 +513,9 @@ pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
 ///
 /// Stepped once a frame: up one level after [`RAISE_FRAMES`] frames in a row
 /// with refusals at the pool's budget or the card's use past its target;
-/// down one after a calm of [`LOWER_FRAMES`] frames (no refusals, the pool
-/// under [`POOL_FULL_MILLI`] of what it could hold, the card under its target), the calm
+/// down one after a calm of [`LOWER_FRAMES`] frames (no refusals, the card
+/// under its target; the title keeps its pool full as a cache, so a full pool
+/// that takes what it asks is calm: [`full_pool_calm`]), the calm
 /// asked for doubling each time a lowering is undone soon after
 /// ([`BOUNCE_FRAMES`]), up to [`MOST_BOUNCES`] doublings. A card with room
 /// stays at level 0: nothing changes there.
@@ -527,6 +539,9 @@ pub(crate) struct Sample {
     /// The pool's use in thousandths of what it could hold: its budget, or
     /// what the elastic one may rise to.
     pub(crate) pool_milli: u64,
+    /// Whether a pool at [`POOL_FULL_MILLI`] holds the level, as before
+    /// [`full_pool_calm`] (`CLANCY_STREAM_FULL_POOL_CALM=0`).
+    pub(crate) full_holds: bool,
     /// The level the card's own use raises the pressure to ([`card_most`]):
     /// 0 while it is under the layer's target.
     pub(crate) card_most: u32,
@@ -592,8 +607,11 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if s.pool_milli >= POOL_FULL_MILLI || (s.card_most > 0 && self.level <= s.card_most) {
-            // Full but taking what it asks: hold.
+        // A full pool that takes what it asks is calm: the title keeps it full
+        // as a cache, so holding for it kept the far textures thinned for the
+        // rest of the run after one peak. Held only by the old rule.
+        let full_holds = s.full_holds && s.pool_milli >= POOL_FULL_MILLI;
+        if full_holds || (s.card_most > 0 && self.level <= s.card_most) {
             self.calm = 0;
             return None;
         }
@@ -705,6 +723,22 @@ fn pressure_on() -> bool {
     small_card_switch("CLANCY_STREAM_PRESSURE", &ON)
 }
 
+/// Whether a full streamed pool with no refusals and the card under its
+/// target counts as calm, so the streaming pressure comes back down after
+/// [`LOWER_FRAMES`] (`CLANCY_STREAM_FULL_POOL_CALM`, on unless `0`). Off, a
+/// pool at [`POOL_FULL_MILLI`] of what it could hold holds the level, as
+/// before: one peak then left the far textures thinned for the rest of the
+/// run, the title keeping its pool full. Read once.
+fn full_pool_calm() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let name = "CLANCY_STREAM_FULL_POOL_CALM";
+        let on = std::env::var_os(name).is_none() || clancy_core::switch::on(name);
+        tracing::info!(on, "streaming pressure: a full pool that takes what it asks counts as calm ({name})");
+        on
+    })
+}
+
 /// Steps the pressure once for the title's frame `frame`; called as the
 /// frame begins (`crate::frame`). A second call for the same frame does
 /// nothing.
@@ -733,7 +767,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     if frame.is_multiple_of(SUMMARY_FRAMES) {
         summary(p.level, used, budget, refused);
     }
-    if let Some(level) = pressure_on().then(|| p.step(Sample { refused: short, pool_milli, card_most })).flatten() {
+    if let Some(level) = pressure_on().then(|| p.step(Sample { refused: short, pool_milli, full_holds: !full_pool_calm(), card_most })).flatten() {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
             level,
@@ -1451,8 +1485,8 @@ mod placement_budget_tests {
         assert_eq!(placed.load(Relaxed), 8);
     }
 
-    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_most: 0 };
-    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_most: 0 };
+    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, full_holds: false, card_most: 0 };
+    const CALM: Sample = Sample { refused: 0, pool_milli: 700, full_holds: false, card_most: 0 };
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
         (0..frames).filter_map(|_| p.step(s)).collect()
@@ -1479,7 +1513,8 @@ mod placement_budget_tests {
     fn a_card_with_room_is_never_thinned() {
         let mut p = Pressure::default();
         assert!(run(&mut p, CALM, 10_000).is_empty());
-        assert!(run(&mut p, Sample { refused: 0, pool_milli: 950, card_most: 0 }, 10_000).is_empty());
+        assert!(run(&mut p, Sample { refused: 0, pool_milli: 950, full_holds: false, card_most: 0 }, 10_000).is_empty());
+        assert!(run(&mut p, Sample { refused: 0, pool_milli: 1000, full_holds: true, card_most: 0 }, 10_000).is_empty());
         assert_eq!(p.level, 0);
     }
 
@@ -1489,13 +1524,59 @@ mod placement_budget_tests {
         assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         // Held at the most.
         assert!(run(&mut p, PRESSED, 1000).is_empty());
-        // A full pool that takes what it asks for holds the level.
-        assert!(run(&mut p, Sample { refused: 0, pool_milli: 990, card_most: 0 }, 10_000).is_empty());
         assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
         assert_eq!(run(&mut p, CALM, 1), [3]);
         // The card past its target presses as refusals do.
         let mut q = Pressure::default();
-        assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_most: CARD_OVER_MOST }, RAISE_FRAMES), [1]);
+        assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, full_holds: false, card_most: CARD_OVER_MOST }, RAISE_FRAMES), [1]);
+    }
+
+    /// The pool full but taking what it asks, the card under its target.
+    const FULL: Sample = Sample { refused: 0, pool_milli: 1000, full_holds: false, card_most: 0 };
+
+    #[test]
+    fn a_full_pool_that_takes_what_it_asks_is_calm_and_lowers_to_zero() {
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
+        for level in (0..MOST_PRESSURE).rev() {
+            assert!(run(&mut p, FULL, LOWER_FRAMES - 1).is_empty(), "lowered early from {}", p.level);
+            assert_eq!(run(&mut p, FULL, 1), [level]);
+        }
+        assert!(run(&mut p, FULL, 10_000).is_empty());
+        assert_eq!(p.level, 0);
+    }
+
+    #[test]
+    fn the_old_rule_holds_the_level_while_the_pool_is_full() {
+        let held = Sample { full_holds: true, ..FULL };
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * 2), [1, 2]);
+        assert!(run(&mut p, held, 100_000).is_empty());
+        assert_eq!(p.level, 2);
+        // Under the full mark it lowers as any calm does.
+        assert_eq!(run(&mut p, Sample { pool_milli: POOL_FULL_MILLI - 1, ..held }, LOWER_FRAMES), [1]);
+        // A full pool's frame breaks the calm under the old rule only.
+        let mut q = Pressure::default();
+        run(&mut q, PRESSED, RAISE_FRAMES);
+        run(&mut q, CALM, LOWER_FRAMES - 1);
+        run(&mut q, held, 1);
+        assert!(run(&mut q, CALM, LOWER_FRAMES - 1).is_empty());
+        let mut r = Pressure::default();
+        run(&mut r, PRESSED, RAISE_FRAMES);
+        run(&mut r, CALM, LOWER_FRAMES - 1);
+        assert_eq!(run(&mut r, FULL, 1), [0]);
+    }
+
+    #[test]
+    fn a_full_pool_does_not_lower_the_card_past_its_target_below_its_most() {
+        let over = Sample { card_most: CARD_OVER_MOST, ..FULL };
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, over, 100_000), (1..=CARD_OVER_MOST).collect::<Vec<_>>());
+        assert_eq!(p.level, CARD_OVER_MOST);
+        // Refusals raise past it; a full pool then lowers back to the card's most, not below.
+        assert_eq!(run(&mut p, Sample { refused: 5, ..over }, RAISE_FRAMES * 2), [3, 4]);
+        assert_eq!(run(&mut p, over, 1_000_000).last(), Some(&CARD_OVER_MOST));
+        assert_eq!(p.level, CARD_OVER_MOST);
     }
 
     #[test]
@@ -1550,13 +1631,13 @@ mod placement_budget_tests {
 
     #[test]
     fn the_card_past_its_target_thins_far_bands_only_and_holds() {
-        const OVER: Sample = Sample { refused: 0, pool_milli: 500, card_most: CARD_OVER_MOST };
+        const OVER: Sample = Sample { refused: 0, pool_milli: 500, full_holds: false, card_most: CARD_OVER_MOST };
         let mut p = Pressure::default();
         // Raised to the card's most and held there, however long.
         assert_eq!(run(&mut p, OVER, 100_000), (1..=CARD_OVER_MOST).collect::<Vec<_>>());
         // Refusals raise past it; the card past its target alone then
         // lowers back to its most, not below.
-        let hot = Sample { refused: 5, pool_milli: 1000, card_most: CARD_OVER_MOST };
+        let hot = Sample { refused: 5, pool_milli: 1000, full_holds: false, card_most: CARD_OVER_MOST };
         assert_eq!(run(&mut p, hot, RAISE_FRAMES * 2), [3, 4]);
         let levels = run(&mut p, OVER, 1_000_000);
         assert_eq!(levels.last(), Some(&CARD_OVER_MOST));
@@ -1571,8 +1652,8 @@ mod placement_budget_tests {
         assert_eq!(card_most(f((8 << 30) - (100 << 20))), CARD_OVER_MOST);
         assert_eq!(card_most(f(8 << 30)), CARD_OVER_MOST);
         assert_eq!(card_most(f((8 << 30) + 1)), MOST_PRESSURE);
-        let past_budget = Sample { refused: 0, pool_milli: 500, card_most: MOST_PRESSURE };
-        let past_target = Sample { refused: 0, pool_milli: 500, card_most: CARD_OVER_MOST };
+        let past_budget = Sample { refused: 0, pool_milli: 500, full_holds: false, card_most: MOST_PRESSURE };
+        let past_target = Sample { refused: 0, pool_milli: 500, full_holds: false, card_most: CARD_OVER_MOST };
         let mut p = Pressure::default();
         // Every level, the nearest band too, and held there however long.
         assert_eq!(run(&mut p, past_budget, 100_000), (1..=MOST_PRESSURE).collect::<Vec<_>>());
@@ -1637,7 +1718,7 @@ mod placement_budget_tests {
                     budget += 32 * MB;
                 }
                 let refused = shortage(5000, 5000, true, rise.step(budget));
-                raised.extend(p.step(Sample { refused, pool_milli: 1000, card_most: 0 }));
+                raised.extend(p.step(Sample { refused, pool_milli: 1000, full_holds: false, card_most: 0 }));
             }
             raised
         };

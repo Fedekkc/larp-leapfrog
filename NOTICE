@@ -524,7 +524,16 @@ code came from:
   draw.rs order_compute_output; passes.rs); from commit 441178b18, the check
   of every dimension of a direct dispatch against D3D12's 65,535 groups, here
   run in parts where the program's group numbers allow it
-  (crates/clancy-gpu/src/draw.rs dispatch, direct_parts).
+  (crates/clancy-gpu/src/draw.rs dispatch, direct_parts);
+  from commit 3bd1b4b39, a full streamed pool that takes what it asks
+  counted as calm, so the streaming pressure comes back down, behind
+  CLANCY_STREAM_FULL_POOL_CALM (crates/clancy-gpu/src/cardmem.rs Pressure::step,
+  pressure_tick); from commit fe2c716af, the levels of Windows commit
+  pressure (tight under 3 GiB of headroom, critical under 1.5 GiB, left at
+  5 and 2.5 GiB) and what they do: the kept mip textures' ceiling halved or
+  none, the empty texture heaps kept held to their floor, behind
+  CLANCY_COMMIT_PRESSURE (crates/clancy-gpu/src/lowram.rs Commit,
+  kept_mips_under, empty_heaps_under; mips.rs Store::trim; cardmem.rs look).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 

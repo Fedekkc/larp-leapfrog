@@ -2558,23 +2558,27 @@ mod tests {
         const MB: u64 = 1 << 20;
         let (base, most, target) = (2400 * MB, 3977 * MB, 6645 * MB);
         let (used, card) = (2769 * MB, 5900 * MB);
-        // What the pressure ends at, the pool's use taken against `full` of the budget.
-        let after = |full: &dyn Fn(u64) -> u64| {
+        // What the pressure ends at, the pool's use taken against `full` of the budget, with
+        // a full pool holding the level (`CLANCY_STREAM_FULL_POOL_CALM=0`) or not.
+        let after_with = |full: &dyn Fn(u64) -> u64, full_holds: bool| {
             let mut p = Pressure::default();
             while p.level < MOST_PRESSURE {
-                p.step(Sample { refused: 1, pool_milli: 1000, card_most: 0 });
+                p.step(Sample { refused: 1, pool_milli: 1000, full_holds, card_most: 0 });
             }
             let mut budget = most;
             for calm in 0..20_000 {
                 budget = elastic_next(budget, base, most, used, 0, calm, card, 0, target);
                 let pool_milli = used * 1000 / full(budget);
-                p.step(Sample { refused: 0, pool_milli, card_most: 0 });
+                p.step(Sample { refused: 0, pool_milli, full_holds, card_most: 0 });
             }
             (p.level, budget)
         };
+        let after = |full: &dyn Fn(u64) -> u64| after_with(full, true);
         assert_eq!(after(&|budget| budget).1, 2784 * MB);
         assert_eq!(after(&|budget| elastic_roof(budget, most, used, card, 0, target)).0, 0);
         assert_eq!(after(&|budget| budget).0, MOST_PRESSURE);
+        // A full pool that takes what it asks is calm: the pressure comes off either way.
+        assert_eq!(after_with(&|budget| budget, false).0, 0);
     }
 
     #[test]

@@ -909,7 +909,8 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
-    // The commit headroom, with the low-RAM mode on, before what it shortens.
+    // The commit headroom, with the low-RAM mode or the commit pressure on,
+    // before what it shortens.
     crate::lowram::look();
     crate::shadow::let_go_idle();
     crate::rt::let_go_stale_table();
