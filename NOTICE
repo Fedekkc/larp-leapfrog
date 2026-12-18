@@ -511,7 +511,13 @@ code came from:
   root_flags); from commit 658fe2e, the table of ray tracing's bottom levels
   let go after a sweep stale, behind CLANCY_RT_TRIM_LIVE
   (crates/clancy-gpu/src/rt.rs take_stale, let_go_stale_table; host.rs
-  sweep).
+  sweep); from commit 0baee1c, the phone photo readers' plain layout given
+  the row and slice pitch of the readback block they read, at their three
+  calls of the title's layout initializer, behind CLANCY_PHOTO_LAYOUT
+  (apps/clancy/src/copyback.rs install_photo_layouts, linear_layout_init,
+  init_photo_layout; crates/clancy-gpu/src/copyback/buffers.rs
+  item_pitch_and_rows, linear_layout_pitches; crates/clancy-game/src/hooks.rs
+  linear_layout_inits).
 - larp (https://git.larpcity.xyz/larpcity/larp, main, GPL-3.0-or-later), in
   1.9.9: from commit a15a72785 by jonathansigg, a cutscene's bars carried
   across a native ultrawide output by the interface plane pass; from commit
