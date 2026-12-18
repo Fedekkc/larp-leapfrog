@@ -91,7 +91,9 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATES, ID3D12CommandAllocator, ID3D12Fence,
     ID3D12GraphicsCommandList, ID3D12Resource,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
+};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 use windows::core::Interface;
 
@@ -2041,7 +2043,10 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     map.set_f32(c"DLSSG.CameraFar", view.far);
     map.set_f32(c"DLSSG.CameraFOV", view.fov);
     map.set_f32(c"DLSSG.CameraAspectRatio", view.aspect);
-    map.set_u32(c"DLSSG.ColorBuffersHDR", u32::from(e.pictures.made_for.2 == DXGI_FORMAT_R16G16B16A16_FLOAT.0));
+    map.set_u32(
+        c"DLSSG.ColorBuffersHDR",
+        u32::from(color_buffers_hdr(DXGI_FORMAT(e.pictures.made_for.2), crate::hdr::hdr_active())),
+    );
     map.set_u32(c"DLSSG.DepthInverted", u32::from(inputs.depth_inverted));
     map.set_u32(c"DLSSG.CameraMotionIncluded", 1);
     map.set_u32(c"DLSSG.Reset", u32::from(e.reset && index == 1));
@@ -2063,6 +2068,45 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     // SAFETY: an open list of ours, a live feature and its map; the
     // matrices the map points to live until the call returns.
     unsafe { (ngx.evaluate)(list.as_raw(), e.feature.handle as *const c_void, map.params, std::ptr::null()) }
+}
+
+/// Whether DLSS frame generation is told its pictures (in `format`) are HDR
+/// (`DLSSG.ColorBuffersHDR`): half floats are scRGB always; 10-bit pictures
+/// are HDR10 (PQ, BT.2020) while the swap chain presents in that colour
+/// space (`hdr10`, [`crate::hdr::hdr_active`]), else 10-bit SDR; any other
+/// format is SDR.
+fn color_buffers_hdr(format: DXGI_FORMAT, hdr10: bool) -> bool {
+    match format {
+        DXGI_FORMAT_R16G16B16A16_FLOAT => true,
+        DXGI_FORMAT_R10G10B10A2_UNORM => hdr10,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn hdr_pictures_are_half_floats_and_10_bit_ones_in_hdr10() {
+    use windows::Win32::Graphics::Dxgi::Common::{
+        DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_TYPELESS,
+        DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_UNKNOWN,
+    };
+    for hdr10 in [false, true] {
+        // scRGB whatever the swap chain's colour space.
+        assert!(color_buffers_hdr(DXGI_FORMAT_R16G16B16A16_FLOAT, hdr10));
+        // 8 bits, typeless and unknown formats: SDR.
+        for format in [
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_FORMAT_R10G10B10A2_TYPELESS,
+            DXGI_FORMAT_R16G16B16A16_TYPELESS,
+            DXGI_FORMAT_UNKNOWN,
+        ] {
+            assert!(!color_buffers_hdr(format, hdr10), "{format:?} hdr10 {hdr10}");
+        }
+    }
+    // 10 bits: HDR10 only while the swap chain presents it.
+    assert!(color_buffers_hdr(DXGI_FORMAT_R10G10B10A2_UNORM, true));
+    assert!(!color_buffers_hdr(DXGI_FORMAT_R10G10B10A2_UNORM, false));
 }
 
 /// Why a generation failed where NGX's evaluation returned the failure
