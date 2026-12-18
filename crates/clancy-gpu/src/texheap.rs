@@ -611,6 +611,9 @@ mod tests {
     /// process). On WARP, which every Windows has.
     #[test]
     fn a_failed_growth_of_the_shims_counts_is_an_answer_and_gives_the_piece_back() {
+        // [fork] The shim's failed growths are one count for the process: no other test places
+        // through the shim meanwhile ([`SHIM_TESTS`]).
+        let _alone = SHIM_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         use windows::Win32::Foundation::E_OUTOFMEMORY;
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
         use windows::Win32::Graphics::Direct3D12::*;
@@ -677,12 +680,18 @@ mod tests {
         }
     }
 
+    /// [fork] The tests that place through the shim on WARP, one at a time: the shim's failed
+    /// growths (`clancy_d3d12ma_fail_growths`) are a count of the whole process, and a placement of
+    /// another test running meanwhile took one of them.
+    static SHIM_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// [fork] `clancy_d3d12ma_heap_of` reads the texture's piece as the shim's `Piece` (2.7.1 read
     /// it as a D3D12MA allocation: undefined behaviour): the heap it answers is the one
     /// `clancy_d3d12ma_where` names, with a reference of the caller's, and the piece is given
     /// back whole after. On WARP.
     #[test]
     fn the_heap_of_a_placed_texture_is_its_pieces_with_a_reference_of_its_own() {
+        let _alone = SHIM_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
         use windows::Win32::Graphics::Direct3D12::*;
         use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
