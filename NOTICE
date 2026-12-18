@@ -512,6 +512,12 @@ code came from:
   let go after a sweep stale, behind CLANCY_RT_TRIM_LIVE
   (crates/clancy-gpu/src/rt.rs take_stale, let_go_stale_table; host.rs
   sweep).
+- larp (https://git.larpcity.xyz/larpcity/larp, GPL-3.0-or-later), in
+  1.9.9: commit a15a72785 by jonathansigg, a cutscene's bars carried across
+  a native ultrawide output by the interface plane pass; commit c54d76bb1 by
+  ExzoTikStyle, the interface's premultiplied colour taken straight through
+  gamma and PQ on HDR10 output (crates/clancy-gpu/src/planes.rs texel,
+  interface_u_scale, record_to).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
