@@ -456,7 +456,11 @@ code came from:
 - LinkoArts-build (https://github.com/linkoovosh/LinkoArts-build), by
   linkoovosh, GPL-3.0, 0.48.14 (commit 2fd4e88), in 1.9.8: a script's fault
   through a null object in a call the game made ends that call instead of
-  the run (crates/clancy-loader/src/script_vm.rs, CLANCY_SCRIPT_FAULT).
+  the run (crates/clancy-loader/src/script_vm.rs, CLANCY_SCRIPT_FAULT); in
+  1.9.9, its way of ending such a call, as a function of the script that
+  has returned (the thread's state and the interpreter's exit), where the
+  frames do not let the call be unwound by hand (script_vm.rs ending,
+  returned).
 - LinkoArts-build (https://github.com/linkoovosh/LinkoArts-build), by
   linkoovosh, GPL-3.0, 0.48.15 (commit 1af84a4), in 1.9.8: the title's
   entity test leaves by its own "no match" for an entity whose model the

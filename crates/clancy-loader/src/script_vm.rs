@@ -119,6 +119,7 @@ pub(crate) struct CallEnd {
 /// checked: the title's code, the frame's slots (the thread, its stack
 /// field, the thread running, both return addresses) and the thread's
 /// frames, so another frame is never touched.
+#[cfg(test)]
 pub(crate) fn call_end(
     memory: &impl Memory,
     base: usize,
@@ -127,6 +128,56 @@ pub(crate) fn call_end(
     kind: usize,
     address: usize,
 ) -> Option<CallEnd> {
+    let thread = in_a_call(memory, base, rip, rsp, kind, address)?;
+    unwound(memory, base, rsp, thread)
+}
+
+/// How a fault's call ends: unwound by hand ([`end_call`]), or, where the frames do not let
+/// the unwinding be checked but the call is the game's into the interpreter all the same, as
+/// the interpreter ends a function that has returned: the thread's state byte at
+/// [`script::RETURNED`] and the interpreter's own exit, whose caller then puts the thread's
+/// stack back and whose wrapper its state ([`returned`]).
+pub(crate) enum Ending {
+    Unwound(CallEnd),
+    Returned { thread: usize, resume: usize },
+}
+
+/// [`call_end`], else [`Ending::Returned`] where only the frame's own checks pass.
+pub(crate) fn ending(
+    memory: &impl Memory,
+    base: usize,
+    rip: usize,
+    rsp: usize,
+    kind: usize,
+    address: usize,
+) -> Option<Ending> {
+    let thread = in_a_call(memory, base, rip, rsp, kind, address)?;
+    if let Some(end) = unwound(memory, base, rsp, thread) {
+        return Some(Ending::Unwound(end));
+    }
+    if !memory.writable(thread.checked_add(script::STATE)?, 1) {
+        return None;
+    }
+    Some(Ending::Returned { thread, resume: base.checked_add(script::EXIT)? })
+}
+
+/// Ends a call as [`Ending::Returned`] says.
+pub(crate) fn returned(thread: usize, memory: &mut impl Memory) {
+    memory.write(thread + script::STATE, &[script::RETURNED]);
+}
+
+/// The script thread, if the fault is a read or write through a null object inside the
+/// interpreter's body, the title's code is as [`script::CODE`] says, and the frame's slots
+/// agree (the thread, its stack field, running) with the two return addresses of a call the
+/// game made.
+fn in_a_call(
+    memory: &impl Memory,
+    base: usize,
+    rip: usize,
+    rsp: usize,
+    kind: usize,
+    address: usize,
+) -> Option<usize> {
     if !matches!(kind, 0 | 1)
         || address >= NULL_PAGE_END
         || !script::BODY.contains(&rip.checked_sub(base)?)
@@ -153,6 +204,13 @@ pub(crate) fn call_end(
     {
         return None;
     }
+    Some(thread)
+}
+
+/// The call's ending by hand, where the thread's frames, its result slot and its fields let
+/// every part of it be checked.
+fn unwound(memory: &impl Memory, base: usize, rsp: usize, thread: usize) -> Option<CallEnd> {
+    let at = |offset: usize| rsp.checked_add(offset);
     let frame = memory.word(thread + script::FRAME)?;
     let base_frame = memory.word(thread + script::BASE_FRAME)?;
     let depth = frame.checked_sub(base_frame)?;
@@ -284,7 +342,7 @@ pub(crate) unsafe fn past_null_object(info: *mut EXCEPTION_POINTERS) -> bool {
         record.ExceptionInformation[1],
     );
     let base = rip - rva;
-    let Some(end) = call_end(&Live, base, rip, context.Rsp as usize, kind, address) else {
+    let Some(ending) = ending(&Live, base, rip, context.Rsp as usize, kind, address) else {
         return false;
     };
     let n = ENDED.load(Relaxed) + 1;
@@ -292,8 +350,17 @@ pub(crate) unsafe fn past_null_object(info: *mut EXCEPTION_POINTERS) -> bool {
     let said = n
         .is_power_of_two()
         .then(|| report_lines(&image, base, rva, context));
-    end_call(&end, &mut Live, tls_block());
-    context.Rip = end.resume as u64;
+    let (resume, levels, how) = match &ending {
+        Ending::Unwound(end) => {
+            end_call(end, &mut Live, tls_block());
+            (end.resume, end.levels, "unwound")
+        }
+        Ending::Returned { thread, resume } => {
+            returned(*thread, &mut Live);
+            (*resume, 0, "as a returned function")
+        }
+    };
+    context.Rip = resume as u64;
     let n = ENDED.fetch_add(1, Relaxed) + 1;
     if let Some(lines) = said {
         let access = if kind == 1 { "wrote" } else { "read" };
@@ -301,7 +368,8 @@ pub(crate) unsafe fn past_null_object(info: *mut EXCEPTION_POINTERS) -> bool {
             at = format_args!("title+{rva:#x}"),
             address = format_args!("{address:#x}"),
             ended = n,
-            levels = end.levels,
+            levels,
+            how,
             "script: a script {access} through a null object in a call the game made: that call ended there as a \
              return of 0 and the game goes on; a step of a scene or mission may be skipped (said at the 1st, 2nd, \
              4th... time; CLANCY_SCRIPT_FAULT=1 ends the run there instead)"
@@ -531,6 +599,32 @@ mod tests {
         assert_eq!(end_of(&memory, 0x3de5030, 0, 0x2c), Some(end));
         assert!(end_of(&memory, 0x3de5cea, 0, 0).is_some());
         assert!(end_of(&memory, 0x3de5f4f, 1, 0x8).is_some());
+    }
+
+    #[test]
+    fn a_call_whose_frames_do_not_check_ends_as_a_returned_function() {
+        // The videogame mission on a player's 1.9.8 (17/12): the frame's slots and both
+        // return addresses as in every report, but the result slot of the base frame is not
+        // the caller's r15, so the unwinding by hand cannot be checked.
+        let mut memory = Synthetic::of_a_call(BASE, RSP, THREAD, 1, TLS, 5);
+        memory.set(RSP + script::R15_SLOT, &0x6000_0030usize.to_le_bytes());
+        let rip = BASE + 0x3de5030;
+        assert!(call_end(&memory, BASE, rip, RSP, 0, 0x2c).is_none());
+        let Some(Ending::Returned { thread, resume }) = ending(&memory, BASE, rip, RSP, 0, 0x2c) else {
+            panic!("no ending as a returned function");
+        };
+        assert_eq!((thread, resume), (THREAD, BASE + script::EXIT));
+        returned(thread, &mut memory);
+        let mut state = [0u8];
+        assert!(memory.read(THREAD + script::STATE, &mut state));
+        assert_eq!(state[0], script::RETURNED);
+        // With frames that check, the unwinding by hand is still the one taken.
+        let full = Synthetic::of_a_call(BASE, RSP, THREAD, 3, TLS, 5);
+        assert!(matches!(ending(&full, BASE, rip, RSP, 0, 0x2c), Some(Ending::Unwound(_))));
+        // A frame that is not the game's call (another return address) ends the run as before.
+        let mut other = Synthetic::of_a_call(BASE, RSP, THREAD, 1, TLS, 5);
+        other.set(RSP + script::WRAPPER_SLOT, &(BASE + 0x10).to_le_bytes());
+        assert!(ending(&other, BASE, rip, RSP, 0, 0x2c).is_none());
     }
 
     #[test]
