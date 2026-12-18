@@ -3239,6 +3239,7 @@ impl Module {
                         TypeDef::Int(32) => format!("{}", *x as i32),
                         _ => format!("{x}"),
                     },
+                    Const::Half(h) => format!("{h:#06x}h"),
                     Const::Float(b) => format!("{}f", f32::from_bits(*b)),
                     Const::Undef => "undef".into(),
                     Const::Aggregate(_) => "agg".into(),
