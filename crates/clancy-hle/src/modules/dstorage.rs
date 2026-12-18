@@ -673,8 +673,8 @@ fn total_ram_gib() -> Option<u64> {
 /// 6 at <=24 GiB, 12 at <=32 GiB, 16 at <=64 GiB, 24 above, 8 if unknown;
 /// `GlobalMemoryStatusEx` rounds `ullTotalPhys >> 30` down, so 16/24/32/64 GiB
 /// hosts typically report 15/23/31/63 GiB) prevents thread/allocator pressure
-/// on high-core-count, 16–32 GiB PCs while workers run at
-/// `THREAD_PRIORITY_BELOW_NORMAL`. Explicit `CLANCY_DSTORAGE_WORKERS` /
+/// on high-core-count, 16–32 GiB PCs while workers run (by default,
+/// [`worker_priority`]) at `THREAD_PRIORITY_BELOW_NORMAL`. Explicit `CLANCY_DSTORAGE_WORKERS` /
 /// `DARNER_DSTORAGE_WORKERS` stays uncapped by RAM (`clamp(1, 64)`).
 fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
@@ -698,7 +698,7 @@ const SMALL_WORKERS: usize = 4;
 /// ([`SMALL_WORKERS`]) does not take the workers under this (nor under
 /// [`memory_cap`]'s): the small cap is there to leave the title's threads the
 /// processor, not to hold back reads on a PC with the memory for more of
-/// them at a time (the workers run below normal priority).
+/// them at a time (the workers run below normal priority by default).
 const ROOMY_SMALL_WORKERS: usize = 6;
 
 /// Installed memory from which a small processor keeps
@@ -753,6 +753,8 @@ fn scheduler() -> Option<&'static Scheduler> {
         })
         .as_ref()?;
     STARTED.call_once(|| {
+        // Read and said once, before the workers take it.
+        worker_priority();
         let parallelism = clancy_core::processors::usable();
         let default_workers = dstorage_workers_for(total_ram_gib(), parallelism);
         let workers = std::env::var("CLANCY_DSTORAGE_WORKERS")
@@ -808,15 +810,54 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
+/// The workers' thread priority (`CLANCY_DSTORAGE_PRIORITY`). Never above
+/// normal: the title's threads keep theirs over the reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkerPriority {
+    /// Below normal, the default: the reads take the time the title's
+    /// threads leave.
+    Below,
+    /// Normal, as the title's own threads: on a processor of few cores a
+    /// read the title waits for (a line of dialogue, a message on screen)
+    /// is not held behind them.
+    Normal,
+}
+
+/// [`WorkerPriority`] by `CLANCY_DSTORAGE_PRIORITY`, read once and logged.
+fn worker_priority() -> WorkerPriority {
+    static PRIORITY: OnceLock<WorkerPriority> = OnceLock::new();
+    *PRIORITY.get_or_init(|| {
+        let priority = worker_priority_for(std::env::var_os("CLANCY_DSTORAGE_PRIORITY").as_deref());
+        tracing::info!(?priority, "dstorage: workers' thread priority (CLANCY_DSTORAGE_PRIORITY)");
+        priority
+    })
+}
+
+/// [`worker_priority`] for `value`: `normal` (or `0`, Windows' number for
+/// it), `below` (or `-1`); unset, empty or another word (warned of): below.
+fn worker_priority_for(value: Option<&std::ffi::OsStr>) -> WorkerPriority {
+    const WORDS: [&str; 4] = ["normal", "0", "below", "-1"];
+    match clancy_core::switch::word_in("CLANCY_DSTORAGE_PRIORITY", value, &WORDS) {
+        Some(w) if WORDS[..2].contains(&w) => WorkerPriority::Normal,
+        _ => WorkerPriority::Below,
+    }
+}
+
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
     #[cfg(windows)]
-    // SAFETY: pseudo-handle is valid for the current thread; keep decompression below title threads.
-    unsafe {
-        windows_sys::Win32::System::Threading::SetThreadPriority(
-            windows_sys::Win32::System::Threading::GetCurrentThread(),
-            windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
-        );
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
+        };
+        let priority = match worker_priority() {
+            WorkerPriority::Below => THREAD_PRIORITY_BELOW_NORMAL,
+            WorkerPriority::Normal => THREAD_PRIORITY_NORMAL,
+        };
+        // SAFETY: the pseudo-handle is valid for the current thread.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), priority);
+        }
     }
     let mut lanes = scheduler.lock();
     loop {
@@ -2010,6 +2051,22 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[test]
+    fn the_workers_priority_is_below_normal_unless_normal_is_asked_for() {
+        use std::ffi::OsStr;
+        assert_eq!(worker_priority_for(None), WorkerPriority::Below);
+        for normal in ["normal", "NORMAL", " Normal ", "0"] {
+            assert_eq!(worker_priority_for(Some(OsStr::new(normal))), WorkerPriority::Normal, "{normal:?}");
+        }
+        for below in ["below", "Below", "-1", ""] {
+            assert_eq!(worker_priority_for(Some(OsStr::new(below))), WorkerPriority::Below, "{below:?}");
+        }
+        // Another word (above normal is no choice) is warned of and leaves the default.
+        for other in ["1", "above", "high", "below normal"] {
+            assert_eq!(worker_priority_for(Some(OsStr::new(other))), WorkerPriority::Below, "{other:?}");
+        }
+    }
 
     #[test]
     fn invalid_source_errors_include_a_repair_hint() {
