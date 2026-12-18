@@ -5046,31 +5046,13 @@ fn record_twin_copy(
 /// ([`HostList::note_program`]), so the report of either names the programs
 /// the card stood in.
 ///
-/// On by default since 1.9.9 (`CLANCY_D3D12_DRED=0` turns it off): before, it
-/// came on only for three days after a run the card ended ([`dred_after_crash`]),
-/// so each player's first removal reached the reports with nothing of where the
-/// card stood (3 of the 11 of one batch of reports, and 2 more only at their
-/// second removal).
+/// Off unless `CLANCY_D3D12_DRED=1`. It was on by default in the 1.9.9 work, and in 1.9.8 for
+/// three days after a run the card ended: a player's RX 6650 XT ran at 18 fps instead of 30 at
+/// every start of those days with it on (not measured apart from the rest), so a removal no
+/// longer turns it on by itself.
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        // (The launch's word that the run before ended on the card, `DRED_AFTER_CRASH`, is
-        // the default now too.)
-        std::env::var_os("CLANCY_D3D12_DRED").is_none() || clancy_core::switch::on("CLANCY_D3D12_DRED")
-    })
-}
-
-/// The launch found the run before ended in a host GPU failure
-/// ([`dred_after_crash`]): device-removed data is on for this run unless
-/// `CLANCY_D3D12_DRED` says otherwise, so that a failure again names the
-/// commands the card stood in.
-static DRED_AFTER_CRASH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Device-removed data for this run, the last one having ended in a host GPU
-/// failure (`clancy run`, before the device is made). `CLANCY_D3D12_DRED=0`
-/// keeps it off.
-pub fn dred_after_crash() {
-    DRED_AFTER_CRASH.store(true, Ordering::Relaxed);
+    *ON.get_or_init(|| clancy_core::switch::on("CLANCY_D3D12_DRED"))
 }
 
 /// Indirect mesh dispatches since the last frame line: the largest group
