@@ -529,6 +529,9 @@ impl HostHeap {
             if !sampler {
                 host.log_video_memory("right after that view heap is made");
             }
+            // [fork] No residency priority for a shader-visible view heap: the liberador's call on
+            // it (hot switch) was the one after which the device was removed with
+            // DXGI_ERROR_INVALID_CALL (play.liberador_crash.log; `crate::forkfree::ObjKind`).
             heap
         };
         // A view heap: a null slot, the single slots and the staged views

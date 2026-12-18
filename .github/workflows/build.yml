@@ -1,0 +1,158 @@
+# [fork fase 1] Compila clancy y clancy-launcher en Windows, corre los tests que no
+# necesitan GPU y sube el zip armado como el de Clancy (tools/leapfrog/package.ps1).
+name: build
+
+on:
+  push:
+    branches: ["main", "v2-*", "v2-fases"]
+    tags-ignore: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # build.rs (apps/clancy) pone el commit en la primera linea del log.
+  CLANCY_COMMIT: ${{ github.sha }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # git describe --tags (version en build.rs)
+
+      # La version y el target salen de rust-toolchain.toml (1.98.1, x86_64-pc-windows-msvc);
+      # rustup lo lee solo al primer cargo, lo pedimos explicito para que falle aca si no existe.
+      - name: Toolchain de rust-toolchain.toml
+        shell: pwsh
+        run: |
+          $tc = Get-Content rust-toolchain.toml -Raw
+          $channel = [regex]::Match($tc, 'channel\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $channel) { throw 'rust-toolchain.toml sin channel' }
+          rustup toolchain install $channel --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+          rustup show active-toolchain
+          rustc -Vv
+          cargo -V
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+
+      # build.rs compila shaders/replace con dxc del Windows SDK del runner (o DXC=...).
+      - name: dxc
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\dxc.exe' -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -Last 1
+          if ($dxc) { "dxc: $($dxc.FullName)"; & $dxc.FullName --version } else { '::warning::sin dxc en Windows Kits; build.rs buscara dxc en el PATH' }
+
+      - name: Build
+        run: cargo build --locked --release -p clancy -p clancy-launcher
+
+      - name: Zip como el de Clancy
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          $short = "${{ github.sha }}".Substring(0, 8)
+          ./tools/leapfrog/package.ps1 -Dist dist -Name "larp-leapfrog-$v-$short"
+
+      # [frente shaders] Los reemplazos opt-in (shaders/replace-fork) compilados y validados por dxc.
+      - name: Reemplazos del fork (shader-replace-fork)
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem dist -Directory | Select-Object -First 1
+          $fork = Join-Path $dir.FullName 'bin\shader-replace-fork'
+          $src = @(Get-ChildItem shaders\replace-fork -Filter '*.hlsl' -File)
+          foreach ($s in $src) {
+            $name = $s.Name -replace '\.hlsl$', '.dxil'
+            foreach ($sub in '', 'heap-2097152') {
+              $f = Join-Path (Join-Path $fork $sub) $name
+              if (-not (Test-Path -LiteralPath $f)) { throw "falta $f" }
+              '{0,8}  {1}' -f (Get-Item $f).Length, $f
+            }
+          }
+
+      # El contenido del zip en el log (se puede revisar sin bajar el artefacto).
+      - name: Contenido del zip
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = Get-ChildItem dist -File -Filter '*.zip' | Select-Object -First 1
+          $z = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try { $z.Entries | ForEach-Object { '{0,12}  {1}' -f $_.Length, $_.FullName } } finally { $z.Dispose() }
+          Get-Content "$($zip.FullName).sha256"
+          $dll = @([IO.Compression.ZipFile]::OpenRead($zip.FullName).Entries | Where-Object { $_.FullName -like '*.dll' })
+          if ($dll.Count) { throw "DLL en el zip: $($dll.FullName)" }
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: larp-leapfrog-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      # Los tests que tocan un dispositivo D3D12 real estan #[ignore] en el arbol; el runner no
+      # tiene GPU (a lo sumo WARP). Mismo perfil que el build para reusar dependencias.
+      - name: Tests (sin GPU)
+        run: cargo test --locked --release --workspace --no-fail-fast
+
+      # [frente medicion] tools/leapfrog_analisis.py: los mismos numeros que la cabina (lastrun.rs).
+      - name: Tests de tools (Python)
+        shell: pwsh
+        run: python tools/tests_medicion/test_leapfrog_analisis.py
+
+  # [frente shaders] El mismo programa con --features diagnostics (CLANCY_GPU_TIMING mide cada lista
+  # por separado y nombra los programas mas lentos; docs/LEAD_SHADERS.md). Solo para UNA corrida de
+  # tiempos por programa: es mas lento que el normal. Zip aparte, artefacto aparte.
+  windows-diag:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain de rust-toolchain.toml
+        shell: pwsh
+        run: |
+          $tc = Get-Content rust-toolchain.toml -Raw
+          $channel = [regex]::Match($tc, 'channel\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $channel) { throw 'rust-toolchain.toml sin channel' }
+          rustup toolchain install $channel --profile minimal --target x86_64-pc-windows-msvc
+          rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-diag
+
+      - name: Build (diagnostics)
+        run: cargo build --locked --release -p clancy -p clancy-launcher --features clancy/diagnostics
+
+      - name: Zip de diagnostico
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          $short = "${{ github.sha }}".Substring(0, 8)
+          ./tools/leapfrog/package.ps1 -Dist dist -Name "larp-leapfrog-$v-$short-diag"
+          Get-ChildItem dist -File | ForEach-Object { '{0,12}  {1}' -f $_.Length, $_.Name }
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: larp-leapfrog-diag-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -149,6 +149,26 @@ mod pclstats;
 pub mod reflex;
 pub mod regions;
 mod residency;
+/// [fork] CPU/GPU overlap from larp-leapfrog (`CLANCY_FORK_OVERLAP=1`, experimental, off by default).
+mod forkoverlap;
+/// [fork] Frame generation pacing from larp-leapfrog (`CLANCY_FORK_FG_PACE=1`).
+mod forkfgpace;
+/// [fork] The window's swap chain from larp-leapfrog (`CLANCY_FORK_SWAP_NATIVE=1`, `CLANCY_FORK_TEARING=1`).
+mod forkswap;
+/// [fork] VRAM governor for 8 GB cards (`CLANCY_FORK_VRAM=1`).
+mod forkvram;
+/// [fork] VRAM liberador: cold textures' residency priority lowered over the budget (`CLANCY_FORK_LIBERADOR=1`).
+mod forkfree;
+/// [fork] Long sessions: a probe line a minute (`CLANCY_FORK_SESSION_PROBE=1`) and a frame cap in menus (`CLANCY_FORK_PAUSE_CAP`).
+mod forksesion;
+/// [fork] H1 of the long-session lead: copies of title memory by place, VidMM figures, place limit, promotion (docs/H1.md).
+mod forkh1;
+// [fork] Lead VRAM: tile heaps' priority and cold streamed-texture heaps (`CLANCY_FORK_TILES_PRIO`, `CLANCY_FORK_STREAM_COLD`).
+mod forkstream;
+/// [fork] The budget guard: the card's use kept under the system's budget less a margin before VidMM demotes (`CLANCY_FORK_BUDGET_GUARD=1`, docs/GUARD.md).
+mod forkguard;
+/// [fork] The purge: a short window of every safe lever at its most, on a key or when VidMM demotes (`CLANCY_FORK_PURGE=1`, docs/PURGE.md).
+mod forkpurge;
 pub mod resource;
 pub mod root;
 pub mod rootsize;

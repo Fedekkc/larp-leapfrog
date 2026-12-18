@@ -460,8 +460,19 @@ const MOST_TEXTURE_DROP: u32 = 2;
 /// The levels below the title's choice; read at every band the title
 /// chooses.
 pub fn texture_drop() -> u32 {
+    // [fork] The larger of the player's and the VRAM governor's (`crate::forkvram`, 0 while it
+    // is off), at most the bands less the coarsest.
+    (TEXTURE_DROP.load(Relaxed) as u32).max(crate::forkvram::texture_drop_floor()).min(FORK_MOST_TEXTURE_DROP)
+}
+
+/// [fork] The player's texture detail alone (the governor adds to it).
+pub(crate) fn user_texture_drop() -> u32 {
     TEXTURE_DROP.load(Relaxed) as u32
 }
+
+/// [fork] The most levels the player and the governor together take: of the four bands the
+/// coarsest stays.
+const FORK_MOST_TEXTURE_DROP: u32 = 3;
 
 /// The levels below the title's choice for a texture the title put in
 /// `band` (0 the coarsest, 3 the finest and nearest): the player's texture
@@ -471,7 +482,10 @@ pub fn texture_drop() -> u32 {
 /// bands only when it looks at a texture again, which may be seldom.
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    // [fork] The budget guard's floor (`crate::forkguard`, `CLANCY_FORK_BUDGET_GUARD=1`; 0 while
+    // it is off or calm): the same thinning by distance, from a lower use than the target.
+    let level = (PRESSURE_LEVEL.load(Relaxed) as u32).max(crate::forkguard::pressure_floor());
+    texture_drop().max(adaptive_drop(level, band))
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.
@@ -1019,17 +1033,48 @@ fn pressure_figures(f: Option<Figures>, amd: bool) -> Option<Figures> {
 /// after, in a player's report). What is placed over the grace is counted against
 /// that line from the reset on, so it holds the use the reset left under the
 /// target. `CLANCY_PLACE_AT_RESET=0` keeps the four fifths throughout.
+///
+/// [fork] `CLANCY_FORK_PLACE_LIMIT` (`crate::forkh1::place_limit`, docs/H1.md): unset or `80`
+/// is exactly the above (Clancy 1.9.9's, reset grace included); `target` bounds by the layer's
+/// target and `off` by none (what was allowed is still counted).
 pub(crate) fn may_place(bytes: u64) -> bool {
     let Some(f) = figures() else { return true };
-    if let Some(at_reset) = after_reset() {
-        let (used, limit) = grace_line(f, at_reset);
-        let may = reserve_placement(&PLACED_SINCE_RESET, used, limit, bytes);
-        if may {
-            PLACED_SINCE.fetch_add(bytes, Relaxed);
+    let fork_limit = crate::forkh1::place_limit();
+    if fork_limit == crate::forkh1::PlaceLimit::Eighty {
+        if let Some(at_reset) = after_reset() {
+            let (used, limit) = grace_line(f, at_reset);
+            let may = reserve_placement(&PLACED_SINCE_RESET, used, limit, bytes);
+            if may {
+                PLACED_SINCE.fetch_add(bytes, Relaxed);
+            }
+            return may;
         }
-        return may;
+        return reserve_placement(&PLACED_SINCE, f.used, f.budget / 10 * 8, bytes);
     }
-    reserve_placement(&PLACED_SINCE, f.used, f.budget / 10 * 8, bytes)
+    match crate::forkh1::limit_bytes(fork_limit, f.budget, f.target()) {
+        Some(limit) => reserve_placement(&PLACED_SINCE, f.used, limit, bytes),
+        None => {
+            PLACED_SINCE.fetch_add(bytes, Relaxed);
+            true
+        }
+    }
+}
+
+/// [fork] Whether [`may_place`] would allow `bytes` now, nothing reserved (`crate::forkh1`'s
+/// promotion, which lets a copy go for the ask that makes it again to reserve).
+pub(crate) fn would_place(bytes: u64) -> bool {
+    let Some(f) = figures() else { return true };
+    let fork_limit = crate::forkh1::place_limit();
+    if fork_limit == crate::forkh1::PlaceLimit::Eighty
+        && let Some(at_reset) = after_reset()
+    {
+        let (used, limit) = grace_line(f, at_reset);
+        return used.saturating_add(PLACED_SINCE_RESET.load(Relaxed)).saturating_add(bytes) <= limit;
+    }
+    match crate::forkh1::limit_bytes(fork_limit, f.budget, f.target()) {
+        Some(limit) => f.used.saturating_add(PLACED_SINCE.load(Relaxed)).saturating_add(bytes) <= limit,
+        None => true,
+    }
 }
 
 /// How long [`may_place`] goes by the use at a frame reset ([`frame_reset`]).

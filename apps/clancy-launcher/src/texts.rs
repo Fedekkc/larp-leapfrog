@@ -1,5 +1,7 @@
 //! The launcher's texts, one file a language in `texts\` (`key = text` a line), embedded:
 //! English and Portuguese (Brazil) complete, the others falling back to English for a key they lack.
+//! [larp-leapfrog] The fork's own texts in `texts\fork-<code>.txt` (English and Spanish complete,
+//! Portuguese partial), looked up before the base ones: a key there replaces the base one.
 
 /// The launcher's languages: those of the game's own menu (F10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,20 +145,44 @@ fn table(lang: Lang) -> &'static std::collections::HashMap<&'static str, &'stati
     use std::sync::OnceLock;
     static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; 11] = [const { OnceLock::new() }; 11];
     let i = Lang::ALL.iter().position(|l| *l == lang).unwrap_or(0);
-    TABLES[i].get_or_init(|| {
-        file(lang)
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-            .filter_map(|l| l.split_once(" = "))
-            .map(|(k, v)| (k.trim(), &*Box::leak(unescape(v).into_boxed_str())))
-            .collect()
-    })
+    TABLES[i].get_or_init(|| parse(file(lang)))
 }
 
-/// The text of `key` in `lang`, else in English, else the key itself (so that a missing one shows).
+/// [larp-leapfrog] The fork's file of a language, if it has one.
+fn fork_file(lang: Lang) -> Option<&'static str> {
+    match lang {
+        Lang::En => Some(include_str!("../texts/fork-en.txt")),
+        Lang::Es => Some(include_str!("../texts/fork-es.txt")),
+        Lang::Pt => Some(include_str!("../texts/fork-pt.txt")),
+        _ => None,
+    }
+}
+
+/// A file's `key = text` lines as a table (comments and blank lines skipped).
+fn parse(file: &'static str) -> std::collections::HashMap<&'static str, &'static str> {
+    file.lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .filter_map(|l| l.split_once(" = "))
+        .map(|(k, v)| (k.trim(), &*Box::leak(unescape(v).into_boxed_str())))
+        .collect()
+}
+
+/// [larp-leapfrog] The fork's texts of a language (empty where it has none).
+fn fork_table(lang: Lang) -> &'static std::collections::HashMap<&'static str, &'static str> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; 11] = [const { OnceLock::new() }; 11];
+    let i = Lang::ALL.iter().position(|l| *l == lang).unwrap_or(0);
+    TABLES[i].get_or_init(|| fork_file(lang).map(parse).unwrap_or_default())
+}
+
+/// The text of `key` in `lang` (the fork's, then the base one), else in English (the same way),
+/// else the key itself (so that a missing one shows).
 pub fn text(lang: Lang, key: &str) -> &'static str {
-    table(lang)
+    fork_table(lang)
         .get(key)
+        .or_else(|| table(lang).get(key))
+        .or_else(|| fork_table(Lang::En).get(key))
         .or_else(|| table(Lang::En).get(key))
         .copied()
         .unwrap_or_else(|| Box::leak(key.to_owned().into_boxed_str()))
@@ -236,6 +262,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_forks_files_are_sorted_and_speak_of_english_keys_with_their_arguments() {
+        let en = fork_table(Lang::En);
+        let args = |t: &str| {
+            let mut v: Vec<String> = t.match_indices('{').filter_map(|(i, _)| t[i + 1..].split('}').next().map(|a| a.split(':').next().unwrap_or("").to_owned())).collect();
+            v.sort();
+            v
+        };
+        for lang in [Lang::En, Lang::Es, Lang::Pt] {
+            let file = fork_file(lang).unwrap();
+            let keys: Vec<&str> = file.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.split(" = ").next().unwrap_or("")).collect();
+            assert!(keys.windows(2).all(|w| w[0] < w[1]), "fork-{}: sorted, once each", lang.code());
+            for (k, v) in fork_table(lang) {
+                let english = en.get(k).or_else(|| table(Lang::En).get(k)).unwrap_or_else(|| panic!("fork-{}: {k} is no English key", lang.code()));
+                assert_eq!(args(v), args(english), "fork-{}: {k}'s arguments", lang.code());
+            }
+        }
+        // Spanish has every key of the fork's English.
+        let es = fork_table(Lang::Es);
+        for k in en.keys() {
+            assert!(es.contains_key(k), "fork-es lacks {k}");
+        }
+        // The fork's key wins over the base one; a language without a fork file falls to its own.
+        assert_eq!(text(Lang::Es, "subtitle"), fork_table(Lang::Es)["subtitle"]);
+        assert_eq!(text(Lang::Es, "play"), table(Lang::Es)["play"]);
+        assert_eq!(text(Lang::De, "b_ok"), table(Lang::De).get("b_ok").copied().unwrap_or(table(Lang::En)["b_ok"]));
     }
 
     #[test]

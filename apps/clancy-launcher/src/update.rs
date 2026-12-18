@@ -1,9 +1,12 @@
 //! Updates: the latest release by the release page's redirect (GitHub's API only when there is
 //! none: it answers 60 requests an hour per address), and the update installed over this folder.
+//! [larp-leapfrog] The fork's releases (github.com/Fedekkc/larp-leapfrog, `larp-leapfrog-<v>.zip`
+//! and its `.sha256`), installed only into a folder of the fork (`LEAPFROG_VERSION`) and only
+//! from a zip of the fork (its `LEAPFROG_VERSION` the release's): Clancy's are never installed.
 
 use std::path::{Path, PathBuf};
 
-use crate::paths::{LAUNCHER_EXE, RELEASE_API, RELEASE_DOWNLOAD, RELEASE_LATEST, RELEASES_API, REPO_URL, Root};
+use crate::paths::{FORK_VERSION_FILE, LAUNCHER_EXE, RELEASE_API, RELEASE_DOWNLOAD, RELEASE_LATEST, RELEASES_API, REPO_URL, Root};
 use crate::services::robocopy;
 
 /// A release's version as numbers (`v1.5.6` or `1.5.6`).
@@ -55,7 +58,7 @@ impl Release {
         self.order.3 != u32::MAX
     }
     pub fn name(&self) -> String {
-        format!("Clancy-{}.zip", self.version_text())
+        format!("larp-leapfrog-{}.zip", self.version_text())
     }
     /// The release's page on GitHub, with its notes.
     pub fn notes_url(&self) -> String {
@@ -79,7 +82,7 @@ pub fn latest_with_tests() -> anyhow::Result<Option<Release>> {
 }
 
 /// Every `tag_name` of a JSON list of releases.
-fn tags_in_json(json: &str) -> Vec<String> {
+pub fn tags_in_json(json: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = json;
     while let Some(at) = rest.find("\"tag_name\"") {
@@ -125,7 +128,10 @@ pub type Progress = std::sync::Arc<std::sync::Mutex<String>>;
 /// running launcher is renamed (`Clancy Launcher.exe.old`, deleted at the next start) so that
 /// the release's can take its place.
 pub fn install(root: &Root, release: &Release, progress: &Progress) -> anyhow::Result<()> {
-    use anyhow::{Context, bail};
+    use anyhow::bail;
+    if !root.updatable() {
+        bail!("not a larp-leapfrog release folder (no {FORK_VERSION_FILE} beside the launcher)");
+    }
     if crate::paths::game_running() {
         bail!("{}", "close the game first");
     }
@@ -146,47 +152,77 @@ pub fn install(root: &Root, release: &Release, progress: &Progress) -> anyhow::R
             });
         })?;
         let sum = clancy_net::text(&format!("{}.sha256", release.zip_url()))?;
-        let want = sum.split_whitespace().next().unwrap_or_default().to_ascii_uppercase();
-        let got = clancy_net::sha256_file(&zip)?;
-        if want.len() != 64 || !want.bytes().all(|b| b.is_ascii_hexdigit()) || got != want {
-            bail!("SHA-256 {got}, expected {want}");
-        }
+        check_hash(&zip, &sum)?;
         say("unzip".into());
         let x = work.join("x");
         clancy_net::unzip(&zip, &x, &[])?;
-        let version = std::fs::read_to_string(x.join("VERSION")).ok().and_then(|t| t.lines().next().map(|l| l.trim().to_owned()));
-        if !x.join("bin").join("clancy.exe").is_file() || version.is_none() {
-            bail!("the zip is not a Clancy release folder");
-        }
-        if version.as_deref() != Some(release.version_text().as_str()) {
-            bail!("the zip's VERSION is not the release's");
-        }
+        release_in(&x, &release.version_text())?;
         say("copy".into());
-        // The replacement shaders as the release has them (a shader dropped there must go).
-        let code = robocopy(&x.join("bin").join("shader-replace"), &root.dir.join("bin").join("shader-replace"), &["/MIR"]);
-        if code >= 8 {
-            bail!("robocopy {code} (shader-replace)");
-        }
-        // This launcher out of the way of the release's (a running executable can be renamed,
-        // not written over).
-        let me = std::env::current_exe().context("the launcher's own path")?;
-        let target = root.dir.join(LAUNCHER_EXE);
-        if x.join(LAUNCHER_EXE).is_file() && same_file(&me, &target) {
-            let old = old_path(&target);
-            let _ = std::fs::remove_file(&old);
-            std::fs::rename(&target, &old).context("renaming the running launcher")?;
-        }
-        // The rest copied over, adding and replacing only: data, cache, logs, launcher.ini and the
-        // downloaded DLLs are not in the zip and stay.
-        let shaders = x.join("bin").join("shader-replace");
-        let code = robocopy(&x, &root.dir, &["/E", "/XD", &shaders.display().to_string()]);
-        if code >= 8 {
-            bail!("robocopy {code}");
-        }
-        Ok(())
+        copy_over(&root.dir, &x)
     })();
     let _ = std::fs::remove_dir_all(&work);
     result
+}
+
+/// The SHA-256 a `.sha256` file gives (its first word, upper case), if it is one.
+pub fn hash_in(sum: &str) -> Option<String> {
+    let want = sum.trim_start_matches('\u{feff}').split_whitespace().next()?.to_ascii_uppercase();
+    (want.len() == 64 && want.bytes().all(|b| b.is_ascii_hexdigit())).then_some(want)
+}
+
+/// `zip`'s SHA-256 checked against a `.sha256` file's text.
+pub fn check_hash(zip: &Path, sum: &str) -> anyhow::Result<()> {
+    let got = clancy_net::sha256_file(zip)?;
+    match hash_in(sum) {
+        Some(want) if want == got => Ok(()),
+        want => anyhow::bail!("SHA-256 {got}, expected {}", want.unwrap_or_default()),
+    }
+}
+
+/// The first line of a version file (`LEAPFROG_VERSION`, `VERSION`), trimmed.
+pub fn first_line(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok().and_then(|t| t.lines().next().map(|l| l.trim().trim_start_matches('\u{feff}').trim().to_owned())).filter(|v| !v.is_empty())
+}
+
+/// An unzipped release `x` checked: `bin\clancy.exe` and a `LEAPFROG_VERSION` that is `want`
+/// (the release's tag, or the zip's own `VERSION` for a zip without a tag); its version.
+pub fn release_in(x: &Path, want: &str) -> anyhow::Result<String> {
+    use anyhow::bail;
+    let version = first_line(&x.join(FORK_VERSION_FILE));
+    let Some(version) = version.filter(|_| x.join("bin").join("clancy.exe").is_file()) else {
+        bail!("the zip is not a larp-leapfrog release folder (bin\\clancy.exe and {FORK_VERSION_FILE})");
+    };
+    if order_of(&version).is_none() || version != want.trim() {
+        bail!("the zip's {FORK_VERSION_FILE} ({version}) is not {}", want.trim());
+    }
+    Ok(version)
+}
+
+/// An unzipped release `x` copied over the folder `dir`: its replacement shaders mirrored, the
+/// running launcher renamed out of the way of the release's, the rest added and replaced (data,
+/// cache, logs, the ini files and the downloaded DLLs are not in the zip and stay).
+pub fn copy_over(dir: &Path, x: &Path) -> anyhow::Result<()> {
+    use anyhow::{Context, bail};
+    // The replacement shaders as the release has them (a shader dropped there must go).
+    let code = robocopy(&x.join("bin").join("shader-replace"), &dir.join("bin").join("shader-replace"), &["/MIR"]);
+    if code >= 8 {
+        bail!("robocopy {code} (shader-replace)");
+    }
+    // This launcher out of the way of the release's (a running executable can be renamed,
+    // not written over).
+    let me = std::env::current_exe().context("the launcher's own path")?;
+    let target = dir.join(LAUNCHER_EXE);
+    if x.join(LAUNCHER_EXE).is_file() && same_file(&me, &target) {
+        let old = old_path(&target);
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(&target, &old).context("renaming the running launcher")?;
+    }
+    let shaders = x.join("bin").join("shader-replace");
+    let code = robocopy(x, dir, &["/E", "/XD", &shaders.display().to_string()]);
+    if code >= 8 {
+        bail!("robocopy {code}");
+    }
+    Ok(())
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -202,16 +238,11 @@ pub fn old_path(exe: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// At the start: what an update left (the previous launcher renamed) and what the PowerShell
-/// launcher's folders kept after updates (they only add files), which antivirus programs flag.
+/// At the start: what an update left (the previous launcher renamed). [larp-leapfrog] Only
+/// that: the old PowerShell launcher's files are Clancy's to tidy, not this launcher's.
 pub fn tidy(root: &Root) {
     let me = root.dir.join(LAUNCHER_EXE);
     let _ = std::fs::remove_file(old_path(&me));
-    if root.packaged && me.is_file() {
-        for leftover in ["launcher.ps1", "install-deps.ps1", "install-deps.cmd"] {
-            let _ = std::fs::remove_file(root.dir.join(leftover));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -227,7 +258,7 @@ mod tests {
         assert_eq!(order_of("v1.7.0-linux.1"), None);
         assert_eq!(order_of("v2026.12.06"), None);
         let r = release_of_tag("v1.7.0-test.1").unwrap();
-        assert_eq!((r.version_text().as_str(), r.name().as_str(), r.is_test()), ("1.7.0-test.1", "Clancy-1.7.0-test.1.zip", true));
+        assert_eq!((r.version_text().as_str(), r.name().as_str(), r.is_test()), ("1.7.0-test.1", "larp-leapfrog-1.7.0-test.1.zip", true));
         let json = r#"[{"tag_name": "v1.7.0-test.1","prerelease":true},{"tag_name":"v1.6.5"},{"tag_name":"v1.7.0-linux.1"}]"#;
         assert_eq!(tags_in_json(json), ["v1.7.0-test.1", "v1.6.5", "v1.7.0-linux.1"]);
         assert_eq!(version_of("v1.5.6"), Some((1, 5, 6)));
@@ -235,7 +266,7 @@ mod tests {
         assert_eq!(version_of("v2026.12.06.1"), None);
         assert!(version_of("v1.5.6").unwrap() > version_of("1.5.5").unwrap());
         let r = release_of_tag("v1.5.6").unwrap();
-        assert_eq!(r.zip_url(), "https://github.com/ka1qux/clancy-larp/releases/download/v1.5.6/Clancy-1.5.6.zip");
+        assert_eq!(r.zip_url(), "https://github.com/Fedekkc/larp-leapfrog/releases/download/v1.5.6/larp-leapfrog-1.5.6.zip");
         assert_eq!(tag_in_json(r#"{"url":"x","tag_name": "v1.5.6","name":"y"}"#).as_deref(), Some("v1.5.6"));
     }
 }

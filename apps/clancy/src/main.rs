@@ -36,6 +36,8 @@ mod copyback;
 mod fetch;
 mod fgtools;
 mod gi_ultra;
+/// [fork] `clancy-fork.env` beside the program.
+mod fork_env;
 mod header;
 mod heap_events;
 mod hooks;
@@ -521,9 +523,14 @@ pub(crate) fn purge_delay_set() -> Option<i64> {
 }
 
 fn main() -> Result<()> {
+    // [fork] First, before any thread: the fork's switches from `clancy-fork.env`.
+    let fork_vars = fork_env::load();
     let _ = PURGE_DELAY_SET.set(tune_mimalloc());
     agility::choose();
     clancy_core::logging::init();
+    if !fork_vars.is_empty() {
+        tracing::info!("fork: variables from clancy-fork.env: {}", fork_vars.join(" "));
+    }
     // The lines left in the log's queue (`CLANCY_ASYNC_LOG`) when `main` returns.
     struct FlushLog;
     impl Drop for FlushLog {

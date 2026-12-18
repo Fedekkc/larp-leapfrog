@@ -33,6 +33,12 @@ struct Fence {
     /// Signalled whenever [`set`] publishes a new fence value so null-event
     /// blocking callers of `SetEventOnCompletion` wake without lost signals.
     changed: Condvar,
+    /// [fork] (`crate::forkoverlap`): the value the card really reached. With
+    /// `CLANCY_FORK_OVERLAP` off it always equals `value` and is not read.
+    truth: AtomicU64,
+    /// [fork]: the value last shown ahead of the truth (`show_ahead`); 0 once
+    /// the truth has reached it.
+    ahead: AtomicU64,
     /// Null-event callers inside the wait on `changed`, so tests can tell
     /// when a waiter has blocked. Changed only while holding `waiters`.
     #[cfg(test)]
@@ -58,6 +64,8 @@ pub(crate) extern "system" fn create(
         flags,
         waiters: Mutex::new(Vec::new()),
         changed: Condvar::new(),
+        truth: AtomicU64::new(initial),
+        ahead: AtomicU64::new(0),
         #[cfg(test)]
         blocked: std::sync::atomic::AtomicUsize::new(0),
     });
@@ -171,9 +179,55 @@ extern "system" fn completed(this: This) -> u64 {
     let _zone = clancy_tracy::zone_fine!("fence: completed value");
     fence(this).value.load(Ordering::Acquire)
 }
-/// The value, for the layer's own looks.
+/// The value, for the layer's own looks ([fork] with `CLANCY_FORK_OVERLAP`,
+/// the card's true one, not the one shown to the title ahead of it).
 pub(crate) fn value(this: This) -> u64 {
-    fence(this).value.load(Ordering::Acquire)
+    let fence = fence(this);
+    let shown = fence.value.load(Ordering::Acquire);
+    // Only while a value is shown ahead (never with the fork's overlap off,
+    // and never with no fence taken): the memory may also be moved by a
+    // list's bottom-of-pipe write, which `truth` does not see, so the truth
+    // is read only while the memory still holds the value shown ahead.
+    if crate::forkoverlap::on() {
+        let ahead = fence.ahead.load(Ordering::Acquire);
+        if ahead != 0 && shown == ahead {
+            return fence.truth.load(Ordering::Acquire).min(shown);
+        }
+    }
+    shown
+}
+
+/// [fork] Where the value lives (what the title polls, and what a list's
+/// bottom-of-pipe write into the fence's memory writes).
+pub(crate) fn value_address(this: This) -> usize {
+    (&raw const fence(this).value) as usize
+}
+
+/// [fork] (`crate::forkoverlap`): the title is shown `value` before the card
+/// reaches it: memory (and its address waiters), `GetCompletedValue`, the
+/// events and the null-event callers waiting for it. Never lowers what is
+/// shown; the truth stays.
+pub(crate) fn show_ahead(this: This, value: u64) {
+    let fence = fence(this);
+    let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
+    if fence.value.load(Ordering::Acquire) >= value {
+        return;
+    }
+    fence.ahead.store(value, Ordering::Release);
+    fence.value.store(value, Ordering::Release);
+    wake_address((&raw const fence.value).cast());
+    crate::framewaits::reached(this as usize, value);
+    waiters.retain(|&(wanted, event)| {
+        let reached = wanted <= value;
+        if reached {
+            set_event(event);
+            #[cfg(feature = "diagnostics")]
+            crate::copystat::fence_set(event);
+        }
+        !reached
+    });
+    drop(waiters);
+    fence.changed.notify_all();
 }
 impl Fence {
     /// Blocks until `self.value` reaches at least `value` (`SetEventOnCompletion`
@@ -225,6 +279,20 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
 pub(crate) fn set(this: This, value: u64) {
     let fence = fence(this);
     let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
+    fence.truth.store(value, Ordering::Release);
+    // [fork]: what was shown ahead of the card stays shown until the truth
+    // passes it (only with `CLANCY_FORK_OVERLAP`; else exactly as before).
+    let value = if crate::forkoverlap::on() {
+        let ahead = fence.ahead.load(Ordering::Acquire);
+        if ahead > value {
+            ahead
+        } else {
+            fence.ahead.store(0, Ordering::Release);
+            value
+        }
+    } else {
+        value
+    };
     fence.value.store(value, Ordering::Release);
     wake_address((&raw const fence.value).cast());
     crate::framewaits::reached(this as usize, value);

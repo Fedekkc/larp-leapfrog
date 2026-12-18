@@ -1,3 +1,42 @@
+# larp-leapfrog 2
+
+**larp-leapfrog 2.7.1 is [Clancy](https://github.com/ka1qux/clancy-larp) 1.9.0 with a few switches for 8 GB AMD cards, and a launcher of its own.** Clancy is a layer that runs an Xbox Series title natively on Windows from files you supply. Each change made here is listed in [FORK.md](FORK.md), with the variable that turns it on and whether it has been tested. Clancy's own README follows below, unchanged.
+
+> **This repository contains no game files, code or assets.** You need your own copy of the game. The project is not affiliated with or endorsed by the game's developer or publisher, or by Clancy's authors.
+
+**Where it comes from:** [VIctory](https://github.com/Marvisak/VIctory) (Marvisak) → [larp](https://github.com/gamingwithhomie/larp) (gamingwithhomie, now [larpcity/larp](https://github.com/larpcity/larp)) → [larp-amd](https://github.com/iceboerg00/larp-amd) (iceboerg00) → [Clancy](https://github.com/ka1qux/clancy-larp) (ka1qux), which also carries [jaxe](https://github.com/MrEikka/jaxe) (MrEikka, XeSS frame generation) and [Darner](https://github.com/tyr0nsur/Darner) (tyr0nsur and contributors). All of them are GPL-3.0-or-later or GPL-3.0, and so is this repository. The full list is in [NOTICE](NOTICE).
+
+**Branches:** `main` is leapfrog 2, on Clancy. [`v1`](https://github.com/Fedekkc/larp-leapfrog/tree/v1) is leapfrog 1: larp-amd 4.6.1 plus CPU/GPU overlap, released as `amd-4.6.1-leapfrog.1`.
+
+## Install
+
+1. Download `larp-leapfrog-2.7.1.zip` and its `.sha256` from [Releases](https://github.com/Fedekkc/larp-leapfrog/releases). Check the hash: in PowerShell, `Get-FileHash larp-leapfrog-2.7.1.zip` must print the same value as the `.sha256` file.
+2. Unzip it into a **new** folder. It has the same layout as a Clancy release (launcher, `bin\clancy.exe`, `bin\shader-replace\`, …). Don't unzip it over a Clancy folder you want to keep: Clancy's launcher can update that folder and replace `bin\clancy.exe`.
+3. From there, follow Clancy's steps ([Install and play](#install-and-play)). On first open, the launcher downloads DirectX 12 (Agility SDK) and FSR from Microsoft and AMD. None of those files ship in the zip. On NVIDIA cards, also run `nvidia-shader-heap.cmd`. Then pick the game folder and press PLAY.
+4. Saves: copy your `data\` folder from the Clancy folder (Clancy keeps saves there).
+
+With no `CLANCY_FORK_*` variable set, this build behaves as Clancy 1.9.0 (its streaming pressure and texture heap compaction on by default under 10 GB included; the fork's VRAM governor and far texture pressure are no-ops since 2.5.0, see [FORK.md](FORK.md)). To turn a switch on, put a `CLANCY_FORK_*=…` line in `bin\clancy-fork.env`, or add it to the launcher's `extra` field.
+
+## leapfrog 1 → leapfrog 2 (one PC, measured)
+
+PC: Ryzen 7 9700X, Radeon RX 6600 8 GB, 32 GB RAM, Windows 11, 2560x1440 monitor. These numbers come from play sessions in the open world on that PC. leapfrog 2 was measured on its Clancy **1.7.1** base. On 2.1.0 (base 1.8.2), `CLANCY_FORK_COPIES_PC` + `CLANCY_FORK_HEAP_SPLIT` + the liberador gave 15–19 fps against 22–23 for plain Clancy 1.8.2 in comparable scenes (FORK.md: not recommended). The 1.8.4 base of 2.2.0-2.4.0 and the 1.9.0 base of 2.5.0 have not been measured with the fork yet (plain Clancy 1.9.0 was played on that PC: docs/H1.md, section 5).
+
+| | leapfrog 1 (larp-amd 4.6.1) | leapfrog 2 (Clancy base) |
+|---|---|---|
+| Render resolution / output | 1920x1080 | 2560x1440 (1.8x the pixels) |
+| Upscaler | FSR, balanced | FSR, performance |
+| Frame generation | FSR FG 2x, uneven: 35–48 % of shown pictures came less than 8 ms after the previous one | XeSS FG 2x, even: ~35–40 pictures/s, frame-to-frame change median ~1 ms |
+| Real frames in the world | ~21 fps | ~18–20 fps |
+| CPU/GPU overlap | on (the reason for leapfrog 1) | **off**, experimental (`CLANCY_FORK_OVERLAP=1`) |
+
+What you gain: 1.8x the pixels on screen and even frame pacing. Real fps are about the same as before, while each frame covers almost twice the pixels.
+
+What is still open:
+- **The overlap from leapfrog 1 is off in leapfrog 2.** In one session with it on, Clancy lost the device (11/12, 18:30, a page fault). It is kept as an experimental switch until that is understood.
+- **The VRAM governor (`CLANCY_FORK_VRAM=1`) did not bring use under the DXGI budget on 8 GB.** It stays about 660 MB over. Most of the memory belongs to Clancy and the driver, not to the title's pool (see FORK.md).
+
+---
+
 # Clancy
 
 **A compatibility layer that runs an Xbox Series title natively on Windows,

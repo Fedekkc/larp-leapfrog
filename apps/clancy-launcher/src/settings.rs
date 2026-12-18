@@ -88,12 +88,19 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("update_tests", "off"),
     ("saves_import", "ask"),
     ("crash_seen", "0"),
+    // [larp-leapfrog] The window's background: acrylic, mica (Mica Alt) or solid.
+    ("lf_backdrop", "acrylic"),
+    // [larp-leapfrog] The fork just installed over a folder of Clancy (`<version>|<backup>`),
+    // said once at the next start.
+    ("lf_installed", ""),
+    // [larp-leapfrog, medicion] The benchmark's camera turned by its script (on) or still (off).
+    ("lf_bench_camera", "on"),
 ];
 
 /// The keys a Reset puts back to their defaults: every choice of the pages (the game folder is
 /// kept by the caller); the language of the launcher and the hidden keys are not touched.
 pub const RESET_KEEPS: &[&str] =
-    &["ui_language", "game_dir", "last_tab", "nv_heap", "nv_heap_crash", "update_check", "saves_import", "crash_seen", "prompts_version", "priority_version"];
+    &["ui_language", "game_dir", "last_tab", "nv_heap", "nv_heap_crash", "update_check", "saves_import", "crash_seen", "prompts_version", "priority_version", "lf_backdrop", "lf_installed"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -172,7 +179,7 @@ impl Settings {
     }
 
     pub fn text(&self) -> String {
-        let mut out = String::from("; Clancy launcher settings (written by the Clancy launcher)\r\n");
+        let mut out = String::from("; Clancy launcher settings (written by the larp-leapfrog launcher; Clancy's reads them too)\r\n");
         for (k, v) in &self.values {
             out.push_str(k);
             out.push_str(" = ");

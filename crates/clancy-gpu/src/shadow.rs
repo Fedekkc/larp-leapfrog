@@ -154,6 +154,9 @@ pub(crate) struct Shadow {
     /// out in while this lives (`crate::poolheap::PoolToken`). After `buffer`, so it goes
     /// after it; never for a copy in a heap shared with other copies (`crate::ownedslab`).
     pool_token: Option<crate::poolheap::PoolToken>,
+    /// [fork] Of such a copy made in the PC's memory instead (`CLANCY_FORK_COPIES_PC=1`,
+    /// [`fork_pc_for`]): its bytes, counted by `crate::forkvram`; 0 where not.
+    fork_pc: u64,
 }
 
 /// The host heap a copy's buffer is placed in, from [`LEAD`] to its end,
@@ -325,6 +328,7 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
     // Only while the card has room by the layer's budget
     // (`crate::cardmem::may_place`), and [`CARD_MOST`] at most.
     if !crate::cardmem::may_place(size) {
+        crate::forkh1::refused(0, size);
         return None;
     }
     if CARD_BYTES[0].fetch_add(size, Ordering::Relaxed) + size > most {
@@ -420,10 +424,16 @@ pub(crate) fn race(kind: usize, what: impl FnOnce() -> String) {
 }
 
 /// A buffer of `size` bytes in the card's memory that the CPU maps, for a
-/// window, if it is to be there ([`WINDOW_MAPPED_MOST`]).
-fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+/// window at `start`, if it is to be there ([`WINDOW_MAPPED_MOST`]).
+///
+/// [fork] A window let go by the promotion (`crate::forkh1`, [`fork_promote`]) has a ticket past
+/// `may_place`: the room was made by letting a colder copy in the card's memory go.
+fn window_mapped_for(start: u64, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
     let host = host()?;
-    let room = crate::cardmem::may_place(size);
+    let room = crate::forkh1::take_ticket(start) || crate::cardmem::may_place(size);
+    if !room {
+        crate::forkh1::refused(1, size);
+    }
     if !room || MAPPED[0].fetch_add(size, Ordering::Relaxed) + size > WINDOW_MAPPED_MOST {
         if room {
             MAPPED[0].fetch_sub(size, Ordering::Relaxed);
@@ -528,11 +538,40 @@ fn upload_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8, u64)> {
     }
 }
 
+/// [fork] Where the card is past its target (with hysteresis) and `CLANCY_FORK_COPIES_PC=1`
+/// (`crate::forkvram::copies_to_pc`): a buffer of `size` bytes in the PC's memory the CPU
+/// maps write-combined (`crate::copyheaps::pc_mapped_buffer`), for a copy that would else
+/// go to card memory the CPU maps or, past the budget, to the card "as before". Used as
+/// [`upload_mapped_for`]'s are (written by the CPU, never read; shaders read it over the
+/// bus), counted apart: `out` takes its bytes, and the third member (bytes counted in
+/// [`UPLOAD_MAPPED`]) is 0. Only where card memory the CPU maps is in use
+/// (`CLANCY_BUFOBJ_MAPPED`), so the copies keep the paths they have.
+fn fork_pc_for(size: u64, out: &mut u64) -> Option<(ID3D12Resource, *mut u8, u64)> {
+    if !upload_mapped() || !crate::forkvram::copies_to_pc(size) {
+        return None;
+    }
+    match crate::copyheaps::pc_mapped_buffer(size) {
+        Some((buffer, data)) => {
+            crate::forkvram::pc_copy_made(size);
+            *out = size;
+            Some((buffer, data, 0))
+        }
+        None => {
+            crate::forkvram::pc_copy_refused();
+            None
+        }
+    }
+}
+
 /// `bytes` more of [`upload_mapped_for`]'s copies counted alive, if they
 /// stay under [`UPLOAD_MAPPED_MOST`] and the card has room by the layer's
 /// budget; nothing counted where not.
 fn upload_mapped_reserve(bytes: u64) -> bool {
-    if UPLOAD_MAPPED[0].fetch_add(bytes, Ordering::Relaxed) + bytes > UPLOAD_MAPPED_MOST || !crate::cardmem::may_place(bytes) {
+    let over = UPLOAD_MAPPED[0].fetch_add(bytes, Ordering::Relaxed) + bytes > UPLOAD_MAPPED_MOST;
+    if over || !crate::cardmem::may_place(bytes) {
+        if !over {
+            crate::forkh1::refused(2, bytes);
+        }
         UPLOAD_MAPPED[0].fetch_sub(bytes, Ordering::Relaxed);
         return false;
     }
@@ -1641,6 +1680,9 @@ impl Drop for Shadow {
         if self.written_counted != 0 {
             UPLOAD_MAPPED[0].fetch_sub(self.written_counted, Ordering::Relaxed);
         }
+        if self.fork_pc != 0 {
+            crate::forkvram::pc_copy_gone(self.fork_pc);
+        }
         if self.uploaded.is_some() {
             UPLOADED_LIVE[0].fetch_sub(1, Ordering::Relaxed);
             UPLOADED_LIVE[1].fetch_sub(self.len.next_multiple_of(1 << 16), Ordering::Relaxed);
@@ -1804,6 +1846,69 @@ pub(crate) fn let_go_idle() {
         LET_GO[1].fetch_add(shadow.len, Ordering::Relaxed);
         // Hand off release-only Shadow drop to bounded clancy-reaper once
         // in-flight submissions complete (never blocks the submit thread).
+        crate::host::retire_release(shadow.len as usize, shadow);
+    }
+    fork_promote();
+}
+
+/// [fork] H1's promotion (`CLANCY_FORK_PROMOTE=1`, `crate::forkh1`, docs/H1.md), after the
+/// sweep, by the same thread and under the same lock: a window whose copy is in the PC's memory
+/// and was asked for every frame of the last `CLANCY_FORK_PROMOTE_FRAMES` is let go exactly as
+/// [`let_go_idle`] lets a window go (only the table holds the copy and only the copy its
+/// buffer), with a ticket for its next making in the card's memory (`window_mapped_for`).
+/// Room: the coldest window copy in the card's memory (not asked for [`crate::forkh1::COLD_MS`]
+/// and as many frames, free to let go the same way, not moved lately) is let go first, and its
+/// next ask makes it in the PC's memory; with none, only where `may_place` would allow the bytes
+/// anyway. One a call, within the rate; a window moved either way rests
+/// [`crate::forkh1::COOLDOWN_MS`]. Nothing new runs on the card: a window let go and asked again
+/// is what the sweep already does many times a session.
+fn fork_promote() {
+    let Some(p) = crate::forkh1::promote() else { return };
+    let frame = crate::frame::current();
+    let now = crate::host::now_ms();
+    let hot = crate::forkh1::hot(frame, p.frames, now);
+    if hot.is_empty() {
+        return;
+    }
+    let gone: Vec<Arc<Shadow>> = {
+        let mut map = LOOSE.write().unwrap_or_else(|e| e.into_inner());
+        let free = |s: &Arc<Shadow>| !s.owned && Arc::strong_count(s) == 1 && crate::host::references(&s.buffer) == 1;
+        let candidate = hot.iter().find_map(|&start| {
+            map.range((start, 0)..=(start, u64::MAX))
+                .find(|(_, s)| s.h1_place() == Some(crate::forkh1::Place::WinPc) && free(*s))
+                .map(|(k, s)| (*k, s.len))
+        });
+        let Some((key, len)) = candidate else { return };
+        let victim = map
+            .iter()
+            .filter(|(_, s)| {
+                s.h1_place() == Some(crate::forkh1::Place::WinCard)
+                    && s.len >= len
+                    && crate::host::long_ago(s.used.load(Ordering::Relaxed), crate::forkh1::COLD_MS, crate::forkh1::COLD_FRAMES)
+                    && !crate::forkh1::quiet(s.start, now)
+            })
+            .filter(|(_, s)| free(*s))
+            .min_by_key(|(_, s)| {
+                let used = s.used.load(Ordering::Relaxed);
+                (used >> 32, used & 0xffff_ffff)
+            })
+            .map(|(k, _)| *k);
+        if victim.is_none() && !crate::cardmem::would_place(len) {
+            crate::forkh1::no_room();
+            crate::forkh1::quiet_now(key.0, now);
+            return;
+        }
+        if !crate::forkh1::rate_allows(p, len) {
+            return;
+        }
+        crate::forkh1::promoted(key.0, victim.map(|v| v.0), now);
+        [Some(key), victim].into_iter().flatten().filter_map(|k| map.remove(&k)).collect()
+    };
+    let bytes: u64 = gone.iter().map(|s| s.len).sum();
+    crate::host::trail(|| format!("fork promote: {} window copies let go ({} KiB) for a window asked every frame", gone.len(), bytes >> 10));
+    for shadow in gone {
+        LET_GO[0].fetch_add(1, Ordering::Relaxed);
+        LET_GO[1].fetch_add(shadow.len, Ordering::Relaxed);
         crate::host::retire_release(shadow.len as usize, shadow);
     }
 }
@@ -2005,7 +2110,27 @@ impl Shadow {
     pub(crate) fn used_again(&self) {
         if self.window {
             crate::host::note_used(&self.used);
+            h1_window_asked(self);
         }
+    }
+
+    /// [fork] Where the copy lives for H1's counts (`crate::forkh1::Place`): `None` for copies
+    /// that are not copies of title memory the card reads where `may_place` put them (memory the
+    /// GPU owns, the fed heap, buffer objects' uploaded copies, pieces, the fork's PC copies).
+    pub(crate) fn h1_place(&self) -> Option<crate::forkh1::Place> {
+        use crate::forkh1::Place;
+        if self.owned || self.fed || self.pieces || self.uploaded.is_some() || self.fork_pc != 0 {
+            return None;
+        }
+        Some(if self.window {
+            if self.mapped { Place::WinCard } else { Place::WinPc }
+        } else if self.card.is_some() {
+            Place::BufCard
+        } else if self.len.next_multiple_of(1 << 16) >= CARD_LEAST {
+            Place::BufPcBig
+        } else {
+            Place::BufPcSmall
+        })
     }
 
     /// A use by `list` of `len` bytes at `address` of a copy it asked for
@@ -2181,6 +2306,7 @@ impl Shadow {
             written_in: 0,
             written_counted: 0,
             pool_token: None,
+            fork_pc: 0,
         }
     }
 
@@ -2224,8 +2350,9 @@ impl Shadow {
         let taken = !window && crate::regions::in_taken(start as usize, len as usize);
         // A taken buffer that is no readback object: in card memory the CPU
         // maps where asked (`CLANCY_BUFOBJ_MAPPED`, [`upload_mapped_for`]).
+        let mut fork_pc = 0;
         let mapped = if taken && crate::copyback::readbacks::of(start as usize, len as usize).is_none() {
-            upload_mapped_for(size)
+            fork_pc_for(size, &mut fork_pc).or_else(|| upload_mapped_for(size))
         } else {
             None
         };
@@ -2282,6 +2409,7 @@ impl Shadow {
             shadow.written_in = data as usize;
             shadow.written_counted = counted;
         }
+        shadow.fork_pc = fork_pc;
         OWNED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         OWNED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         if window {
@@ -2463,7 +2591,8 @@ impl Shadow {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
         // In card memory the CPU maps where asked (`CLANCY_BUFOBJ_MAPPED`).
-        let mapped = upload_mapped_for(size);
+        let mut fork_pc = 0;
+        let mapped = fork_pc_for(size, &mut fork_pc).or_else(|| upload_mapped_for(size));
         let buffer = match &mapped {
             Some((buffer, ..)) => buffer.clone(),
             None => crate::copyheaps::buffer(size, |heap, offset| host()?.uav_buffer_from(heap, offset, size))
@@ -2480,6 +2609,7 @@ impl Shadow {
             shadow.written_in = data as usize;
             shadow.written_counted = counted;
         }
+        shadow.fork_pc = fork_pc;
         UPLOADED_LIVE[0].fetch_add(1, Ordering::Relaxed);
         UPLOADED_LIVE[1].fetch_add(size, Ordering::Relaxed);
         Some(shadow)
@@ -4843,14 +4973,66 @@ fn windows_in_heaps() -> (u64, u64) {
 
 /// Small copies asked for this frame, by placement ([`SMALL`]).
 fn note_small(shadow: &Shadow) {
-    if !shadow.owned && !shadow.mapped && shadow.len.next_multiple_of(1 << 16) < CARD_LEAST {
+    // [fork] A copy in the PC's memory (`CLANCY_FORK_COPIES_PC`): counted once a frame it is
+    // asked for, with its bytes (what shaders may read of it over the bus, at least once).
+    if shadow.fork_pc != 0 {
+        let frame = crate::frame::current();
+        if shadow.seen.load(Ordering::Relaxed) != frame && shadow.seen.swap(frame, Ordering::Relaxed) != frame {
+            crate::forkvram::pc_copy_asked(shadow.fork_pc);
+        }
+        return;
+    }
+    let small = !shadow.owned && !shadow.mapped && shadow.len.next_multiple_of(1 << 16) < CARD_LEAST;
+    // [fork] H1 (`crate::forkh1`): with the probe or the promotion on, every title buffer's copy
+    // is counted once a frame by its place, the small ones as before.
+    let h1 = if crate::forkh1::tracking() { shadow.h1_place() } else { None };
+    if small || h1.is_some() {
         // Read first: most asks find it noted (a store each time made
         // every binding thread write the copy's line).
         let frame = crate::frame::current();
         if shadow.seen.load(Ordering::Relaxed) != frame && shadow.seen.swap(frame, Ordering::Relaxed) != frame {
-            SMALL[if shadow.card.is_some() { 1 } else { 2 }].fetch_add(1, Ordering::Relaxed);
+            if small {
+                SMALL[if shadow.card.is_some() { 1 } else { 2 }].fetch_add(1, Ordering::Relaxed);
+            }
+            if let Some(place) = h1 {
+                crate::forkh1::asked(place, shadow.start, shadow.len, frame);
+            }
         }
     }
+}
+
+/// [fork] A window's ask counted once a frame by its place (`crate::forkh1`), while the probe
+/// or the promotion is on.
+fn h1_window_asked(shadow: &Shadow) {
+    if !crate::forkh1::tracking() {
+        return;
+    }
+    let Some(place) = shadow.h1_place() else { return };
+    let frame = crate::frame::current();
+    if shadow.seen.load(Ordering::Relaxed) != frame && shadow.seen.swap(frame, Ordering::Relaxed) != frame {
+        crate::forkh1::asked(place, shadow.start, shadow.len, frame);
+    }
+}
+
+/// [fork] The copies of title memory alive by place (`crate::forkh1::Place`): count and bytes.
+/// Once a minute, for the probe line: both tables read under their read locks.
+pub(crate) fn fork_h1_census() -> crate::forkh1::Census {
+    let mut out: crate::forkh1::Census = [[0; 2]; 5];
+    let mut add = |s: &Shadow| {
+        if let Some(place) = s.h1_place() {
+            out[place as usize][0] += 1;
+            out[place as usize][1] += s.len;
+        }
+    };
+    for entry in buffers().values() {
+        if let Some(s) = &entry.shadow {
+            add(&**s);
+        }
+    }
+    for s in LOOSE.read().unwrap_or_else(|e| e.into_inner()).values() {
+        add(&**s);
+    }
+    out
 }
 
 /// How [`lookup`] makes a title buffer's copy: decided under the table's
@@ -4954,7 +5136,12 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
                 }
                 match &entry.object {
                     // A buffer object in its class: its copy as made.
-                    Some(object) if object.in_class() => return Some(shadow.clone()),
+                    Some(object) if object.in_class() => {
+                        // [fork] Counts asks of copies in the PC's memory alone: an uploaded
+                        // copy is owned, which `note_small` counts nothing else of.
+                        note_small(shadow);
+                        return Some(shadow.clone());
+                    }
                     // One that left its class: once its uploaded copy is
                     // replaced (below), the mirrored copy.
                     Some(_) if shadow.uploaded.is_some() => {}
@@ -5297,6 +5484,7 @@ fn loose(address: u64, end: u64, unsized_ask: bool) -> Option<Arc<Shadow>> {
     // Under the lock, with the handing out: see `let_go_idle`.
     let note = |shadow: &Shadow| {
         crate::host::note_used(&shadow.used);
+        h1_window_asked(shadow);
         shadow.asked[0].fetch_min(address, Ordering::Relaxed);
         shadow.asked[1].fetch_max(end, Ordering::Relaxed);
         if unsized_ask {
@@ -5391,7 +5579,7 @@ fn made_window(
         }
     }
     // Mapped in the card's memory, with room (`WINDOW_MAPPED_MOST`).
-    let mapped = window_mapped_for(len);
+    let mapped = window_mapped_for(start, len);
     let is_mapped = mapped.is_some();
     let (buffer, data) = match mapped {
         Some(made) => made,

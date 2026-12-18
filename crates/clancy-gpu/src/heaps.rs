@@ -152,6 +152,8 @@ fn sized_for(kind: Kind, size: u64, small: bool) -> u64 {
     match kind {
         Kind::Card if small => SMALL_HEAPS_CARD.min(size),
         Kind::CardTiles if small => SMALL_HEAPS_TILES.min(size),
+        // [fork] `CLANCY_FORK_HEAP_SPLIT=1`'s long-lived kind: heaps of their own size.
+        Kind::CardLong => long_heap_size(),
         _ => size,
     }
 }
@@ -182,6 +184,59 @@ pub(crate) enum Kind {
     /// The card's memory, for the tiles of reserved buffers alone
     /// ([`tiles_kind`]).
     CardTiles = 4,
+    /// [fork] The card's memory, for buffers that live long (ray tracing's prebuilt structures'
+    /// slabs and whole structure buffers), in heaps of their own and of their own size
+    /// ([`long_kind`], `CLANCY_FORK_HEAP_SPLIT=1`).
+    CardLong = 5,
+}
+
+/// [fork] Whether long-lived card buffers get heaps of their own and pieces are cut best fit
+/// (`CLANCY_FORK_HEAP_SPLIT=1`; off by default: one card kind and first fit, as before).
+///
+/// Why (fase 2, play.log 11/12 18:24-18:30): the layer's card heaps of placed buffers held
+/// 460-790 MB free besides the streamed textures' heaps, in heaps of 128 MB. `Kind::Card`
+/// mixes ray tracing's 4 MB slabs of prebuilt structures (`crate::rt` `Lease::take`), which
+/// live as long as the structures, with its scratch, decoded inputs and instance arrays (up to
+/// 32 MB, let go each frame): a heap goes back only once every piece is free, so a few slabs
+/// hold heaps the per-frame pieces left nearly empty. Apart, the per-frame heaps empty whole
+/// and go back, and the long-lived pieces fill small heaps ([`long_heap_size`]).
+pub(crate) fn fork_split() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("CLANCY_FORK_HEAP_SPLIT").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!(
+                long_mb = long_heap_size() >> 20,
+                "fork vram2: long-lived card buffers in heaps of their own, pieces cut best fit (CLANCY_FORK_HEAP_SPLIT=1)"
+            );
+        }
+        on
+    })
+}
+
+/// [fork] The size of a heap of [`Kind::CardLong`]: `CLANCY_FORK_HEAP_LONG_MB` (32 to 128, a
+/// multiple of 32), else 32 MB, not below [`MOST`].
+fn long_heap_size() -> u64 {
+    static SIZE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *SIZE.get_or_init(|| {
+        std::env::var("CLANCY_FORK_HEAP_LONG_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|mb| (32..=128).contains(mb) && mb.is_multiple_of(32))
+            .map_or(32 << 20, |mb| mb << 20)
+            .max(MOST)
+    })
+}
+
+/// [fork] The size of a heap of [`Kind::CardLong`], for the `fork vram2:` line.
+pub(crate) fn fork_long_heap_bytes() -> u64 {
+    long_heap_size()
+}
+
+/// [fork] The kind a long-lived card buffer is cut from: [`Kind::CardLong`] with
+/// `CLANCY_FORK_HEAP_SPLIT=1`, else [`Kind::Card`] as before.
+pub(crate) fn long_kind() -> Kind {
+    if fork_split() { Kind::CardLong } else { Kind::Card }
 }
 
 /// The kind reserved buffers' tiles are taken from (`crate::sparse`): heaps
@@ -205,9 +260,18 @@ pub(crate) fn tiles_kind() -> Kind {
 impl Kind {
     /// Where its heaps lie, for `crate::hostmem`.
     fn place(self) -> crate::hostmem::Place {
-        if matches!(self, Kind::Card | Kind::CardTiles) { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc }
+        if self.on_card() { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc }
     }
+
+    /// Whether its heaps are in the card's memory.
+    fn on_card(self) -> bool {
+        matches!(self, Kind::Card | Kind::CardTiles | Kind::CardLong)
+    }
+
 }
+
+/// The card kinds, by their number in `POOLS`.
+const CARD_KINDS: [usize; 3] = [Kind::Card as usize, Kind::CardTiles as usize, Kind::CardLong as usize];
 
 struct Heap {
     heap: ID3D12Heap,
@@ -232,6 +296,9 @@ impl Heap {
 }
 
 /// Give memory pressure time to ease before another heap is asked for.
+// [fork] larp-leapfrog 2.0's CLANCY_FORK_HEAP_RETRY=1 (the same larp #4620 fix: a 1 s pause
+// after E_OUTOFMEMORY, then one try) is this, on by default since Clancy 1.8.x (02fa805); the
+// variable is a no-op from larp-leapfrog 2.1.0 on (FORK.md).
 const HEAP_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Whether heaps of a kind may be made. Out of memory pauses creation for
@@ -301,14 +368,14 @@ struct Pool {
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: Mutex<[Pool; 5]> =
-    Mutex::new([const { Pool { heaps: Vec::new(), creation: HeapCreation::Ready(0) } }; 5]);
+static POOLS: Mutex<[Pool; 6]> =
+    Mutex::new([const { Pool { heaps: Vec::new(), creation: HeapCreation::Ready(0) } }; 6]);
 
 /// Buffers placed, buffers given back, pieces lost (a buffer that took no
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-fn pools() -> std::sync::MutexGuard<'static, [Pool; 5]> {
+fn pools() -> std::sync::MutexGuard<'static, [Pool; 6]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -389,13 +456,17 @@ fn gated(kind: Kind) -> bool {
 /// A piece of `len` bytes cut from the fullest heap of `pool` that has a
 /// free piece that long, first fit within it; `None` where none has.
 fn cut(pool: &mut Pool, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
+    // [fork] Best fit within the heap with `CLANCY_FORK_HEAP_SPLIT=1` (the smallest free
+    // piece that holds it, so large holes stay whole for large pieces); first fit else.
+    let best = fork_split();
     let (_, i, at, n) = pool
         .heaps
         .iter()
         .enumerate()
         .filter_map(|(i, h)| {
             let h = h.as_ref()?;
-            let (&at, &n) = h.free.iter().find(|&(_, &n)| n >= len)?;
+            let mut fits = h.free.iter().filter(|&(_, &n)| n >= len);
+            let (&at, &n) = if best { fits.min_by_key(|&(_, &n)| n)? } else { fits.next()? };
             Some((h.free_bytes, i, at, n))
         })
         .min_by_key(|&(free, ..)| free)?;
@@ -449,7 +520,9 @@ fn make_heap(device: &ID3D12Device, kind: Kind, attempt: u64, size: u64) -> Opti
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: size,
         Properties: match kind {
-            Kind::Card | Kind::CardTiles => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Kind::Card | Kind::CardTiles | Kind::CardLong => {
+                D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
+            }
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
             Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
             Kind::Shared => D3D12_HEAP_PROPERTIES {
@@ -463,8 +536,29 @@ fn make_heap(device: &ID3D12Device, kind: Kind, attempt: u64, size: u64) -> Opti
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
     let mut heap: Option<ID3D12Heap> = None;
-    // SAFETY: plain creation.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    // [fork] `CLANCY_FORK_HEAP_NOT_ZEROED=1` (`crate::forkh1::heap_not_zeroed`, docs/H1.md): the
+    // card's heaps made without the system zeroing them. Safe by this module's rule (its head):
+    // every taker writes every byte it later reads, since a piece taken again already holds the
+    // bytes of the buffer before it; only a heap's first pieces held zeros. Where the runtime
+    // refuses the flag (older than Windows 10 2004), said once and made as before from then on.
+    static NOT_ZEROED_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let not_zeroed = kind.on_card() && crate::forkh1::heap_not_zeroed() && !NOT_ZEROED_REFUSED.load(Ordering::Relaxed);
+    let mut made = if not_zeroed {
+        let nz = D3D12_HEAP_DESC { Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED, ..desc };
+        // SAFETY: plain creation.
+        unsafe { device.CreateHeap(&nz, &mut heap) }
+    } else {
+        // SAFETY: plain creation.
+        unsafe { device.CreateHeap(&desc, &mut heap) }
+    };
+    if not_zeroed && (made.is_err() || heap.is_none()) {
+        if !NOT_ZEROED_REFUSED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(error = ?made.as_ref().err().map(|e| e.code()), "fork: a card heap not zeroed was refused; heaps are made zeroed from now on (CLANCY_FORK_HEAP_NOT_ZEROED)");
+        }
+        heap = None;
+        // SAFETY: plain creation.
+        made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    }
     let Some(heap) = made.as_ref().ok().and(heap) else {
         // (Before the pools' lock: it may end the run.)
         if let Err(e) = &made
@@ -491,11 +585,30 @@ fn make_heap(device: &ID3D12Device, kind: Kind, attempt: u64, size: u64) -> Opti
     };
     crate::made::at("heap of placed buffers", size);
     crate::hostmem::heap_of_pieces(kind.place(), size);
-    crate::residency::set_heap(
-        device,
-        &heap,
-        if kind == Kind::Card { crate::residency::Priority::Critical } else { crate::residency::Priority::Low },
-    );
+    // [fork] With the liberador's hot switch (`crate::forkfree::hot`), the tiles heaps too:
+    // reserved buffers' tiles (ray tracing's structures, positions' pool, streamed geometry) are
+    // read every frame, and LOW made them the system's first pick to move off the card. Without
+    // it, `CLANCY_FORK_TILES_PRIO` (`crate::forkstream::tiles_priority`; `None`: the system's
+    // NORMAL, no call); upstream's LOW by default.
+    // [fork] After a purge raised the tiles heaps (`crate::forkpurge::tiles_high`), new ones too.
+    let priority = if matches!(kind, Kind::Card | Kind::CardLong)
+        || (kind == Kind::CardTiles && (crate::forkfree::hot() || crate::forkpurge::tiles_high()))
+    {
+        Some(crate::residency::Priority::Critical)
+    } else if kind == Kind::CardTiles {
+        crate::forkstream::tiles_priority()
+    } else {
+        Some(crate::residency::Priority::Low)
+    };
+    if let Some(priority) = priority {
+        crate::residency::set_heap(device, &heap, priority);
+    }
+    if kind == Kind::CardTiles {
+        crate::forkstream::tiles_heap_made(size);
+    }
+    if kind == Kind::CardTiles && crate::forkfree::hot() {
+        crate::forkfree::hot_heap_raised();
+    }
     crate::host::name(&heap, || "a heap of placed buffers".into());
     Some(heap)
 }
@@ -590,12 +703,14 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
 /// and its memory the host's again.
 fn release(kind: usize, released: Option<Heap>) {
     if let Some(h) = released {
-        let place = if kind == Kind::Card as usize || kind == Kind::CardTiles as usize {
-            crate::hostmem::Place::Card
-        } else {
-            crate::hostmem::Place::Pc
-        };
+        let place = if CARD_KINDS.contains(&kind) { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
         crate::hostmem::heap_of_pieces_gone(place, h.size);
+        if kind == Kind::CardLong as usize {
+            FORK_LONG_RELEASED.fetch_add(1, Ordering::Relaxed);
+        }
+        if kind == Kind::CardTiles as usize {
+            crate::forkstream::tiles_heap_gone(h.size);
+        }
         if h.ahead {
             crate::ahead::spent(h.size);
             AHEAD_UNUSED_GONE.store(crate::host::now_ms().max(1), Ordering::Relaxed);
@@ -646,11 +761,15 @@ pub(crate) fn let_go_quiet_spares() {
         return;
     }
     let figures = crate::cardmem::figures();
-    let tight = figures.is_some_and(|f| f.used >= f.target());
+    let at_target = figures.is_some_and(|f| f.used >= f.target());
+    // [fork] The budget guard (`crate::forkguard`, `CLANCY_FORK_BUDGET_GUARD=1`) asks for the
+    // quiet spares before the target is reached: the same release, only sooner.
+    let guard = crate::forkguard::let_go_spares();
+    let tight = at_target || guard;
     let over = figures.is_some_and(|f| f.budget != 0 && f.used > f.budget);
     let small = small_heaps();
     let low_ram = crate::lowram::on();
-    for kind in [Kind::Card, Kind::CardTiles, Kind::Upload, Kind::ReadBack, Kind::Shared] {
+    for kind in [Kind::Card, Kind::CardTiles, Kind::CardLong, Kind::Upload, Kind::ReadBack, Kind::Shared] {
         let Some(goes) = spare_may_go(kind, tight, low_ram) else { continue };
         let on_card = kind.place() == crate::hostmem::Place::Card;
         let needed = sweeps_to_go(on_card, small, over);
@@ -668,6 +787,13 @@ pub(crate) fn let_go_quiet_spares() {
             }
             pick.filter(|_| goes).and_then(|i| pools[kind].heaps[i].take())
         };
+        if let Some(h) = gone.as_ref()
+            && on_card
+            && guard
+            && !at_target
+        {
+            FORK_GUARD_SPARES.fetch_add(h.size, Ordering::Relaxed);
+        }
         if gone.is_some() {
             let n = QUIET_SPARES_GONE.fetch_add(1, Ordering::Relaxed) + 1;
             if on_card {
@@ -690,7 +816,7 @@ pub(crate) fn let_go_quiet_spares() {
 /// again.
 pub(crate) fn let_go_empty_card_spares() -> usize {
     let mut gone = 0;
-    for kind in [Kind::Card as usize, Kind::CardTiles as usize] {
+    for kind in CARD_KINDS {
         let taken: Vec<Heap> = {
             let mut pools = pools();
             pools[kind].heaps.iter_mut().filter(|h| h.as_ref().is_some_and(Heap::empty)).filter_map(Option::take).collect()
@@ -709,7 +835,7 @@ pub(crate) fn let_go_empty_card_spares() -> usize {
 /// use. `None`: the kind is not swept (its quiet count stays as it is).
 fn spare_may_go(kind: Kind, card_tight: bool, low_ram: bool) -> Option<bool> {
     match kind {
-        Kind::Card | Kind::CardTiles => Some(card_tight),
+        Kind::Card | Kind::CardTiles | Kind::CardLong => Some(card_tight),
         Kind::Upload | Kind::ReadBack | Kind::Shared => low_ram.then_some(true),
     }
 }
@@ -717,6 +843,15 @@ fn spare_may_go(kind: Kind, card_tight: bool, low_ram: bool) -> Option<bool> {
 /// Heaps [`let_go_quiet_spares`] let go (the card's, and with the low-RAM
 /// mode those in the PC's memory).
 static QUIET_SPARES_GONE: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] Bytes of card heaps [`let_go_quiet_spares`] let go for the budget guard alone (the
+/// card under the layer's target then): what the guard recovered there.
+static FORK_GUARD_SPARES: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] [`FORK_GUARD_SPARES`] since the start.
+pub(crate) fn fork_guard_spares() -> u64 {
+    FORK_GUARD_SPARES.load(Ordering::Relaxed)
+}
 
 /// The piece a placed buffer lies in, given back when the host destroys the
 /// buffer: private data of the buffer, a minimal COM object (its first
@@ -920,6 +1055,51 @@ pub(crate) fn card_kinds() -> [(u64, u64); 2] {
         let heaps = pools[k as usize].heaps.iter().flatten();
         heaps.fold((0, 0), |(n, free), h| (n + 1, free + h.free_bytes))
     })
+}
+
+/// [fork] The tiles heaps held now ([`Kind::CardTiles`]: reserved buffers' tiles, ray
+/// tracing's structures, the positions' pool, streamed geometry) and their bytes, for the purge
+/// (`crate::forkpurge`) to give them HIGH residency priority; clones taken under the pools' lock,
+/// the call made outside it.
+pub(crate) fn fork_tiles_heaps() -> Vec<(ID3D12Heap, u64)> {
+    let pools = pools();
+    pools[Kind::CardTiles as usize].heaps.iter().flatten().map(|h| (h.heap.clone(), h.size)).collect()
+}
+
+/// [fork] Heaps of [`Kind::CardLong`] released since the start.
+static FORK_LONG_RELEASED: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] For the `fork vram2:` line (`crate::forkvram`): of each card kind ([`Kind::Card`],
+/// [`Kind::CardTiles`], [`Kind::CardLong`], in that order) the heaps held, their free bytes,
+/// the heaps with every piece free, and the largest free piece; then heaps of
+/// [`Kind::CardLong`] released since the start.
+pub(crate) fn fork_card_kinds() -> ([[u64; 4]; 3], u64) {
+    let pools = pools();
+    let kinds = CARD_KINDS.map(|k| {
+        pools[k].heaps.iter().flatten().fold([0u64; 4], |[n, free, empty, largest], h| {
+            let big = h.free.values().copied().max().unwrap_or(0);
+            [n + 1, free + h.free_bytes, empty + u64::from(h.empty()), largest.max(big)]
+        })
+    });
+    (kinds, FORK_LONG_RELEASED.load(Ordering::Relaxed))
+}
+
+/// [fork] For the `fork liberador:` line (`crate::forkfree`): the card heaps of placed buffers
+/// with under 10% of their bytes in use, their bytes and the bytes in use in them.
+pub(crate) fn fork_sparse() -> (u64, u64, u64) {
+    let pools = pools();
+    let mut out = (0, 0, 0);
+    for k in CARD_KINDS {
+        for h in pools[k].heaps.iter().flatten() {
+            let in_use = h.size.saturating_sub(h.free_bytes);
+            if in_use * 10 < h.size {
+                out.0 += 1;
+                out.1 += h.size;
+                out.2 += in_use;
+            }
+        }
+    }
+    out
 }
 
 /// For the line of `crate::made`: buffers placed and given back since the

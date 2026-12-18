@@ -1,0 +1,28 @@
+larp-leapfrog - frente shaders: UNA corrida de tiempos de GPU por programa (RX 6600)
+====================================================================================
+Objetivo: saber que programas (shaders) se comen los ms de GPU por frame, para elegir que reemplazar.
+No cambia nada del juego ni de la partida. Detalle: docs/LEAD_SHADERS.md del repo.
+
+Corrida 1 (zip NORMAL, recomendada: no frena la GPU)
+ 1. Launcher > campo de variables extra (extra), pegar EXACTAMENTE:
+      CLANCY_CARD_TIMES=1
+ 2. Jugar 4-5 minutos en el MISMO lugar del mundo de siempre (calle con trafico, de dia).
+    No mirar menus. Cerrar el juego normal.
+ 3. Doble clic en perf\ranking.bat. Mandar el texto que imprime y perf\ranking.csv
+    (y logs\play.log si se puede).
+ 4. Borrar la linea del campo extra.
+
+Corrida 2 (opcional, zip de DIAGNOSTICO larp-leapfrog-...-diag.zip, en OTRA carpeta)
+ - Extra: CLANCY_GPU_TIMING=1   (el build de diagnostico ya escribe las lineas debug)
+ - Mucho mas lento (cada lista de comandos espera a la GPU): sirve para el orden de los
+   programas medidos de a uno, NO para fps. 3 minutos alcanzan. Luego perf\ranking.bat.
+
+A/B de las opciones del frente (cada una en su corrida, mismo lugar, misma duracion):
+ - A: sin nada.  B: bin\clancy-fork.env con  CLANCY_FORK_SHADER_OPT=1
+ - C: bin\clancy-fork.env con  CLANCY_FORK_REPLACE=48426bae580a080c
+   (en el log debe aparecer "fork: CLANCY_FORK_REPLACE: 1 opt-in replacement(s) taken" y
+    "shader replaced ... 48426bae580a080c"; ninguna linea "shader replacement refused").
+   Mirar pelo/barba de cerca: tiene que verse igual que en A.
+ - Guardar cada logs\play.log con otro nombre y comparar:  ranking.bat A.log B.log
+La primera corrida con CLANCY_FORK_SHADER_OPT=1 retraduce todos los shaders (tarda la primera vez).
+Si aparece DEVICE REMOVED o algo roto: borrar la linea de clancy-fork.env y avisar.

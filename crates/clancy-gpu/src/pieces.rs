@@ -345,6 +345,16 @@ struct State {
 unsafe impl Send for State {}
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+/// [fork] Bytes of the live pieces (made and not released), for the budget guard's line
+/// (`crate::forkguard`): against the chunks the pieces' buffers hold
+/// (`crate::sparse::fork_held`), what the chunks hold past the pieces.
+static FORK_LIVE: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] [`FORK_LIVE`].
+pub(crate) fn fork_live_bytes() -> u64 {
+    FORK_LIVE.load(Relaxed)
+}
 /// Lock-free mirrors of `State::copies` non-empty and the earliest
 /// `State::resting` submission number so [`take`] skips `STATE` when idle.
 static HAS_COPIES: AtomicBool = AtomicBool::new(false);
@@ -556,6 +566,7 @@ impl State {
     /// (`crate::descriptor::stage::left`).
     fn release(&mut self, address: u64) {
         let Some(p) = self.pieces.remove(&address) else { return };
+        FORK_LIVE.fetch_sub(p.len.min(FORK_LIVE.load(Relaxed)), Relaxed);
         crate::descriptor::stage::left(address, address + p.len.max(1));
         for part in p.system / REACH..=(p.system + p.used.max(1) - 1) / REACH {
             if let Some(there) = self.by_system.get_mut(&part) {
@@ -760,6 +771,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
         let address = slot_address(slot) + offset;
         s.next_id += 1;
         let id = s.next_id;
+        FORK_LIVE.fetch_add(plen, Relaxed);
         s.pieces.insert(
             address,
             Piece {

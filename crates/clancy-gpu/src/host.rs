@@ -7367,6 +7367,9 @@ impl Line {
 
 fn settle_late_signal(fence: crate::fence::FenceRef, value: u64) {
     crate::fence::set(fence.as_this(), value);
+    // [fork] (`CLANCY_FORK_OVERLAP`): the next signal of it in the air may be
+    // shown now (the reference still held: the fence is alive).
+    crate::forkoverlap::landed(fence.addr(), value);
 }
 
 static LINE: Mutex<Line> = Mutex::new(Line::new());
@@ -8388,6 +8391,8 @@ pub(crate) fn late_signal(fence: crate::object::This, value: u64) -> bool {
     }
     LATE_STATS[14].fetch_add(1, Ordering::Relaxed);
     drop(line);
+    // [fork] (`CLANCY_FORK_OVERLAP`): may show it to the title ahead of the card.
+    crate::forkoverlap::signalled_late(fence as usize, value);
     // A signal alone (behind a settle under way) has no flight to wake
     // the helper thread for it.
     LINE_MOVED.notify_one();
@@ -8524,6 +8529,14 @@ pub(crate) fn late_met(wait: &crate::list::ValueWait) -> Option<[u64; 2]> {
             return None;
         }
     }
+    settle_now(WHY_VALUE);
+    wait.met().then_some([0; 2])
+}
+
+/// [fork] (`CLANCY_FORK_OVERLAP`, `crate::forkoverlap::ahead_in`): a memory
+/// wait at a fence shown ahead of the card: the flights are settled (the
+/// truth then reaches every value shown) and memory is asked.
+pub(crate) fn late_met_settled(wait: &crate::list::ValueWait) -> Option<[u64; 2]> {
     settle_now(WHY_VALUE);
     wait.met().then_some([0; 2])
 }
@@ -9918,6 +9931,25 @@ impl Host {
         let count = runs.len();
         if count == 0 {
             return;
+        }
+        // [fork] (`CLANCY_FORK_OVERLAP`, `crate::forkoverlap::copies_behind`):
+        // the title, shown a fence ahead of the card, may rewrite heap bytes a
+        // flight still reads; its copies go behind everything sent to the
+        // other host queues (signalled under the submission lock, held here).
+        if crate::forkoverlap::copies_behind() {
+            for q in 0..2 {
+                let value = self.signalled[q].load(Ordering::Acquire);
+                // SAFETY: our fences and copy queue; the values' signals are
+                // on their queues already.
+                unsafe {
+                    if value > 0
+                        && self.fences[q].GetCompletedValue() < value
+                        && let Err(e) = self.copy_queue.Wait(&self.fences[q], value)
+                    {
+                        fail(format_args!("the copy queue could not be told to wait for a host queue ({e})"));
+                    }
+                }
+            }
         }
         let mut emit_run = |list: &ID3D12GraphicsCommandList, k: usize, local: &mut [u64; 2 * COPY_CLASSES]| {
             runs.emit(k, info, opt, |i, len| {
@@ -11648,6 +11680,7 @@ impl Host {
                     // not known here, so all are named. (With the fault
                     // report on, fences stay blocked and the wait for the
                     // first unfinished flight names it, [`wait_card`].)
+                    crate::forkoverlap::removal_state();
                     say_flights(&flights, "landing at the removal", 3, true);
                     let runs: Vec<&HostList> = flights.iter().flat_map(|f| f.order.iter().map(|&i| f.lists[i].host())).collect();
                     fail(format_args!(
@@ -13896,6 +13929,10 @@ impl HostList {
     /// first ([`Named::last`]).
     #[cfg_attr(feature = "diagnostics", track_caller)]
     pub(crate) fn uses(&self, resource: crate::object::This, copy: &std::sync::Arc<crate::resource::HostTexture>, wanted: u32) -> bool {
+        // [fork] The liberador's note of the use (`CLANCY_FORK_LIBERADOR=1`; nothing while off).
+        crate::forkfree::used(copy);
+        // [fork] Cold streamed-texture heaps (`CLANCY_FORK_STREAM_COLD=1`; nothing while off).
+        crate::forkstream::used(copy);
         let legal = legal_for(copy.flags(), wanted);
         if copy.rest().is_some() {
             self.own_use(copy, wanted);
@@ -17069,6 +17106,8 @@ impl Meter {
         crate::hostmem::second();
         crate::sessionwatch::second(elapsed.as_secs_f64(), fps, gpu, draws);
         crate::placedrt::second();
+        // [fork] (`CLANCY_FORK_SESSION_PROBE`): the long session's probe, a line a minute.
+        crate::forksesion::second(elapsed.as_secs_f64(), frames, gpu, draws);
         crate::heapfeed::line(frames);
         copy_line(frames);
         presents_ahead_line();
@@ -17248,15 +17287,21 @@ impl Meter {
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
-                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions; {busy}",
+                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions; {busy}{ab}",
                 making = crate::pipeline::making(),
                 busy = busy_text(busy),
+                // [fork] CLANCY_AB's side of this line (` | A/B side A bits 0`; nothing without CLANCY_AB).
+                ab = crate::ab::fps_mark(),
             );
+            // [fork] The overlap's lines (`CLANCY_FORK_OVERLAP`; nothing while off).
+            crate::forkoverlap::report(line_frames);
             if let Some(groups) = host_if_initialized().and_then(|h| h.video_memory_groups()) {
                 let line = card_memory_line(groups);
                 // Kept for the summary a crashed run ends with.
                 clancy_core::runinfo::set("card memory", line.trim_start());
                 tracing::info!("{line}");
+                // [fork] The VRAM governor's look (`CLANCY_FORK_VRAM=1`; nothing while off).
+                crate::forkvram::tick(groups[0][1], groups[0][0]);
             }
             crate::reflex::line();
             crate::cardzones::report();
@@ -18081,8 +18126,11 @@ impl Host {
         let own = (desc.Width as u32, desc.Height);
         // `CLANCY_DISPLAY_SIZE` first (the back buffer at the screen's size),
         // else the output mode chosen at the start, else the largest plane.
-        let (width, height) = crate::dxgi::asked_display_size()
-            .unwrap_or_else(|| crate::output_mode::for_planes(own, over.iter().map(|p| (p.2, p.3))));
+        // [fork] (CLANCY_FORK_SWAP_NATIVE=1, `crate::forkswap`; only without `CLANCY_DISPLAY_SIZE`): the monitor's
+        // size where the planes' is larger and of its shape.
+        let (width, height) = crate::dxgi::asked_display_size().unwrap_or_else(|| {
+            crate::forkswap::size(crate::output_mode::for_planes(own, over.iter().map(|p| (p.2, p.3))), title_window)
+        });
         if clancy_core::NATIVE_OUTPUT.get() == Some(&own) {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| println!("resolution     title presented a {}x{} primary plane", own.0, own.1));
@@ -18393,6 +18441,8 @@ impl Host {
                 if reflex.is_active() {
                     reflex.swap_end();
                 }
+                // [fork] How long it took (the line "fork swap", with a fork switch of the swap chain or pacing on).
+                crate::forkswap::host_presented(called.elapsed(), [p.width, p.height], TEARING.load(Ordering::Relaxed));
                 crate::xefg::after_present();
                 if streamline {
                     crate::slfg::after_present();
@@ -18469,7 +18519,9 @@ impl Host {
                 }
             };
             OVERSIZED_SWAPCHAIN.store(oversized, Ordering::Relaxed);
-            TEARING.store(!no_tearing && !oversized && asked.is_ok() && tearing.as_bool(), Ordering::Relaxed);
+            // [fork] (CLANCY_FORK_TEARING=1, `crate::forkswap`): tearing even with an oversized swap chain.
+            let oversized_blocks = oversized && !crate::forkswap::tearing();
+            TEARING.store(!no_tearing && !oversized_blocks && asked.is_ok() && tearing.as_bool(), Ordering::Relaxed);
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,

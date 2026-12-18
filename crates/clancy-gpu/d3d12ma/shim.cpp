@@ -559,3 +559,21 @@ extern "C" void clancy_d3d12ma_blocks(Heaps* heaps, UINT64* count, UINT64* bytes
         *bytes += s.BlockBytes;
     }
 }
+
+// [fork] The heap a texture placed by `clancy_d3d12ma_texture` lies in (its piece, the texture's
+// private data), with a reference for the caller; null for any other texture (no piece) or a
+// texture with a heap of its own (a committed piece has no heap). For `clancy_gpu::forkstream`
+// (`CLANCY_FORK_STREAM_COLD=1`), which sets the heap's residency priority by its textures' use.
+extern "C" ID3D12Heap* clancy_d3d12ma_heap_of(ID3D12Resource* texture) {
+    if (!texture) return nullptr;
+    IUnknown* held = nullptr;
+    UINT size = sizeof(held);
+    if (FAILED(texture->GetPrivateData(PIECE, &size, &held)) || size != sizeof(held) || !held) return nullptr;
+    // `SetPrivateDataInterface(PIECE, piece)`: the interface stored is the piece's own IUnknown
+    // (Allocation derives from IUnknownImpl, which derives from IUnknown alone).
+    D3D12MA::Allocation* piece = static_cast<D3D12MA::Allocation*>(static_cast<D3D12MA::IUnknownImpl*>(held));
+    ID3D12Heap* heap = piece->GetHeap();
+    if (heap) heap->AddRef();
+    held->Release();
+    return heap;
+}

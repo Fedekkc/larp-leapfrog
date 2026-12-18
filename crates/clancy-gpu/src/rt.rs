@@ -216,6 +216,22 @@ fn ready() -> Option<&'static Ready> {
         .as_ref()
 }
 
+/// [fork] For `crate::forksesion`'s minute line (`CLANCY_FORK_SESSION_PROBE=1`): structure builds,
+/// updates and top-level builds counted so far (a diagnostics build's report sets them back to 0 each
+/// time; the probe's differences are for release builds), and the structures alive with their bytes.
+pub(crate) fn fork_counts() -> [u64; 5] {
+    let (alive, bytes) = map_read()
+        .as_ref()
+        .map_or((0, 0), |m| (m.len() as u64, m.values().map(|s| s.size).sum::<u64>()));
+    [
+        C[C_BUILDS].load(Ordering::Relaxed),
+        C[C_UPDATES].load(Ordering::Relaxed),
+        C[C_TOPS].load(Ordering::Relaxed),
+        alive,
+        bytes,
+    ]
+}
+
 /// [`Ready`] if it is made, without making it.
 fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
@@ -662,9 +678,12 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
     // A piece of a heap of ours (`crate::heaps`): a build writes its
     // structure and uses its scratch as it likes, and the decoded inputs and
     // instance arrays are written before the build reads them.
+    // [fork] Structures live as long as the title keeps them, the rest one build: with
+    // `CLANCY_FORK_HEAP_SPLIT=1` structures take heaps of their own (`crate::heaps::long_kind`).
+    let long = matches!(what, "ray tracing prebuilt structures" | "ray tracing structure memory");
     if let Some(made) = crate::heaps::buffer(
         &host.device,
-        crate::heaps::Kind::Card,
+        if long { crate::heaps::long_kind() } else { crate::heaps::Kind::Card },
         crate::hostmem::Pool::RayTracing,
         size.max(256).next_multiple_of(256),
         state,
@@ -4325,7 +4344,10 @@ fn record_jobs(
             let vertices = unsafe { job.geometries[g].Anonymous.Triangles.VertexCount };
             // SAFETY: an open list, live buffers (the copy is held by the list).
             unsafe {
-                let constants = [triangles, u32::from(swap), bias as u32, vertices, ib_bytes];
+                // [fork] larp #2004 bounds (upstream's too) on by default; CLANCY_FORK_RT_BOUNDS=0
+                // hands the shader limits nothing reaches (A/B: as before, but for the block check).
+                let (vertex_limit, ib_limit) = if fork_rt_bounds() { (vertices, ib_bytes) } else { (u32::MAX, u32::MAX - 16) };
+                let constants = [triangles, u32::from(swap), bias as u32, vertex_limit, ib_limit];
                 l.list.SetComputeRoot32BitConstants(0, 5, constants.as_ptr().cast(), 0);
                 l.list.SetComputeRootShaderResourceView(1, source);
                 l.list.SetComputeRootUnorderedAccessView(2, to);
@@ -5478,6 +5500,18 @@ struct RootShape {
     constants: u32,
     srvs: u32,
     uavs: u32,
+}
+
+/// [fork] Whether the packed-index decode bounds its reads and indices (larp #2004, larp-leapfrog):
+/// on unless `CLANCY_FORK_RT_BOUNDS=0`. An index past the vertices or a read past the index
+/// buffer makes a degenerate triangle instead of a BLAS build that reads out of bounds.
+fn fork_rt_bounds() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("CLANCY_FORK_RT_BOUNDS").map_or(true, |v| v.trim() != "0");
+        tracing::info!(on, "fork rt: packed index decode bounded, NaN/Inf positions dropped (CLANCY_FORK_RT_BOUNDS)");
+        on
+    })
 }
 
 const DECODE_ROOT: RootShape = RootShape { constants: 5, srvs: 1, uavs: 1 };

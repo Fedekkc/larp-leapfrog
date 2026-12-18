@@ -1750,6 +1750,7 @@ impl Presenting {
         if let Some(r) = reflex.as_deref_mut() {
             r.swap_start();
         }
+        let started = Instant::now();
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
         let ok = crate::host::presented(unsafe {
             self.swap_chain.Present(crate::host::present_interval(), crate::host::present_flags())
@@ -1760,6 +1761,8 @@ impl Presenting {
         if ok {
             PRESENTED.fetch_add(1, Relaxed);
         }
+        // [fork] (CLANCY_FORK_FG_PACE=1): when it started and how long it took, and the line "fork fg pace".
+        crate::forkfgpace::presented(started.elapsed());
     }
 
     /// The title's next frame is here: of what still waits, the generated
@@ -1771,6 +1774,12 @@ impl Presenting {
             match shown {
                 Shown::Generated(_) => {
                     DROPPED.fetch_add(1, Relaxed);
+                }
+                // [fork] (CLANCY_FORK_FG_PACE=1): let go, not shown right before this frame's first generated
+                // picture (two Presents in one refresh: the first never seen).
+                Shown::Kept if crate::forkfgpace::on() => {
+                    DROPPED.fetch_add(1, Relaxed);
+                    crate::forkfgpace::note_late_kept();
                 }
                 Shown::Kept => {
                     LATE.fetch_add(1, Relaxed);
@@ -2441,7 +2450,8 @@ pub(crate) fn present(
         // Half the last step and half the one before: one long frame does
         // not double the next frame's steps.
         let step = clamp_step(p.step);
-        p.interval = (p.interval + step) / 2;
+        // [fork] (CLANCY_FORK_FG_PACE=1, `crate::forkfgpace`): a slower moving average, a quarter of each new step.
+        p.interval = if crate::forkfgpace::on() { (p.interval * 3 + step) / 4 } else { (p.interval + step) / 2 };
     }
     let inputs = held(&SUBMITTED).take();
     // Why this frame is presented as it is, if it is.
@@ -3043,13 +3053,32 @@ fn pacer() {
             None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
             Some(at) => {
                 let now = Instant::now();
-                if at > now {
-                    WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
+                // [fork] (CLANCY_FORK_FG_PACE=1, `crate::forkfgpace`): not before a step (7/8 of it) after the
+                // last Present of ours started, never past the next picture's time; the last part of the wait on
+                // a high resolution timer. Without the switch: exactly as before.
+                let pace = crate::forkfgpace::on();
+                let at = match presenting.as_ref() {
+                    Some(p) if pace => {
+                        let limit = p.waiting.get(1).map(|(next, _)| *next);
+                        crate::forkfgpace::due(at, now, p.interval, generated_each(), limit)
+                    }
+                    _ => at,
+                };
+                if at > now && pace && at - now <= crate::forkfgpace::FINE {
+                    drop(presenting);
+                    crate::forkfgpace::wait_until(at);
+                    held(&PRESENTING)
+                } else if at > now {
+                    let left = if pace { at - now - crate::forkfgpace::FINE } else { at - now };
+                    WAITING.wait_timeout(presenting, left).unwrap_or_else(|e| e.into_inner()).0
                 } else {
                     if let Some(p) = presenting.as_mut()
                         && let Some((shown, skipped)) = take_due(&mut p.waiting, now)
                     {
-                        if skipped != 0 { DROPPED.fetch_add(skipped, Relaxed); }
+                        if skipped != 0 {
+                            DROPPED.fetch_add(skipped, Relaxed);
+                            crate::forkfgpace::note_skipped(skipped);
+                        }
                         let _zone = clancy_tracy::zone!("frame generation: show a waiting picture");
                         p.meter.skipped += skipped;
                         p.show(host, shown, None);

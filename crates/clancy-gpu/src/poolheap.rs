@@ -433,6 +433,17 @@ pub(crate) fn refused() {
     COUNT[REFUSED].fetch_add(1, Relaxed);
 }
 
+/// The private-data key a resource placed in the pool's heap holds the heap under ([`hold`]).
+// {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}
+const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
+
+/// [fork] Whether `resource` is placed in the alias pool's heap (it holds the heap, [`hold`]):
+/// a placed resource takes no residency priority of its own (`crate::forkfree`). Upstream's
+/// [`in_heap`] (1.8.4) under the fork's name.
+pub(crate) fn is_pooled(resource: &ID3D12Resource) -> bool {
+    in_heap(resource)
+}
+
 /// `resource`, placed in `heap`, holds it until the host destroys it.
 /// `false` where it cannot be made to (said once): the caller lets the
 /// resource go and makes the copy on its own.
@@ -448,10 +459,6 @@ pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
         }
     }
 }
-
-/// The private data a resource placed in the pool's heap holds the heap by ([`hold`]).
-// {8E0B2F64-6C1D-4E57-9A33-51D0C7A4E2B9}
-const KEY: windows::core::GUID = windows::core::GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
 
 /// Whether `resource` was placed in the pool's heap ([`hold`]): memory it may
 /// share with other members.

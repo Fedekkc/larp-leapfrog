@@ -180,6 +180,86 @@ pub(crate) fn buffer(size: u64, make: impl FnOnce(&ID3D12Heap, u64) -> Option<ID
     placed
 }
 
+/// [fork] The bytes of a heap of the PC's memory that small copies the CPU writes share
+/// ([`pc_mapped_buffer`]); a copy over half of it has a heap of its own.
+const PC_SLAB: u64 = 2 << 20;
+
+/// [fork] The heap of the PC's memory being filled, and how far.
+struct PcFilling {
+    heap: ID3D12Heap,
+    used: u64,
+}
+
+static FILLING_PC: Mutex<Option<PcFilling>> = Mutex::new(None);
+
+/// [fork] A buffer of `size` bytes in the PC's memory, write-combined and mapped for the CPU
+/// (written, never read), that shaders read over the bus and may write: the place
+/// `crate::shadow` puts a buffer object's or a taken buffer's copy instead of card memory the
+/// CPU maps while the card is past its target (`CLANCY_FORK_COPIES_PC=1`,
+/// `crate::forkvram::copies_to_pc`). The same rules as [`mapped_buffer`]'s heaps: a place is
+/// used once in a heap made zeroed, each copy holds its heap ([`hold`]), so a copy starts
+/// zeroed as a committed one does. `None` where no heap or buffer could be made (the caller
+/// goes on as before).
+pub(crate) fn pc_mapped_buffer(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    let host = crate::host::host()?;
+    let len = size.max(1).next_multiple_of(STEP);
+    let (heap, offset) = if len > PC_SLAB / 2 {
+        (pc_heap(len)?, 0)
+    } else {
+        let mut filling = FILLING_PC.lock().unwrap_or_else(|e| e.into_inner());
+        match filling.as_mut() {
+            Some(f) if f.used + len <= PC_SLAB => {
+                let at = f.used;
+                f.used += len;
+                (f.heap.clone(), at)
+            }
+            _ => {
+                let heap = pc_heap(PC_SLAB)?;
+                *filling = Some(PcFilling { heap: heap.clone(), used: len });
+                (heap, 0)
+            }
+        }
+    };
+    let buffer = host.uav_buffer_from(&heap, offset, size).filter(|buffer| hold(buffer, &heap))?;
+    let mut data: *mut std::ffi::c_void = std::ptr::null_mut();
+    let range = windows::Win32::Graphics::Direct3D12::D3D12_RANGE { Begin: 0, End: 0 };
+    // SAFETY: a buffer placed in a CPU-visible heap; mapped for its life (no range read).
+    let ok = unsafe { buffer.Map(0, Some(&range), Some(&mut data)) }.is_ok() && !data.is_null();
+    ok.then_some((buffer, data.cast::<u8>()))
+}
+
+/// [fork] A heap of `bytes` of the PC's memory, write-combined for the CPU, buffers only,
+/// counted with the copies (in the PC's memory, `crate::hostmem`).
+fn pc_heap(bytes: u64) -> Option<ID3D12Heap> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    let host = crate::host::host()?;
+    let desc = D3D12_HEAP_DESC {
+        SizeInBytes: bytes,
+        Properties: D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_CUSTOM,
+            CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE,
+            MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+            ..Default::default()
+        },
+        Alignment: 0,
+        Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+    };
+    let mut heap: Option<ID3D12Heap> = None;
+    // SAFETY: plain creation.
+    let made = unsafe { host.device.CreateHeap(&desc, &mut heap) };
+    let Some(heap) = made.as_ref().ok().and(heap) else {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!(error = ?made.err(), bytes, "fork vram2: no heap of the PC's memory for copies (said once)");
+        });
+        return None;
+    };
+    crate::hostmem::heap(Pool::Copies, &heap);
+    crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Low);
+    crate::host::name(&heap, || "fork: copies the CPU writes, a heap of them in the PC's memory".to_owned());
+    Some(heap)
+}
+
 /// Copies placed, heaps made and places refused, since the start (for the
 /// copies' lines).
 #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]

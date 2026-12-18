@@ -291,7 +291,7 @@ pub fn report_url(crash: &Crash, gpu: &str, vram_gb: f64, ram_gb: f64, stack: &S
         .map(|(k, v)| format!("**{k}** {}\n", v.trim().chars().take(STACK_MOST).collect::<String>()))
         .collect();
     let body = format!(
-        "**Clancy** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n{stack_lines}**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n\n> Clancy never asks you to paste commands into PowerShell: a comment with `iex (irm ...)` or the like is a password stealer, do not run it (#354). / O Clancy nunca pede para colar comandos no PowerShell: um comentário com `iex (irm ...)` ou parecido rouba senhas, não rode (#354).\n",
+        "**larp-leapfrog** {version}\n**GPU** {gpu} ({:.0} GB)\n**RAM** {:.0} GB\n{stack_lines}**When** {when}\n\n```\n{}\n```\n\nWhat was happening in the game: \n\n(Drag the zip {zip_name} here.)\n\n> larp-leapfrog never asks you to paste commands into PowerShell: a comment with `iex (irm ...)` or the like is a password stealer, do not run it. / larp-leapfrog nunca te pide pegar comandos en PowerShell: un comentario con `iex (irm ...)` o parecido roba contraseñas, no lo corras.\n",
         vram_gb.round(),
         ram_gb.round(),
         quoted(&crash.what)
@@ -523,13 +523,13 @@ clancy: host GPU failure: a host command list did not close (0x8007000E)\n";
     fn the_report_address_is_escaped_and_named() {
         let c = Crash { when: 0, what: "clancy: unhandled exception 0x80000003".into(), build: Some("v1.5.6".into()) };
         let url = report_url(&c, "AMD Radeon RX 7800 XT", 15.9, 31.8, &Stack::default(), "08/12/2026 12:00", Some(Path::new("C:\\x\\clancy-logs-1.zip")));
-        assert!(url.starts_with("https://github.com/ka1qux/clancy-larp/issues/new?title=Crash%3A%20unhandled%20exception%200x80000003&body="));
+        assert!(url.starts_with("https://github.com/Fedekkc/larp-leapfrog/issues/new?title=Crash%3A%20unhandled%20exception%200x80000003&body="));
         assert!(url.contains("%2A%2AGPU%2A%2A%20AMD%20Radeon%20RX%207800%20XT%20%2816%20GB%29"));
         assert!(url.contains("clancy-logs-1.zip"));
-        assert!(url.contains("%2A%2AClancy%2A%2A%20v1.5.6%0A"));
+        assert!(url.contains("%2A%2Alarp-leapfrog%2A%2A%20v1.5.6%0A"));
         let old = Crash { build: None, ..c };
         let url = report_url(&old, "AMD Radeon RX 7800 XT", 15.9, 31.8, &Stack::default(), "08/12/2026 12:00", None);
-        assert!(url.contains("%2A%2AClancy%2A%2A%20unknown%20"), "{url}");
+        assert!(url.contains("%2A%2Alarp-leapfrog%2A%2A%20unknown%20"), "{url}");
         assert_eq!(escape("a b~é"), "a%20b~%C3%A9");
     }
 

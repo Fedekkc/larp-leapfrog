@@ -1413,6 +1413,17 @@ pub(crate) struct HostTexture {
     /// Placed there: the heap is no spare to lay out in while this lives
     /// (`crate::poolheap::PoolToken`). After `texture`, so it goes after it.
     pool_token: Option<crate::poolheap::PoolToken>,
+    /// [fork] Its last use (`crate::host::moment`; 0: none noted), noted by
+    /// `HostList::uses` with the liberador on (`crate::forkfree`).
+    fork_used: std::sync::atomic::AtomicU64,
+    /// [fork] The residency priority the liberador set (`crate::forkfree::PRIO_NORMAL`..).
+    fork_prio: std::sync::atomic::AtomicU8,
+    /// [fork] A committed, read-only title texture whose priority the liberador may lower
+    /// (not a target, depth or UAV texture; not placed in the alias pool's heap).
+    fork_candidate: bool,
+    /// [fork] The allocator heap it is placed in, as `crate::forkstream` tracks it (looked up at
+    /// its first use with `CLANCY_FORK_STREAM_COLD=1`; `None` inside: not such a texture).
+    fork_heap: std::sync::OnceLock<Option<std::sync::Arc<crate::forkstream::HeapRec>>>,
 }
 
 /// The layouts of a host texture's subresources ([`HostTexture::layouts`]):
@@ -1877,6 +1888,11 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         host.committed_pool_target =
             !host.pooled && r.host.clear.is_some() && at != 0 && crate::regions::pool_range_of(at).is_some();
         host.pool_token = pool_token;
+        // [fork] The liberador lowers only committed read-only textures (`crate::forkfree`).
+        // (`forkfree::texture_kind`: not placed in the alias pool's heap, not reserved.)
+        host.fork_candidate = crate::forkfree::active()
+            && host.flags & 7 == 0
+            && crate::forkfree::texture_kind(&host.texture) == crate::forkfree::ObjKind::Committed;
         if !casts.is_empty() {
             use crate::formatviews::{N, add};
             add(N::Made, 1);
@@ -2191,7 +2207,51 @@ impl HostTexture {
             pooled: false,
             committed_pool_target: false,
             pool_token: None,
+            fork_used: std::sync::atomic::AtomicU64::new(0),
+            fork_prio: std::sync::atomic::AtomicU8::new(0),
+            fork_candidate: false,
+            fork_heap: std::sync::OnceLock::new(),
         }
+    }
+
+    /// [fork] Notes a use now (`crate::forkfree::used`); true at its first.
+    pub(crate) fn fork_note_use(&self) -> bool {
+        let first = self.fork_used.load(std::sync::atomic::Ordering::Relaxed) == 0;
+        crate::host::note_used(&self.fork_used);
+        first
+    }
+
+    /// [fork] Its last use noted ([`HostTexture::fork_note_use`]).
+    pub(crate) fn fork_used_moment(&self) -> u64 {
+        self.fork_used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [fork] The priority the liberador last set.
+    pub(crate) fn fork_prio(&self) -> u8 {
+        self.fork_prio.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [fork] Sets it; the one before.
+    pub(crate) fn fork_set_prio(&self, prio: u8) -> u8 {
+        self.fork_prio.swap(prio, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [fork] Whether the liberador may lower its priority.
+    pub(crate) fn fork_candidate(&self) -> bool {
+        self.fork_candidate
+    }
+
+    /// [fork] Its allocator heap's record (`crate::forkstream`), looked up once by `find`.
+    pub(crate) fn fork_heap(
+        &self,
+        find: impl FnOnce(&windows::Win32::Graphics::Direct3D12::ID3D12Resource) -> Option<std::sync::Arc<crate::forkstream::HeapRec>>,
+    ) -> Option<&std::sync::Arc<crate::forkstream::HeapRec>> {
+        self.fork_heap.get_or_init(|| find(&self.texture)).as_ref()
+    }
+
+    /// [fork] The bytes the host gives it.
+    pub(crate) fn fork_bytes(&self) -> u64 {
+        self.bytes
     }
 
     /// A texture of the layer's own that rests in legacy state `rest`
