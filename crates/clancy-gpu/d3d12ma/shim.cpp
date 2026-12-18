@@ -566,14 +566,15 @@ extern "C" void clancy_d3d12ma_blocks(Heaps* heaps, UINT64* count, UINT64* bytes
 // (`CLANCY_FORK_STREAM_COLD=1`), which sets the heap's residency priority by its textures' use.
 extern "C" ID3D12Heap* clancy_d3d12ma_heap_of(ID3D12Resource* texture) {
     if (!texture) return nullptr;
-    IUnknown* held = nullptr;
-    UINT size = sizeof(held);
-    if (FAILED(texture->GetPrivateData(PIECE, &size, &held)) || size != sizeof(held) || !held) return nullptr;
-    // `SetPrivateDataInterface(PIECE, piece)`: the interface stored is the piece's own IUnknown
-    // (Allocation derives from IUnknownImpl, which derives from IUnknown alone).
-    D3D12MA::Allocation* piece = static_cast<D3D12MA::Allocation*>(static_cast<D3D12MA::IUnknownImpl*>(held));
-    ID3D12Heap* heap = piece->GetHeap();
+    // The private data under PIECE is the shim's own `Piece` (`made_at`: SetPrivateDataInterface of
+    // the piece), not a D3D12MA::Allocation: 2.7.1 cast it to one (undefined behaviour, a crash or a
+    // wrong heap with CLANCY_FORK_STREAM_COLD=1). `piece_of` takes a reference on the piece; the heap
+    // is the piece's (null for a committed piece), with a reference of its own for the caller,
+    // taken before the piece's is given back.
+    Piece* piece = piece_of(texture);
+    if (!piece) return nullptr;
+    ID3D12Heap* heap = piece->heap;
     if (heap) heap->AddRef();
-    held->Release();
+    piece->Release();
     return heap;
 }

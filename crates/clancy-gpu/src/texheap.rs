@@ -677,6 +677,81 @@ mod tests {
         }
     }
 
+    /// [fork] `clancy_d3d12ma_heap_of` reads the texture's piece as the shim's `Piece` (2.7.1 read
+    /// it as a D3D12MA allocation: undefined behaviour): the heap it answers is the one
+    /// `clancy_d3d12ma_where` names, with a reference of the caller's, and the piece is given
+    /// back whole after. On WARP.
+    #[test]
+    fn the_heap_of_a_placed_texture_is_its_pieces_with_a_reference_of_its_own() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
+        use windows::Win32::Graphics::Dxgi::CreateDXGIFactory1;
+        // SAFETY: plain DXGI and D3D12 calls; the shim's on a device and allocator made here, with
+        // pointers to live locals.
+        unsafe {
+            let Ok(adapter) = CreateDXGIFactory1::<IDXGIFactory4>().and_then(|f| f.EnumWarpAdapter::<IDXGIAdapter>()) else {
+                eprintln!("no WARP adapter: skipped");
+                return;
+            };
+            let mut device: Option<ID3D12Device> = None;
+            if D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device).is_err() {
+                eprintln!("no WARP device: skipped");
+                return;
+            }
+            let device = device.expect("device");
+            let mut heaps = std::ptr::null_mut();
+            clancy_d3d12ma_create(device.as_raw(), adapter.as_raw(), BLOCK_DEFAULT, false.into(), &mut heaps).ok().expect("allocator");
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: 64,
+                Height: 64,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                ..Default::default()
+            };
+            let mut raw = std::ptr::null_mut();
+            let (mut bytes, mut how, mut saved) = (0, 0, 0);
+            clancy_d3d12ma_texture(heaps, device.as_raw(), &desc, D3D12_RESOURCE_STATE_COMMON.0, 1, &mut raw, &mut bytes, &mut how, &mut saved)
+                .ok()
+                .expect("placed");
+            let texture = ID3D12Resource::from_raw(raw);
+            let (mut at, mut taken, mut size) = (0u64, 0u64, 0u64);
+            clancy_d3d12ma_where(heaps, texture.as_raw(), &mut at, &mut taken, &mut size);
+            assert_ne!(at, 0, "a small texture is placed in a pool's heap");
+            for _ in 0..3 {
+                let heap = clancy_d3d12ma_heap_of(texture.as_raw());
+                assert!(!heap.is_null());
+                let heap = ID3D12Heap::from_raw(heap);
+                assert_eq!(heap.as_raw() as u64, at, "the piece's heap");
+                assert!(heap.GetDesc().SizeInBytes >= bytes);
+                // Its own reference: dropping it leaves the texture's heap live.
+                drop(heap);
+            }
+            // A texture not placed by the shim has no piece.
+            let mut committed: Option<ID3D12Resource> = None;
+            device
+                .CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    D3D12_HEAP_FLAG_NONE,
+                    &desc,
+                    D3D12_RESOURCE_STATE_COMMON,
+                    None,
+                    &mut committed,
+                )
+                .expect("committed");
+            assert!(clancy_d3d12ma_heap_of(committed.expect("committed").as_raw()).is_null());
+            assert!(clancy_d3d12ma_heap_of(std::ptr::null_mut()).is_null());
+            // The piece's references are whole: the texture gone, its bytes are given back.
+            drop(texture);
+            let (mut all, mut left) = (0, 0);
+            clancy_d3d12ma_bytes(heaps, &mut all, &mut left);
+            assert_eq!(left, 0);
+        }
+    }
+
     /// With empty heaps kept (`CLANCY_TEXHEAP_KEEP_EMPTY`), no heap goes back
     /// as it empties, and a ceiling gives back the heaps empty the longest
     /// first, down to it. On WARP. Ignored in the full run: the keep is the
