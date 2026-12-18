@@ -827,19 +827,26 @@ enum WorkerPriority {
 fn worker_priority() -> WorkerPriority {
     static PRIORITY: OnceLock<WorkerPriority> = OnceLock::new();
     *PRIORITY.get_or_init(|| {
-        let priority = worker_priority_for(std::env::var_os("CLANCY_DSTORAGE_PRIORITY").as_deref());
-        tracing::info!(?priority, "dstorage: workers' thread priority (CLANCY_DSTORAGE_PRIORITY)");
+        let small = clancy_core::processors::small();
+        let priority = worker_priority_for(std::env::var_os("CLANCY_DSTORAGE_PRIORITY").as_deref(), small);
+        tracing::info!(?priority, small, "dstorage: workers' thread priority (CLANCY_DSTORAGE_PRIORITY)");
         priority
     })
 }
 
 /// [`worker_priority`] for `value`: `normal` (or `0`, Windows' number for
-/// it), `below` (or `-1`); unset, empty or another word (warned of): below.
-fn worker_priority_for(value: Option<&std::ffi::OsStr>) -> WorkerPriority {
+/// it), `below` (or `-1`); unset, empty or another word (warned of): normal on
+/// a small processor (`small`, 12 logical processors or fewer), where reads
+/// below normal waited behind the title's threads (a player's six-core PC:
+/// 120 to 165 ms a request; the A/B on six cores showed no frame-rate cost),
+/// below normal on a larger one, as before.
+fn worker_priority_for(value: Option<&std::ffi::OsStr>, small: bool) -> WorkerPriority {
     const WORDS: [&str; 4] = ["normal", "0", "below", "-1"];
     match clancy_core::switch::word_in("CLANCY_DSTORAGE_PRIORITY", value, &WORDS) {
         Some(w) if WORDS[..2].contains(&w) => WorkerPriority::Normal,
-        _ => WorkerPriority::Below,
+        Some(_) => WorkerPriority::Below,
+        None if small => WorkerPriority::Normal,
+        None => WorkerPriority::Below,
     }
 }
 
@@ -2053,18 +2060,21 @@ mod queue_tests {
     use super::*;
 
     #[test]
-    fn the_workers_priority_is_below_normal_unless_normal_is_asked_for() {
+    fn the_workers_priority_is_normal_on_a_small_processor_unless_asked_otherwise() {
         use std::ffi::OsStr;
-        assert_eq!(worker_priority_for(None), WorkerPriority::Below);
-        for normal in ["normal", "NORMAL", " Normal ", "0"] {
-            assert_eq!(worker_priority_for(Some(OsStr::new(normal))), WorkerPriority::Normal, "{normal:?}");
-        }
-        for below in ["below", "Below", "-1", ""] {
-            assert_eq!(worker_priority_for(Some(OsStr::new(below))), WorkerPriority::Below, "{below:?}");
-        }
-        // Another word (above normal is no choice) is warned of and leaves the default.
-        for other in ["1", "above", "high", "below normal"] {
-            assert_eq!(worker_priority_for(Some(OsStr::new(other))), WorkerPriority::Below, "{other:?}");
+        for small in [false, true] {
+            let default = if small { WorkerPriority::Normal } else { WorkerPriority::Below };
+            assert_eq!(worker_priority_for(None, small), default, "small {small}");
+            for normal in ["normal", "NORMAL", " Normal ", "0"] {
+                assert_eq!(worker_priority_for(Some(OsStr::new(normal)), small), WorkerPriority::Normal, "{normal:?}");
+            }
+            for below in ["below", "Below", "-1"] {
+                assert_eq!(worker_priority_for(Some(OsStr::new(below)), small), WorkerPriority::Below, "{below:?}");
+            }
+            // Empty, or another word (above normal is no choice, warned of): the default.
+            for other in ["", "1", "above", "high", "below normal"] {
+                assert_eq!(worker_priority_for(Some(OsStr::new(other)), small), default, "{other:?}");
+            }
         }
     }
 
