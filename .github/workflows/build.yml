@@ -111,7 +111,10 @@ jobs:
       # [frente medicion] tools/leapfrog_analisis.py: los mismos numeros que la cabina (lastrun.rs).
       - name: Tests de tools (Python)
         shell: pwsh
-        run: python tools/tests_medicion/test_leapfrog_analisis.py
+        run: |
+          python tools/tests_medicion/test_leapfrog_analisis.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/tests_medicion/test_sesion_larga.py
 
   # [frente shaders] El mismo programa con --features diagnostics (CLANCY_GPU_TIMING mide cada lista
   # por separado y nombra los programas mas lentos; docs/LEAD_SHADERS.md). Solo para UNA corrida de

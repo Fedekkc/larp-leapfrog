@@ -19,6 +19,12 @@ Imprime, por tramo de N minutos desde el arranque:
   7. (2.5.0, con --minutos o siempre que haya escalones) Minuto a minuto: own (VRAM propia de la línea de memoria),
      ms por 1000 draws de la sonda, degradado, desalojos y paginación; marca ESCALÓN donde ms/1kdraws sube 25 % o
      más sobre la mediana de los 5 minutos anteriores, o own sube 250 MB o más en un minuto.
+  8. (2.8.0, docs/ETAPA1.md) La parte "mem28:" de la sonda, medianas del tramo: geometría (piezas vivas, chunks
+     retenidos, lo que retienen de más, lo hecho dos veces, la calculadora de chunks de 64K/256K/1M/4M), RT por tipo,
+     heaps de la capa por tipo, copias (pool contra lo vivo), lo retenido por listas y el presupuesto elástico.
+  9. (2.8.0) VidMM por clase de prioridad: lo degradado nuestro por clase (mínima/baja/normal/alta/máxima) y lo
+     desalojado por clase en cada segmento (todos los procesos), y las líneas de una sola vez "fork mem28:" (uso de
+     la placa antes/después del contexto de FSR, de la swap chain de XeSS FG y del primer RT; heaps propios de XeSS).
 Solo biblioteca estándar. No toca el log.
 """
 import collections
@@ -54,6 +60,34 @@ H1_S = re.compile(
     r"segment (\d+) \((memory|aperture)\): ours (\d+) MB, (\d+) of ours evicted lately, ours evicted for preparation \+(\d+) MB; "
     r"all resident (\d+) MB, evicted \+(\d+) MB"
 )
+# 2.8.0: la parte "mem28:" de la sonda (forkmem.rs) y VidMM por clase de prioridad (forkh1.rs).
+MEM28 = [
+    ("geo", re.compile(
+        r"mem28: geometry: pieces live (\d+) MB, chunks held (\d+) MB \(past the pieces (\d+) MB\), made over live pieces (\d+) MB "
+        r"since the start, on chunks of 64K (\d+) 256K (\d+) 1M (\d+) 4M (\d+) MB"),
+     ("geo_live", "geo_held", "geo_past", "geo_over", "geo_64k", "geo_256k", "geo_1m", "geo_4m")),
+    ("rt", re.compile(
+        r"rt: top levels (\d+) MB, prebuilt compactable (\d+) MB other (\d+) MB, title updatable (\d+) MB static (\d+) MB, "
+        r"slabs (\d+) MB \(leased (\d+)\), blocks (\d+) MB, positions pool (\d+) MB \(taken (\d+), with memory (\d+)\), "
+        r"structure chunks with memory (\d+) MB, kept decoded indices (\d+) MB \((\d+) buffers\), scratch most (\d+) MB"),
+     ("rt_top", "rt_pre_c", "rt_pre_o", "rt_upd", "rt_static", "rt_slabs", "rt_leased", "rt_blocks", "rt_pos", "rt_pos_taken",
+      "rt_pos_mem", "rt_struct_mem", "rt_kept", "rt_kept_n", "rt_scratch")),
+    ("heaps", re.compile(
+        r"heaps: card (\d+) heaps (\d+) free (\d+) empty largest free (\d+); tiles (\d+) heaps (\d+) free (\d+) empty largest "
+        r"free (\d+); long (\d+) heaps (\d+) free (\d+) empty largest free (\d+)"),
+     ("hp_card_n", "hp_card_free", "hp_card_empty", "hp_card_big", "hp_tiles_n", "hp_tiles_free", "hp_tiles_empty", "hp_tiles_big",
+      "hp_long_n", "hp_long_free", "hp_long_empty", "hp_long_big")),
+    ("copies", re.compile(
+        r"copies: pool card (\d+) MB pc (\d+) MB, owned heaps kept (\d+) MB alive (\d+) MB \(past the copies (\d+) MB\); "
+        r"held for lists (\d+) objects (\d+) MB \(most (\d+) MB\); elastic (\d+) MB, rises held by the asked bytes (\d+)"),
+     ("cp_card", "cp_pc", "cp_kept", "cp_alive", "cp_past", "hl_n", "hl_mb", "hl_most", "el_mb", "el_held")),
+]
+MEM28_COLS = tuple(c for _, _, cols in MEM28 for c in cols)
+VM_CLASS = re.compile(r"demoted by priority class \(minimum/low/normal/high/maximum\) (\d+)/(\d+)/(\d+)/(\d+)/(\d+) MB")
+VM_CLASS_COLS = ("dem_min", "dem_low", "dem_normal", "dem_high", "dem_max")
+SEG_CLASS = re.compile(r"segment (\d+) evicted by priority class \+(\d+)/(\d+)/(\d+)/(\d+)/(\d+) MB")
+SEG_CLASS_COLS = ("ev_min", "ev_low", "ev_normal", "ev_high", "ev_max")
+ONCE = re.compile(r"fork mem28: (.*)$")
 SEG_COLS = ("mem_ours", "mem_evl", "mem_prep", "mem_all_ev", "ap_ours", "ap_evl", "ap_prep", "ap_all_ev")
 PROBE_MIN = re.compile(r"fork session probe \(CLANCY_FORK_SESSION_PROBE\): minute (\d+)")
 H1_COLS = (
@@ -82,6 +116,7 @@ def main():
     minutes = []  # (minuto desde el arranque, fila de la sonda, own de la última línea de memoria)
     own_now = None
     cur = None
+    once = []  # 2.8.0: líneas de una sola vez "fork mem28:" (XeSS FG, FSR, primer RT)
     with open(path, encoding="utf-8", errors="ignore") as f:
         for raw in f:
             line = ANSI.sub("", raw)
@@ -96,6 +131,11 @@ def main():
                 if draws >= 1500 and fps < 45:
                     world[k].append((ms, draws, gw, prep))
                 cur = k
+                continue
+            if "fork mem28:" in line and "fork session probe" not in line:
+                mm = ONCE.search(line)
+                if mm:
+                    once.append((int((t - t0).total_seconds() // 60), mm[1].strip()))
                 continue
             m = MEM.search(line)
             if m:
@@ -137,6 +177,20 @@ def main():
                         acc[pre + "_prep"] += int(prep)
                         acc[pre + "_all_ev"] += int(all_ev)
                     row.update({c: str(v) for c, v in acc.items()})
+                for _name, rx, names in MEM28:
+                    mm = rx.search(line)
+                    if mm:
+                        row.update(zip(names, mm.groups()))
+                mm = VM_CLASS.search(line)
+                if mm:
+                    row.update(zip(VM_CLASS_COLS, mm.groups()))
+                evs = SEG_CLASS.findall(line)
+                if evs:
+                    acc = [0] * 5
+                    for ev in evs:
+                        for i in range(5):
+                            acc[i] += int(ev[i + 1])
+                    row.update({c: str(v) for c, v in zip(SEG_CLASS_COLS, acc)})
                 probe[k].append(row)
                 pm = PROBE_MIN.search(line)
                 minute = int(pm[1]) if pm else int((t - t0).total_seconds() // 60)
@@ -219,6 +273,35 @@ def main():
                 f"{minute:3d} {own if own is not None else '?':>5} {g('ms_per_kdraw'):>10} {g('draws'):>6} {g('vm_demoted'):>10} "
                 f"{g('mem_evl'):>8} {g('mem_prep'):>9} {g('ap_ours'):>8} {g('pg_to_card'):>10} {g('pg_to_pc'):>9}{flag}"
             )
+    if any("geo_live" in r for rows in probe.values() for r in rows):
+        print("\n## 8. mem28 (2.8.0): dónde está la memoria (medianas del tramo, MB salvo cuentas)")
+        for name, _rx, cols in MEM28:
+            print(f"-- {name}")
+            print("min " + " ".join(cols))
+            for k in sorted(probe):
+                out = []
+                for c in cols:
+                    vals = sorted(float(r[c]) for r in probe[k] if re.fullmatch(r"[\d.]+", r.get(c, "")))
+                    out.append(f"{vals[len(vals) // 2]:.0f}" if vals else "?")
+                print(f"{k:3d} " + " ".join(out))
+    if any("dem_low" in r or "ev_low" in r for rows in probe.values() for r in rows):
+        print("\n## 9. VidMM por clase de prioridad (2.8.0): degradado nuestro (mediana) y desalojado por clase (suma del tramo)")
+        print("min " + " ".join(VM_CLASS_COLS + SEG_CLASS_COLS))
+        for k in sorted(probe):
+            out = []
+            for c in VM_CLASS_COLS + SEG_CLASS_COLS:
+                vals = sorted(float(r[c]) for r in probe[k] if re.fullmatch(r"[\d.]+", r.get(c, "")))
+                if not vals:
+                    out.append("?")
+                elif c.startswith("ev_"):
+                    out.append(f"{sum(vals):.0f}")
+                else:
+                    out.append(f"{vals[len(vals) // 2]:.0f}")
+            print(f"{k:3d} " + " ".join(out))
+    if once:
+        print("\n## 9b. Una sola vez (fork mem28): minuto y qué")
+        for minute, what in once:
+            print(f"{minute:4d}  {what}")
     print(
         "\nQué mirar: ms@4000 sube con el tiempo de JUEGO (no de menú) = degradación real. Si con la sonda el reloj de la\n"
         "placa baja respecto de max_mhz o la temperatura se acerca a la de aviso mientras ms@4000 sube: térmico/potencia.\n"
@@ -227,7 +310,13 @@ def main():
         "H1 (sección 5): se sostiene si buf_pc_big_mb/win_pc_mb y pc_mb_frame crecen con el tiempo de juego junto con\n"
         "ms@4000; si quedan planos y crecen vm_demoted o pg_to_card, lo que se va a la PC lo decide VidMM, no may_place.\n"
         "VidMM por segmento (6-7): en un escalón, si en ese minuto saltan mem_evl/mem_prep (desalojos nuestros de la VRAM),\n"
-        "ap_ours (lo nuestro en la memoria de la PC que ve la GPU) o pg_to_card/pg_to_pc, el escalón es residencia de WDDM."
+        "ap_ours (lo nuestro en la memoria de la PC que ve la GPU) o pg_to_card/pg_to_pc, el escalón es residencia de WDDM.\n"
+        "mem28 (8): geo_past = chunks retenidos de más sobre las piezas; geo_64k..4m = cuánto ocuparían las piezas con\n"
+        "chunks de ese tamaño (geo_4m ~ geo_held: el chunk de 4 MB no desperdicia; geo_held >> geo_256k: chunks chicos\n"
+        "ahorrarían). rt_slabs - rt_leased y cp_kept - cp_alive = retenido sin usar; hl_mb = retenido por listas vivas;\n"
+        "el_held > 0 = el elástico quiso crecer y lo frenó lo pedido (uso + degradado) cerca del budget.\n"
+        "VidMM por clase (9): si dem_low crece y los heaps de tiles ya están en HIGH, lo degradado es streaming/copias en\n"
+        "LOW; si crece dem_high, VidMM está bajando cosas calientes (render targets, heaps de la capa)."
     )
 
 
