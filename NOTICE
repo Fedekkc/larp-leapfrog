@@ -540,7 +540,14 @@ code came from:
   CLANCY_UPSCALER_PAUSE_RESET (crates/clancy-gpu/src/dlss.rs LastRun,
   History; fsr.rs Gap); from commit aa41b84cf by ExzoTikStyle (#251), DLSS
   frame generation told 10-bit pictures are HDR while the swap chain
-  presents HDR10 (crates/clancy-gpu/src/dlssfg.rs color_buffers_hdr).
+  presents HDR10 (crates/clancy-gpu/src/dlssfg.rs color_buffers_hdr);
+  from commit 1867825f9, the staging slots a thread that ends never
+  used given back, its set ended with it, and the sweep's registry of
+  threads rid of those that ended, behind CLANCY_STAGED_EXIT_RETURN
+  (crates/clancy-gpu/src/descriptor/stage.rs Mine, live_mines, sweep); from
+  commit 97678cb3c, the DirectStorage workers at normal priority, as a
+  choice of CLANCY_DSTORAGE_PRIORITY (crates/clancy-hle/src/modules/
+  dstorage.rs worker_priority, work).
 - Darner (https://git.gtahub.st/TrustNo1/Darner), commit 3ff5305d by
   trustno1-coder, GPL-3.0, in 1.9.9: at a frame generation reset the title's
   own picture shown in place of the generated ones, behind
