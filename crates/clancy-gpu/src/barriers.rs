@@ -1050,6 +1050,11 @@ pub(crate) enum Wait {
     /// After the DOF temporal resolve compute dispatch on native Windows
     /// NVIDIA Blackwell (`c89f7bd38af4f529`), before typed history reads.
     BlackwellDofAfter,
+    /// After a dispatch of the distant windows' emissive culling
+    /// (`CS_DistanceWindowEmissivesCulling`, [`WINDOW_CULL_HASH`]), before
+    /// any later work reads the visibility list and draw arguments it writes
+    /// ([`after_compute`]).
+    WindowVisibility,
     /// Before a copy on the card (`crate::list` `copy_owned`, the texture
     /// and buffer copies of memory the GPU owns).
     CopyBefore,
@@ -1086,6 +1091,10 @@ impl Wait {
                 sync: [SYNC_COMPUTE_SHADING, SYNC_ALL_SHADING],
                 access: [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE],
             },
+            Wait::WindowVisibility => Global {
+                sync: [SYNC_COMPUTE_SHADING, SYNC_ALL],
+                access: [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON],
+            },
             Wait::CopyBefore => COPY_WAIT,
             Wait::CopyBetween => Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_SOURCE, ACCESS_COPY_DEST] },
             Wait::CopyAfter => Global { sync: [SYNC_COPY, SYNC_ALL], access: [ACCESS_COPY_SOURCE | ACCESS_COPY_DEST, ACCESS_COMMON] },
@@ -1099,6 +1108,7 @@ impl Wait {
         match self {
             Wait::ClampAfter => "after a clamp",
             Wait::BlackwellDofAfter => "after Blackwell DOF temporal resolve",
+            Wait::WindowVisibility => "after the distant windows' culling",
             Wait::CopyBefore => "before a copy on the card",
             Wait::CopyBetween => "between the copies through a list buffer",
             Wait::CopyAfter => "after a copy on the card",
@@ -1111,12 +1121,48 @@ impl Wait {
         match self {
             Wait::ClampAfter => stats::SITE_CLAMP_AFTER,
             Wait::BlackwellDofAfter => stats::SITE_BLACKWELL_DOF_AFTER,
+            Wait::WindowVisibility => stats::SITE_WINDOW_VISIBILITY,
             Wait::CopyBefore => stats::SITE_COPY_BEFORE,
             Wait::CopyBetween => stats::SITE_COPY_BETWEEN,
             Wait::CopyAfter => stats::SITE_COPY_AFTER,
             Wait::Dump => stats::SITE_DUMP,
         }
     }
+}
+
+/// `CS_DistanceWindowEmissivesCulling`: culls the distant windows' emissive
+/// cards on the GPU, writing the visibility list and the draw arguments the
+/// draws after it read.
+pub(crate) const WINDOW_CULL_HASH: &str = "a1f6cdf8874960a9";
+
+/// Whether a global barrier follows each dispatch of the distant windows'
+/// culling ([`Wait::WindowVisibility`]): `CLANCY_WINDOW_CULL_BARRIER`, on
+/// unless set to `0`. Without it the work after the dispatch could read the
+/// visibility list and draw arguments before the dispatch wrote them: windows
+/// at night that flicker or are missing.
+fn window_cull_barrier_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("CLANCY_WINDOW_CULL_BARRIER").is_none()
+            || clancy_core::switch::on("CLANCY_WINDOW_CULL_BARRIER");
+        tracing::info!(
+            on,
+            "a global barrier after the distant windows' culling dispatch (CLANCY_WINDOW_CULL_BARRIER)"
+        );
+        on
+    })
+}
+
+/// The wait of the layer's own that follows a dispatch, direct or indirect,
+/// of the compute program `hash`, if any.
+pub(crate) fn after_compute(hash: &str) -> Option<Wait> {
+    after_compute_for(hash, window_cull_barrier_on)
+}
+
+/// [`after_compute`] with the switch's reading given (read only for the
+/// culling's program).
+fn after_compute_for(hash: &str, on: impl FnOnce() -> bool) -> Option<Wait> {
+    (hash == WINDOW_CULL_HASH && on()).then_some(Wait::WindowVisibility)
 }
 
 /// Records the wait `wait` of the layer's own into `list`: its global
@@ -1927,7 +1973,8 @@ pub(crate) mod stats {
     pub(crate) const TWINS_OUT: usize = 32;
     pub(crate) const TWINS_NOT: usize = 33;
     pub(crate) const SITE_BLACKWELL_DOF_AFTER: usize = 34;
-    const COUNTERS: usize = 35;
+    pub(crate) const SITE_WINDOW_VISIBILITY: usize = 35;
+    const COUNTERS: usize = 36;
 
     static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
     /// Entries by their four values (all read, kept or not).
@@ -2095,7 +2142,7 @@ pub(crate) mod stats {
         tracing::debug!(
             "  host barrier calls per frame by site: {:.1} for the title's groups, {:.1} before, {:.1} between and \
              {:.1} after copies on the card, {:.1} before the dump's copies, {:.1} for pipeline syncs, {:.1} after a \
-             clamp, {:.1} after Blackwell DOF; {:.1} of these between \
+             clamp, {:.1} after Blackwell DOF, {:.1} after the distant windows' culling; {:.1} of these between \
              two draws of one target set in a host list (an upper bound on the render passes they end); pipeline \
              syncs seen: {:.1} 0x420, {:.1} 0x418",
             c[SITE_TITLE],
@@ -2106,6 +2153,7 @@ pub(crate) mod stats {
             c[SITE_SYNC],
             c[SITE_CLAMP_AFTER],
             c[SITE_BLACKWELL_DOF_AFTER],
+            c[SITE_WINDOW_VISIBILITY],
             c[BETWEEN_DRAWS],
             c[SYNC_420],
             c[SYNC_418],
@@ -2386,5 +2434,22 @@ mod tests {
         assert_eq!(b.access, [ACCESS_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE]);
         assert!(b.global_takes());
         assert!(b.known());
+    }
+
+    #[test]
+    fn the_window_culling_is_followed_by_a_wait_for_everything_after_unless_switched_off() {
+        let wait = after_compute_for(WINDOW_CULL_HASH, || true);
+        assert!(wait == Some(Wait::WindowVisibility));
+        let b = Wait::WindowVisibility.global();
+        assert_eq!(b.sync, [SYNC_COMPUTE_SHADING, SYNC_ALL]);
+        assert_eq!(b.access, [ACCESS_UNORDERED_ACCESS, ACCESS_COMMON]);
+        assert!(b.global_takes());
+        assert!(b.known());
+        // Draws and indirect executions after it read what it wrote.
+        assert!(b.orders_indirect());
+        // Switched off (CLANCY_WINDOW_CULL_BARRIER=0): none.
+        assert!(after_compute_for(WINDOW_CULL_HASH, || false).is_none());
+        // Other programs: none, and the switch is not read for them.
+        assert!(after_compute_for("577248728544d74b", || panic!("read")).is_none());
     }
 }
