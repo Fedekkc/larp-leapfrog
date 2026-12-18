@@ -18544,7 +18544,18 @@ impl Host {
             // Intel's XeSS frame generation swap chain where it is asked for and can be made
             // (`CLANCY_XESS_FG`, `crate::xefg`; not under Streamline's).
             let intel = if proxied.is_none() {
-                crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc)
+                // [fork 2.8.0] The card's use before and after XeSS frame generation's swap chain
+                // (`crate::forkmem`), where it is asked for.
+                let before = crate::xefg::on().then(|| self.video_memory().map(|v| v[1])).flatten();
+                let made = crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc);
+                if crate::xefg::on() {
+                    crate::forkmem::said(
+                        if made.is_some() { "XeSS frame generation's swap chain made" } else { "XeSS frame generation's swap chain refused" },
+                        before,
+                        self.video_memory().map(|v| v[1]),
+                    );
+                }
+                made
             } else {
                 None
             };

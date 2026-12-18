@@ -204,7 +204,8 @@ fn ready() -> Option<&'static Ready> {
     }
     READY
         .get_or_init(|| {
-            let r = make_ready();
+            // [fork 2.8.0] The card's use before and after (`crate::forkmem`).
+            let r = crate::forkmem::around("ray tracing's programs and empty top level made (the first ray tracing)", make_ready);
             if r.is_none() {
                 tracing::warn!(
                     "host ray tracing: off, the title's build, rehydrate and copy calls make no structures, and the \
@@ -230,6 +231,76 @@ pub(crate) fn fork_counts() -> [u64; 5] {
         alive,
         bytes,
     ]
+}
+
+/// [fork 2.8.0] Ray tracing's memory by kind, for the session probe's `mem28` part
+/// (`crate::forkmem`), all in bytes: top levels; prebuilt structures (a rehydrate's, in the
+/// slabs) still compactable (not compacted yet) and the others (compacted, or built without the
+/// flag); the title's own structures built updatable and the static ones; the slabs' buffers and
+/// what is leased of them; the title's structure blocks; the positions' pool, what is taken of it;
+/// the kept decoded indices (their buffers, deduplicated) and how many; the most scratch one
+/// rehydrate call took. Each table read under its own lock, one at a time, once a minute.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ForkMem {
+    pub(crate) top: u64,
+    pub(crate) prebuilt_compactable: u64,
+    pub(crate) prebuilt_other: u64,
+    pub(crate) updatable: u64,
+    pub(crate) fixed: u64,
+    pub(crate) slabs: u64,
+    pub(crate) slabs_leased: u64,
+    pub(crate) blocks: u64,
+    pub(crate) pool: u64,
+    pub(crate) pool_used: u64,
+    pub(crate) kept: u64,
+    pub(crate) kept_buffers: u64,
+    pub(crate) scratch_most: u64,
+}
+
+/// [fork 2.8.0] [`ForkMem`] now.
+pub(crate) fn fork_mem() -> ForkMem {
+    let mut m = ForkMem::default();
+    let mut kept: Vec<ID3D12Resource> = Vec::new();
+    if let Some(map) = map_read().as_ref() {
+        for st in map.values() {
+            if st.top {
+                m.top += st.size;
+            } else if st.lease.is_some() {
+                if st.compactable {
+                    m.prebuilt_compactable += st.size;
+                } else {
+                    m.prebuilt_other += st.size;
+                }
+            } else if st.updatable {
+                m.updatable += st.size;
+            } else {
+                m.fixed += st.size;
+            }
+            if let Some(k) = &st.indices
+                && !kept.iter().any(|r| r.as_raw() == k.resource.as_raw())
+            {
+                kept.push(k.resource.clone());
+            }
+        }
+    }
+    m.kept_buffers = kept.len() as u64;
+    // SAFETY: plain queries on live buffers.
+    m.kept = kept.iter().map(|r| unsafe { r.GetDesc() }.Width).sum();
+    drop(kept);
+    {
+        let s = slabs();
+        for slab in s.by_id.values() {
+            m.slabs += slab.len;
+            m.slabs_leased += slab.used;
+        }
+    }
+    m.blocks = blocks().by_gpu.values().map(|b| b.width).sum();
+    if let Some(p) = ranges().as_ref() {
+        m.pool = p.size;
+        m.pool_used = p.used;
+    }
+    m.scratch_most = SCRATCH_MOST.load(Ordering::Relaxed);
+    m
 }
 
 /// [`Ready`] if it is made, without making it.

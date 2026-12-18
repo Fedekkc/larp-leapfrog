@@ -404,6 +404,15 @@ pub(crate) fn swap_chain(
         multiplier = interpolated + 1,
         "XeSS frame generation: its swap chain presents"
     );
+    // [fork 2.8.0] Its own memory, made by the library (no heaps of ours given: `temp_*_heap` null)
+    // and counted in no pool of the layer's (docs/ETAPA1.md).
+    tracing::info!(
+        temp_buffer_heap_mb = format_args!("{:.1}", props.temp_buffer_heap_size as f64 / (1 << 20) as f64),
+        temp_texture_heap_mb = format_args!("{:.1}", props.temp_texture_heap_size as f64 / (1 << 20) as f64),
+        constant_buffer_kb = props.constant_buffer_size >> 10,
+        descriptors = props.required_descriptor_count,
+        "fork mem28: XeSS frame generation's own heaps (temp_buffer_heap_size, temp_texture_heap_size)"
+    );
     if asked() > props.max_supported_interpolations + 1 {
         tracing::warn!(
             asked = asked(),

@@ -427,6 +427,9 @@ pub(crate) mod vidmm {
         pub(crate) requested: u64,
         pub(crate) usage: u64,
         pub(crate) demoted: u64,
+        /// [fork 2.8.0] `Demoted[]` by allocation priority class (minimum, low, normal, high,
+        /// maximum), whose sum is `demoted`.
+        pub(crate) demoted_by_class: [u64; 5],
     }
 
     /// A segment's figures: the process's committed bytes, its allocations evicted in the
@@ -441,6 +444,9 @@ pub(crate) mod vidmm {
         pub(crate) evicted_prep: u64,
         pub(crate) resident: u64,
         pub(crate) evicted: u64,
+        /// [fork 2.8.0] The segment's `TotalBytesEvictedByPriority` (all processes, since the
+        /// start), by class: minimum, low, normal, high, maximum.
+        pub(crate) evicted_by_class: [u64; 5],
     }
 
     /// One minute's reading.
@@ -501,6 +507,7 @@ pub(crate) mod vidmm {
                         requested: g.Requested,
                         usage: g.Usage,
                         demoted: g.Demoted.iter().fold(0u64, |a, &b| a.saturating_add(b)),
+                        demoted_by_class: g.Demoted,
                     };
                     if slot == 0 {
                         r.local = Some(g);
@@ -546,6 +553,7 @@ pub(crate) mod vidmm {
                 evicted_prep: mine.VideoMemory.TotalBytesEvictedDueToPreparation,
                 resident: seg.BytesResident,
                 evicted: seg.Memory.TotalBytesEvicted,
+                evicted_by_class: seg.TotalBytesEvictedByPriority,
             });
         }
         r
@@ -578,6 +586,20 @@ pub(crate) mod vidmm {
                 mb(seg.resident),
                 grew(seg.evicted, before.map(|b| b.evicted)),
             ));
+        }
+        // [fork 2.8.0] What VidMM demoted of ours by allocation priority class, and what each
+        // segment evicted by class since the last line (all processes): which class pays.
+        let classes = |v: [u64; 5]| v.map(|b| mb(b).to_string()).join("/");
+        if let Some(g) = r.local {
+            s.push_str(&format!(
+                "; demoted by priority class (minimum/low/normal/high/maximum) {} MB",
+                classes(g.demoted_by_class)
+            ));
+        }
+        for seg in r.segments.iter().filter(|s| s.evicted_by_class.iter().any(|&b| b > 0)) {
+            let before = last.and_then(|l| l.segments.iter().find(|p| p.id == seg.id)).map(|b| b.evicted_by_class);
+            let grew = std::array::from_fn::<u64, 5, _>(|i| seg.evicted_by_class[i].saturating_sub(before.map_or(seg.evicted_by_class[i], |b| b[i])));
+            s.push_str(&format!("; segment {} evicted by priority class +{} MB", seg.id, classes(grew)));
         }
         if let Some(p) = r.paging {
             let then = last.and_then(|l| l.paging);
@@ -623,6 +645,7 @@ pub(crate) mod vidmm {
             requested: g.Requested,
             usage: g.Usage,
             demoted: g.Demoted.iter().fold(0u64, |a, &b| a.saturating_add(b)),
+            demoted_by_class: g.Demoted,
         })
     }
 
@@ -752,9 +775,15 @@ mod tests {
     fn the_vidmm_text_says_groups_segments_and_what_grew() {
         use vidmm::*;
         let a = Reading {
-            local: Some(Group { budget: 6687 << 20, requested: 7000 << 20, usage: 7001 << 20, demoted: 300 << 20 }),
+            local: Some(Group {
+                budget: 6687 << 20,
+                requested: 7000 << 20,
+                usage: 7001 << 20,
+                demoted: 300 << 20,
+                demoted_by_class: [0, 256 << 20, 44 << 20, 0, 0],
+            }),
             non_local: None,
-            segments: vec![Segment { id: 1, aperture: false, committed: 6900 << 20, evicted_allocs: 3, evicted_prep: 100 << 20, resident: 7500 << 20, evicted: 1000 << 20 }],
+            segments: vec![Segment { id: 1, aperture: false, committed: 6900 << 20, evicted_allocs: 3, evicted_prep: 100 << 20, resident: 7500 << 20, evicted: 1000 << 20, evicted_by_class: [0, 512 << 20, 0, 0, 0] }],
             paging: Some([10 << 20, 20 << 20, 30 << 20]),
         };
         let mut b = a.clone();
@@ -764,5 +793,10 @@ mod tests {
         assert!(t.starts_with("vidmm: process local 7001 MB of a budget of 6687 (asked 7000), demoted 300 MB; non-local ?"), "{t}");
         assert!(t.contains("segment 1 (memory): ours 6900 MB, 3 of ours evicted lately, ours evicted for preparation +64 MB; all resident 7500 MB, evicted +0 MB"), "{t}");
         assert!(t.contains("filled 0 MB, to the card 500 MB, to the PC 0 MB"), "{t}");
+        assert!(t.contains("; demoted by priority class (minimum/low/normal/high/maximum) 0/256/44/0/0 MB"), "{t}");
+        let mut c = b.clone();
+        c.segments[0].evicted_by_class = [0, 576 << 20, 0, 0, 0];
+        let t = text(&c, Some(&b));
+        assert!(t.contains("; segment 1 evicted by priority class +0/64/0/0/0 MB"), "{t}");
     }
 }

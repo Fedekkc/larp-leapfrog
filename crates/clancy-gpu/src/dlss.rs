@@ -1506,7 +1506,8 @@ pub unsafe extern "system" fn create_context(context: *mut *mut c_void, desc: *c
     let (fsr, code) = match upscaler {
         FSR | DITTO => {
             let library = if upscaler == DITTO { crate::ffx::Library::Ditto } else { crate::ffx::Library::Amd };
-            let (fsr, code) = crate::fsr::create(library, desc);
+            // [fork 2.8.0] The card's use before and after the context (`crate::forkmem`).
+            let (fsr, code) = crate::forkmem::around("the upscaler's FidelityFX context made", || crate::fsr::create(library, desc));
             (Some(fsr), code)
         }
         _ => (None, FFX_OK),

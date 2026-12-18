@@ -320,7 +320,9 @@ pub(crate) fn second(secs: f64, frames: f64, gpu_ms: f64, draws: f64) {
     let guard = crate::forkguard::probe_part();
     // [2.7.0] The purge's count (empty while it is off).
     let purge = crate::forkpurge::probe_part();
-    tracing::info!("{text}; {h1}{guard}{purge}");
+    // [2.8.0] Where the card's memory sits (`crate::forkmem`, docs/ETAPA1.md).
+    let mem28 = crate::forkmem::probe_part();
+    tracing::info!("{text}; {h1}{guard}{purge}{mem28}");
 }
 
 #[cfg(test)]

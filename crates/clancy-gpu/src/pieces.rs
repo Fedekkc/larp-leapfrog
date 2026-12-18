@@ -355,6 +355,38 @@ static FORK_LIVE: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn fork_live_bytes() -> u64 {
     FORK_LIVE.load(Relaxed)
 }
+
+/// [fork 2.8.0] Bytes of the title's memory a piece made over a live one's covered twice (the
+/// diagnostics' `OVER_BYTES`, in every build), since the start: geometry held twice.
+static FORK_OVER: AtomicU64 = AtomicU64::new(0);
+
+/// [fork 2.8.0] [`FORK_OVER`].
+pub(crate) fn fork_over_bytes() -> u64 {
+    FORK_OVER.load(Relaxed)
+}
+
+/// [fork 2.8.0] What the live pieces would hold with memory in steps of 64 KiB, 256 KiB, 1 MiB
+/// and 4 MiB (the reserved buffers' chunks are 4 MiB, [`CHUNK`]): the steps any piece lies on,
+/// own buffers included (the diagnostics report's figures, in every build). One pass over the
+/// pieces under their lock, once a minute (the session probe's `mem28` part).
+pub(crate) fn fork_on_steps() -> [u64; 4] {
+    const STEPS: [u64; 4] = [64 << 10, 256 << 10, 1 << 20, 4 << 20];
+    state().as_ref().map_or([0; 4], |s| {
+        let mut held = [0u64; 4];
+        let mut next = [0u64; 4];
+        for (&address, p) in &s.pieces {
+            for (i, step) in STEPS.iter().enumerate() {
+                let first = (address / step).max(next[i]);
+                let end = (address + p.len).div_ceil(*step);
+                if end > first {
+                    held[i] += (end - first) * step;
+                    next[i] = end;
+                }
+            }
+        }
+        held
+    })
+}
 /// Lock-free mirrors of `State::copies` non-empty and the earliest
 /// `State::resting` submission number so [`take`] skips `STATE` when idle.
 static HAS_COPIES: AtomicBool = AtomicBool::new(false);
@@ -757,6 +789,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
                 .max()
                 .unwrap_or(0);
             add(OVER_BYTES, twice as u64);
+            FORK_OVER.fetch_add(twice as u64, Relaxed);
             #[cfg(feature = "diagnostics")]
             for old in &meeting {
                 if let Some(p) = s.pieces.get(old) {

@@ -169,6 +169,8 @@ mod forkstream;
 mod forkguard;
 /// [fork] The purge: a short window of every safe lever at its most, on a key or when VidMM demotes (`CLANCY_FORK_PURGE=1`, docs/PURGE.md).
 mod forkpurge;
+/// [fork 2.8.0] Etapa 1's telemetry: where the card's memory sits, in the session probe's line (`mem28:`), and the card's use around the upscaler, XeSS frame generation and ray tracing's first programs.
+mod forkmem;
 pub mod resource;
 pub mod root;
 pub mod rootsize;
