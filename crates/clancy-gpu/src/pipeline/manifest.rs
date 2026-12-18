@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 148] = [
+const RUNTIME_ONLY: [&str; 149] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -355,6 +355,9 @@ const RUNTIME_ONLY: [&str; 148] = [
     // Whether an upscaler's history restarts after a pause (`crate::dlss`'s
     // `LastRun`): an upscaler's input, not how a pipeline is made.
     "CLANCY_UPSCALER_PAUSE_RESET",
+    // Which picture frame generation shows at a reset (`crate::dlssfg`):
+    // presentation, not how a pipeline is made.
+    "CLANCY_FG_RESET_KEPT",
     // A test that removes the host device after some seconds
     // (`crate::host`): no pipeline changes.
     "CLANCY_TEST_REMOVE_DEVICE",

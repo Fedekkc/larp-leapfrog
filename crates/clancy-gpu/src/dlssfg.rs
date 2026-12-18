@@ -2683,11 +2683,20 @@ pub(crate) fn present(
     p.anew = false;
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
-    GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     // Under AMD's swap chain (`crate::fsrfg::proxy`) FSR's frame is
     // generated and shown by it, paced by its own thread: the title's own
     // picture is presented now and nothing waits for the pacer.
-    if generator == Generator::Fsr && crate::fsrfg::proxy() {
+    let proxied = generator == Generator::Fsr && crate::fsrfg::proxy();
+    // A reset (a camera cut, a frame before that was not generated, the
+    // title's own reset): the generator was told to start over and may
+    // leave the generated pictures as they were, holding an older frame,
+    // which would flash. The title's own is shown, now.
+    if kept_at_reset(reset, proxied, reset_shows_kept()) {
+        p.show(host, Shown::Kept, reflex.is_active().then_some(reflex));
+        return true;
+    }
+    GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
+    if proxied {
         p.show(host, Shown::Kept, None);
         return true;
     }
@@ -2717,6 +2726,40 @@ pub(crate) fn before_resize() {
     p.anew = true;
     p.earlier = None;
     p.wait();
+}
+
+/// Whether a frame the generator was told to start over at (`reset`) shows
+/// the title's own picture in place of the generated ones: with the switch
+/// on (`on`, [`reset_shows_kept`]), unless AMD's swap chain shows them
+/// (`proxied`), which the layer cannot choose.
+fn kept_at_reset(reset: bool, proxied: bool, on: bool) -> bool {
+    reset && on && !proxied
+}
+
+/// `CLANCY_FG_RESET_KEPT` (on unless `0`): the layer's own frame generation
+/// shows the title's picture at a reset ([`kept_at_reset`]). Read once.
+fn reset_shows_kept() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("CLANCY_FG_RESET_KEPT").is_none() || clancy_core::switch::on("CLANCY_FG_RESET_KEPT");
+        tracing::info!(on, "frame generation: a reset frame shows the title's own picture (CLANCY_FG_RESET_KEPT)");
+        on
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn a_reset_shows_the_titles_picture_unless_switched_off_or_under_amds_swap_chain() {
+    // A reset: the title's own picture.
+    assert!(kept_at_reset(true, false, true));
+    // No reset: the generated pictures.
+    assert!(!kept_at_reset(false, false, true));
+    assert!(!kept_at_reset(false, true, true));
+    // AMD's swap chain shows its own; the layer has no say there.
+    assert!(!kept_at_reset(true, true, true));
+    // Switched off: as before.
+    assert!(!kept_at_reset(true, false, false));
+    assert!(!kept_at_reset(false, false, false));
 }
 
 /// Whether the steps between shown pictures start when the card has made
