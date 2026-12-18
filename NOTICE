@@ -517,7 +517,10 @@ code came from:
   direct or indirect, of the distant windows' emissive culling, behind
   CLANCY_WINDOW_CULL_BARRIER (crates/clancy-gpu/src/barriers.rs
   Wait::WindowVisibility, after_compute; draw.rs order_compute_output;
-  passes.rs).
+  passes.rs); from commit 441178b18, the check of every dimension of a
+  direct dispatch against D3D12's 65,535 groups, here run in parts where the
+  program's group numbers allow it (crates/clancy-gpu/src/draw.rs dispatch,
+  direct_parts).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 

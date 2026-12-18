@@ -5060,24 +5060,41 @@ impl State {
         if fenced {
             crate::rt::gather_fence(list);
         }
+        let over = [x, y, z].iter().any(|&n| n > crate::indirect::PART);
         match group_base(p) {
-            Some((param, dword)) if x > crate::indirect::PART => {
-                // More than the host runs in one dimension: in parts.
+            Some((param, dword)) if over => {
+                // More than the host runs in a dimension (D3D12's 65,535):
+                // in parts, each told the number of its first group in x.
+                // A program with a group base reads no group number but x's
+                // (the translator gives it one only then, and the
+                // replacements that take one read x's alone), so parts in y
+                // and z run the same groups as the whole.
                 // SAFETY: an open list with everything set; the parameter
                 // and dword are the pipeline's.
                 unsafe {
-                    let mut base = 0;
-                    while base < x {
+                    for (base, [px, py, pz]) in direct_parts([x, y, z]) {
                         list.list.SetComputeRoot32BitConstant(param, base, dword);
-                        list.list.Dispatch((x - base).min(crate::indirect::PART), y, z);
-                        base += crate::indirect::PART;
+                        list.list.Dispatch(px, py, pz);
                     }
                     list.list.SetComputeRoot32BitConstant(param, 0, dword);
                 }
                 self.sent.forget(true, param);
             }
-            // SAFETY: an open list with everything set.
-            _ => unsafe { list.list.Dispatch(x, y, z) },
+            _ => {
+                if over {
+                    // Parts would number their groups from 0 again: a
+                    // program without a group base reads more group numbers
+                    // than x's, or takes no base. Sent as asked, said once.
+                    once!(
+                        groups = format_args!("{x}x{y}x{z}"),
+                        pipeline = %p.name,
+                        "dispatch: more than 65,535 groups in a dimension (D3D12's limit) for a program that cannot \
+                         run in parts (no group base), sent as asked"
+                    );
+                }
+                // SAFETY: an open list with everything set.
+                unsafe { list.list.Dispatch(x, y, z) }
+            }
         }
         if fenced {
             crate::rt::gather_fence(list);
@@ -7994,6 +8011,19 @@ impl State {
     }
 }
 
+/// The parts a direct dispatch of `groups` thread groups runs in, each at
+/// most [`crate::indirect::PART`] (D3D12's 65,535) in every dimension: the
+/// number of the part's first group in x, and its groups. Together they run
+/// every group once; x's parts are the innermost, in order.
+fn direct_parts(groups: [u32; 3]) -> impl Iterator<Item = (u32, [u32; 3])> {
+    const PART: u32 = crate::indirect::PART;
+    let cut = |n: u32| (0..n).step_by(PART as usize).map(move |at| (at, (n - at).min(PART)));
+    let [x, y, z] = groups;
+    cut(z).flat_map(move |(_, pz)| {
+        cut(y).flat_map(move |(_, py)| cut(x).map(move |(base, px)| (base, [px, py, pz])))
+    })
+}
+
 /// After a dispatch, direct or indirect, of `pipeline`: the wait of the
 /// layer's own its program's writes need before later work reads them
 /// (`crate::barriers::after_compute`), if any.
@@ -9128,6 +9158,36 @@ mod tests {
         assert!(!needs_blackwell_dof_barrier_for(true, true, BLACKWELL_DOF_RESOLVE_HASH));
         assert!(!needs_blackwell_dof_barrier_for(false, false, BLACKWELL_DOF_RESOLVE_HASH));
         assert!(!needs_blackwell_dof_barrier_for(true, false, "0000000000000000"));
+    }
+
+    #[test]
+    fn direct_dispatches_run_in_parts_within_the_group_limit() {
+        const MAX: u32 = 65_535;
+        assert_eq!(crate::indirect::PART, MAX, "the limit is D3D12's");
+        let parts = |g: [u32; 3]| direct_parts(g).collect::<Vec<_>>();
+        // Within the limit: one part, as asked.
+        assert_eq!(parts([MAX, MAX, MAX]), [(0, [MAX, MAX, MAX])]);
+        assert_eq!(parts([1, 1, 1]), [(0, [1, 1, 1])]);
+        // x past it: the parts in order, each told its first group, as before.
+        assert_eq!(parts([131_072, 2, 3]), [(0, [MAX, 2, 3]), (MAX, [MAX, 2, 3]), (2 * MAX, [2, 2, 3])]);
+        // y and z past it: parts of the same x groups, numbered from 0.
+        assert_eq!(parts([4, MAX + 1, 1]), [(0, [4, MAX, 1]), (0, [4, 1, 1])]);
+        assert_eq!(parts([4, 1, 2 * MAX + 5]), [(0, [4, 1, MAX]), (0, [4, 1, MAX]), (0, [4, 1, 5])]);
+        // Nothing to run: no part.
+        assert!(parts([0, 7, 7]).is_empty());
+        // Every group once, every part within the limit, every x base the
+        // sum of the x groups before it in its row.
+        for g in [[200_000, 70_000, 3], [MAX + 1, MAX + 1, MAX + 1], [u32::MAX, 1, 1], [3, 1, 140_000]] {
+            let mut all = 0u128;
+            let mut next_x = 0;
+            for (base, p) in direct_parts(g) {
+                assert!(p.iter().all(|&n| (1..=MAX).contains(&n)), "{g:?}: {p:?}");
+                assert_eq!(base, next_x, "{g:?}");
+                next_x = if base + p[0] == g[0] { 0 } else { base + p[0] };
+                all += p.iter().map(|&n| u128::from(n)).product::<u128>();
+            }
+            assert_eq!(all, g.iter().map(|&n| u128::from(n)).product::<u128>(), "{g:?}");
+        }
     }
 }
 
