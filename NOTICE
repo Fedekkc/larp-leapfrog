@@ -512,6 +512,11 @@ code came from:
   let go after a sweep stale, behind CLANCY_RT_TRIM_LIVE
   (crates/clancy-gpu/src/rt.rs take_stale, let_go_stale_table; host.rs
   sweep).
+- larp (https://git.larpcity.xyz/larpcity/larp, main, GPL-3.0-or-later), in
+  1.9.9: from commit 3bd1b4b39, a full streamed pool that takes what it asks
+  counted as calm, so the streaming pressure comes back down, behind
+  CLANCY_STREAM_FULL_POOL_CALM (crates/clancy-gpu/src/cardmem.rs Pressure::step,
+  pressure_tick).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
