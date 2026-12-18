@@ -10,7 +10,7 @@ impl App {
         self.hero(ui);
         ui.add_space(6.0);
         if let Some(hw) = self.hw.as_ref().filter(|h| h.unsupported) {
-            banner(ui, &fmt(self.t("m_gpu_unsupported"), &[&hw.gpu, &hw.refusal_detail()]), true);
+            banner(ui, &fmt(self.t(hw.unsupported_key()), &[&hw.gpu, &hw.refusal_detail()]), true);
         }
         self.page_game(ui);
     }

@@ -1133,7 +1133,8 @@ impl App {
         // closing at once with no word.
         if from == 0 && self.hw.as_ref().is_some_and(|h| h.unsupported) {
             let (gpu, detail) = self.hw.as_ref().map_or_else(Default::default, |h| (h.gpu.clone(), h.refusal_detail()));
-            self.say(fmt(self.t("m_gpu_unsupported"), &[&gpu, &detail]), Kind::Error);
+            let key = self.hw.as_ref().map_or("m_gpu_unsupported", |h| h.unsupported_key());
+            self.say(fmt(self.t(key), &[&gpu, &detail]), Kind::Error);
             return;
         }
         if from == 0 {

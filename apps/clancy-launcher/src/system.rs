@@ -35,6 +35,9 @@ pub struct Hardware {
     /// The card lacks what the game's pipelines need (mesh shaders, barycentrics), as
     /// `clancy.exe adapter` says (1.8.7): a GeForce GTX 10 or older, a Radeon RX 5000 or older.
     pub unsupported: bool,
+    /// An NVIDIA GeForce GTX ([`is_nvidia_gtx`], by the card's real name): not supported (the
+    /// owner's decision, 18/12/2026), whatever it reports; [`Self::unsupported`] is set too.
+    pub gtx: bool,
     /// Which of the checks said no, with what the card answered and its driver (1.9.8).
     pub refusal: Refusal,
     /// The layer uses opacity micromaps on this card (1.9), as `clancy.exe adapter` says: ray
@@ -63,6 +66,12 @@ pub struct Refusal {
 }
 
 impl Hardware {
+    /// The text key of the message for an unsupported card: a GTX's own, else the one that names
+    /// what the card lacks ([`Self::refusal_detail`]).
+    pub fn unsupported_key(&self) -> &'static str {
+        if self.gtx { "m_gpu_gtx" } else { "m_gpu_unsupported" }
+    }
+
     /// What the message for a refused card says the card lacks, and its driver: `mesh shader
     /// tier, shader model 6.6 (the card offers 6.5); driver 31.0.101.5186 (11/2025)`. The
     /// technical words stay as they are in every language.
@@ -465,13 +474,22 @@ pub fn hardware(layer: Option<&Layer>) -> Hardware {
         vram_gb = mem as f64 / f64::from(1u32 << 30);
     }
     let spoofed = real_card(&gpu, &listed).map(|real| std::mem::replace(&mut gpu, real));
+    let gtx = is_nvidia_gtx(&gpu);
+    let unsupported = unsupported || gtx;
     let (w, h, hz) = screen();
     let (ram, _) = memory();
     let driver = driver_of(&gpu);
     let cpu = reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").map(|n| n.trim().to_owned()).unwrap_or_default();
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
     let hdr = displays().into_iter().find(|d| d.primary).and_then(|d| windows_hdr(&d.device));
-    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, refusal, omm, spoofed, hdr }
+    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, gtx, refusal, omm, spoofed, hdr }
+}
+
+/// Whether `gpu` (the card's real name) is an NVIDIA GeForce GTX: no DLSS, and Clancy supports
+/// NVIDIA's RTX cards only (18/12/2026).
+pub fn is_nvidia_gtx(gpu: &str) -> bool {
+    let g = gpu.to_ascii_uppercase();
+    (g.contains("NVIDIA") || g.contains("GEFORCE")) && g.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "GTX")
 }
 
 /// Whether the Graphics page offers "Sharper distant textures": on an AMD card with 11 GB
@@ -1186,7 +1204,7 @@ mod tests {
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {
-        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, refusal: Refusal::default(), omm: None, spoofed: None, hdr: None }
+        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, gtx: false, refusal: Refusal::default(), omm: None, spoofed: None, hdr: None }
     }
 
     #[test]
@@ -1290,6 +1308,16 @@ mod tests {
         assert_eq!(days_of(1970, 1, 1), 0);
         assert_eq!(days_of(2000, 3, 1), 11_017);
         assert_eq!(days_of(2026, 12, 10) - days_of(2026, 6, 13), 180);
+    }
+
+    #[test]
+    fn an_nvidia_gtx_is_not_supported_and_an_rtx_or_another_maker_is() {
+        for gtx in ["NVIDIA GeForce GTX 1660 SUPER", "NVIDIA GeForce GTX 1650", "NVIDIA GeForce GTX 1080 Ti", "GeForce GTX 1060 6GB"] {
+            assert!(is_nvidia_gtx(gtx), "{gtx}");
+        }
+        for other in ["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 4090 Laptop GPU", "AMD Radeon RX 6600", "Intel(R) Arc(TM) B580 Graphics", "NVIDIA RTX A2000", "?"] {
+            assert!(!is_nvidia_gtx(other), "{other}");
+        }
     }
 
     #[test]

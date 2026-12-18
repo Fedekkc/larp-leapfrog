@@ -221,8 +221,9 @@ m_fullscreen_hdr = 游戏的 settings.ini 中 HDR 已开启，而这里的窗口
 m_game_cloud = 此文件夹中的 game_scarlett_master.exe 是不在这台电脑上的云文件（OneDrive 或类似服务）。右键点击游戏文件夹 > 始终保留在此设备上，或将游戏复制到云同步以外的文件夹。
 m_game_empty = 此文件夹中的 game_scarlett_master.exe 大小为 {0}：游戏没有完整复制（复制或解压中途中断）。请重新复制游戏文件夹。
 m_game_not_written = 无法写入游戏的设置文件：{0}。游戏会使用原来的文件启动，因此这里的选择不会生效。可能是 Windows 在保护该文件夹（受控文件夹访问或 OneDrive），或文件为只读。请将 Clancy 文件夹移到例如 C:\\Games\\Clancy，或在 Windows 安全中心中允许 Clancy Launcher。
+m_gpu_gtx = 你的显卡（{0}）是 NVIDIA GeForce GTX，Clancy 不支持：NVIDIA 显卡只支持 GeForce RTX（RTX 20 或更新）。GTX 没有 DLSS，游戏也没有在它上面测试或调校。请使用 NVIDIA RTX、AMD Radeon RX 6000 或更新，或 Intel Arc。
 m_gpu_spoofed = 其他程序（通常是 OptiScaler，即 bin\\dxgi.dll）把你的显卡伪装成 {0}。Clancy 使用 Windows 给出的名称：{1}。要停止伪装，请在 OptiScaler.ini 中关闭它（Dxgi = false）。
-m_gpu_unsupported = 你的显卡（{0}）没有报告此游戏所需的功能：{1}。最常见的原因是显卡驱动太旧：请安装 Intel、AMD 或 NVIDIA 的最新驱动，然后重新打开启动器。在有两块显卡的电脑上，请在 Windows 设置 > 系统 > 屏幕 > 图形 中把 clancy.exe 设为较快的那块。如果用最新驱动仍是同样的提示，则这块显卡无法运行此游戏（游戏是为 Xbox Series 制作的）：它需要网格着色器、重心坐标和着色器模型 6.6（DirectX 12 Ultimate），NVIDIA GeForce GTX 16、RTX 20 或更新、AMD RX 6000 或更新、以及 Intel Arc 显卡在使用最新驱动时都具备。
+m_gpu_unsupported = 你的显卡（{0}）没有报告此游戏所需的功能：{1}。最常见的原因是显卡驱动太旧：请安装 Intel、AMD 或 NVIDIA 的最新驱动，然后重新打开启动器。在有两块显卡的电脑上，请在 Windows 设置 > 系统 > 屏幕 > 图形 中把 clancy.exe 设为较快的那块。如果用最新驱动仍是同样的提示，则这块显卡无法运行此游戏（游戏是为 Xbox Series 制作的）：它需要网格着色器、重心坐标和着色器模型 6.6（DirectX 12 Ultimate），NVIDIA GeForce RTX 20 或更新、AMD RX 6000 或更新、以及 Intel Arc 显卡在使用最新驱动时都具备。
 m_import_ask = 要导入以下位置的存档吗：\n\n{0}\n（{1} 个存档文件，最新的来自 {2}）\n\n这里现有的存档会先复制到 backups 文件夹，之后可以通过“导入”恢复。
 m_import_done = 存档已导入。照常启动游戏并读取你的进度。
 m_import_failed = 无法导入存档（{0}）。你的存档备份在 {1}。
