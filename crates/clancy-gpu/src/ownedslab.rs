@@ -91,6 +91,14 @@ static COUNTS: Counts = Counts {
     kept: AtomicU64::new(0),
 };
 
+/// [fork 2.8.0] The owned copies' heaps (the slabs, and the reuse's heaps with
+/// `CLANCY_SLAB_REUSE`): bytes of copies alive in them and the heaps' bytes kept, for the session
+/// probe's `mem28` part (`crate::forkmem`). The heap being placed in is counted in `kept` once
+/// its turn is over (the debug line adds it), so `kept` can read one heap short.
+pub(crate) fn fork_counts() -> (u64, u64) {
+    (COUNTS.live.load(Relaxed), COUNTS.kept.load(Relaxed))
+}
+
 /// A heap's share of `Counts::kept`, given back when the last copy in it
 /// and the heap's turn as the one placed in are over.
 struct Book {
@@ -262,14 +270,15 @@ fn make() -> Option<ID3D12Heap> {
 }
 
 /// `CLANCY_SLAB_REUSE=1`: copies placed in ranges freed by others
-/// ([`reuse_buffer`]), with `CLANCY_COPY_SLAB` on. Off by default.
+/// ([`reuse_buffer`]), with `CLANCY_COPY_SLAB` on. Off by default upstream.
+///
+/// [fork] On by default on AMD cards under 10 GB (`crate::cardmem::fork_small_amd_switch`),
+/// where the hold of 58d6dbf (`CLANCY_RETIRE_HOLD_HEAPS`, on on AMD) is on too: the copies' pool
+/// grew 672 to 979 MB at 1440p with its live bytes flat (docs/ETAPA1.md). `0` turns it off. A
+/// copy made before the card is known is placed as before: the reuse's heaps are apart.
 pub(crate) fn reuse_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = clancy_core::switch::on("CLANCY_SLAB_REUSE");
-        tracing::info!(on, "perf: owned host copies placed in ranges freed by others (CLANCY_SLAB_REUSE)");
-        on
-    })
+    crate::cardmem::fork_small_amd_switch("CLANCY_SLAB_REUSE", &ON)
 }
 
 /// The ranges of one heap of [`reuse_buffer`]: those never placed (from

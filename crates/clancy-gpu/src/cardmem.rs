@@ -282,9 +282,12 @@ fn spare_bytes(figures: Option<Figures>, kept: u64, block: u64) -> u64 {
 /// their quiet sweeps; again at most once every [`SPILL_COOLDOWN`] looks
 /// while it lasts. Past the budget Windows moves the card's memory to the
 /// PC's, a slow frame each time. Read once.
+///
+/// [fork] On by default on AMD cards under 10 GB ([`fork_small_amd_switch`]); upstream's pool of
+/// three fifths (`CLANCY_STREAM_AUTO_FIFTHS`, ~4000 MB on 8 GB) stays off: the pool stays 3000 MB.
 fn spill_guard_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| clancy_core::switch::on("CLANCY_SPILL_GUARD"))
+    fork_small_amd_switch("CLANCY_SPILL_GUARD", &ON)
 }
 
 /// The cards the spill guard watches, by dedicated memory.
@@ -723,6 +726,39 @@ pub(crate) fn small_card_switch(name: &'static str, cell: &std::sync::OnceLock<b
     };
     *cell.get_or_init(|| {
         tracing::info!(on, small_card = small_card(), "{name}");
+        on
+    })
+}
+
+/// [fork] A switch of upstream's that is off by default and that larp-leapfrog turns on for an
+/// AMD card under 10 GB ([`small_card`] and `host_is_amd_now`), off on the others: `1`/`on`
+/// or `0`/`off` say it for every card. Settled once the card is known (`false` before, not
+/// kept). For `CLANCY_SLAB_REUSE` and `CLANCY_SPILL_GUARD` (docs/ETAPA1.md).
+pub(crate) fn fork_small_amd_switch(name: &'static str, cell: &std::sync::OnceLock<bool>) -> bool {
+    if let Some(&on) = cell.get() {
+        return on;
+    }
+    let asked = std::env::var(name).ok().map(|v| v.trim().to_ascii_lowercase());
+    let on = match asked.as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => {
+            if crate::host::host_if_initialized().is_none() {
+                return false;
+            }
+            match small_card() {
+                Some(small) => small && clancy_shader::emit::host_is_amd_now(),
+                None => return false,
+            }
+        }
+    };
+    *cell.get_or_init(|| {
+        tracing::info!(
+            on,
+            small_card = small_card(),
+            amd = clancy_shader::emit::host_is_amd_now(),
+            "fork: {name} (on by default on AMD cards under 10 GB from larp-leapfrog 2.8.0)"
+        );
         on
     })
 }

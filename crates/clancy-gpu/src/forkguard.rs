@@ -285,6 +285,27 @@ impl Ctl {
 
 /// The pressure's floor and whether the caches go, as the last look left them (read by
 /// `crate::cardmem`, `crate::mips`, `crate::heaps`).
+/// [fork 2.8.0] VidMM's demoted bytes of the process as last read ([`demoted_recent`]; `u64::MAX`:
+/// not known) and when (`crate::host::now_ms`; 0: never).
+static DEMOTED_SEEN: AtomicU64 = AtomicU64::new(u64::MAX);
+static DEMOTED_AT: AtomicU64 = AtomicU64::new(0);
+/// How often [`demoted_recent`] asks VidMM again.
+const DEMOTED_EVERY_MS: u64 = 1000;
+
+/// [fork 2.8.0] VidMM's demoted bytes of the process (the local group's `Demoted[]` summed),
+/// read again at most once a second whoever asks (one `D3DKMTQueryStatistics`): for the elastic
+/// budget's check of the asked bytes (`crate::pager`), every frame. `None`: not known.
+pub(crate) fn demoted_recent() -> Option<u64> {
+    let now = crate::host::now_ms().max(1);
+    let at = DEMOTED_AT.load(Relaxed);
+    if (at == 0 || now >= at + DEMOTED_EVERY_MS) && DEMOTED_AT.compare_exchange(at, now, Relaxed, Relaxed).is_ok() {
+        let d = crate::forkh1::vidmm::local_now().map_or(u64::MAX, |g| g.demoted);
+        DEMOTED_SEEN.store(d, Relaxed);
+    }
+    let d = DEMOTED_SEEN.load(Relaxed);
+    (d != u64::MAX).then_some(d)
+}
+
 static FLOOR: AtomicU32 = AtomicU32::new(0);
 static CACHES: AtomicBool = AtomicBool::new(false);
 /// What the levers gave back, since the start: kept mips dropped, card heaps let go, bytes the

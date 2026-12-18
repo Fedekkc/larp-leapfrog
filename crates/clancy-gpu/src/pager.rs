@@ -1130,7 +1130,13 @@ fn pause_ceiling_for(used: u64, own: u64, room: Option<u64>, past_room: bool) ->
 /// lowered one, or the elastic one where that has risen past it
 /// ([`ELASTIC_NOW`]). A loan is repaid down to it, never under it.
 fn rest_budget() -> u64 {
-    LOWERED.load(Relaxed).max(ELASTIC_NOW.load(Relaxed))
+    // [fork] The governor's and the budget guard's caps (`lowered_now`) hold it under them, the
+    // elastic rise included: before 1.9.9 the rest was `lowered_now` itself.
+    guard_lowered(
+        LOWERED.load(Relaxed).max(ELASTIC_NOW.load(Relaxed)),
+        FORK_POOL.load(Relaxed) & !0xFFFF,
+        GUARD_POOL.load(Relaxed) & !0xFFFF,
+    )
 }
 
 /// The budget once the streaming pause is over, with `used` in use: down
@@ -2088,7 +2094,59 @@ pub(crate) fn elastic_room(used: u64, budget: u64, card: u64, room: u64, target:
         return None;
     }
     let most = ELASTIC_MOST.load(Relaxed);
-    Some((elastic_grows(budget, most, card, room, target), elastic_roof(budget, most, used, card, room, target)))
+    // [fork] Held by the asked bytes ([`fork_elastic_asked_ok`]): no rise, so a refusal at the
+    // budget is a shortage again.
+    let grows = elastic_grows(budget, most, card, room, target) && fork_elastic_asked_ok();
+    Some((grows, elastic_roof(budget, most, used, card, room, target)))
+}
+
+/// [fork 2.8.0] The room under the system's budget the elastic budget leaves: it rises only
+/// while what the process asks of the card's memory (in use plus VidMM's demoted) stays this far
+/// under the budget.
+const FORK_ELASTIC_MARGIN: u64 = 300 << 20;
+/// [fork] Steps of the elastic budget held by [`fork_elastic_asked_ok`] since the start.
+static FORK_ELASTIC_HELD: AtomicU64 = AtomicU64::new(0);
+
+/// [fork] `CLANCY_FORK_ELASTIC_ASKED` (on unless `0`/`off`): the elastic budget rises only while
+/// the asked bytes plus [`FORK_ELASTIC_MARGIN`] stay under the system's budget. Why: past the
+/// budget VidMM demotes the process's memory to the PC's and does not bring it back while the
+/// asked bytes stay over it (1440p log: 800 -> 1305 MB demoted, 23.8 -> 11 fps); upstream's rise
+/// looks at the use against the layer's target only, and the use does not count what VidMM moved.
+fn fork_elastic_asked_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = crate::perf_flags::flag_on(std::env::var_os("CLANCY_FORK_ELASTIC_ASKED").as_deref());
+        tracing::info!(
+            on,
+            margin_mb = FORK_ELASTIC_MARGIN >> 20,
+            "fork: the elastic stream budget rises only while the card's memory asked (in use + VidMM demoted) \
+             stays the margin under the budget (CLANCY_FORK_ELASTIC_ASKED)"
+        );
+        on
+    })
+}
+
+/// [fork] Whether the asked bytes (`used` plus `demoted`) leave [`FORK_ELASTIC_MARGIN`] under the
+/// system's `budget` (0: not known, nothing held).
+pub(crate) fn fork_elastic_may_rise(used: u64, demoted: u64, budget: u64) -> bool {
+    budget == 0 || used.saturating_add(demoted).saturating_add(FORK_ELASTIC_MARGIN) < budget
+}
+
+/// [fork] [`fork_elastic_may_rise`] now, with the card's figures and VidMM's demoted bytes
+/// (`crate::forkguard::demoted_recent`, the use alone where VidMM's counter is not known).
+fn fork_elastic_asked_ok() -> bool {
+    if !fork_elastic_asked_on() {
+        return true;
+    }
+    let Some(f) = crate::cardmem::figures() else { return true };
+    fork_elastic_may_rise(f.used, crate::forkguard::demoted_recent().unwrap_or(0), f.budget)
+}
+
+/// [fork] For the session probe: the elastic budget now (0: not elastic) and the steps held by
+/// the asked bytes since the start.
+pub(crate) fn fork_elastic_state() -> (u64, u64) {
+    let now = if ELASTIC_BASE.load(Relaxed) == 0 { 0 } else { ELASTIC_NOW.load(Relaxed).max(ELASTIC_BASE.load(Relaxed)) };
+    (now, FORK_ELASTIC_HELD.load(Relaxed))
 }
 
 /// The elastic budget's next value: `budget` now, `base` and `most` its
@@ -2154,7 +2212,12 @@ fn elastic_step(total: u64, card: u64, room: u64, target: u64) -> Option<u64> {
             most >> 20
         );
     }
-    let next = elastic_next(now, base, most, used, refused, calm, card, room, target);
+    let mut next = elastic_next(now, base, most, used, refused, calm, card, room, target);
+    // [fork] A rise only with the asked bytes under the budget less the margin.
+    if next > now && !fork_elastic_asked_ok() {
+        FORK_ELASTIC_HELD.fetch_add(1, Relaxed);
+        next = now;
+    }
     if next == now {
         return None;
     }
@@ -2590,6 +2653,16 @@ mod tests {
         assert!(super::starves_for_commit(true, true));
         assert!(!super::starves_for_commit(true, false), "in the pause, or with the pause unknown");
         assert!(!super::starves_for_commit(false, true), "refused for room in the arena: as before");
+    }
+
+    #[test]
+    fn the_elastic_budget_rises_only_with_the_asked_bytes_the_margin_under_the_budget() {
+        const MB: u64 = 1 << 20;
+        assert!(fork_elastic_may_rise(6000 * MB, 0, 7071 * MB));
+        assert!(fork_elastic_may_rise(6000 * MB, 700 * MB, 7071 * MB), "6700 + 300 < 7071");
+        assert!(!fork_elastic_may_rise(6000 * MB, 800 * MB, 7071 * MB), "6800 + 300 >= 7071");
+        assert!(!fork_elastic_may_rise(6800 * MB, 0, 7071 * MB));
+        assert!(fork_elastic_may_rise(9000 * MB, 0, 0), "no budget known: nothing held");
     }
 
     #[test]
