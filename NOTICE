@@ -512,6 +512,14 @@ code came from:
   let go after a sweep stale, behind CLANCY_RT_TRIM_LIVE
   (crates/clancy-gpu/src/rt.rs take_stale, let_go_stale_table; host.rs
   sweep).
+- larp (https://git.larpcity.xyz/larpcity/larp, main, GPL-3.0-or-later), in
+  1.9.9: from commit 1867825f9, the staging slots a thread that ends never
+  used given back, its set ended with it, and the sweep's registry of
+  threads rid of those that ended, behind CLANCY_STAGED_EXIT_RETURN
+  (crates/clancy-gpu/src/descriptor/stage.rs Mine, live_mines, sweep); from
+  commit 97678cb3c, the DirectStorage workers at normal priority, as a
+  choice of CLANCY_DSTORAGE_PRIORITY (crates/clancy-hle/src/modules/
+  dstorage.rs worker_priority, work).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
