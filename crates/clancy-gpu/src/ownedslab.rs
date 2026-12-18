@@ -270,15 +270,31 @@ fn make() -> Option<ID3D12Heap> {
 }
 
 /// `CLANCY_SLAB_REUSE=1`: copies placed in ranges freed by others
-/// ([`reuse_buffer`]), with `CLANCY_COPY_SLAB` on. Off by default upstream.
+/// ([`reuse_buffer`]), with `CLANCY_COPY_SLAB` on. Off by default, as upstream.
 ///
-/// [fork] On by default on AMD cards under 10 GB (`crate::cardmem::fork_small_amd_switch`),
-/// where the hold of 58d6dbf (`CLANCY_RETIRE_HOLD_HEAPS`, on on AMD) is on too: the copies' pool
-/// grew 672 to 979 MB at 1440p with its live bytes flat (docs/ETAPA1.md). `0` turns it off. A
-/// copy made before the card is known is placed as before: the reuse's heaps are apart.
+/// [fork 2.8.1] 2.8.0 turned it on by default on AMD cards under 10 GB; the first session of
+/// 2.8.0 on an RX 6600 ended in a device removal with a page fault (DEVICE_HUNG) ten minutes
+/// into the world, the reuse on from its start, and the copies' pool no smaller for it (636 to
+/// 732 MB). The fault was not placed (DRED named nothing; `crate::forkvamap`), and of 2.8.0's
+/// defaults this is the only one that changes when card memory the lists name is let go or
+/// placed again: off by default again until a session with it shows no removal. `1` turns it on.
 pub(crate) fn reuse_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    crate::cardmem::fork_small_amd_switch("CLANCY_SLAB_REUSE", &ON)
+    *ON.get_or_init(|| {
+        let on = reuse_asked(std::env::var("CLANCY_SLAB_REUSE").ok().as_deref());
+        tracing::info!(
+            on,
+            "perf: owned host copies placed in ranges freed by others (CLANCY_SLAB_REUSE; off by default again from \
+             larp-leapfrog 2.8.1)"
+        );
+        on
+    })
+}
+
+/// [fork 2.8.1] Whether `CLANCY_SLAB_REUSE`'s value asks for the reuse: only an on word, on every
+/// card (unset, or anything else: off).
+fn reuse_asked(value: Option<&str>) -> bool {
+    matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("1" | "on" | "true" | "yes"))
 }
 
 /// The ranges of one heap of [`reuse_buffer`]: those never placed (from
@@ -348,6 +364,44 @@ impl Ranges {
         } else {
             self.free.insert(at, len);
         }
+    }
+}
+
+impl Ranges {
+    /// [fork 2.8.1] What byte `at` of the heap is now, for a removal report: never placed,
+    /// freed and cleared, or held (by a live copy, or freed and waiting for its lists and clear).
+    fn fork_state(&self, at: u64) -> &'static str {
+        if at >= self.fresh {
+            return "never placed";
+        }
+        match self.free.range(..=at).next_back() {
+            Some((&start, &len)) if at < start + len => "freed and cleared (free to place)",
+            _ => "held (a live copy, or freed and waiting for its lists and its clear)",
+        }
+    }
+}
+
+/// [fork 2.8.1] For device-removed reports: the heap of host copies placed again
+/// (`CLANCY_SLAB_REUSE`) whose range holds `va`, and what that byte is.
+pub(crate) fn fork_near(va: u64) -> String {
+    let Ok(reuse) = REUSE.try_lock() else {
+        return "; heaps of host copies placed again: busy".into();
+    };
+    for h in &reuse.heaps {
+        // SAFETY: a plain query on a live buffer.
+        let base = unsafe { h.heap.whole.GetGPUVirtualAddress() };
+        if va >= base && va - base < HEAP {
+            return format!(
+                "; inside a heap of host copies placed again {base:#x}+{HEAP:#x} at offset {:#x}: {}",
+                va - base,
+                h.ranges.fork_state(va - base)
+            );
+        }
+    }
+    if reuse.heaps.is_empty() {
+        String::new()
+    } else {
+        format!("; in no heap of host copies placed again ({} of them)", reuse.heaps.len())
     }
 }
 
@@ -475,6 +529,11 @@ impl Drop for Cleared {
         }
         if !gone.is_empty() {
             tracing::debug!(heaps = gone.len(), "host copies: an empty heap of ranges placed again let go");
+        }
+        for h in &gone {
+            // SAFETY: a plain query on a live buffer.
+            let va = unsafe { h.heap.whole.GetGPUVirtualAddress() };
+            crate::forkvamap::note(va, HEAP, "a heap of host copies placed again (CLANCY_SLAB_REUSE), let go");
         }
         // The heaps let go here, with the lock let go: their release may wait in the driver.
         drop(gone);
@@ -819,6 +878,26 @@ mod tests {
         let mut full = Ranges::new(2 * ALIGN);
         full.take(0, 2 * ALIGN);
         assert_eq!(full.find(ALIGN), None);
+    }
+
+    #[test]
+    fn the_reuse_is_off_unless_asked() {
+        assert!(!reuse_asked(None), "off by default on every card from 2.8.1");
+        assert!(!reuse_asked(Some("0")));
+        assert!(!reuse_asked(Some("off")));
+        assert!(!reuse_asked(Some("")));
+        assert!(reuse_asked(Some("1")));
+        assert!(reuse_asked(Some(" ON ")));
+    }
+
+    #[test]
+    fn a_byte_of_a_heap_placed_again_is_told_by_its_range() {
+        let mut r = Ranges::new(HEAP);
+        r.take(0, 4 * ALIGN);
+        r.give(0, ALIGN);
+        assert_eq!(r.fork_state(10), "freed and cleared (free to place)");
+        assert!(r.fork_state(ALIGN + 1).starts_with("held"));
+        assert_eq!(r.fork_state(4 * ALIGN), "never placed");
     }
 
     fn reuse() -> Reuse<u32> {

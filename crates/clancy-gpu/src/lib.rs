@@ -171,6 +171,8 @@ mod forkguard;
 mod forkpurge;
 /// [fork 2.8.0] Etapa 1's telemetry: where the card's memory sits, in the session probe's line (`mem28:`), and the card's use around the upscaler, XeSS frame generation and ray tracing's first programs.
 mod forkmem;
+/// [fork 2.8.1] Card address ranges let go lately, for device-removed reports.
+mod forkvamap;
 pub mod resource;
 pub mod root;
 pub mod rootsize;

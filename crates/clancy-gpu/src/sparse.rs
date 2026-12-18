@@ -114,6 +114,80 @@ impl Class {
     }
 }
 
+impl Class {
+    /// [fork 2.8.1] What a chunk of the class mapped to NULL is called in a removal report.
+    const fn fork_unmapped(self) -> &'static str {
+        match self {
+            Class::Positions => "a chunk of ray tracing's positions' pool mapped to NULL",
+            Class::Structures => "a chunk of ray tracing's structure memory mapped to NULL",
+            Class::Geometry => "a chunk of streamed geometry's buffer mapped to NULL",
+        }
+    }
+
+    /// [fork 2.8.1] What an ended reserved buffer of the class is called in a removal report.
+    const fn fork_ended(self) -> &'static str {
+        match self {
+            Class::Positions => "ray tracing's positions' pool, ended",
+            Class::Structures => "a reserved buffer of ray tracing's structures, ended",
+            Class::Geometry => "a reserved buffer of streamed geometry, ended",
+        }
+    }
+
+    const fn fork_name(self) -> &'static str {
+        match self {
+            Class::Positions => "ray tracing's positions' pool",
+            Class::Structures => "ray tracing's structure memory",
+            Class::Geometry => "streamed geometry's buffer",
+        }
+    }
+}
+
+/// [fork 2.8.1] A reserved buffer's card address.
+fn fork_va(resource: &ID3D12Resource) -> u64 {
+    // SAFETY: a plain query on a live buffer.
+    unsafe { resource.GetGPUVirtualAddress() }
+}
+
+/// [fork 2.8.1] What a chunk is, for [`fork_near`]: mapped with users, mapped and idle for
+/// `idle_ms`, taken and not mapped yet, or with no memory.
+fn fork_chunk_state(chunk: Option<(bool, u32, Option<u64>)>, now_us: u64) -> String {
+    match chunk {
+        None => "with no memory (mapped to NULL or never mapped)".into(),
+        Some((false, users, _)) => format!("taken, its mapping not sent yet ({users} users)"),
+        Some((true, users, None)) => format!("mapped, {users} users"),
+        Some((true, users, Some(at))) => {
+            format!("mapped, {users} users, idle {:.1} ms", now_us.saturating_sub(at) as f64 / 1000.0)
+        }
+    }
+}
+
+/// [fork 2.8.1] For device-removed reports: the reserved buffer alive whose address range holds
+/// `va`, and its chunk's state there (`crate::forkvamap` for those let go).
+pub(crate) fn fork_near(va: u64) -> String {
+    let Ok(r) = SPARSE.try_lock() else {
+        return "; reserved buffers: busy".into();
+    };
+    let now = crate::host::now_us();
+    for e in r.buffers.values() {
+        let base = fork_va(&e.resource);
+        if va < base || va - base >= e.width {
+            continue;
+        }
+        let c = ((va - base) / e.chunk) as u32;
+        let chunk = e.chunks.get(&c).map(|k| (k.mapped, k.users, k.idle_at));
+        return format!(
+            "; inside {} {base:#x}+{:#x}{} at offset {:#x}: chunk {c} of {:#x} bytes {}",
+            e.class.fork_name(),
+            e.width,
+            if e.dead { " (ended, its chunks to be mapped to NULL)" } else { "" },
+            va - base,
+            e.chunk,
+            fork_chunk_state(chunk, now)
+        );
+    }
+    format!("; in no reserved buffer alive ({} of them)", r.buffers.len())
+}
+
 /// A reserved buffer, mapped where it is used. Its memory is let go when the last holder drops
 /// it: the owner and every [`Span`] of it.
 pub(crate) struct Sparse {
@@ -441,6 +515,7 @@ impl Drop for Sparse {
         };
         // (a submission running now may have used it)
         if let Some(resource) = ended {
+            crate::forkvamap::note(fork_va(&resource), self.width, self.class.fork_ended());
             crate::host::retire(resource);
         }
     }
@@ -512,6 +587,8 @@ pub(crate) fn send(host: &crate::host::Host) {
     let mut geometry_any = false;
     let mut back: Vec<crate::heaps::Tiles> = Vec::new();
     let mut ended: Vec<ID3D12Resource> = Vec::new();
+    // [fork 2.8.1] The address ranges mapped to NULL or ended here (`crate::forkvamap`).
+    let mut gone: Vec<(u64, u64, &'static str)> = Vec::new();
     {
         let mut r = registry();
         let Registry { buffers, to_map, idle, dead, .. } = &mut *r;
@@ -547,6 +624,7 @@ pub(crate) fn send(host: &crate::host::Host) {
             geometry |= e.class == Class::Geometry;
             geometry_any |= e.class == Class::Geometry;
             let tiles = (e.chunk / TILE) as u32;
+            gone.push((fork_va(&e.resource) + u64::from(c) * e.chunk, e.chunk, e.class.fork_unmapped()));
             unmaps.push(Op { resource: e.resource.clone(), tile: c * tiles, tiles, heap: None });
             back.push(k.tiles);
             let class = e.class as usize;
@@ -567,6 +645,7 @@ pub(crate) fn send(host: &crate::host::Host) {
             }
             RESERVED[class].fetch_sub(e.width, Ordering::Relaxed);
             BUFFERS[class].fetch_sub(1, Ordering::Relaxed);
+            gone.push((fork_va(&e.resource), e.width, e.class.fork_ended()));
             ended.push(e.resource);
         }
         PENDING.store(!to_map.is_empty() || !idle.is_empty() || !dead.is_empty(), Ordering::Release);
@@ -588,6 +667,9 @@ pub(crate) fn send(host: &crate::host::Host) {
     }
     if geometry {
         host.geometry_tiles_sent();
+    }
+    for (start, bytes, what) in gone {
+        crate::forkvamap::note(start, bytes, what);
     }
     // The buffers before their pieces: no buffer left maps a piece given back.
     if !back.is_empty() || !ended.is_empty() {
@@ -672,6 +754,19 @@ pub(crate) fn counts(class: Class) -> Counts {
         refused: get(&REFUSED),
         maps: MAPS[i].swap(0, Ordering::Relaxed),
         unmaps: UNMAPS[i].swap(0, Ordering::Relaxed),
+    }
+}
+
+#[cfg(test)]
+mod fork_near_tests {
+    use super::fork_chunk_state;
+
+    #[test]
+    fn a_chunk_is_told_by_its_state() {
+        assert_eq!(fork_chunk_state(None, 0), "with no memory (mapped to NULL or never mapped)");
+        assert_eq!(fork_chunk_state(Some((false, 2, None)), 0), "taken, its mapping not sent yet (2 users)");
+        assert_eq!(fork_chunk_state(Some((true, 1, None)), 0), "mapped, 1 users");
+        assert_eq!(fork_chunk_state(Some((true, 0, Some(1_000))), 1_501_000), "mapped, 0 users, idle 1500.0 ms");
     }
 }
 

@@ -13468,6 +13468,12 @@ impl Host {
                 }
                 text.push_str(&crate::shadow::near(va));
                 text.push_str(&crate::descriptor::host::near_heaps(va));
+                // [fork 2.8.1] The layer's reserved buffers and heaps of copies placed again
+                // alive there, and its ranges let go lately (the fault of 2.8.0 was in none of
+                // the above and DRED named nothing).
+                text.push_str(&crate::sparse::fork_near(va));
+                text.push_str(&crate::ownedslab::fork_near(va));
+                text.push_str(&crate::forkvamap::near(va));
             }
             // The plain output: the extended one (with marker texts) came
             // back without stopped lists on this host.
