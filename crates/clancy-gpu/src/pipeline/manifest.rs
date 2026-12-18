@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 148] = [
+const RUNTIME_ONLY: [&str; 149] = [
     "CLANCY_COPY_ENHANCED_BARRIER",
     "CLANCY_PHOTOS",
     "CLANCY_OPTION_SCRIPT",
@@ -185,6 +185,9 @@ const RUNTIME_ONLY: [&str; 148] = [
     // How long idle host copies and spare heaps are kept on a PC with little
     // memory (`crate::lowram`): what is kept, not how a pipeline is made.
     "CLANCY_LOW_RAM",
+    // How much is kept for speed while Windows' commit headroom is low
+    // (`crate::lowram`): what is kept, not how a pipeline is made.
+    "CLANCY_COMMIT_PRESSURE",
     // How the medium performance panel is drawn (`crate::overlay::perf`): the
     // panel only.
     "CLANCY_PERF_OVERLAY_STYLE",

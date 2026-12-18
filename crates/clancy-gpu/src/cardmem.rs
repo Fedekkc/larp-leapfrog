@@ -242,7 +242,10 @@ fn look() -> (Option<Figures>, u64) {
     drop(l);
     // Heaps given back with the look let go of: the other callers of this frame need not wait.
     if crate::texheap::keep_empty_on() {
-        crate::texheap::keep_empty(spare_bytes(looked.0, crate::texheap::empty_bytes(), crate::texheap::block()));
+        let block = crate::texheap::block();
+        let most = spare_bytes(looked.0, crate::texheap::empty_bytes(), block);
+        // Little Windows commit headroom left: the floor (`crate::lowram::Commit`).
+        crate::texheap::keep_empty(crate::lowram::empty_heaps_under(most, spare_floor(block), crate::lowram::commit()));
     }
     looked
 }
@@ -250,6 +253,14 @@ fn look() -> (Option<Figures>, u64) {
 /// The most bytes of empty heaps the placed textures' pools keep together
 /// (`CLANCY_TEXHEAP_KEEP_EMPTY`), however much room the card has.
 const SPARE_MOST: u64 = 1 << 30;
+
+/// The fewest bytes of empty heaps the placed textures' pools keep together
+/// ([`spare_bytes`]), heaps of `block` bytes: two heaps, the ones emptied
+/// last, for a late read of their textures. Also the ceiling under Windows
+/// commit pressure (`crate::lowram::Commit`).
+fn spare_floor(block: u64) -> u64 {
+    2 * block
+}
 
 /// How many bytes of empty heaps the placed textures' pools keep together
 /// (`crate::texheap::keep_empty`), by the card's room: half of what the use
@@ -259,7 +270,7 @@ const SPARE_MOST: u64 = 1 << 30;
 /// shrink their own allowance; held to half the room, they leave the other
 /// half to the textures to come.
 fn spare_bytes(figures: Option<Figures>, kept: u64, block: u64) -> u64 {
-    let least = 2 * block;
+    let least = spare_floor(block);
     let room = figures.map_or(0, |f| f.target().saturating_sub(f.used.saturating_sub(kept)));
     (room / 2).clamp(least, SPARE_MOST.max(least))
 }

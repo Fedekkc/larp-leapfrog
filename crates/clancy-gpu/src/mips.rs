@@ -1774,7 +1774,10 @@ struct Store {
     going: VecDeque<(u64, u64, u64)>,
     /// The frame of the last look at the card's memory ([`Store::trim`]).
     looked: Option<u64>,
-    /// The kept-side ceiling at that look (zero without a budget).
+    /// The kept-side ceiling at that look (zero without a budget), at the
+    /// Windows commit pressure then (`crate::lowram::kept_mips_under`): a
+    /// rise of the pressure holds the kept side to less from the next frame's
+    /// first keep.
     limit: u64,
 }
 
@@ -1873,11 +1876,11 @@ impl Store {
                 "the system reports no budget for the card's memory: nothing is kept, or up to CLANCY_KEPT_MIPS_MB if set"
                     .into()
             });
-            self.limit = kept_limit(None, kept_cap());
+            self.limit = crate::lowram::kept_mips_under(kept_limit(None, kept_cap()), crate::lowram::commit());
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(Some(f.target()), kept_cap());
+        self.limit = crate::lowram::kept_mips_under(kept_limit(Some(f.target()), kept_cap()), crate::lowram::commit());
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
