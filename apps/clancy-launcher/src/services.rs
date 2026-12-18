@@ -89,10 +89,17 @@ pub fn crash_hint(what: &str) -> &'static str {
 /// back, has them out of order); of two at the same second the one that says where the card
 /// faulted or stopped (one removal can be written twice in the same second, the second time by a
 /// creation that found it, with less to say: #1204, #1207), else the later one.
+///
+/// A panic of the same process up to [`PANIC_LEADS_S`] before the entry chosen is reported in
+/// its place: a thread of the layer that panicked leaves the game going wrong, and what ends it
+/// later (a command list that cannot close, out of memory) only follows from it (#1248). A
+/// panic's message, on the line after its "panicked at ...:", joins its line (#1262).
 fn newest_in(text: &str, build: &str) -> Option<Crash> {
     let lines: Vec<&str> = text.lines().collect();
     let mut end = lines.len();
-    let mut best: Option<(Crash, bool)> = None;
+    let mut best: Option<(Crash, bool, Option<u64>)> = None;
+    // The panics seen: when, process, the entry, whether of `build`.
+    let mut panics: Vec<(Crash, Option<u64>)> = Vec::new();
     for i in (0..lines.len()).rev() {
         if let Some(rest) = lines[i].strip_prefix("unix time ")
             && let Some((n, fields)) = rest.split_once(',')
@@ -104,26 +111,55 @@ fn newest_in(text: &str, build: &str) -> Option<Crash> {
             if !what.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("clancy:")) {
                 continue;
             }
+            let panic = is_panic(&what);
+            if panic
+                && what.ends_with(':')
+                && let Some(message) = entry.iter().skip(1).map(|l| l.trim()).find(|l| !l.is_empty())
+            {
+                what.push(' ');
+                what.push_str(message);
+            }
             // Which read of the game's files failed, where the report says it (1.9.1).
             if let Some(read) = entry.iter().find_map(|l| l.trim().strip_prefix("the read that failed: ")) {
                 what.push_str(&format!(" ({read})"));
             }
-            let built = fields
-                .split(',')
-                .find_map(|f| f.trim().strip_prefix("build "))
-                .map(|b| b.trim().to_owned())
-                .filter(|b| !b.is_empty());
-            let found = Crash { when, what, build: built };
+            let field = |name: &str| {
+                fields.split(',').find_map(|f| f.trim().strip_prefix(name)).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
+            };
+            let process = field("process ").and_then(|p| p.parse::<u64>().ok());
+            let found = Crash { when, what, build: field("build ") };
+            if panic {
+                panics.push((found.clone(), process));
+            }
             let detailed = entry.iter().any(|l| l.contains("page fault") || l.contains("breadcrumbs"));
             // Walking back from the end: a later entry wins a full tie, so only a newer or a more
             // detailed one replaces.
             let key = |c: &Crash, detailed: bool| (c.is_of(build), c.when, detailed);
-            if best.as_ref().is_none_or(|(b, d)| key(&found, detailed) > key(b, *d)) {
-                best = Some((found, detailed));
+            if best.as_ref().is_none_or(|(b, d, _)| key(&found, detailed) > key(b, *d)) {
+                best = Some((found, detailed, process));
             }
         }
     }
-    best.map(|(c, _)| c)
+    let (chosen, _, process) = best?;
+    if is_panic(&chosen.what) || process.is_none() {
+        return Some(chosen);
+    }
+    // The newest panic of the same process in the time before; of two at one second the later
+    // in the file (the first found walking back).
+    let leading = panics
+        .into_iter()
+        .filter(|(p, of)| *of == process && p.build == chosen.build && (0..=PANIC_LEADS_S).contains(&(chosen.when - p.when)))
+        .map(|(p, _)| p)
+        .reduce(|a, b| if b.when > a.when { b } else { a });
+    Some(leading.unwrap_or(chosen))
+}
+
+/// How long before a crash a panic of the same process is taken as its cause ([`newest_in`]).
+const PANIC_LEADS_S: i64 = 60;
+
+/// Whether a crash line is a panic's (`clancy: panic on thread "...": panicked at ...`).
+fn is_panic(what: &str) -> bool {
+    what.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("clancy:")) && what[7..].trim_start().starts_with("panic on thread")
 }
 
 /// `text` percent-encoded as .NET's `Uri.EscapeDataString` does (unreserved characters kept).
@@ -452,6 +488,35 @@ mod tests {
         assert!(named("v1.9.8").is_of("v1.9.8") && named("v1.9.8-amd").is_of("v1.9.8"));
         assert!(!named("v1.9.80").is_of("v1.9.8") && !named("v1.9.7").is_of("v1.9.8"));
         assert!(!Crash { build: None, ..named("") }.is_of("v1.9.8"));
+    }
+
+    #[test]
+    fn a_panic_is_reported_with_its_message_and_before_what_it_led_to() {
+        // #1248: a panic of the land thread, then 32 s later two lists that cannot close.
+        let text = "unix time 1797542290, process 6380, build v1.9.8\n\
+clancy: panic on thread \"clancy-land\": panicked at crates\\clancy-gpu\\src\\draw.rs:1410:23:\n\
+index out of bounds: the len is 192 but the index is 519402896\n\
+\n\
+unix time 1797542322, process 6380, build v1.9.8\n\
+clancy: host GPU failure: a host command list did not close (0x8007000E)\n\
+\n\
+unix time 1797542322, process 6380, build v1.9.8\n\
+clancy: host GPU failure: a host command list did not close (0x8007000E)\n";
+        let c = newest_in(text, "v1.9.8").unwrap();
+        assert_eq!(c.when, 1797542290);
+        assert_eq!(
+            c.what,
+            "clancy: panic on thread \"clancy-land\": panicked at crates\\clancy-gpu\\src\\draw.rs:1410:23: index out of bounds: \
+             the len is 192 but the index is 519402896"
+        );
+        // A panic of another process, or more than a minute before, does not take its place.
+        let other = text.replacen("process 6380", "process 1", 1);
+        assert!(newest_in(&other, "v1.9.8").unwrap().what.contains("did not close"));
+        let earlier = text.replacen("1797542290", "1797542200", 1);
+        assert!(newest_in(&earlier, "v1.9.8").unwrap().what.contains("did not close"));
+        // #1262: the message is on the next line, after a blank one or not.
+        let alone = "unix time 5, process 2, build v1.9.7\nclancy: panic on thread \"main\": panicked at core/src/panicking.rs:225:5:\n\nunsafe precondition(s) violated\n";
+        assert!(newest_in(alone, "v1.9.7").unwrap().what.ends_with(":225:5: unsafe precondition(s) violated"));
     }
 
     #[test]
