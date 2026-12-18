@@ -76,6 +76,44 @@ impl Priority {
     }
 }
 
+/// [fork] D3D12's own default for heaps and resources made as render targets, depth-stencil or
+/// unordered access is the HIGH range, with the size of the heap or resource divided by 10 MB in
+/// the lowest 16 bits (saturating at `0xFFFF`), so larger ones rank higher; everything else is
+/// NORMAL ("Residency", Default priority algorithm:
+/// <https://learn.microsoft.com/windows/win32/direct3d12/residency>). Upstream's tiers set
+/// `Critical` to the bare `HIGH` (`0xA001_0000`) and `Elevated` to `0x9000_0000`: an unordered
+/// access texture or buffer the system would have ranked at `0xA001_xxxx` was put *under* that,
+/// below every default UAV and target, and a large target lost its rank by size. With the
+/// tie-break (`CLANCY_FORK_RESIDENCY_TIEBREAK`, on unless `0`) both tiers are `HIGH | size / 10 MB`,
+/// what D3D12 would have given a UAV, a target or a depth buffer; CPU-visible card memory in the
+/// `Elevated` tier rises with them (it is read by the card every frame). `0`: upstream's values.
+pub(crate) fn fork_tiebreak() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = flag_on(std::env::var_os("CLANCY_FORK_RESIDENCY_TIEBREAK").as_deref());
+        tracing::info!(
+            on,
+            "fork: residency priorities of the high tiers as D3D12's default, HIGH | size/10 MB (CLANCY_FORK_RESIDENCY_TIEBREAK)"
+        );
+        on
+    })
+}
+
+/// [fork] The priority `priority` is set as for an object of `bytes` ([`fork_tiebreak`]): the
+/// two high tiers in D3D12's HIGH range with `bytes / 10 MB` (at most `0xFFFF`) in the lowest 16
+/// bits; `Low` as before.
+pub(crate) const fn raw_for(priority: Priority, bytes: u64, tiebreak: bool) -> D3D12_RESIDENCY_PRIORITY {
+    const TEN_MB: u64 = 10 * 1024 * 1024;
+    match priority {
+        Priority::Critical | Priority::Elevated if tiebreak => {
+            let by_size = bytes / TEN_MB;
+            let by_size = if by_size > 0xFFFF { 0xFFFF } else { by_size as u32 };
+            D3D12_RESIDENCY_PRIORITY(((D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32 & 0xFFFF_0000) | by_size) as i32)
+        }
+        _ => priority.raw(),
+    }
+}
+
 /// Applied residency priority calls by tier (`[Critical, Elevated, Low]`) plus failures.
 static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
@@ -160,7 +198,24 @@ pub(crate) fn set_resource(device: &ID3D12Device, resource: &ID3D12Resource, pri
         return;
     }
     if let Ok(pageable) = resource.cast::<ID3D12Pageable>() {
-        set_pageable(device, &pageable, priority);
+        let bytes = if fork_tiebreak() && priority != Priority::Low { resource_bytes(device, resource) } else { 0 };
+        set_pageable(device, &pageable, priority, bytes);
+    }
+}
+
+/// [fork] A committed resource's bytes for [`raw_for`]: a buffer's width, a texture's size as
+/// the device places it.
+fn resource_bytes(device: &ID3D12Device, resource: &ID3D12Resource) -> u64 {
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_BUFFER;
+    // SAFETY: plain queries on live objects.
+    unsafe {
+        let desc = resource.GetDesc();
+        if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
+            desc.Width
+        } else {
+            let info = device.GetResourceAllocationInfo(0, &[desc]);
+            if info.SizeInBytes == u64::MAX { 0 } else { info.SizeInBytes }
+        }
     }
 }
 
@@ -171,11 +226,13 @@ pub(crate) fn set_heap(device: &ID3D12Device, heap: &ID3D12Heap, priority: Prior
         return;
     }
     if let Ok(pageable) = heap.cast::<ID3D12Pageable>() {
-        set_pageable(device, &pageable, priority);
+        // SAFETY: a plain query on a live heap.
+        let bytes = unsafe { heap.GetDesc().SizeInBytes };
+        set_pageable(device, &pageable, priority, bytes);
     }
 }
 
-fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Priority) {
+fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Priority, bytes: u64) {
     let Ok(device1) = device.cast::<ID3D12Device1>() else {
         if SUPPORTED.swap(false, Ordering::Relaxed) {
             tracing::info!("residency: ID3D12Device1 unavailable; leaving default residency priorities");
@@ -183,7 +240,7 @@ fn set_pageable(device: &ID3D12Device, pageable: &ID3D12Pageable, priority: Prio
         return;
     };
     let objects = [Some(pageable.clone())];
-    let priorities = [priority.raw()];
+    let priorities = [raw_for(priority, bytes, fork_tiebreak())];
     // SAFETY: `objects` and `priorities` are valid 1-element arrays backed by a live pageable.
     let result = unsafe { device1.SetResidencyPriority(1, objects.as_ptr(), priorities.as_ptr()) };
     match result {
@@ -607,5 +664,30 @@ mod tests {
         assert_eq!(after[1] - before[1], 1, "Elevated resource priority should succeed");
         assert_eq!(after[2] - before[2], 1, "Low resource priority should succeed");
         assert_eq!(after[3] - before[3], 0, "no SetResidencyPriority errors expected");
+    }
+}
+
+#[cfg(test)]
+mod fork_tiebreak_tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESIDENCY_PRIORITY_NORMAL;
+
+    const MB: u64 = 1 << 20;
+
+    #[test]
+    fn the_high_tiers_are_d3d12s_default_with_the_size_in_the_low_bits() {
+        let raw = |p, bytes| raw_for(p, bytes, true).0 as u32;
+        // D3D12: HIGH range, size / 10 MB in the lowest 16 bits.
+        assert_eq!(raw(Priority::Critical, 0), 0xA001_0000);
+        assert_eq!(raw(Priority::Critical, 9 * MB), 0xA001_0000);
+        assert_eq!(raw(Priority::Critical, 64 * MB), 0xA001_0006);
+        assert_eq!(raw(Priority::Elevated, 128 * MB), 0xA001_000C);
+        assert_eq!(raw(Priority::Critical, u64::MAX), 0xA001_FFFF, "saturates");
+        // An unordered access buffer is no longer put under a default UAV of D3D12's.
+        assert!(raw(Priority::Elevated, 4 * MB) >= D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32);
+        assert!(raw(Priority::Low, 64 * MB) < D3D12_RESIDENCY_PRIORITY_NORMAL.0 as u32);
+        // Off: upstream's values.
+        assert_eq!(raw_for(Priority::Elevated, 128 * MB, false).0 as u32, 0x9000_0000);
+        assert_eq!(raw_for(Priority::Critical, 128 * MB, false).0 as u32, 0xA001_0000);
     }
 }
