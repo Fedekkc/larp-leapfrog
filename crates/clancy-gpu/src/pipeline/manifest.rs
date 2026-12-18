@@ -938,6 +938,24 @@ pub(super) fn affects_blobs(key: &OsStr) -> bool {
         && !RUNTIME_ONLY.contains(&key.as_str())
         && !PLACES.contains(&key.as_str())
         && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+        && !fork_runtime_only(&key)
+}
+
+/// [fork 2.8.0] larp-leapfrog's switches (`CLANCY_FORK_*`, read from `bin\clancy-fork.env` by
+/// `clancy.exe` at its start) reach no pipeline's description, but for the shader ones (the
+/// translation's `CLANCY_FORK_SHADER_*` and the replacements' `CLANCY_FORK_REPLACE*`): each change
+/// of the launcher's Leapfrog page threw the warm manifest away.
+fn fork_runtime_only(key: &str) -> bool {
+    key.starts_with("CLANCY_FORK_") && !key.starts_with("CLANCY_FORK_SHADER_") && !key.starts_with("CLANCY_FORK_REPLACE")
+}
+
+#[test]
+fn the_forks_switches_keep_the_warm_manifest_but_the_shader_ones() {
+    assert!(!affects_blobs(OsStr::new("CLANCY_FORK_TILES_PRIO")));
+    assert!(!affects_blobs(OsStr::new("clancy_fork_session_probe")));
+    assert!(affects_blobs(OsStr::new("CLANCY_FORK_SHADER_OPT")));
+    assert!(affects_blobs(OsStr::new("CLANCY_FORK_REPLACE")));
+    assert!(affects_blobs(OsStr::new("CLANCY_FORK_REPLACE_DIR")));
 }
 
 /// Those of `vars` that [`affects_blobs`], sorted by name and value.
