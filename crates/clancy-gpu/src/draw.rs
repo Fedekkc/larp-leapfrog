@@ -5087,6 +5087,7 @@ impl State {
         {
             crate::barriers::wait(list, crate::barriers::Wait::BlackwellDofAfter);
         }
+        order_compute_output(list, p);
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
@@ -7975,6 +7976,9 @@ impl State {
         if fenced {
             crate::rt::gather_fence(list);
         }
+        if kind == DISPATCH {
+            order_compute_output(list, p);
+        }
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
@@ -7988,6 +7992,19 @@ impl State {
         }
         true
     }
+}
+
+/// After a dispatch, direct or indirect, of `pipeline`: the wait of the
+/// layer's own its program's writes need before later work reads them
+/// (`crate::barriers::after_compute`), if any.
+fn order_compute_output(list: &HostList, pipeline: &HostPipeline) {
+    let hash = pipeline.stages.first().map(|s| s.shader.hash.as_str());
+    let Some(wait) = hash.and_then(crate::barriers::after_compute) else {
+        return;
+    };
+    crate::barriers::wait(list, wait);
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| tracing::info!("distant windows: a global barrier after their culling dispatch"));
 }
 
 /// The thread groups that hold `threads` threads in each dimension of a

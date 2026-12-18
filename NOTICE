@@ -512,6 +512,12 @@ code came from:
   let go after a sweep stale, behind CLANCY_RT_TRIM_LIVE
   (crates/clancy-gpu/src/rt.rs take_stale, let_go_stale_table; host.rs
   sweep).
+- larp (https://git.larpcity.xyz/larpcity/larp, main, GPL-3.0-or-later), in
+  1.9.9: from commit e06dad522, the global barrier after each dispatch,
+  direct or indirect, of the distant windows' emissive culling, behind
+  CLANCY_WINDOW_CULL_BARRIER (crates/clancy-gpu/src/barriers.rs
+  Wait::WindowVisibility, after_compute; draw.rs order_compute_output;
+  passes.rs).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
