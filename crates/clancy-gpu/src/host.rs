@@ -8612,7 +8612,18 @@ fn lander() {
         };
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Land);
         for (at, lists, order) in landed {
-            crate::list::recycle(lists, &order);
+            // A panic here ended this thread, and the game went on with no list given back until
+            // the command memory ran out half a minute later, which the report then named
+            // (#1248). The panic is written to the crash log by the hook already: the run ends
+            // now, after it.
+            let recycled =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::list::recycle(lists, &order)));
+            if recycled.is_err() {
+                fail(format_args!(
+                    "the thread that gives landed command lists back for reuse panicked (the crash log's entry before this \
+                     one says where); with no list reused the command memory would run out, so the run ends here"
+                ));
+            }
             LAND_STATS[1].fetch_max(at.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
     }
