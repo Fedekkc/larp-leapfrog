@@ -25,7 +25,9 @@ pub const SWITCHES: &[(&str, &str)] = &[
     // [2.3.0] The four leads' switches (FORK.md), all off: the defaults the executable has without them.
     ("CLANCY_FORK_SESSION_PROBE", "0"),
     ("CLANCY_FORK_PAUSE_CAP", "0"),
-    ("CLANCY_FORK_TILES_PRIO", "low"),
+    // [2.8.0] HIGH by default in the executable (geometry and ray tracing read every frame); `low`
+    // is upstream's.
+    ("CLANCY_FORK_TILES_PRIO", "high"),
     ("CLANCY_FORK_STREAM_COLD", "0"),
     ("CLANCY_FORK_SHADER_OPT", "0"),
     ("CLANCY_FORK_REPLACE", "0"),
@@ -388,7 +390,7 @@ mod tests {
         let e = ForkEnv::load(&env);
         assert!(e.on("CLANCY_FORK_SESSION_PROBE"));
         assert_eq!(e.get("CLANCY_FORK_PAUSE_CAP"), "30");
-        assert_eq!(e.get("CLANCY_FORK_TILES_PRIO"), "low");
+        assert_eq!(e.get("CLANCY_FORK_TILES_PRIO"), "high");
         assert_eq!(e.get("CLANCY_FORK_LIBERADOR"), "");
         assert_eq!(e.get("CLANCY_FORK_OVERLAP"), "0");
         test_apply(&d, 2, &extra).unwrap();

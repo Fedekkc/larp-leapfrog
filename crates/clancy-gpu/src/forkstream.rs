@@ -60,13 +60,14 @@ const BATCH: usize = 1024;
 /// The priority asked for the tiles heaps (`CLANCY_FORK_TILES_PRIO`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TilesPrio {
-    /// Upstream's: `D3D12_RESIDENCY_PRIORITY_LOW`.
+    /// Upstream's: `D3D12_RESIDENCY_PRIORITY_LOW` (`CLANCY_FORK_TILES_PRIO=low`).
     Low,
     /// The system's default (no call).
     Normal,
     /// `crate::residency::Priority::Elevated` (between NORMAL and HIGH).
     Elevated,
-    /// `crate::residency::Priority::Critical` (HIGH), as the card heaps of placed buffers.
+    /// `crate::residency::Priority::Critical` (HIGH), as the card heaps of placed buffers: the
+    /// default from 2.8.0.
     High,
 }
 
@@ -81,14 +82,16 @@ impl TilesPrio {
     }
 }
 
-/// `CLANCY_FORK_TILES_PRIO`'s value read: `normal`, `elevated`, `high` (or `1`); anything else,
-/// or nothing, upstream's `low`.
+/// `CLANCY_FORK_TILES_PRIO`'s value read: `low` (or `0`, `off`, `upstream`: upstream's LOW),
+/// `normal`, `elevated`; anything else, or nothing, `high` (2.8.0's default: the tiles heaps hold
+/// streamed geometry, ray tracing's structures and the positions' pool, read every frame, and
+/// LOW made them VidMM's first pick to demote, in whole 64 MB heaps; docs/ETAPA1.md).
 pub(crate) fn parse_tiles(value: Option<&str>) -> TilesPrio {
     match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("low" | "0" | "off" | "upstream") => TilesPrio::Low,
         Some("normal") => TilesPrio::Normal,
         Some("elevated") => TilesPrio::Elevated,
-        Some("high" | "1" | "on") => TilesPrio::High,
-        _ => TilesPrio::Low,
+        _ => TilesPrio::High,
     }
 }
 
@@ -96,14 +99,12 @@ fn tiles_setting() -> TilesPrio {
     static P: OnceLock<TilesPrio> = OnceLock::new();
     *P.get_or_init(|| {
         let p = parse_tiles(std::env::var("CLANCY_FORK_TILES_PRIO").ok().as_deref());
-        if p != TilesPrio::Low {
-            tracing::info!(
-                priority = p.name(),
-                hot_switch = crate::forkfree::hot(),
-                "fork stream: tiles heaps of reserved buffers (ray tracing's structures and positions, streamed \
-                 geometry) made at this residency priority, not upstream's LOW (CLANCY_FORK_TILES_PRIO)"
-            );
-        }
+        tracing::info!(
+            priority = p.name(),
+            hot_switch = crate::forkfree::hot(),
+            "fork stream: tiles heaps of reserved buffers (ray tracing's structures and positions, streamed \
+             geometry) made at this residency priority (CLANCY_FORK_TILES_PRIO; high by default from 2.8.0, low: upstream's)"
+        );
         p
     })
 }
@@ -478,10 +479,12 @@ mod tests {
 
     #[test]
     fn tiles_priority_is_upstreams_low_unless_asked() {
-        assert_eq!(parse_tiles(None), TilesPrio::Low);
-        assert_eq!(parse_tiles(Some("")), TilesPrio::Low);
+        assert_eq!(parse_tiles(None), TilesPrio::High);
+        assert_eq!(parse_tiles(Some("")), TilesPrio::High);
         assert_eq!(parse_tiles(Some("0")), TilesPrio::Low);
-        assert_eq!(parse_tiles(Some("bogus")), TilesPrio::Low);
+        assert_eq!(parse_tiles(Some(" LOW ")), TilesPrio::Low);
+        assert_eq!(parse_tiles(Some("upstream")), TilesPrio::Low);
+        assert_eq!(parse_tiles(Some("bogus")), TilesPrio::High);
         assert_eq!(parse_tiles(Some(" Normal ")), TilesPrio::Normal);
         assert_eq!(parse_tiles(Some("elevated")), TilesPrio::Elevated);
         assert_eq!(parse_tiles(Some("HIGH")), TilesPrio::High);
