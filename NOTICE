@@ -533,7 +533,19 @@ code came from:
   5 and 2.5 GiB) and what they do: the kept mip textures' ceiling halved or
   none, the empty texture heaps kept held to their floor, behind
   CLANCY_COMMIT_PRESSURE (crates/clancy-gpu/src/lowram.rs Commit,
-  kept_mips_under, empty_heaps_under; mips.rs Store::trim; cardmem.rs look).
+  kept_mips_under, empty_heaps_under; mips.rs Store::trim; cardmem.rs look);
+  from commit c83349361 by ExzoTikStyle (#239), an upscaler's history
+  restarted at the first dispatch more than a second after its last one,
+  carried from DLSS to DLSS Ray Reconstruction, FSR and DittoSR behind
+  CLANCY_UPSCALER_PAUSE_RESET (crates/clancy-gpu/src/dlss.rs LastRun,
+  History; fsr.rs Gap); from commit aa41b84cf by ExzoTikStyle (#251), DLSS
+  frame generation told 10-bit pictures are HDR while the swap chain
+  presents HDR10 (crates/clancy-gpu/src/dlssfg.rs color_buffers_hdr).
+- Darner (https://git.gtahub.st/TrustNo1/Darner), commit 3ff5305d by
+  trustno1-coder, GPL-3.0, in 1.9.9: at a frame generation reset the title's
+  own picture shown in place of the generated ones, behind
+  CLANCY_FG_RESET_KEPT (crates/clancy-gpu/src/dlssfg.rs present,
+  kept_at_reset).
 - The trees named in the NOTICE of the earlier Clancy (branch
   perf/optimization of this repository), for the work brought over from it.
 
