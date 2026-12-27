@@ -17,7 +17,7 @@
 //! The buttons, the wheel and the pointer's own moves go to the game's window as ever.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::HWND;
@@ -33,8 +33,6 @@ const LOST_MS: u64 = 250;
 /// How long the start may wait for the thread's window.
 const START: Duration = Duration::from_millis(500);
 
-/// The window that takes the reports (0: none yet).
-static WINDOW: AtomicUsize = AtomicUsize::new(0);
 /// When the [`MOVED`] under way was posted (milliseconds of the system's clock; 0: none is).
 static TOLD_AT: AtomicU64 = AtomicU64::new(0);
 
@@ -53,16 +51,10 @@ pub(super) fn window() -> usize {
         if window == 0 {
             tracing::warn!("mouse: no thread of its own could start; its motion comes with the game's window's messages, once a frame");
         } else {
-            WINDOW.store(window, Ordering::Release);
             tracing::info!("mouse: its motion is taken as it comes, on a thread of its own (CLANCY_MOUSE_THREAD=0: once a frame, with the game's window's messages)");
         }
         window
     })
-}
-
-/// Whether `hwnd` is the window that takes the reports.
-pub(super) fn is(hwnd: usize) -> bool {
-    hwnd != 0 && WINDOW.load(Ordering::Acquire) == hwnd
 }
 
 /// The game's window has the [`MOVED`] posted last.
@@ -142,6 +134,12 @@ fn report(lparam: isize) {
     }
     if super::owns_capture(game) && !super::held_by_a_menu() {
         super::take_raw_motion(lparam);
+        // Let go meanwhile, on the game's thread: nothing of it is left for when it is taken again.
+        if !super::owns_capture(game) {
+            super::RAW_DX.store(0, Ordering::Relaxed);
+            super::RAW_DY.store(0, Ordering::Relaxed);
+            crate::mousehook::clear_motion();
+        }
     }
     // SAFETY: a plain query.
     let now = unsafe { GetTickCount64() };

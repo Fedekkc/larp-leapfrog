@@ -272,6 +272,7 @@ pub(super) fn look() {
     SET_AT.store(now, Ordering::Relaxed);
     let boosted = if want == Level::Above { oldest_running(&running) } else { Vec::new() };
     let base = super::worker_priority();
+    clancy_gpu::heavy::raised(want > Level::Base);
     let own = OWN.get();
     // A worker that looks sets its own last: lowered before the others, it may
     // get no processor to lower them.
