@@ -229,6 +229,7 @@ static WORKER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::
 /// The thread of ours' priority, set as it starts and after each job: below
 /// normal, so that what it makes ahead takes no time of the title's threads.
 fn below_normal() {
+    crate::hitch::makes_ahead();
     use windows::Win32::System::Threading::{
         GetCurrentThread, GetCurrentThreadId, OpenThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
         THREAD_PRIORITY_NORMAL, THREAD_SET_LIMITED_INFORMATION,

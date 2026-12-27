@@ -119,6 +119,47 @@ static CARD_WAIT: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     /// This thread is in a [`DriverCall`].
     static IN_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// This thread makes things ahead of their need ([`makes_ahead`]).
+    static AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Called by a thread of ours that makes things ahead of their need: its slow calls are told
+/// apart, since the frame does not wait for them as such (it may where it needs one early).
+pub(crate) fn makes_ahead() {
+    AHEAD.set(true);
+}
+
+/// The once-a-frame pass over the buffer views shaders pick by index (`crate::draw`), since the
+/// last present: its time, of it the time finding what to look at and the time looking, the views
+/// looked at, the other threads' time waiting for it (summed over them), and the longest of those waits.
+/// Times in us.
+static PASS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+
+/// A pass took `took` us, `naming` and `looking` of them, over `views` views.
+pub(crate) fn heap_pass(took: u64, naming: u64, looking: u64, views: u64) {
+    for (count, n) in PASS.iter().zip([took, naming, looking, views]) {
+        count.fetch_add(n, Relaxed);
+    }
+}
+
+/// A recording thread waited `us` for another's pass.
+pub(crate) fn heap_pass_waited(us: u64) {
+    PASS[4].fetch_add(us, Relaxed);
+    PASS[5].fetch_max(us, Relaxed);
+}
+
+/// The pass's part of a frame ([`PASS`]).
+fn pass_part([took, naming, looking, views, waited, longest]: [u64; 6]) -> String {
+    let ms = |us: u64| us as f64 / 1e3;
+    format!(
+        "the pass over buffer views {:.0} ms (finding {:.0}, looking at {views} {:.0}), threads waited {:.0} ms for it, \
+         {:.0} the longest",
+        ms(took),
+        ms(naming),
+        ms(looking),
+        ms(waited),
+        ms(longest)
+    )
 }
 
 /// Times one call to the driver (`what`), from here to its drop. One made inside another on the
@@ -141,7 +182,8 @@ impl Drop for DriverCall<'_> {
         IN_CALL.set(false);
         let us = began.elapsed().as_micros() as u64;
         if us >= SLOW_US && threshold_ms() != 0 {
-            add_slow(&mut SLOW.lock().unwrap_or_else(|e| e.into_inner()), self.what, us);
+            let ahead = AHEAD.get().then(|| format!("{} made ahead", self.what));
+            add_slow(&mut SLOW.lock().unwrap_or_else(|e| e.into_inner()), ahead.as_deref().unwrap_or(self.what), us);
         }
     }
 }
@@ -189,6 +231,7 @@ pub(crate) fn presented(times: &[u32]) {
     let pipes = (waited.saturating_sub(PIPES[0].swap(waited, Relaxed)), made.saturating_sub(PIPES[1].swap(made, Relaxed)));
     // Taken at every present: a long frame's line has its own alone.
     let slow = std::mem::take(&mut *SLOW.lock().unwrap_or_else(|e| e.into_inner()));
+    let pass = PASS.each_ref().map(|n| n.swap(0, Relaxed));
     static CARD: AtomicU64 = AtomicU64::new(0);
     let card = CARD_WAIT.load(Relaxed);
     let card = card.saturating_sub(CARD.swap(card, Relaxed));
@@ -220,13 +263,14 @@ pub(crate) fn presented(times: &[u32]) {
     });
     tracing::warn!(
         "hitch: a frame of {:.0} ms where the {} before ran at {:.1} ms (median); the card's memory {memory}; frame \
-         generation {}; {}; {}; {rest}frame {}{}",
+         generation {}; {}; {}; {}; {rest}frame {}{}",
         f64::from(gap) / 1e3,
         before.len(),
         f64::from(median) / 1e3,
         if generated == 0 { "off".to_owned() } else { format!("{generated} generated to each") },
         pipelines_part(pipes.0, pipes.1),
         driver_part(slow, card),
+        pass_part(pass),
         crate::frame::current(),
         if held > 0 { format!(" ({held} more since the last such line, not told)") } else { String::new() },
     );
@@ -234,7 +278,7 @@ pub(crate) fn presented(times: &[u32]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DriverCall, Moment, add_slow, hitch, driver_part, pipelines_part};
+    use super::{DriverCall, Moment, add_slow, hitch, driver_part, pass_part, pipelines_part};
 
     #[test]
     fn a_hitch_says_its_pipeline_waits() {
@@ -258,6 +302,14 @@ mod tests {
              waited 12 ms for the card"
         );
         assert_eq!(driver_part(Vec::new(), 0), "no slow call to the driver among those timed; threads waited 0 ms for the card");
+    }
+
+    #[test]
+    fn a_hitch_says_what_the_pass_over_buffer_views_took() {
+        assert_eq!(
+            pass_part([45_200, 5_000, 38_400, 5_120, 210_000, 44_000]),
+            "the pass over buffer views 45 ms (finding 5, looking at 5120 38), threads waited 210 ms for it, 44 the longest"
+        );
     }
 
     /// (Not by [`SLOW`]: another test's present empties it.)

@@ -2793,7 +2793,9 @@ fn host_texture(
     };
     // Refused for want of memory: once more after letting go of what is kept
     // (`crate::oomretry`).
-    let mut made = crate::oomretry::once_more("a host texture", 0, || make(&casts));
+    // (Told apart in the line of a long frame.)
+    let kind = if d.flags & (TARGET | DEPTH | UNORDERED) != 0 { "a host texture to draw in" } else { "a host texture" };
+    let mut made = crate::oomretry::once_more(kind, 0, || make(&casts));
     if !casts.is_empty() && !matches!(made, Ok(Some(_))) {
         crate::formatviews::add(crate::formatviews::N::Failed, 1);
         static SAID: std::sync::Once = std::sync::Once::new();

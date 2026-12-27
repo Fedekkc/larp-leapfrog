@@ -2047,7 +2047,16 @@ impl<'a> HeapPass<'a> {
         if completed.load(Ordering::Acquire) >= stamp {
             return None;
         }
-        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = match lock.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let began = std::time::Instant::now();
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                crate::hitch::heap_pass_waited(began.elapsed().as_micros() as u64);
+                guard
+            }
+        };
         // A recorder for this frame or a newer one may have finished while we waited.
         (completed.load(Ordering::Relaxed) < stamp).then_some(Self { completed, stamp, _lock: guard })
     }
@@ -2289,6 +2298,8 @@ pub(crate) mod ahead {
     /// whether any had more to do.
     fn round() -> bool {
         let mut more = false;
+        // (Dropped once the lock is let go, below.)
+        let mut gone = Vec::new();
         // (Tried, not waited for: a pass is under way or a heap goes; and a wait here, with the
         // list of heaps held, could stand against a thread that has this lock and asks for that.)
         let lock = || match super::HEAP_PICKS.try_lock() {
@@ -2321,7 +2332,7 @@ pub(crate) mod ahead {
                     continue;
                 }
                 if let Some((_, now)) = super::look_at(heap, host, index) {
-                    picks.update(index, now);
+                    gone.extend(picks.update(index, now));
                 }
                 LOOKED.fetch_add(1, Ordering::Relaxed);
                 if began.elapsed() >= HOLD || WAITING.load(Ordering::Acquire) > 0 {
@@ -2330,6 +2341,7 @@ pub(crate) mod ahead {
             }
             more |= !picks.pending.is_empty();
         });
+        super::let_go(gone);
         more
     }
 
@@ -2373,6 +2385,30 @@ fn picks_first() -> std::sync::MutexGuard<'static, Option<std::collections::Hash
 /// no heap that has left the list of heaps.
 pub(crate) fn looks_over() {
     drop(picks_first());
+}
+
+/// Drops what passes let go of ([`Picks::update`]) on the thread that makes things ahead
+/// (`crate::ahead`), else here. Called with no lock held.
+fn let_go(gone: Vec<Picked>) {
+    static GONE: Mutex<Vec<Picked>> = Mutex::new(Vec::new());
+    /// Kept for that thread at most: past it, it is behind.
+    const MOST: usize = 4096;
+    if gone.is_empty() {
+        return;
+    }
+    if !crate::ahead::on() {
+        return;
+    }
+    let late = {
+        let mut all = GONE.lock().unwrap_or_else(|e| e.into_inner());
+        all.extend(gone);
+        if all.len() > MOST { std::mem::take(&mut *all) } else { Vec::new() }
+    };
+    drop(late);
+    crate::ahead::ask(|| {
+        let gone = std::mem::take(&mut *GONE.lock().unwrap_or_else(|e| e.into_inner()));
+        drop(gone);
+    });
 }
 
 impl<T> Picks<T> {
@@ -2460,17 +2496,22 @@ impl<T> Picks<T> {
     }
 
     /// Updates `slot` to `now`, skipping all index/span mutations when nothing
-    /// changed.
-    fn update(&mut self, slot: u32, now: Option<Picked<T>>) {
+    /// changed. Returns what was kept of it where that is let go: it may hold the
+    /// last reference to a host copy, whose end is a call to the driver, so the
+    /// caller drops it with no lock held ([`let_go`]).
+    #[must_use = "dropped with the picks' lock held, it may be a call to the driver there"]
+    fn update(&mut self, slot: u32, now: Option<Picked<T>>) -> Option<Picked<T>> {
         match (self.slots.get(&slot), now.as_ref()) {
-            (None, None) => return,
-            (Some(was), Some(next)) if was.same(next) => return,
+            (None, None) => return None,
+            // (`now` names what stays in the picks: not the last reference to it.)
+            (Some(was), Some(next)) if was.same(next) => return None,
             _ => {}
         }
-        self.take(slot);
+        let was = self.take(slot);
         if let Some(now) = now {
             self.put(slot, now);
         }
+        was
     }
 
     /// Returns the cached snapshot of `(shadow, min_from, max_to)` for every
@@ -5044,6 +5085,8 @@ impl State {
         // it is named below.
         static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let mut alive = !GONE.load(Ordering::Relaxed) && crate::descriptor::host::device_removed().is_none();
+        let named_in = started.elapsed();
+        let mut gone = Vec::new();
         for (n, &index) in slots.iter().enumerate() {
             // For a slot of the sweep's share: whether the title wrote it
             // since the pass began, and the counts now. Taken before the
@@ -5111,8 +5154,9 @@ impl State {
                     }
                 }
             }
-            picks.update(index, now);
+            gone.extend(picks.update(index, now));
         }
+        let looked = started.elapsed();
         // Per host copy, the span its picked views cover ([`Picks`]' own).
         let views = picks.views;
         let spans = picks.published_spans();
@@ -5133,6 +5177,9 @@ impl State {
         }
         pass.finish();
         ahead::passed();
+        let us = |t: std::time::Duration| t.as_micros() as u64;
+        crate::hitch::heap_pass(us(started.elapsed()), us(named_in), us(looked - named_in), slots.len() as u64);
+        let_go(gone);
         HEAP_PASS_VIEWS[0].fetch_add(slots.len() as u64, Ordering::Relaxed);
         HEAP_PASS_VIEWS[1].fetch_add(spans.len() as u64, Ordering::Relaxed);
         HEAP_BUFFER_PASSES.fetch_add(1, Ordering::Relaxed);
@@ -9930,46 +9977,46 @@ mod picks_tests {
         let a = Arc::new(1u32);
         let b = Arc::new(2u32);
 
-        picks.update(0, Some(Picked { copy: Some((a.clone(), 100, 500)), watch: (100, 500), entry: Some(10) }));
-        picks.update(1, Some(Picked { copy: Some((a.clone(), 200, 400)), watch: (200, 400), entry: Some(11) }));
-        picks.update(2, Some(Picked { copy: Some((b.clone(), 0, 64)), watch: (0, 64), entry: None }));
+        _ = picks.update(0, Some(Picked { copy: Some((a.clone(), 100, 500)), watch: (100, 500), entry: Some(10) }));
+        _ = picks.update(1, Some(Picked { copy: Some((a.clone(), 200, 400)), watch: (200, 400), entry: Some(11) }));
+        _ = picks.update(2, Some(Picked { copy: Some((b.clone(), 0, 64)), watch: (0, 64), entry: None }));
 
         let first = picks.published_spans();
         assert_eq!(snap_sorted(&mut picks), expected_from_slots(&picks));
         assert_eq!(snap_sorted(&mut picks), vec![(1, 100, 500), (2, 0, 64)]);
 
         // Identical update is a complete no-op and keeps the exact same Arc.
-        picks.update(0, Some(Picked { copy: Some((a.clone(), 100, 500)), watch: (100, 500), entry: Some(10) }));
-        picks.update(99, None);
+        _ = picks.update(0, Some(Picked { copy: Some((a.clone(), 100, 500)), watch: (100, 500), entry: Some(10) }));
+        _ = picks.update(99, None);
         let second = picks.published_spans();
         assert!(Arc::ptr_eq(&first, &second));
 
         // Interior range change inside [100, 500) does not invalidate the cached snapshot.
-        picks.update(1, Some(Picked { copy: Some((a.clone(), 250, 350)), watch: (250, 350), entry: Some(11) }));
+        _ = picks.update(1, Some(Picked { copy: Some((a.clone(), 250, 350)), watch: (250, 350), entry: Some(11) }));
         let third = picks.published_spans();
         assert!(Arc::ptr_eq(&first, &third));
         assert_eq!(snap_sorted(&mut picks), expected_from_slots(&picks));
 
         // Expanding the outer bound invalidates and updates the snapshot.
-        picks.update(1, Some(Picked { copy: Some((a.clone(), 50, 600)), watch: (50, 600), entry: Some(11) }));
+        _ = picks.update(1, Some(Picked { copy: Some((a.clone(), 50, 600)), watch: (50, 600), entry: Some(11) }));
         let fourth = picks.published_spans();
         assert!(!Arc::ptr_eq(&first, &fourth));
         assert_eq!(snap_sorted(&mut picks), expected_from_slots(&picks));
         assert_eq!(snap_sorted(&mut picks), vec![(1, 50, 600), (2, 0, 64)]);
 
         // Removing the outer-bound slot shrinks the span back to slot 0's [100, 500).
-        picks.update(1, None);
+        _ = picks.update(1, None);
         assert_eq!(snap_sorted(&mut picks), expected_from_slots(&picks));
         assert_eq!(snap_sorted(&mut picks), vec![(1, 100, 500), (2, 0, 64)]);
 
         // Removing the last slot of copy `b` removes `b` from the snapshot.
-        picks.update(2, None);
+        _ = picks.update(2, None);
         assert_eq!(snap_sorted(&mut picks), expected_from_slots(&picks));
         assert_eq!(snap_sorted(&mut picks), vec![(1, 100, 500)]);
         assert_eq!(picks.views, 1);
 
         // Removing the last remaining slot yields an empty snapshot.
-        picks.update(0, None);
+        _ = picks.update(0, None);
         assert_eq!(snap_sorted(&mut picks), Vec::<(u32, u64, u64)>::new());
         assert_eq!(picks.views, 0);
         assert!(picks.by_entry.is_empty());
@@ -10003,7 +10050,7 @@ mod picks_tests {
                     entry: (next() % 2 == 0).then_some(slot % 16),
                 })
             };
-            picks.update(slot, now);
+            _ = picks.update(slot, now);
             assert_eq!(snap_sorted(&mut picks), expected_from_slots(&picks));
         }
     }
@@ -10013,10 +10060,10 @@ mod picks_tests {
         let mut picks = Picks::<u32>::default();
         let copy = Arc::new(1);
         let weak = Arc::downgrade(&copy);
-        picks.update(0, Some(Picked { copy: Some((copy, 10, 20)), watch: (10, 20), entry: None }));
+        _ = picks.update(0, Some(Picked { copy: Some((copy, 10, 20)), watch: (10, 20), entry: None }));
 
         let reader = picks.published_spans();
-        picks.update(0, None);
+        _ = picks.update(0, None);
         assert_eq!(*reader[0].0, 1);
         drop(reader);
         assert_eq!(weak.strong_count(), 0, "the invalidated cache still owns the removed copy");
@@ -10099,7 +10146,7 @@ mod picks_tests {
         assert!(!base.same(&no_copy));
 
         let mut picks = Picks::<u32>::default();
-        picks.update(3, Some(base));
+        _ = picks.update(3, Some(base));
 
         #[cfg(feature = "diagnostics")]
         {
@@ -10112,13 +10159,13 @@ mod picks_tests {
         }
 
         let snap = picks.published_spans();
-        picks.update(3, Some(identical));
+        _ = picks.update(3, Some(identical));
         assert!(Arc::ptr_eq(&snap, &picks.published_spans()));
-        picks.update(3, Some(diff_entry));
+        _ = picks.update(3, Some(diff_entry));
         assert!(!picks.by_entry.contains(&(7, 3)));
         assert!(picks.by_entry.contains(&(8, 3)));
         let snap = picks.published_spans();
-        picks.update(3, Some(diff_range));
+        _ = picks.update(3, Some(diff_range));
         assert!(!Arc::ptr_eq(&snap, &picks.published_spans()));
     }
 
@@ -10138,7 +10185,7 @@ mod picks_tests {
             let from = slot_in_copy * 256;
             let to = from + 1024;
             let watch_base = (copy_idx as u64) * 0x1_0000;
-            picks.update(
+            _ = picks.update(
                 slot,
                 Some(Picked {
                     copy: Some((copies[copy_idx].clone(), from, to)),
@@ -10198,7 +10245,7 @@ mod picks_tests {
                 let from = slot_in_copy * 256;
                 let to = from + 1024;
                 let watch_base = (copy_idx as u64) * 0x1_0000;
-                picks.update(
+                _ = picks.update(
                     slot,
                     Some(Picked {
                         copy: Some((copies[copy_idx].clone(), from, to)),

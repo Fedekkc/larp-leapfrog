@@ -621,7 +621,10 @@ fn ahead_thread() -> Option<&'static Arc<crate::workers::Workers<Weak<Hosted>>>>
                 "clancy-mips-ahead",
                 AHEAD_WORKERS,
                 Some(AHEAD_PLACES),
-                crate::host::frame_thread,
+                || {
+                    crate::host::frame_thread();
+                    crate::hitch::makes_ahead();
+                },
                 |hosted: Weak<Hosted>| {
                     make_ahead_of(&hosted, Hosted::made_or_refused, Hosted::make_ahead);
                 },
