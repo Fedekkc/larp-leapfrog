@@ -1810,3 +1810,25 @@ mod env_tests {
         assert_eq!(named_folder(OsStr::new("  ")), None);
     }
 }
+
+#[cfg(test)]
+mod final_picture_tests {
+    /// A replacement's lines of code, without comments, blank lines and margins.
+    fn code(name: &str) -> Vec<String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace").join(name);
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        text.lines().map(|l| l.split("//").next().unwrap_or_default().trim().to_owned()).filter(|l| !l.is_empty()).collect()
+    }
+
+    /// The final picture has a program with the title's motion blur on (6318f669e4f17d65) and one with it off
+    /// (7c649c422f6208e4), which differ in one stretch: what is changed in one file is changed in the other.
+    #[test]
+    fn the_two_final_pictures_differ_only_where_their_programs_do() {
+        let (on, off) = (code("6318f669e4f17d65.pixel.hlsl"), code("7c649c422f6208e4.pixel.hlsl"));
+        let first = on.iter().zip(&off).position(|(a, b)| a != b).expect("the stretch");
+        assert!(on[first].starts_with("uint t140 ="), "{}", on[first]);
+        assert_eq!(off[first..first + 3], ["float _761 = _760.x;", "float _762 = _760.y;", "float _763 = _760.z;"]);
+        assert_eq!(on[first + 5], "float _763 = mad(rest140, _760.z, c140.z);");
+        assert_eq!(on[first + 6..], off[first + 3..]);
+    }
+}
