@@ -3052,7 +3052,7 @@ impl App {
         }
         let answer = self.prepare_due_here(layer, said);
         // Nothing to make for the driver after all: not asked again before every game.
-        if said.is_some_and(|s| s.reason != preload::Reason::DriverShaders) && self.driver_lost(layer) {
+        if answer != preload::Due::Yes && said.is_some_and(|s| s.reason != preload::Reason::DriverShaders) && self.driver_lost(layer) {
             self.s.set("driver_prepared", preload::now_s().to_string());
         }
         match answer {

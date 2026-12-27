@@ -20,6 +20,8 @@ use clancy_core::drivershaders::{self, State};
 const SLOW_US: u64 = 200_000;
 /// How many in play, one after another ([`apart`]), say that shaders are gone: one can be a disk that slept.
 const SLOW_IN_PLAY: u64 = 3;
+/// And within this of the one before: a PC that stands still now and then over hours is no lost cache.
+const TOGETHER: Duration = Duration::from_secs(300);
 /// Before play all the workers load at once, which a slow disk alone can hold up: there it takes
 /// this many of the last [`WINDOW`]. Not of all: the first hundreds may be there still, or be quick to compile.
 const SLOW_BEFORE: u64 = 100;
@@ -103,8 +105,13 @@ pub(super) fn note_load(began: Instant, took: Duration, waited: bool) {
         return;
     }
     let slow = SLOW.fetch_add(1, Relaxed) + 1;
-    let in_play = (waited || super::make::past_the_hold())
-        && apart(&mut COUNTED.lock().unwrap_or_else(|e| e.into_inner()), began, began + took);
+    let in_play = (waited || super::make::past_the_hold()) && {
+        let mut counted = COUNTED.lock().unwrap_or_else(|e| e.into_inner());
+        if counted.is_some_and(|last| began.saturating_duration_since(last) > TOGETHER) {
+            SLOW_PLAYED.store(0, Relaxed);
+        }
+        apart(&mut counted, began, began + took)
+    };
     let played = SLOW_PLAYED.fetch_add(in_play.into(), Relaxed) + u64::from(in_play);
     if !says_lost(played, slow) || SAID.swap(true, Relaxed) {
         return;
