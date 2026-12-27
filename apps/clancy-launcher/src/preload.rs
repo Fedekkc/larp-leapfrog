@@ -73,8 +73,10 @@ impl Progress {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// `new-build` (every update: all of the list, most found on disk), `new-driver`, `new-card`,
-    /// `partial`, `driver-shaders` (the driver's own cache lost them): a preparation makes what is missing.
+    /// `partial`: a preparation makes what is missing.
     Missing,
+    /// `driver-shaders`: the driver's own cache lost them; a preparation has it compile them again.
+    DriverShaders,
     /// `no-list`, `ready`: nothing to make.
     Nothing,
     /// `no-adapter`, `wine`, or a word not known: it counts everything, it cannot tell.
@@ -86,7 +88,8 @@ pub enum Reason {
 impl Reason {
     fn of(word: &str) -> Reason {
         match word {
-            "new-build" | "new-driver" | "new-card" | "partial" | "driver-shaders" => Reason::Missing,
+            "new-build" | "new-driver" | "new-card" | "partial" => Reason::Missing,
+            "driver-shaders" => Reason::DriverShaders,
             "no-list" | "ready" => Reason::Nothing,
             _ => Reason::Unsure,
         }
@@ -283,16 +286,33 @@ pub fn due(auto: bool, list: bool, running: bool, changed: bool, status: Option<
     match status {
         None => Due::Yes,
         Some(s) if s.pending == 0 || s.reason == Reason::Nothing => Due::Nothing,
-        Some(s) if matches!(s.reason, Reason::Missing | Reason::Unsaid) => Due::Yes,
+        Some(s) if matches!(s.reason, Reason::Missing | Reason::DriverShaders | Reason::Unsaid) => Due::Yes,
         Some(_) => Due::No,
     }
 }
 
-/// Whether the driver no longer has the shaders it compiled for the game, whose pipelines are in
-/// `cache` (`clancy_core::drivershaders`): a few files looked at.
-pub fn driver_lost(cache: &Path) -> bool {
-    use clancy_core::drivershaders::{State, state};
-    state(&cache.join("pipelines"), crate::paths::GAME_EXE) == State::Lost
+/// Whether the driver no longer has the shaders it compiled for `layer`'s `clancy.exe`, whose
+/// pipelines are in `cache` (`clancy_core::drivershaders`): a few files looked at.
+pub fn driver_lost(layer: &Layer, cache: &Path) -> bool {
+    use clancy_core::drivershaders::{State, latest};
+    let exe = layer.exe.file_name().and_then(|n| n.to_str());
+    exe.is_some_and(|exe| latest(&cache.join("pipelines"), exe) == State::Lost)
+}
+
+/// The least time, in seconds, between two preparations PLAY makes for a driver that lost its
+/// shaders: one that loses them again and again (a cache size limit of its own) does not have the
+/// player wait before every game.
+const DRIVER_REST_S: u64 = 24 * 60 * 60;
+
+/// Whether that time has passed at `now` (seconds since 1970) since the last one, `kept` in
+/// `launcher.ini` (`driver_prepared`; anything else, or a time to come: yes).
+pub fn driver_rested(kept: &str, now: u64) -> bool {
+    kept.trim().parse::<u64>().ok().and_then(|at| now.checked_sub(at)).is_none_or(|s| s >= DRIVER_REST_S)
+}
+
+/// Seconds since 1970.
+pub fn now_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// How far back the speed is taken from.
@@ -361,6 +381,27 @@ mod tests {
         let two = tried(&tried("", &what, None), &what, None);
         assert!(stuck(&two, &what, None));
         assert!(!stuck("x", &what, None) && !stuck("2|5", &what, Some(5)));
+    }
+
+    /// The record is found by the name of `clancy.exe`, not of the game's executable it runs.
+    #[test]
+    fn a_driver_without_its_shaders_is_seen_and_prepared_for_once_a_day() {
+        use clancy_core::drivershaders::mark_lost;
+        let root = std::env::temp_dir().join(format!("clancy-launcher-driver-{}", std::process::id()));
+        let scope = root.join("cache").join("pipelines").join("blobs-of-a-card");
+        std::fs::create_dir_all(&scope).expect("made");
+        std::fs::create_dir_all(root.join("bin")).expect("made");
+        std::fs::write(root.join("bin").join("clancy.exe"), b"").expect("made");
+        let layer = crate::paths::Root::at(&root).layer.expect("a layer");
+        assert!(!driver_lost(&layer, &root.join("cache")), "no record");
+        mark_lost(&scope, "clancy.exe").expect("written");
+        assert!(driver_lost(&layer, &root.join("cache")));
+        let _ = std::fs::remove_dir_all(&root);
+        let day = DRIVER_REST_S;
+        assert!(driver_rested("", 5) && driver_rested("x", 5) && driver_rested("90", 5));
+        assert!(!driver_rested("100", 100 + day - 1) && driver_rested("100", 100 + day));
+        let said = parse_status("pending\t84131\nreason\tdriver-shaders\n").expect("read");
+        assert_eq!((said.reason, due(true, true, false, true, Some(said))), (Reason::DriverShaders, Due::Yes));
     }
 
     fn now(version: &str, key: &str, driver: &str) -> Prepared {

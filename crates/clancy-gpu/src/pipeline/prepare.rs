@@ -435,7 +435,7 @@ fn status_in(pipelines: &Path, scopes: Option<&[String]>, exe: &[u8; 32]) -> io:
         .and_then(|text| super::manifest::read_unmade(&text, exe, &identity))
         .unwrap_or_default();
     // The blobs are there and the code they refer to is not: every one is gone through.
-    if driver_lost(pipelines) {
+    if super::drivercheck::asked() && driver_lost(&dir) {
         return Ok(all(Reason::DriverShaders, Some(scope)));
     }
     // Of the keys a creation can have, the manifest and the unmade list hold this card's only.
@@ -448,10 +448,10 @@ fn status_in(pipelines: &Path, scopes: Option<&[String]>, exe: &[u8; 32]) -> io:
 
 /// Whether the driver no longer has the shaders it compiled for this executable
 /// (`clancy_core::drivershaders`; only a run on a card whose blobs are references writes that down).
-fn driver_lost(pipelines: &Path) -> bool {
+fn driver_lost(dir: &Path) -> bool {
     use clancy_core::drivershaders::{State, state};
     let exe = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
-    exe.is_some_and(|exe| state(pipelines, &exe) == State::Lost)
+    exe.is_some_and(|exe| state(dir, &exe) == State::Lost)
 }
 
 /// The 64 hex digits of the card in a [`super::blobs::windows_scope`] folder's name.

@@ -123,6 +123,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("prepared_for", ""),
     ("prepare_asked", ""),
     ("prepare_tries", ""),
+    // When PLAY last prepared because the driver had lost its shaders (seconds since 1970).
+    ("driver_prepared", ""),
     ("rebar_seen", ""),
     // The notes shown once in a box (the first visit of their page), then as a page's note:
     // their names, comma separated.
@@ -148,7 +150,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 /// kept by the caller); the language of the launcher and the hidden keys are not touched.
 pub const RESET_KEEPS: &[&str] = &[
     "ui_language", "game_dir", "last_tab", "nv_heap", "nv_heap_crash", "update_check", "saves_import", "crash_seen", "prompts_version", "priority_version", "notes_seen", "prev_version",
-    "prepared_for", "prepare_asked", "prepare_tries",
+    "prepared_for", "prepare_asked", "prepare_tries", "driver_prepared",
     "weather_version",
     "distances_version",
     "effects_version",

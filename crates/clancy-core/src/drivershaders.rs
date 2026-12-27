@@ -22,7 +22,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-/// The record, in the pipelines' folder.
+/// The record, in the folder of a card's and driver's pipelines.
 pub const FILE: &str = "driver-shaders-v1.txt";
 /// The first line of a record.
 const HEAD: &str = "clancy driver shaders 1";
@@ -49,13 +49,13 @@ struct Entry {
 }
 
 /// The start of the driver's files' names for the executable `exe` (its file
-/// name): the 32-bit FNV-1a hash of its UTF-16 text, in hex, and a dot.
+/// name): the 32-bit FNV-1a hash of its UTF-16 text, in hex with no zeros before it, and a dot.
 fn prefix(exe: &str) -> String {
     let hash = exe
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
         .fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
-    format!("{hash:08x}.")
+    format!("{hash:x}.")
 }
 
 /// The folder of AMD's compiled shaders on this PC.
@@ -127,6 +127,17 @@ pub fn state_in(pipelines: &Path, folder: &Path, exe: &str) -> State {
 /// [`state_in`] with this PC's folder ([`State::Unknown`] without one).
 pub fn state(pipelines: &Path, exe: &str) -> State {
     folder().map_or(State::Unknown, |folder| state_in(pipelines, &folder, exe))
+}
+
+/// [`state`] of the record written last among those of the folders in `pipelines` (one for each
+/// card and driver): for the launcher, which does not know the folder a run uses.
+pub fn latest(pipelines: &Path, exe: &str) -> State {
+    let Ok(read) = std::fs::read_dir(pipelines) else { return State::Unknown };
+    let last = read
+        .flatten()
+        .filter_map(|e| Some((std::fs::metadata(e.path().join(FILE)).ok()?.modified().ok()?, e.path())))
+        .max_by_key(|(at, _)| *at);
+    last.map_or(State::Unknown, |(_, dir)| state(&dir, exe))
 }
 
 /// Writes down the files of `exe` in the driver's `folder`; how many. With

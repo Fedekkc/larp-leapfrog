@@ -1510,7 +1510,7 @@ fn pipeline_in<T>(
                     let driver = created.elapsed();
                     COUNTS.with_blob[kind].add(driver);
                     note_in_play(true, driver);
-                    super::drivercheck::note_load(driver);
+                    super::drivercheck::note_load(driver, IN_PLAY_NOW.with(std::cell::Cell::get));
                     COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
                     LOADED.fetch_add(1, Relaxed);
                     crate::host::trail(|| {

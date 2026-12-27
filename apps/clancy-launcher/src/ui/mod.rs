@@ -721,6 +721,9 @@ impl Run for std::process::Child {
 /// A stop asked of the preparation (Skip) that it has not taken in this long: it is ended.
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// How long the look at the driver's files holds ([`App::driver_lost`]).
+const DRIVER_LOOK: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// A preparation of the shaders under way.
 struct Preparing {
     run: Box<dyn Run>,
@@ -787,6 +790,8 @@ struct PrepView {
     key_rx: Option<Receiver<Option<String>>>,
     /// `preload-status` asked for this PLAY (PLAY waits for it), and its answer (`None` inside: none).
     status_rx: Option<Receiver<Option<preload::Status>>>,
+    /// Whether the driver lost the game's shaders, and when that was looked at ([`App::driver_lost`]).
+    driver_lost: std::cell::Cell<Option<(std::time::Instant, bool)>>,
     status: Option<Option<preload::Status>>,
     /// PLAY waits for what this `clancy.exe` can do ([`App::load_caps`]).
     caps_wait: bool,
@@ -1730,6 +1735,7 @@ impl App {
                     self.cache_sizes = None;
                     // The game's own shaders went with them: what the last PLAY was told no longer holds.
                     self.prep.status = None;
+                    self.prep.driver_lost.set(None);
                     self.say(self.t(if stayed == 0 { "m_driver_cleared" } else { "m_cache_in_use" }).to_owned(), if stayed == 0 { Kind::Info } else { Kind::Warning });
                 }
             }
@@ -2676,6 +2682,7 @@ impl App {
         if from == 0 {
             self.prep.passed = false;
             self.prep.status = None;
+            self.prep.driver_lost.set(None);
         }
         // A clean install of this folder under way (another launcher's): its files are moving.
         if from == 0 && clean::locked(&self.root.dir) {
@@ -2975,15 +2982,28 @@ impl App {
     fn prepare_due_here(&self, layer: &paths::Layer, status: Option<preload::Status>) -> preload::Due {
         let now = self.prepared_now();
         let changed = preload::Prepared::parse(self.s.get("prepared_for")).differs(&now)
-            || preload::driver_lost(&paths::cache_dir(&layer.home, self.s.get("cache_dir")));
+            || (preload::driver_rested(self.s.get("driver_prepared"), preload::now_s()) && self.driver_lost(layer));
         let due = preload::due(self.s.on("prepare_auto"), play::has_pipeline_list(&self.s, layer), false, changed, status);
         // Two in a row that made nothing: not by itself again (once what is left is known, where
         // clancy.exe says it).
         let known = status.is_some() || !self.has_cap(caps::PRELOAD_PROGRESS);
-        if due == preload::Due::Yes && known && preload::stuck(self.s.get("prepare_tries"), &now, status.map(|s| s.pending)) {
+        let driver = status.is_some_and(|s| s.reason == preload::Reason::DriverShaders);
+        if due == preload::Due::Yes && known && !driver && preload::stuck(self.s.get("prepare_tries"), &now, status.map(|s| s.pending)) {
             return preload::Due::No;
         }
         due
+    }
+
+    /// [`preload::driver_lost`], looked at again after [`DRIVER_LOOK`]: Home asks at every repaint.
+    fn driver_lost(&self, layer: &paths::Layer) -> bool {
+        if let Some((at, lost)) = self.prep.driver_lost.get()
+            && at.elapsed() < DRIVER_LOOK
+        {
+            return lost;
+        }
+        let lost = preload::driver_lost(layer, &paths::cache_dir(&layer.home, self.s.get("cache_dir")));
+        self.prep.driver_lost.set(Some((std::time::Instant::now(), lost)));
+        lost
     }
 
     /// Whether the next PLAY prepares the shaders first, as far as the window knows without asking
@@ -3089,11 +3109,17 @@ impl App {
         if p.told {
             p.read_progress();
         }
+        self.prep.driver_lost.set(None);
         let took = clock(p.began.elapsed());
         let (then_play, stop, stamp) = (p.then_play, p.stop.is_some(), p.stamp.text());
         if then_play && !stop && code != Some(preload::EXIT_STOPPED) {
-            let left = self.prep.status.flatten().map(|s| s.pending);
-            self.s.set("prepare_tries", preload::tried(self.s.get("prepare_tries"), &p.stamp, left));
+            let said = self.prep.status.flatten();
+            if said.is_some_and(|s| s.reason == preload::Reason::DriverShaders) {
+                // Held to one a day, not to the tries: it made what was gone.
+                self.s.set("driver_prepared", preload::now_s().to_string());
+            } else {
+                self.s.set("prepare_tries", preload::tried(self.s.get("prepare_tries"), &p.stamp, said.map(|s| s.pending)));
+            }
         }
         if then_play {
             self.prep.passed = true;
