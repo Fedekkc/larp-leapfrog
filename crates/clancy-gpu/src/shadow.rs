@@ -6117,20 +6117,44 @@ fn made_window(
     Some(Arc::new(shadow))
 }
 
-/// For device-removed reports: the copy of title memory whose host range
-/// starts closest below host GPU address `va`, and where `va` is in it.
-pub(crate) fn near(va: u64) -> String {
+/// The host copies of title memory: where the card sees each, where it begins in title memory,
+/// and its bytes.
+fn copies_at() -> Vec<(u64, u64, u64)> {
     let mut all: Vec<(u64, u64, u64)> = buffers()
         .values()
         .filter_map(|e| e.shadow.as_deref().map(|s| (s.gpu, s.start, s.len)))
         .collect();
-    all.extend(
-        LOOSE
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .map(|s| (s.gpu, s.start, s.len)),
-    );
+    all.extend(LOOSE.read().unwrap_or_else(|e| e.into_inner()).values().map(|s| (s.gpu, s.start, s.len)));
+    all
+}
+
+/// For a removal's report: whether the faulting address `va` is one of the title's own (one that
+/// reached the card as it was), and whether it is a copy's with a 32-bit offset that wrapped, in
+/// bytes (4 GB off) or in 4-byte elements (16 GB off).
+pub(crate) fn far(va: u64) -> String {
+    let all = copies_at();
+    let mut text = String::new();
+    if let Some(&(_, start, len)) = all.iter().find(|c| (c.1..c.1.saturating_add(c.2)).contains(&va)) {
+        text.push_str(&format!("; it is an address of title memory with a copy ({start:#x}+{len:#x})"));
+    }
+    for (gb, what) in [(4u64, "4 GB"), (16, "16 GB")] {
+        if let Some(copy) = va.checked_sub(gb << 30).and_then(|at| within(&all, at)) {
+            text.push_str(&format!("; {what} below it: {copy}"));
+        }
+    }
+    text
+}
+
+/// The copy of `all` that holds the card's address `at`, in words.
+fn within(all: &[(u64, u64, u64)], at: u64) -> Option<String> {
+    let &(gpu, start, len) = all.iter().find(|c| (c.0..c.0.saturating_add(c.2)).contains(&at))?;
+    Some(format!("the copy of title memory {start:#x}+{len:#x} at host {gpu:#x}, offset {:#x}", at - gpu))
+}
+
+/// For device-removed reports: the copy of title memory whose host range
+/// starts closest below host GPU address `va`, and where `va` is in it.
+pub(crate) fn near(va: u64) -> String {
+    let all = copies_at();
     let below = all.iter().filter(|c| c.0 <= va).max();
     let above = all.iter().filter(|c| c.0 > va).min();
     let mut text = match below {
@@ -6152,6 +6176,17 @@ pub(crate) fn near(va: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_copy_an_address_is_in_is_said() {
+        let all = [(0x1000, 0x9000, 0x100), (0x2000, 0x8000, 0x10)];
+        assert_eq!(
+            within(&all, 0x10ff).as_deref(),
+            Some("the copy of title memory 0x9000+0x100 at host 0x1000, offset 0xff")
+        );
+        assert!(within(&all, 0x1100).is_none() && within(&all, 0xfff).is_none());
+        assert!(within(&all, 0x200f).is_some());
+    }
+
     /// A failed make is not asked again in its frame, and is asked again
     /// in the next.
     #[test]

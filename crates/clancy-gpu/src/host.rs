@@ -2408,7 +2408,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
             // A copy/upload/view thread can discover the removal before a
             // submitting thread does. Collect DRED here too, or that first
             // failure loses the fault address and command-list breadcrumbs.
-            if dred_on() && !has_dred_report(&text) {
+            if (dred_on() || faults_on()) && !has_dred_report(&text) {
                 // The lists of the flights still in the line are the ones the card may have
                 // stopped in: given, the breadcrumbs map to them and the program each draw or
                 // dispatch ran there is said, as where a submitting thread finds the removal.
@@ -2477,7 +2477,7 @@ const REASON_WAIT_MS: u64 = 1_000;
 /// breadcrumbs and the fault address are given only once the runtime says the device removed, and
 /// the report that waits for that carries them.
 pub(crate) fn fence_reads_removed(stood_ms: u64, sent: u64) {
-    if !removal_by_fence_on(dred_on()) {
+    if !removal_by_fence_on(dred_on() || faults_on()) {
         return;
     }
     let Some(host) = host_if_initialized() else { return };
@@ -3843,6 +3843,16 @@ fn create() -> windows::core::Result<Host> {
                 }
             } else {
                 tracing::warn!("device-removed data asked (CLANCY_D3D12_DRED) but this D3D12 gave no settings for it");
+            }
+        } else if faults_on() {
+            let mut dred: Option<ID3D12DeviceRemovedExtendedDataSettings> = None;
+            if D3D12GetDebugInterface(&mut dred).is_ok()
+                && let Some(dred) = dred
+            {
+                dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                tracing::info!("device-removed data: page faults alone, no breadcrumbs (CLANCY_D3D12_FAULTS)");
+            } else {
+                tracing::warn!("page fault data asked (CLANCY_D3D12_FAULTS) but this D3D12 gave no settings for it");
             }
         }
         // The DLSS INT8 package, when asked for (`CLANCY_DLSS_INT8`): it hooks
@@ -5266,6 +5276,14 @@ pub(crate) fn dred_on() -> bool {
     })
 }
 
+/// Whether the runtime keeps what a faulting address lies in, and only that (`CLANCY_D3D12_FAULTS`,
+/// off unless asked for): the part of [`dred_on`]'s data that is kept at the making and the end of
+/// memory, without the breadcrumbs, which are written at every command of every list.
+pub(crate) fn faults_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| clancy_core::switch::on("CLANCY_D3D12_FAULTS"))
+}
+
 /// [`dred_on`] of a variable that is `set` (and then reads `said`), with `intel` asked only when it
 /// is not.
 fn dred_for(set: bool, said: bool, intel: impl FnOnce() -> bool) -> bool {
@@ -5386,7 +5404,7 @@ pub(crate) fn names_on() -> bool {
         // (and never warned on an unknown word) when `dred_on` or Aftermath
         // already named objects.
         let named = clancy_core::switch::on("CLANCY_NAME_OBJECTS");
-        dred_on() || aftermath_wanted() || named
+        dred_on() || faults_on() || aftermath_wanted() || named
     })
 }
 
@@ -13841,6 +13859,7 @@ impl Host {
                     }
                 }
                 text.push_str(&crate::shadow::near(va));
+                text.push_str(&crate::shadow::far(va));
                 text.push_str(&crate::descriptor::host::near_heaps(va));
             }
             // The plain output: the extended one (with marker texts) came
