@@ -7557,7 +7557,8 @@ fn across(
 /// The compute queue's fence value a list of frame generation's that touches `own` runs behind
 /// ([`Host::run_own`]): that of the newest of `flights` (oldest first) that shares something with it
 /// ([`meet`]) or of which it is not known what it touches; 0, which asks for no wait, if there is
-/// none. The list names all it uses, so nothing is asked of views picked from a heap ([`across`]).
+/// none. Not [`across`]: a flight that reads the shown picture only through a view it picks from a heap
+/// ([`Touch`] holds none) is not waited for, as no flight was seen to, and all others would be.
 fn own_behind(own: &Touch, flights: &[(u64, Option<&Touch>)]) -> u64 {
     flights.iter().rev().find(|(_, other)| other.is_none_or(|other| meet(own, other).order)).map_or(0, |&(fence, _)| fence)
 }
@@ -12964,12 +12965,13 @@ impl Host {
         use crate::queues::{COMPUTE, GRAPHICS};
         static BEHIND: std::sync::LazyLock<bool> =
             std::sync::LazyLock::new(|| clancy_core::switch::on_by_default("CLANCY_FG_BEHIND_COMPUTE"));
-        let asks = *BEHIND && self.signalled[COMPUTE].load(Ordering::Acquire) > 0;
+        let mut own = Touch::default();
+        own.textures.extend(textures.into_iter().map(|key| (key, TexUse { write: false, bracket: true })));
+        // (A list with none of the title's, which shows a picture of ours, asks nothing and takes no lock.)
+        let asks = *BEHIND && !own.textures.is_empty() && self.signalled[COMPUTE].load(Ordering::Acquire) > 0;
         // No submission goes between the look at the flights and the list.
         let _submitted = asks.then(|| self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
         if asks {
-            let mut own = Touch::default();
-            own.textures.extend(textures.into_iter().map(|key| (key, TexUse { write: false, bracket: true })));
             if let Some(value) = self.flights(COMPUTE, 0, |flights, _| own_behind(&own, flights)) {
                 self.order(GRAPHICS, value, crate::queues::WHY_SHARED);
             }

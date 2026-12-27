@@ -10,7 +10,8 @@
 //!   bone: the title goes on to the next thing.
 //! * `CLANCY_LIST_SEARCH`: what a frame draws is in a table searched by number, groups of 16 places one
 //!   after the other. A group with a place never used is the end, had the number been put in; one search
-//!   does not look for that and goes round for ever where the number is not there (title+0x50eb750),
+//!   (for one thing, of a function that returns nothing) does not look for that and goes round for ever
+//!   where the number is not there (title+0x50eb750),
 //!   the frame waits for it, and the title ends itself 30 s later. It leaves by its own way out here.
 //! * `CLANCY_END_STOP`: as a session ends, a pool of the scripts' objects with some left in it is a stop
 //!   for a debugger (`int3` at title+0x3dde8ad), after which the title takes the pool down all the same.

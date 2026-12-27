@@ -50,8 +50,8 @@ mod inspect;
 mod job_contexts;
 mod mips;
 mod mods;
-#[cfg(windows)]
 mod near_detail;
+#[cfg(windows)]
 mod nvprofile;
 // Only in the instrumented build of `tools/pgo.ps1`.
 #[cfg(clancy_pgo_gen)]

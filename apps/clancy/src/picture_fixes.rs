@@ -3,8 +3,8 @@
 //!
 //! * `CLANCY_FAST_TURNS`: above about 330 degrees a second the title turns the last frame's camera
 //!   towards this one's and makes the motion vectors from it. In a flick of the mouse they tell a part of
-//!   the turn, and what goes by them (the upscalers, frame generation) draws edges twice. The jump to that
-//!   code is taken out: every turn goes the way of a slow one.
+//!   the turn, and what goes by them (the upscalers, frame generation) draws edges twice. The limit is
+//!   60 degrees a frame here, which no hand turns by; a look behind at once still meets it.
 //! * `CLANCY_FIRST_MOVE`: the way a drawable came since the last frame is stored for the filter of the
 //!   ray-traced sun shadows. One just made has no old place, and its way is its whole place on the map; what
 //!   stands still is not stored again, so the shadows of a fence or a palm go without the filter, as dots.
@@ -28,9 +28,17 @@ const PHONE: &str = "CLANCY_PHONE_EXPOSURE";
 /// Code of the title's at an offset, compared before anything is written.
 type Code = (usize, &'static [u8]);
 
-/// `vucomiss turn, limit`, the jump of a turn above it, and what a slower one goes on with.
-const TURN: Code = (0x87_52CF, &[0xC4, 0x41, 0x78, 0x2E, 0xDC, 0x0F, 0x87, 0x26, 0x03, 0x00, 0x00, 0x4C, 0x8D, 0xBE, 0x30, 0x08, 0x00, 0x00]);
-const TURN_JUMP: Code = (0x87_52D4, &[0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]);
+/// `vmulss xmm12, frame's time, [degrees a second]`: the most degrees a frame turns by.
+const TURN: Code = (0x87_52A1, &[0xC5, 0x32, 0x59, 0x25, 0xBF, 0x23, 0xA5, 0x08]);
+/// The turn in degrees compared with it, and the jump of one above it.
+const TURN_TEST: Code = (0x87_52CF, &[0xC4, 0x41, 0x78, 0x2E, 0xDC, 0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]);
+const MOST_TURN: f32 = 60.0;
+
+/// `vmovss xmm12, [rip+to]`, as long as the instruction at `at` it stands for; `None` out of its reach.
+fn most_turn(at: usize, number: usize) -> Option<[u8; 8]> {
+    let to = i32::try_from(number as i64 - (at as i64 + 8)).ok()?.to_le_bytes();
+    Some([0xC5, 0x7A, 0x10, 0x25, to[0], to[1], to[2], to[3]])
+}
 
 /// The end of the packing of the way in `eax`, and its store at F4h of the drawable in `rdi`.
 const WAY: Code = (0x8_FBCB, &[0x45, 0x09, 0xD3, 0x41, 0x81, 0xE3, 0x00, 0xFC, 0xFB, 0xFF, 0x44, 0x09, 0xD8, 0x89, 0x87, 0xF4, 0x00, 0x00, 0x00, 0xEB, 0x05]);
@@ -177,13 +185,19 @@ pub fn install(blake3_hex: &str, base: usize) {
         Err(e) => tracing::warn!("picture: left as it is ({switch}): {e}"),
     };
     // SAFETY (all four): the retail image (its hash) mapped at `base`, the code around each place compared
-    // first and that at the place itself again by the loader, and no title code runs yet. The jump taken out
-    // is one whole instruction whose next is the way of a slower turn; the stub stands for one whole store and
+    // first and that at the place itself again by the loader, and no title code runs yet. The turn's limit is
+    // one whole instruction that writes xmm12 and no flag, as the one it stands for; its number is in memory
+    // of ours that is never freed; the stub stands for one whole store and
     // changes nothing else; the glass's test is as long as the one it stands for and ends in the flag the next
     // jump reads; the two hooks have the signatures of the functions they stand before.
     unsafe {
-        if may(TURNS, base, &[TURN]) {
-            said(TURNS, clancy_loader::patch(base + TURN_JUMP.0, TURN_JUMP.1, &[0x90; 6]));
+        if may(TURNS, base, &[TURN, TURN_TEST]) {
+            let at = base + TURN.0;
+            said(TURNS, clancy_loader::near_data(at, 16).and_then(|number| {
+                (number as *mut f32).write(MOST_TURN);
+                let new = most_turn(at, number).ok_or(clancy_loader::DetourError::Reach(number))?;
+                clancy_loader::patch(at, TURN.1, &new)
+            }));
         }
         if may(MOVE, base, &[WAY]) {
             said(MOVE, clancy_loader::call_stub(base + WAY_STORE.0, WAY_STORE.1, &STORE));
@@ -208,7 +222,8 @@ mod tests {
         let to = |(at, code): Code, i: usize, end: usize| {
             (at + end).wrapping_add_signed(i32::from_le_bytes(code[i..i + 4].try_into().unwrap()) as isize)
         };
-        assert_eq!(&TURN.1[TURN_JUMP.0 - TURN.0..][..6], TURN_JUMP.1);
+        assert_eq!(most_turn(0x1000, 0x2000), Some([0xC5, 0x7A, 0x10, 0x25, 0xF8, 0x0F, 0, 0]));
+        assert_eq!((TURN.1.len(), most_turn(0, 1 << 40)), (8, None));
         assert_eq!(&WAY.1[WAY_STORE.0 - WAY.0..][..6], WAY_STORE.1);
         assert_eq!((to(SET, 20, 24), to(SET, 44, 48)), (LOOK, ASK.0));
         assert_eq!((to(CLEAR, 18, 22), to(CLEAR, 40, 44)), (LOOK, ASK.0));
