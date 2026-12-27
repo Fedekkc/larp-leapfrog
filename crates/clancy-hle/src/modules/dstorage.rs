@@ -928,8 +928,12 @@ fn depth_now() -> (usize, usize) {
 /// normal: the title's threads keep theirs over the reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WorkerPriority {
-    /// Below normal, the default: the reads take the time the title's
-    /// threads leave.
+    /// Below normal where a worker computes (inflates, unpacks, detiles) and
+    /// holds nothing, normal elsewhere ([`clancy_gpu::heavy`]), the default:
+    /// a worker the title's threads stop holds no lock they ask for.
+    Computing,
+    /// Below normal throughout: the reads take the time the title's threads
+    /// leave.
     Below,
     /// Normal, as the title's own threads: on a processor of few cores a
     /// read the title waits for (a line of dialogue, a message on screen)
@@ -949,18 +953,19 @@ fn worker_priority() -> WorkerPriority {
 }
 
 /// [`worker_priority`] for `value`: `normal` (or `0`, Windows' number for
-/// it), `below` (or `-1`); unset, empty or another word (warned of): normal on
+/// it), `below` (or `-1`), `computing`; unset, empty or another word (warned of): normal on
 /// a small processor (`small`, 12 logical processors or fewer), where reads
 /// below normal waited behind the title's threads (a player's six-core PC:
 /// 120 to 165 ms a request; the A/B on six cores showed no frame-rate cost),
-/// below normal on a larger one, as before.
+/// below normal in its computing on a larger one.
 fn worker_priority_for(value: Option<&std::ffi::OsStr>, small: bool) -> WorkerPriority {
-    const WORDS: [&str; 4] = ["normal", "0", "below", "-1"];
+    const WORDS: [&str; 5] = ["normal", "0", "below", "-1", "computing"];
     match clancy_core::switch::word_in("CLANCY_DSTORAGE_PRIORITY", value, &WORDS) {
         Some(w) if WORDS[..2].contains(&w) => WorkerPriority::Normal,
+        Some("computing") => WorkerPriority::Computing,
         Some(_) => WorkerPriority::Below,
         None if small => WorkerPriority::Normal,
-        None => WorkerPriority::Below,
+        None => WorkerPriority::Computing,
     }
 }
 
@@ -974,12 +979,15 @@ fn work(scheduler: &'static Scheduler, slot: usize, helper: bool) {
         };
         let priority = match worker_priority() {
             WorkerPriority::Below => THREAD_PRIORITY_BELOW_NORMAL,
-            WorkerPriority::Normal => THREAD_PRIORITY_NORMAL,
+            WorkerPriority::Normal | WorkerPriority::Computing => THREAD_PRIORITY_NORMAL,
         };
         // SAFETY: the pseudo-handle is valid for the current thread.
         unsafe {
             SetThreadPriority(GetCurrentThread(), priority);
         }
+    }
+    if worker_priority() == WorkerPriority::Computing {
+        clancy_gpu::heavy::below();
     }
     catchup::enter(slot);
     let mut lanes = scheduler.lock();
@@ -1960,9 +1968,12 @@ fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRES
 /// `tables`, else zlib. Returns the bytes it produced.
 fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     match tables {
-        Some(tables) => stats::timed(Phase::Unpack, || match fast_bcpack() {
-            Some(fast) => fast.decode(bc, source, out, tables),
-            None => bcpack::decode(bc, source, out, tables),
+        Some(tables) => stats::timed(Phase::Unpack, || {
+            let _heavy = clancy_gpu::heavy::stretch();
+            match fast_bcpack() {
+                Some(fast) => fast.decode(bc, source, out, tables),
+                None => bcpack::decode(bc, source, out, tables),
+            }
         })
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
@@ -1975,6 +1986,7 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
 /// nothing says that is required.
 fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     let _zone = clancy_tracy::zone!("dstorage: inflate");
+    let _heavy = clancy_gpu::heavy::stretch();
     stats::timed(Phase::Inflate, || inflate_into(source, out))
 }
 
@@ -2426,7 +2438,7 @@ mod queue_tests {
     fn the_workers_priority_is_normal_on_a_small_processor_unless_asked_otherwise() {
         use std::ffi::OsStr;
         for small in [false, true] {
-            let default = if small { WorkerPriority::Normal } else { WorkerPriority::Below };
+            let default = if small { WorkerPriority::Normal } else { WorkerPriority::Computing };
             assert_eq!(worker_priority_for(None, small), default, "small {small}");
             for normal in ["normal", "NORMAL", " Normal ", "0"] {
                 assert_eq!(worker_priority_for(Some(OsStr::new(normal)), small), WorkerPriority::Normal, "{normal:?}");
@@ -2434,6 +2446,7 @@ mod queue_tests {
             for below in ["below", "Below", "-1"] {
                 assert_eq!(worker_priority_for(Some(OsStr::new(below)), small), WorkerPriority::Below, "{below:?}");
             }
+            assert_eq!(worker_priority_for(Some(OsStr::new("computing")), small), WorkerPriority::Computing);
             // Empty, or another word (above normal is no choice, warned of): the default.
             for other in ["", "1", "above", "high", "below normal"] {
                 assert_eq!(worker_priority_for(Some(OsStr::new(other)), small), default, "{other:?}");

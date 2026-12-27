@@ -1520,6 +1520,12 @@ the file cache (crates/clancy-hle/src/modules/files.rs, CLANCY_FILE_CACHED) and
 the wake boost kept (placement.rs, CLANCY_PRIORITY_BOOST): mandy, by MandyFR,
 commits 253acfc4f, febf067fe and 8b52b9d55 by OreoFR, GPL-3.0-or-later.
 
+The storage workers below the title's threads only while they compute
+(crates/clancy-gpu/src/heavy.rs): yotikz, by Kosko4578, commit 2759c07.
+The mouse's motion taken on a thread of its own (crates/clancy-hle/src/
+modules/gameinput/mouse/listener.rs, CLANCY_MOUSE_THREAD): mandy, by MandyFR,
+commit 9b49f2b33 by OreoFR. GPL-3.0-or-later.
+
 Defects of the title's in the picture: the camera's fast turns, a drawable's
 first way (apps/clancy/src/picture_fixes.rs, CLANCY_FAST_TURNS,
 CLANCY_FIRST_MOVE) and the far corners of the view in double precision

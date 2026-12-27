@@ -64,6 +64,7 @@ mod byteviews;
 mod pix;
 mod made;
 mod heaps;
+pub mod heavy;
 mod hitch;
 mod sparse;
 pub mod cardmem;

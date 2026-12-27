@@ -11,6 +11,8 @@
 //!   the game window is foreground; keep title-bar and resize cursors visible
 //! - While captured, the OS cursor is centre-locked (`ClipCursor` 1×1) so relative
 //!   Raw Input look does not stall at the window edges (#1063)
+//! - The motion is asked for by a window of a thread of its own and taken as it comes (`listener`);
+//!   the game's window, emptied once a frame, does the rest
 //! - On the world map the mouse is let go and drives the map (`crate::mapmouse`:
 //!   click = waypoint, drag = pan, wheel = zoom); it is taken back when the map closes.
 //!   With `CLANCY_MAP_MOUSE=wheel` it stays captured there (no cursor): the wheel
@@ -29,6 +31,8 @@ use super::{
     UP, VIEW, X, Y, KeyState,
 };
 
+#[cfg(windows)]
+mod listener;
 #[cfg(windows)]
 mod pad_cursor;
 
@@ -2640,14 +2644,20 @@ fn os_register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
     }) {
         return hook.map_or(default_ok, |f| f(hwnd as usize));
     }
-    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
-    let rid = RAWINPUTDEVICE {
-        usUsagePage: 0x01, // HID_USAGE_PAGE_GENERIC
-        usUsage: 0x02,     // HID_USAGE_GENERIC_MOUSE
-        dwFlags: 0,
-        hwndTarget: hwnd,
+    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
+    let sent_to = |hwnd, flags| {
+        let rid = RAWINPUTDEVICE {
+            usUsagePage: 0x01, // HID_USAGE_PAGE_GENERIC
+            usUsage: 0x02,     // HID_USAGE_GENERIC_MOUSE
+            dwFlags: flags,
+            hwndTarget: hwnd,
+        };
+        // SAFETY: one device, of the size given.
+        unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
     };
-    unsafe { RegisterRawInputDevices(&rid, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
+    // To the window that takes it as it comes, for `hwnd`; else to `hwnd` itself.
+    let listener = listener::window();
+    (listener != 0 && sent_to(listener as _, RIDEV_INPUTSINK)) || sent_to(hwnd, 0)
 }
 
 #[cfg(windows)]
@@ -3176,8 +3186,55 @@ fn warning_click(hwnd: windows_sys::Win32::Foundation::HWND, lparam: isize) -> b
     clancy_gpu::overlay::warnings::click(at, size)
 }
 
+/// Whether the settings menu or the world map has the mouse now, though the game's window may not have let it go yet.
+#[cfg(windows)]
+fn held_by_a_menu() -> bool {
+    crate::settings::is_open()
+        || (MAP_OPEN_HINT.load(Ordering::Relaxed) && !map_keeps_mouse(crate::mapmouse::wheel_only(), super::last_input()))
+}
+
+/// The relative motion of one report of a mouse (`lparam` of its `WM_INPUT`), given to the camera and the stick.
+#[cfg(windows)]
+fn take_raw_motion(lparam: isize) {
+    let Some((dx, dy)) = os_raw_mouse_delta(lparam) else { return };
+    RAW_DX.fetch_add(dx, Ordering::Relaxed);
+    RAW_DY.fetch_add(dy, Ordering::Relaxed);
+    if dx != 0 || dy != 0 {
+        crate::vehicle::note_mouse_motion();
+    }
+    if deliberate_motion(dx, dy) {
+        super::note_input(super::LastInput::KeyboardMouse);
+    }
+    // The direct camera's share (CLANCY_MOUSE_CAMERA=direct; nothing otherwise).
+    if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) {
+        crate::mousehook::add_motion(dx, dy);
+    }
+}
+
 #[cfg(windows)]
 pub fn handle_window_message(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+    if message == listener::MOVED {
+        // The mouse moved, and its motion is taken already: the rest of what a report does here.
+        listener::heard();
+        let _ = window_message(hwnd, wm::WM_INPUT, 0, NO_REPORT);
+        return true;
+    }
+    window_message(hwnd, message, wparam, lparam)
+}
+
+/// `lparam` of a `WM_INPUT` that Windows did not send: it has no report with it.
+#[cfg(windows)]
+const NO_REPORT: isize = 0;
+
+#[cfg(windows)]
+fn window_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
     message: u32,
     wparam: usize,
@@ -3523,20 +3580,8 @@ pub fn handle_window_message(
                 return false;
             }
             keep_clipped(hwnd, false);
-            if let Some((dx, dy)) = os_raw_mouse_delta(lparam) {
-                // Relative motion
-                RAW_DX.fetch_add(dx, Ordering::Relaxed);
-                RAW_DY.fetch_add(dy, Ordering::Relaxed);
-                if dx != 0 || dy != 0 {
-                    crate::vehicle::note_mouse_motion();
-                }
-                if deliberate_motion(dx, dy) {
-                    super::note_input(super::LastInput::KeyboardMouse);
-                }
-                // The direct camera's share (CLANCY_MOUSE_CAMERA=direct; nothing otherwise).
-                if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) {
-                    crate::mousehook::add_motion(dx, dy);
-                }
+            if lparam != NO_REPORT {
+                take_raw_motion(lparam);
             }
             false
         }
@@ -6462,6 +6507,124 @@ mod tests {
     }
 
     #[cfg(windows)]
+    /// A window of this thread that nobody sees, for the game's.
+    #[cfg(windows)]
+    struct HiddenWindow(windows_sys::Win32::Foundation::HWND);
+
+    #[cfg(windows)]
+    impl HiddenWindow {
+        fn new() -> Self {
+            use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // SAFETY: a system class, a message-only window of this thread.
+            let hwnd = unsafe {
+                wm::CreateWindowExW(
+                    0,
+                    class.as_ptr(),
+                    std::ptr::null(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    wm::HWND_MESSAGE,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                )
+            };
+            assert!(!hwnd.is_null());
+            listener::heard();
+            Self(hwnd)
+        }
+
+        /// What a frame of the title does: its messages taken, all of them. How many were of the mouse's motion.
+        fn frame(&self) -> usize {
+            use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+            let mut moved = 0;
+            // SAFETY: this thread's window and a message of its own.
+            unsafe {
+                let mut message: wm::MSG = std::mem::zeroed();
+                while wm::PeekMessageW(&mut message, self.0, 0, 0, wm::PM_REMOVE) != 0 {
+                    moved += usize::from(message.message == listener::MOVED);
+                    handle_window_message(self.0, message.message, message.wParam, message.lParam);
+                }
+            }
+            moved
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for HiddenWindow {
+        fn drop(&mut self) {
+            // SAFETY: this thread's window.
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0) };
+            // (What was posted to it goes with it.)
+            listener::heard();
+        }
+    }
+
+    /// `counts` of a mouse, reported to the thread that takes them; back once it did.
+    #[cfg(windows)]
+    fn mouse_reports(counts: (i32, i32)) {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        MockOsGuard::set_raw_mouse_delta(Some(counts));
+        // SAFETY: a window of this process; sent and not posted, so it is taken on its own thread when this returns.
+        unsafe { wm::SendMessageW(listener::window() as _, wm::WM_INPUT, 0, 0xCAFE) };
+    }
+
+    #[cfg(windows)]
+    fn motion() -> (i32, i32) {
+        (RAW_DX.load(Ordering::Relaxed), RAW_DY.load(Ordering::Relaxed))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_mouse_is_heard_while_the_game_s_window_waits_for_its_frame() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+        let _guard = MOUSE_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _mock = MockOsGuard::install();
+        let _reset = CaptureStateReset::save_and_reset(false);
+        assert_ne!(listener::window(), 0);
+        let game = HiddenWindow::new();
+        assert!(handle_window_message(game.0, wm::WM_LBUTTONDOWN, 1, 0));
+        MockOsGuard::set_foreground(game.0 as usize);
+        game.frame();
+
+        // Within one frame: two mice, one of them eight times a millisecond. All of it is there before the window is
+        // emptied, which has one message of it and takes none of the motion again.
+        for _ in 0..800 {
+            mouse_reports((3, -1));
+            mouse_reports((-1, 2));
+        }
+        assert_eq!(motion(), (1600, 800));
+        assert_eq!((game.frame(), motion()), (1, (1600, 800)));
+        // At rest nothing is posted; the next report tells the window again.
+        assert_eq!(game.frame(), 0);
+        mouse_reports((1, 0));
+        assert_eq!((game.frame(), motion()), (1, (1601, 800)));
+
+        // Another program in front: its mouse is none of ours, though Windows sends us its motion.
+        MockOsGuard::set_foreground(0x9999);
+        mouse_reports((50, 50));
+        assert_eq!((game.frame(), motion()), (0, (1601, 800)));
+        MockOsGuard::set_foreground(game.0 as usize);
+        mouse_reports((1, 0));
+        assert_eq!((game.frame(), motion()), (1, (1602, 800)));
+
+        // The capture let go behind another window (Alt+Tab), and taken again by a click.
+        handle_window_message(game.0, wm::WM_KILLFOCUS, 0, 0);
+        assert!(!mouse_captured());
+        let at_rest = motion();
+        mouse_reports((9, 9));
+        assert_eq!(motion(), at_rest);
+        handle_window_message(game.0, wm::WM_SETFOCUS, 0, 0);
+        assert!(handle_window_message(game.0, wm::WM_LBUTTONDOWN, 1, 0));
+        mouse_reports((2, 0));
+        assert_eq!(motion(), (at_rest.0 + 2, at_rest.1));
+    }
+
     #[test]
     fn raw_input_hwnd_serializes_concurrent_registrations_and_teardowns() {
         use std::sync::Barrier;
