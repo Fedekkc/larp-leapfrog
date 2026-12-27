@@ -1479,6 +1479,11 @@ VODKA (https://github.com/skuza-oss/vodka), by skuza, GPL-3.0-or-later,
 commits 976bcc1d and 7e9185a3 (the latter crediting Ibn-batutta), written
 anew for this tree.
 
+The look at the streamed textures' store at a submission, left to a later one
+while another thread has the store (crates/clancy-gpu/src/mips.rs,
+submission): after yotikz (https://github.com/Kosko4578/yotikz), by
+Kosko4578, GPL-3.0-or-later, commit 1f1711e, with a bound added.
+
 Installed by the player in mods\vise (or by the launcher from its fixed list),
 not in Clancy's zip nor in this repository, and started by clancy from there
 (apps/clancy/src/script_host.rs, CLANCY_VISE): VISE

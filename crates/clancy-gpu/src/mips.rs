@@ -2258,12 +2258,31 @@ pub(crate) fn drop_kept_now() -> u64 {
 }
 
 /// The store's look at the card's memory once a submission
-/// (`Host::mips_send`), and the heaps' compaction ([`compact`]).
+/// (`Host::mips_send`), and the heaps' compaction ([`compact`]). Where a thread that reads
+/// levels in has the handles, the look is left to a later submission (a frame has several)
+/// rather than waited for, which would hold the frame up: at most [`MOST_LEFT`] in a row, so
+/// that a full card is still seen to.
 pub(crate) fn submission() {
-    with_mips(|m| {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const MOST_LEFT: u32 = 16;
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    let look = |m: &mut Mips| {
         m.store.trim();
         compact(m);
-    });
+    };
+    let held = match MIPS.try_lock() {
+        Ok(g) => Some(g),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    };
+    if held.is_none() && LEFT.fetch_add(1, Ordering::Relaxed) < MOST_LEFT {
+        return;
+    }
+    LEFT.store(0, Ordering::Relaxed);
+    match held {
+        Some(mut g) => look(g.get_or_insert_with(Mips::default)),
+        None => with_mips(look),
+    }
 }
 
 // ---------------------------------------------------------------------------
