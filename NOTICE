@@ -1520,6 +1520,10 @@ the file cache (crates/clancy-hle/src/modules/files.rs, CLANCY_FILE_CACHED) and
 the wake boost kept (placement.rs, CLANCY_PRIORITY_BOOST): mandy, by MandyFR,
 commits 253acfc4f, febf067fe and 8b52b9d55 by OreoFR, GPL-3.0-or-later.
 
+The mark that the lanes of a wave read different views, in four programs
+(shaders/replace/08e50a381bf0a55d, 0fa0a1fcb90a8d21, c4183d3cbee28e8e and
+caf96a3229145fa6): tequila, commit d3dfe1d3 by recompdev, GPL-3.0-or-later.
+
 A bone looked for within a skeleton's counts, the search of what a frame draws
 that ends, and the stop at a session's end passed (apps/clancy/src/dead_ends.rs,
 CLANCY_BROKEN_HALVES, CLANCY_LIST_SEARCH, CLANCY_END_STOP): mandy, by MandyFR
