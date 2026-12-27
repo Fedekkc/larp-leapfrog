@@ -3536,7 +3536,7 @@ impl App {
             // The suggestion of a first start, or of a launcher updated past a change of it:
             // offered on Home's block (D1), not asked over the window.
             self.offer_reco();
-            // Every pipeline held does not fit a card under 10 GB: off there, and not offered
+            // Every pipeline held does not fit a card under 10 GB or a PC of 32 GB: off there, and not offered
             // (Performance shows it greyed out).
             if self.hw.as_ref().is_some_and(system::holds_few_pipelines) {
                 self.s.set("pipelines_all", "off");

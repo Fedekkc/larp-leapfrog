@@ -4,7 +4,8 @@
 adv_show_note = Değiştirmeniz istenmedikçe olduğu gibi bırakın.
 agility_missing = eksik (gerekli)
 all_pipes = Bilinen tüm ardışık düzenleri başlangıçta oluştur
-all_pipes_note = Daha az takılma; daha yavaş açılış ve daha fazla bellek
+all_pipes_note = Bilgisayar belleğinden yaklaşık 5 GB, kart belleğinden 1 GB'tan fazla ek yer kaplar; daha yavaş açılış
+all_pipes_ram = 32 GB veya daha az belleği olan bilgisayarlarda kullanılamaz: oyun yaklaşık 13 GB kullanır ve şehir daha çok donar.
 all_pipes_small = 10 GB'tan az belleği olan kartlarda kullanılamaz: belleğin 1 GB'tan fazlasını kaplar.
 aniso = Anizotropik filtreleme 16x
 aniso_note = Açık: eğik açıdan görülen zemin, yollar ve duvarlar daha uzakta da net kalır.\nBiraz performans harcar (1440p'de bir RX 7800 XT'de yaklaşık %3 ile %5).

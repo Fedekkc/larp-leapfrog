@@ -11,14 +11,15 @@ impl App {
         head(ui, self.t("grp_pipelines"), false);
         // A standing word, not a state: under the heading as a note (D3).
         self.foot(ui, "adv_show_note");
-        // Off and greyed out on a card under 10 GB: over a gigabyte more of its memory.
+        // Off and greyed out on a card under 10 GB or a PC of 32 GB or less (`holds_few_pipelines`).
         let small = self.hw.as_ref().is_some_and(system::holds_few_pipelines);
         if small {
             self.s.set("pipelines_all", "off");
         }
         // Not for this card: one line saying why.
         if small {
-            na_row(ui, self.t("all_pipes"), self.t("all_pipes_small"));
+            let card = self.hw.as_ref().is_some_and(system::under_10_gb);
+            na_row(ui, self.t("all_pipes"), self.t(if card { "all_pipes_small" } else { "all_pipes_ram" }));
         } else {
             self.toggle_card(ui, "pipelines_all", "all_pipes", "all_pipes_note", true);
         }

@@ -900,11 +900,18 @@ pub fn under_10_gb(hw: &Hardware) -> bool {
     hw.vram_gb > 0.0 && hw.vram_gb < 10.0
 }
 
-/// Whether the card has too little memory to hold every known pipeline from the start
-/// (Advanced > Make every known pipeline): over a gigabyte of it, on 8 GB cards what puts the
-/// game past the card's budget.
+/// Whether the card or the PC has too little memory to hold every known pipeline from the start
+/// (Advanced > Make every known pipeline): over a gigabyte of the card's, on 8 GB cards what puts
+/// the game past the card's budget, and about five of the PC's ([`short_of_ram`]).
 pub fn holds_few_pipelines(hw: &Hardware) -> bool {
-    under_10_gb(hw)
+    under_10_gb(hw) || short_of_ram(hw)
+}
+
+/// Whether the PC has 32 GB of RAM or less. With every known pipeline the game takes about 13 GB
+/// in place of 8, and on two PCs of 32 GB that froze the city many times a minute. A size that is
+/// not known (0) is not under it.
+pub fn short_of_ram(hw: &Hardware) -> bool {
+    hw.ram_gb > 0.0 && hw.ram_gb < 40.0
 }
 
 /// The upscaler at Performance, in the family `upscaler` is of (`dlss quality` gives `dlss
@@ -1229,7 +1236,8 @@ pub fn recommendation(hw: &Hardware) -> Vec<(&'static str, String)> {
         out.push((crate::dlssint8::KEY, "on".to_owned()));
     }
     out.extend(sharper_textures(hw));
-    if holds_few_pipelines(hw) {
+    // (On a PC short of RAM the launcher puts it off itself: no suggestion offered again for it.)
+    if under_10_gb(hw) {
         out.push(("pipelines_all", "off".to_owned()));
     }
     // The newest DLSS (its transformer model) costs RTX 20 and 30 cards more of the frame than
@@ -1767,6 +1775,8 @@ mod tests {
         // as the player has it.
         assert_eq!(pick(&recommendation(&hw("AMD Radeon RX 7600", 8.0, 1920, 1080, 60)), "pipelines_all").as_deref(), Some("off"));
         assert_eq!(pick(&recommendation(&hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165)), "pipelines_all"), None);
+        let ram = |gb| Hardware { ram_gb: gb, ..hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165) };
+        assert_eq!([0.0, 15.9, 31.8, 63.8].map(|gb| holds_few_pipelines(&ram(gb))), [false, true, true, false]);
         let mut on = hw("AMD Radeon RX 7800 XT", 16.0, 2560, 1440, 165);
         on.hdr = Some(true);
         assert_eq!(pick(&recommendation(&on), "hdr").as_deref(), Some("on"));

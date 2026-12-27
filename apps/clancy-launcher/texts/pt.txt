@@ -4,7 +4,8 @@
 adv_show_note = Deixe como está, a não ser que alguém peça para mudar.
 agility_missing = faltando (obrigatório)
 all_pipes = Criar todos os pipelines conhecidos na abertura
-all_pipes_note = Menos engasgos; abre mais devagar e usa mais memória
+all_pipes_note = Usa cerca de 5 GB a mais da memória do PC e mais de 1 GB da placa; abre mais devagar
+all_pipes_ram = Indisponível em PCs com 32 GB de memória ou menos: o jogo passa a usar cerca de 13 GB, e a cidade trava mais.
 all_pipes_small = Indisponível em placas com menos de 10 GB: ocupa mais de 1 GB da memória da placa.
 aniso = Filtragem anisotrópica 16x
 aniso_note = Ligada: chão, ruas e paredes vistos de lado ficam nítidos mais longe.\nCusta um pouco de desempenho (cerca de 3 a 5% numa RX 7800 XT em 1440p).

@@ -148,7 +148,7 @@ impl App {
                 let tenths = (v * 10.0).round();
                 ((v * 10.0 - tenths).abs() < 1e-6 && (-20.0..=20.0).contains(&tenths)).then(|| if tenths == 0.0 { "0".to_owned() } else { format!("{:.1}", tenths / 10.0) })
             }
-            // Not offered (and put off by the launcher) on a card under 10 GB.
+            // Not offered (and put off by the launcher) on a card under 10 GB or a PC of 32 GB or less.
             "pipelines_all" if value == "on" && self.hw.as_ref().is_some_and(system::holds_few_pipelines) => None,
             _ if SWITCHES.contains(&key) => matches!(value, "on" | "off").then(|| value.to_owned()),
             _ => self.choices(key).0.into_iter().find(|v| v == value),

@@ -4,7 +4,8 @@
 adv_show_note = 除非有人让你修改，否则保持原样。
 agility_missing = 缺失（必需）
 all_pipes = 启动时创建所有已知管线
-all_pipes_note = 卡顿更少；启动更慢，占用更多内存
+all_pipes_note = 多占用约 5 GB 内存和超过 1 GB 显存；启动更慢
+all_pipes_ram = 内存为 32 GB 或更少的电脑不可用：游戏会占用约 13 GB 内存，城市中卡顿更多。
 all_pipes_small = 显存低于 10 GB 的显卡不可用：它会占用超过 1 GB 显存。
 aniso = 16x 各向异性过滤
 aniso_note = 开启：斜看的地面、道路和墙面在更远处也保持清晰。\n会损失一些性能（RX 7800 XT 在 1440p 下约 3% 到 5%）。
