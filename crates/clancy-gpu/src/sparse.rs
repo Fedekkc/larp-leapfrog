@@ -24,7 +24,8 @@
 //! mapping not yet on a queue) or mapped. A taken chunk whose users go to none gives its piece
 //! back at once: nothing on a queue maps it. A mapped chunk with no user for [`IDLE_US`] is
 //! unmapped: a structure freed and another built in its place a frame later costs no queue
-//! operation.
+//! operation. (On AMD cards ray tracing's chunks stay mapped while their buffer lives:
+//! [`ray_tracing_stays_mapped`].)
 //!
 //! Acceleration structures (the ray-tracing specification, "Acceleration structure memory
 //! restrictions"): "if a tile is ever mapped into an ASB and a non-ASB simultaneously ... this
@@ -160,13 +161,14 @@ struct Entry {
 
 /// The buffers alive and the work for the next [`send`]: chunks taken (to be mapped), chunks
 /// whose last user went (by that time, oldest first; one used again since is passed over), and
-/// buffers ended with chunks mapped.
+/// buffers ended with chunks mapped, each with the last submission started at its end and the time
+/// of it ([`may_end`]).
 struct Registry {
     buffers: BTreeMap<u64, Entry>,
     next: u64,
     to_map: BTreeSet<(u64, u32)>,
     idle: VecDeque<(u64, u64, u32)>,
-    dead: Vec<u64>,
+    dead: Vec<(u64, u64, u64)>,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -371,25 +373,35 @@ impl Sparse {
     pub(crate) fn span(self: &Arc<Self>, at: u64, len: u64) -> Option<Span> {
         let (first, last) = span_chunks(self.width, self.chunk, at, len)?;
         let host = crate::host::host()?;
-        let mut r = registry();
-        let Registry { buffers, to_map, .. } = &mut *r;
-        let entry = buffers.get_mut(&self.id)?;
-        for c in first..=last {
-            if let Some(k) = entry.chunks.get_mut(&c) {
-                k.users += 1;
-                k.idle_at = None;
-                continue;
-            }
-            match crate::heaps::tiles(&host.device, crate::heaps::tiles_kind(), self.class.pool(), self.chunk) {
-                Some(tiles) => {
-                    entry.chunks.insert(c, Chunk { users: 1, tiles, mapped: false, idle_at: None });
-                    to_map.insert((self.id, c));
-                    HELD[self.class as usize].fetch_add(self.chunk, Ordering::Relaxed);
-                }
-                None => {
-                    if c > first {
-                        release(&mut r, self.id, first, c - 1);
+        // The pieces are taken without [`SPARSE`]'s lock: one can wait for a new heap, and every
+        // other user of a reserved buffer, the submission too, would wait with it. Asked again
+        // where chunks went meanwhile; pieces too many go back at the end, after the lock.
+        let mut pieces: Vec<crate::heaps::Tiles> = Vec::new();
+        loop {
+            let mut r = registry();
+            let Registry { buffers, to_map, .. } = &mut *r;
+            let entry = buffers.get_mut(&self.id)?;
+            let missing = (first..=last).filter(|c| !entry.chunks.contains_key(c)).count();
+            if missing <= pieces.len() {
+                for c in first..=last {
+                    if let Some(k) = entry.chunks.get_mut(&c) {
+                        k.users += 1;
+                        k.idle_at = None;
+                    } else if let Some(tiles) = pieces.pop() {
+                        entry.chunks.insert(c, Chunk { users: 1, tiles, mapped: false, idle_at: None });
+                        to_map.insert((self.id, c));
+                        HELD[self.class as usize].fetch_add(self.chunk, Ordering::Relaxed);
                     }
+                }
+                if !r.to_map.is_empty() {
+                    PENDING.store(true, Ordering::Release);
+                }
+                break;
+            }
+            drop(r);
+            while pieces.len() < missing {
+                let piece = crate::heaps::tiles(&host.device, crate::heaps::tiles_kind(), self.class.pool(), self.chunk);
+                let Some(piece) = piece else {
                     REFUSED[self.class as usize].fetch_add(1, Ordering::Relaxed);
                     static SAID: std::sync::Once = std::sync::Once::new();
                     SAID.call_once(|| {
@@ -400,11 +412,9 @@ impl Sparse {
                         );
                     });
                     return None;
-                }
+                };
+                pieces.push(piece);
             }
-        }
-        if !r.to_map.is_empty() {
-            PENDING.store(true, Ordering::Release);
         }
         Some(Span { sparse: self.clone(), first, last })
     }
@@ -428,7 +438,7 @@ impl Drop for Sparse {
                 r.buffers.remove(&self.id).map(|e| e.resource)
             } else {
                 entry.dead = true;
-                r.dead.push(self.id);
+                r.dead.push((self.id, crate::host::started(), crate::host::now_us()));
                 PENDING.store(true, Ordering::Release);
                 None
             }
@@ -478,6 +488,40 @@ fn release(r: &mut Registry, id: u64, first: u32, last: u32) {
     }
 }
 
+/// How long the chunks of an ended buffer stay mapped past its end at least, in microseconds, where
+/// [`ray_tracing_stays_mapped`].
+const ENDED_US: u64 = 100_000;
+
+/// `CLANCY_RT_STAYS_MAPPED` (read once), on by default on an AMD card on Windows: no idle chunk of
+/// ray tracing's buffers (its structures, their positions) is mapped to NULL while the buffer
+/// lives, and those of one that ended only once the submissions started before its end have
+/// finished and [`ENDED_US`] have gone. A Radeon was seen to lose the card in rays that ran by such
+/// an unmapping. The structures are the same; the memory of the most chunks in use stays taken.
+fn ray_tracing_stays_mapped() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let name = "CLANCY_RT_STAYS_MAPPED";
+        let on = if std::env::var_os(name).is_some() {
+            clancy_core::switch::on(name)
+        } else {
+            !crate::host::on_wine() && crate::host::host().is_some_and(|h| h.is_amd())
+        };
+        tracing::info!(on, "ray tracing's idle memory stays mapped while its buffer lives (CLANCY_RT_STAYS_MAPPED; on for AMD cards)");
+        on
+    })
+}
+
+/// Whether idle chunks of `class` stay mapped, with [`ray_tracing_stays_mapped`] `on`.
+fn stays_mapped(on: bool, class: Class) -> bool {
+    on && class != Class::Geometry
+}
+
+/// Whether the chunks of a buffer that stays mapped go now: it ended at `at` with submission
+/// `after` the last one started; `finished` is the last one finished.
+fn may_end(after: u64, at: u64, finished: u64, now: u64) -> bool {
+    finished >= after && now >= at.saturating_add(ENDED_US)
+}
+
 /// A mapping to send: tiles of `resource` from `tile`, `tiles` of them, to a heap's tiles from
 /// the second of `heap`, or to NULL.
 struct Op {
@@ -496,6 +540,7 @@ pub(crate) fn send(host: &crate::host::Host) {
         return;
     }
     let now = crate::host::now_us();
+    let (keeps, finished) = (ray_tracing_stays_mapped(), crate::host::finished());
     let (mut maps, mut unmaps) = (Vec::new(), Vec::new());
     // Whether a chunk of the pieces' buffers is among those mapped (module comment), or among
     // the idle ones unmapped from a buffer still alive: the copy queue goes on writing that
@@ -537,6 +582,10 @@ pub(crate) fn send(host: &crate::host::Host) {
             if !e.chunks.get(&c).is_some_and(|k| k.mapped && k.users == 0 && k.idle_at == Some(at)) {
                 continue;
             }
+            // (It goes with its buffer.)
+            if stays_mapped(keeps, e.class) {
+                continue;
+            }
             let Some(k) = e.chunks.remove(&c) else { continue };
             geometry |= e.class == Class::Geometry;
             geometry_any |= e.class == Class::Geometry;
@@ -548,7 +597,11 @@ pub(crate) fn send(host: &crate::host::Host) {
             UNMAPS[class].fetch_add(1, Ordering::Relaxed);
             HELD[class].fetch_sub(e.chunk, Ordering::Relaxed);
         }
-        for id in std::mem::take(dead) {
+        for (id, after, at) in std::mem::take(dead) {
+            if buffers.get(&id).is_some_and(|e| stays_mapped(keeps, e.class)) && !may_end(after, at, finished, now) {
+                dead.push((id, after, at));
+                continue;
+            }
             let Some(e) = buffers.remove(&id) else { continue };
             geometry_any |= e.class == Class::Geometry;
             let (tiles, class) = ((e.chunk / TILE) as u32, e.class as usize);
@@ -671,7 +724,21 @@ pub(crate) fn counts(class: Class) -> Counts {
 
 #[cfg(test)]
 mod span_tests {
-    use super::{round_up_to_chunk, span_chunks, wine_no_sparse};
+    use super::{Class, ENDED_US, may_end, round_up_to_chunk, span_chunks, stays_mapped, wine_no_sparse};
+
+    #[test]
+    fn only_ray_tracings_chunks_stay_mapped() {
+        assert_eq!([Class::Positions, Class::Structures, Class::Geometry].map(|c| stays_mapped(true, c)), [true, true, false]);
+        assert!(!stays_mapped(false, Class::Structures));
+    }
+
+    #[test]
+    fn an_ended_buffers_chunks_wait_for_its_submissions_and_some_time() {
+        assert!(!may_end(10, 50, 9, 50 + ENDED_US), "a submission started before its end runs");
+        assert!(!may_end(10, 50, 10, 49 + ENDED_US));
+        assert!(may_end(10, 50, 10, 50 + ENDED_US));
+        assert!(!may_end(0, u64::MAX, 1, 1));
+    }
 
     #[test]
     fn rounds_nonempty_width_without_overflow() {

@@ -4785,11 +4785,12 @@ fn record_jobs(
         if quantised {
             ready.positions.bind(l);
         }
+        let points = u32::from(broken_are_points());
         for job in &mut jobs {
             for &(g, (source, bias), vertices, stride) in &job.positions {
                 // SAFETY: an open list, live buffers (the copy is held by the list).
                 unsafe {
-                    let constants = [vertices, stride, bias as u32, 0];
+                    let constants = [vertices, stride, bias as u32, points];
                     l.list.SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
                     l.list.SetComputeRootShaderResourceView(1, source);
                     l.list.SetComputeRootUnorderedAccessView(2, *base + *at);
@@ -6206,6 +6207,24 @@ void main(uint3 id : SV_DispatchThreadID) {
 /// Bytes of vertex format 16's header before the vertex buffer ([`POSITIONS`]).
 const HEADER: u64 = 32;
 
+/// `CLANCY_RT_BROKEN_POINTS` (read once), on by default on AMD cards: a packed vertex whose header is
+/// not loaded yet, and so gives no number, is written as zeros by [`POSITIONS`] in place of NaN. NaN
+/// makes its triangle inactive, and D3D12 lets no update of a structure turn a triangle on or off,
+/// which the header's arrival then does; with zeros it is active with no area, and no ray meets it.
+fn broken_are_points() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let name = "CLANCY_RT_BROKEN_POINTS";
+        let on = if std::env::var_os(name).is_some() {
+            clancy_core::switch::on(name)
+        } else {
+            crate::host::host().is_some_and(|h| h.is_amd())
+        };
+        tracing::info!(on, "ray tracing: a packed vertex whose header is not loaded is a point (CLANCY_RT_BROKEN_POINTS; on for AMD cards)");
+        on
+    })
+}
+
 /// [`POSITIONS`] on the CPU, for the report: one vertex (dwords `d0`, `d1`) with its geometry's
 /// header (8 dwords).
 #[cfg(feature = "diagnostics")]
@@ -6229,7 +6248,7 @@ fn quantised(header: &[u32; 8], d0: u32, d1: u32) -> [f64; 3] {
 /// p = (a, b, c) * scale + offset per component. The mode orders p's components as x, y, z:
 /// 0 (p2, p1, p0), 1 (p1, p2, p0), any other (p0, p1, p2).
 const POSITIONS: &str = r"
-cbuffer C : register(b0) { uint vertices; uint stride; uint bias; uint unused; };
+cbuffer C : register(b0) { uint vertices; uint stride; uint bias; uint points; };
 ByteAddressBuffer vb : register(t0);
 RWByteAddressBuffer outb : register(u0);
 [numthreads(64, 1, 1)]
@@ -6245,9 +6264,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 o = head.w == 0u ? p.zyx : (head.w == 1u ? p.yzx : p);
     uint3 u = asuint(o);
     uint3 m = u & 0x7FFFFFFFu;
-    // Map NaN, +/-Inf, or |coord| > 1e10 (0x501502F9) to quiet NaN (DXR inactive triangle).
+    // NaN, +/-Inf, or |coord| > 1e10 (0x501502F9): quiet NaN (a DXR inactive triangle), or with
+    // `points` zeros (an active triangle with no area).
     if (m.x > 0x501502F9u || m.y > 0x501502F9u || m.z > 0x501502F9u) {
-        u = uint3(0x7FC00000u, 0x7FC00000u, 0x7FC00000u);
+        uint w = points != 0u ? 0u : 0x7FC00000u;
+        u = uint3(w, w, w);
     }
     outb.Store3(12u * v, u);
 }
@@ -7837,6 +7858,14 @@ mod meshlet_bounds_tests {
                 12,
             ));
             assert_eq!(out, vec![0x7FC0_0000; 3], "failed to sanitize {bad_offset:?}");
+            let points = to_u32s(run_pass(
+                &positions,
+                &POSITIONS_ROOT,
+                &build_pos(bad_offset, [1.0, 1.0, 1.0]),
+                &[1, 8, 0, 1],
+                12,
+            ));
+            assert_eq!(points, vec![0; 3], "not a point: {bad_offset:?}");
         }
 
         // 10. INSTANCES: a transform with a value no structure can take is the identity with mask

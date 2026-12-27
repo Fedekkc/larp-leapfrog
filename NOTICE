@@ -1484,6 +1484,26 @@ while another thread has the store (crates/clancy-gpu/src/mips.rs,
 submission): after yotikz (https://github.com/Kosko4578/yotikz), by
 Kosko4578, GPL-3.0-or-later, commit 1f1711e, with a bound added.
 
+The ray-traced local shadows' tile flags written once and the mean of nine
+values in their filters (shaders/replace 07c93bfb77fecebb, b1eb5db361c10621,
+c07823591d4c66c0): Darner (https://git.gtahub.st/TrustNo1/Darner), commit
+cd1ef4ba by trustno1-coder, GPL-3.0-or-later, from VODKA (#1601, #4057, after
+hodenbaer #2460 and Zedjones).
+
+The transitions of one barrier call in one group (crates/clancy-gpu/src/
+barriers.rs, CLANCY_BARRIER_GROUPS): after yotikz
+(https://github.com/Kosko4578/yotikz), commit c665af6, and mandy, by MandyFR,
+commit b5340b006 by MoonEyes, both GPL-3.0-or-later; two transitions of one
+subresource kept in two calls is ours.
+
+Ray tracing's memory kept mapped on AMD cards (crates/clancy-gpu/src/sparse.rs,
+CLANCY_RT_STAYS_MAPPED): mandy, by MandyFR, commit 8e9ef03a2 by OreoFR,
+GPL-3.0-or-later.
+
+A packed shape whose header is not loaded built as a point
+(crates/clancy-gpu/src/rt.rs, CLANCY_RT_BROKEN_POINTS): coroq, by Coroq,
+commit 02b35678, GPL-3.0-or-later.
+
 Installed by the player in mods\vise (or by the launcher from its fixed list),
 not in Clancy's zip nor in this repository, and started by clancy from there
 (apps/clancy/src/script_host.rs, CLANCY_VISE): VISE
