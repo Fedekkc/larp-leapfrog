@@ -1520,6 +1520,11 @@ the file cache (crates/clancy-hle/src/modules/files.rs, CLANCY_FILE_CACHED) and
 the wake boost kept (placement.rs, CLANCY_PRIORITY_BOOST): mandy, by MandyFR,
 commits 253acfc4f, febf067fe and 8b52b9d55 by OreoFR, GPL-3.0-or-later.
 
+Frame generation's list keeps the title's textures it reads and runs behind the
+compute work on them (crates/clancy-gpu/src/dlssfg.rs, host.rs own_behind,
+CLANCY_FG_BEHIND_COMPUTE): Darner (https://git.gtahub.st/TrustNo1/Darner),
+commits c82525b3 and 9f0b999b by trustno1-coder, GPL-3.0-or-later.
+
 The mark that the lanes of a wave read different views, in four programs
 (shaders/replace/08e50a381bf0a55d, 0fa0a1fcb90a8d21, c4183d3cbee28e8e and
 caf96a3229145fa6): tequila, commit d3dfe1d3 by recompdev, GPL-3.0-or-later.

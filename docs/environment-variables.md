@@ -361,6 +361,7 @@ The F10 unit tests set `CLANCY_TEST_F10_CONTROLS_CHILD` to the parent test proce
 | `CLANCY_BROKEN_HALVES` | `0` (off), anything else (on) | on (2.2) | Against a crash (`0xc0000005` at +0x4da10d5) as an object breaks: what was fixed to a bone that is no longer there is left out. `0` leaves the game's code. |
 | `CLANCY_LIST_SEARCH` | `0` (off), anything else (on) | on (2.2) | Against a freeze that ends the game after 30 seconds (+0x50eb750): a search for something no longer drawn, which had no end, ends. `0` leaves the game's code. |
 | `CLANCY_END_STOP` | `0` (off), anything else (on) | on (2.2) | Against a crash on the way out of a session (+0x3dde8ad): a stop meant for a debugger is passed. `0` leaves the game's code. |
+| `CLANCY_FG_BEHIND_COMPUTE` | `0` (off), anything else (on) | on (2.2) | Frame generation reads the shown picture and its planes only once the compute work that writes them has run. |
 | `CLANCY_SLOT_POOLS` | `0` (off), anything else (on) | on (2.2) | Against crashes: the game waits for its batches of jobs with 40 events, and loses count of them once 32 are out at a time; a batch is then not waited for, and a thread calls a job that is gone. Each event is now taken by its own bit. `0` leaves the game's code. |
 | `CLANCY_FILE_CACHED` | `0`, `1` | `0` | Being measured: the game's small read-only files go through Windows' file cache. For slow drives. |
 | `CLANCY_PRIORITY_BOOST` | `0`, `1` | `0` | Being measured: Windows' short priority boost for a thread that wakes is kept, which the game turns off for the whole program. |

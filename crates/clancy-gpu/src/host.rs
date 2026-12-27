@@ -7554,6 +7554,14 @@ fn across(
     (shared, (latest > 0).then_some((latest, found)))
 }
 
+/// The compute queue's fence value a list of frame generation's that touches `own` runs behind
+/// ([`Host::run_own`]): that of the newest of `flights` (oldest first) that shares something with it
+/// ([`meet`]) or of which it is not known what it touches; 0, which asks for no wait, if there is
+/// none. The list names all it uses, so nothing is asked of views picked from a heap ([`across`]).
+fn own_behind(own: &Touch, flights: &[(u64, Option<&Touch>)]) -> u64 {
+    flights.iter().rev().find(|(_, other)| other.is_none_or(|other| meet(own, other).order)).map_or(0, |&(fence, _)| fence)
+}
+
 /// Whether `ranges` (sorted and joined, of one host copy) meet any of
 /// `other`'s.
 fn ranges_meet(ranges: &[(usize, usize)], other: &[(usize, usize)]) -> bool {
@@ -12941,7 +12949,31 @@ impl Host {
     /// reads the texture the title presents and textures of the caller's
     /// own, and writes those and the swap chain's buffer: nothing a flight
     /// lands, so it is no flight and nothing settles for it.
-    pub(crate) fn run_own(&self, list: &ID3D12GraphicsCommandList, fence: &ID3D12Fence, value: u64) -> windows::core::Result<()> {
+    ///
+    /// `textures` are the title's it reads or takes to another layout (host
+    /// copies' addresses): it runs behind the compute flights in the air that
+    /// touch one of them ([`own_behind`]) and waits for no other.
+    /// `CLANCY_FG_BEHIND_COMPUTE=0` asks for no wait.
+    pub(crate) fn run_own(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        fence: &ID3D12Fence,
+        value: u64,
+        textures: impl IntoIterator<Item = usize>,
+    ) -> windows::core::Result<()> {
+        use crate::queues::{COMPUTE, GRAPHICS};
+        static BEHIND: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| clancy_core::switch::on_by_default("CLANCY_FG_BEHIND_COMPUTE"));
+        let asks = *BEHIND && self.signalled[COMPUTE].load(Ordering::Acquire) > 0;
+        // No submission goes between the look at the flights and the list.
+        let _submitted = asks.then(|| self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
+        if asks {
+            let mut own = Touch::default();
+            own.textures.extend(textures.into_iter().map(|key| (key, TexUse { write: false, bracket: true })));
+            if let Some(value) = self.flights(COMPUTE, 0, |flights, _| own_behind(&own, flights)) {
+                self.order(GRAPHICS, value, crate::queues::WHY_SHARED);
+            }
+        }
         // SAFETY: a closed list, our queue and the caller's fence.
         unsafe {
             crate::residency::gate(&self.queues[crate::queues::GRAPHICS]);
@@ -21730,6 +21762,31 @@ mod borderless_tests {
 mod lazy_touch_and_submit_tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn frame_generations_list_waits_only_for_compute_work_on_its_textures() {
+        const SHOWN: usize = 0x1000;
+        const PLANE: usize = 0x2000;
+        const OTHER: usize = 0x3000;
+        let touch = |key: usize, write: bool, bracket: bool| {
+            let mut t = Touch::default();
+            t.textures.insert(key, TexUse { write, bracket });
+            t
+        };
+        let mut own = touch(SHOWN, false, true);
+        own.textures.insert(PLANE, TexUse { write: false, bracket: true });
+        let (shown, plane) = (touch(SHOWN, true, false), touch(PLANE, false, false));
+        let (other, copied) = (touch(OTHER, true, false), touch(OTHER, false, true));
+        assert_eq!(own_behind(&own, &[]), 0);
+        assert_eq!(own_behind(&own, &[(5, Some(&shown))]), 5);
+        // A read too: the list takes the plane to another layout.
+        assert_eq!(own_behind(&own, &[(5, Some(&plane))]), 5);
+        // The newest that shares something, not the newest.
+        assert_eq!(own_behind(&own, &[(5, Some(&shown)), (6, Some(&plane)), (7, Some(&other))]), 6);
+        assert_eq!(own_behind(&own, &[(5, Some(&other)), (6, Some(&copied))]), 0);
+        // Not known what it touches: behind it.
+        assert_eq!(own_behind(&own, &[(5, None), (6, Some(&other))]), 5);
+    }
 
     #[test]
     fn sparse_tile_mappings_wait_only_before_unmaps() {

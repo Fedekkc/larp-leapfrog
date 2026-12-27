@@ -1874,10 +1874,12 @@ impl Presenting {
     /// signals our fence behind it. False if there was no list or it did
     /// not run. The card's time in the list goes under `name` up to where
     /// `record` marks another (`crate::cardzones::OwnerLanded::mark`).
+    /// `textures`: the title's the list uses ([`Host::run_own`]).
     fn run(
         &mut self,
         host: &Host,
         name: &'static str,
+        textures: impl IntoIterator<Item = usize>,
         record: impl FnOnce(&ID3D12GraphicsCommandList, &crate::cardzones::OwnerLanded),
     ) -> bool {
         // SAFETY: our fence.
@@ -1930,7 +1932,7 @@ impl Presenting {
                 record(&own.list, &own.zones);
                 own.zones.close(host, &own.list);
                 own.list.Close()?;
-                host.run_own(&own.list, &self.fence, self.sent + 1)
+                host.run_own(&own.list, &self.fence, self.sent + 1, textures)
             })()
         };
         match ran {
@@ -1973,7 +1975,7 @@ impl Presenting {
             && crate::planes::aspect_viewport(size).is_none();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
-        let ran = self.run(host, CARD_SHOWN, |list, _| {
+        let ran = self.run(host, CARD_SHOWN, [], |list, _| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -2946,7 +2948,9 @@ pub(crate) fn present(
     let hudless = if over.is_empty() { hudless } else { None };
     // Our copies of the frame before that MVFG made again this frame.
     let mut replaced_history = None;
-    let ran = p.run(host, CARD_KEPT, |list, zones| {
+    let titles = || std::iter::once(shown).chain(over.iter().map(|plane| plane.0));
+    let used = titles().map(|t| std::ptr::from_ref(t) as usize);
+    let ran = p.run(host, CARD_KEPT, used, |list, zones| {
         if feature.is_none() {
             made = Some(make_feature(list, wanted).map(Arc::new));
             feature = made.clone().flatten();
@@ -3099,8 +3103,10 @@ pub(crate) fn present(
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
     });
-    // What the list names, until it has run.
-    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone())));
+    // What the list names, until it has run: the title's textures too, which the title may let go
+    // of while it is in the air (`crate::host::retire` counts no list of ours).
+    let titles: Vec<ID3D12Resource> = titles().map(|t| t.texture.clone()).collect();
+    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.clone(), titles)));
     // Lists before this one can still name MVFG's copies it made again.
     if let Some(old) = replaced_history {
         p.retire(Box::new(old));
