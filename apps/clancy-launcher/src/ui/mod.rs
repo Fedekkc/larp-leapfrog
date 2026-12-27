@@ -1728,6 +1728,8 @@ impl App {
                 } else {
                     let stayed: usize = dirs.iter().map(|d| cachesize::empty(d)).sum();
                     self.cache_sizes = None;
+                    // The game's own shaders went with them: what the last PLAY was told no longer holds.
+                    self.prep.status = None;
                     self.say(self.t(if stayed == 0 { "m_driver_cleared" } else { "m_cache_in_use" }).to_owned(), if stayed == 0 { Kind::Info } else { Kind::Warning });
                 }
             }
@@ -2972,7 +2974,8 @@ impl App {
     /// of the cache. This folder's game is looked for by PLAY's own checks.
     fn prepare_due_here(&self, layer: &paths::Layer, status: Option<preload::Status>) -> preload::Due {
         let now = self.prepared_now();
-        let changed = preload::Prepared::parse(self.s.get("prepared_for")).differs(&now);
+        let changed = preload::Prepared::parse(self.s.get("prepared_for")).differs(&now)
+            || preload::driver_lost(&paths::cache_dir(&layer.home, self.s.get("cache_dir")));
         let due = preload::due(self.s.on("prepare_auto"), play::has_pipeline_list(&self.s, layer), false, changed, status);
         // Two in a row that made nothing: not by itself again (once what is left is known, where
         // clancy.exe says it).

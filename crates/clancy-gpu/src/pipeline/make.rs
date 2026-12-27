@@ -341,14 +341,14 @@ impl Pending {
             super::manifest::mode(),
             warming,
             expected.is_some(),
-            expected.as_deref().is_some_and(super::blobs::on_disk),
+            !super::drivercheck::recheck() && expected.as_deref().is_some_and(super::blobs::on_disk),
         );
         let skip = decision == super::manifest::Warm::Skip;
         let warmed = warm_or_make(
             skip,
             || {
                 forget_described();
-                let (made, passed) = super::blobs::unless_on_disk(warming, host);
+                let (made, passed) = super::blobs::unless_on_disk(warming && !super::drivercheck::recheck(), host);
                 let name = super::blobs::take_last_name();
                 let checked = match (decision, expected.as_deref()) {
                     (super::manifest::Warm::Verify, Some(expected)) => {
@@ -5491,6 +5491,7 @@ fn preload_done(made: u64) {
     }
     // The whole list was gone through: what it left with no blob is said to `preload-status`.
     super::prepare::save_unmade();
+    super::drivercheck::save();
     tracing::info!(made, blobs_not_written = not_written, "pipelines: preload done, leaving");
     super::prepare::publish_final(progress_now(), false);
     clancy_core::logging::close();

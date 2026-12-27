@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 346] = [
+const RUNTIME_ONLY: [&str; 347] = [
     "CLANCY_FG_SHOWN_CARD",
     "CLANCY_FG_SHOW_QUEUE",
     "CLANCY_RESIDENCY_BY_SIZE",
@@ -780,6 +780,9 @@ const RUNTIME_ONLY: [&str; 346] = [
     // When a pipeline is asked of the workers, at its bind or at its draw (`super::make`): the same
     // pipeline, made from the same description.
     "CLANCY_PIPELINE_ASK_AHEAD",
+    // Whether pipelines the driver may no longer have are loaded in a preload run
+    // (`super::drivercheck`): when one is made, not how.
+    "CLANCY_DRIVER_SHADERS_CHECK",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["CLANCY_PRELOAD_", "CLANCY_LOG_"];

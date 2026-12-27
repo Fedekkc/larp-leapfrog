@@ -434,6 +434,7 @@ name = "clancy-launcher"
 version = "2.2.0-test.1"
 dependencies = [
  "anyhow",
+ "clancy-core",
  "clancy-net",
  "clancy-nrmodel",
  "eframe",

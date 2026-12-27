@@ -366,6 +366,9 @@ pub enum Reason {
     /// stamp existed: each pipeline is gone through again, most found on disk
     /// if the translations did not change.
     NewBuild,
+    /// The driver no longer has the shaders the blobs refer to ([`driver_lost`]): each pipeline is
+    /// loaded, and compiled again where they are gone.
+    DriverShaders,
     /// DXGI named no hardware card.
     NoAdapter,
     /// Under Wine the blob folder follows vkd3d-proton's build, known only with a device.
@@ -381,6 +384,7 @@ impl Reason {
             Reason::NewDriver => "new-driver",
             Reason::NewCard => "new-card",
             Reason::NewBuild => "new-build",
+            Reason::DriverShaders => "driver-shaders",
             Reason::NoAdapter => "no-adapter",
             Reason::Wine => "wine",
         }
@@ -430,12 +434,24 @@ fn status_in(pipelines: &Path, scopes: Option<&[String]>, exe: &[u8; 32]) -> io:
         .ok()
         .and_then(|text| super::manifest::read_unmade(&text, exe, &identity))
         .unwrap_or_default();
+    // The blobs are there and the code they refer to is not: every one is gone through.
+    if driver_lost(pipelines) {
+        return Ok(all(Reason::DriverShaders, Some(scope)));
+    }
     // Of the keys a creation can have, the manifest and the unmade list hold this card's only.
     let left = without_blob(&dir, &creations, |key| entries.get(key).cloned());
     let unmade = left.iter().filter(|keys| keys.iter().any(|key| known.given_up(key))).count() as u64;
     let pending = left.len() as u64 - unmade;
     let reason = if pending == 0 { Reason::Ready } else { Reason::Partial };
     Ok(Status { total, pending, reason, scope: Some(scope), without_shader, unmade })
+}
+
+/// Whether the driver no longer has the shaders it compiled for this executable
+/// (`clancy_core::drivershaders`; only a run on a card whose blobs are references writes that down).
+fn driver_lost(pipelines: &Path) -> bool {
+    use clancy_core::drivershaders::{State, state};
+    let exe = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+    exe.is_some_and(|exe| state(pipelines, &exe) == State::Lost)
 }
 
 /// The 64 hex digits of the card in a [`super::blobs::windows_scope`] folder's name.

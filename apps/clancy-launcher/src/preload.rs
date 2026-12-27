@@ -73,7 +73,7 @@ impl Progress {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// `new-build` (every update: all of the list, most found on disk), `new-driver`, `new-card`,
-    /// `partial`: a preparation makes what is missing.
+    /// `partial`, `driver-shaders` (the driver's own cache lost them): a preparation makes what is missing.
     Missing,
     /// `no-list`, `ready`: nothing to make.
     Nothing,
@@ -86,7 +86,7 @@ pub enum Reason {
 impl Reason {
     fn of(word: &str) -> Reason {
         match word {
-            "new-build" | "new-driver" | "new-card" | "partial" => Reason::Missing,
+            "new-build" | "new-driver" | "new-card" | "partial" | "driver-shaders" => Reason::Missing,
             "no-list" | "ready" => Reason::Nothing,
             _ => Reason::Unsure,
         }
@@ -270,7 +270,7 @@ pub enum Due {
 
 /// What PLAY does: `auto` the switch (Support), `list` a list of pipelines left by earlier games,
 /// `running` this folder's game open, `changed` the version, the key or the driver not those of the
-/// last preparation ([`Prepared::differs`]), `status` what `preload-status` says (`None`: a
+/// last preparation ([`Prepared::differs`]) or the driver without its shaders ([`driver_lost`]), `status` what `preload-status` says (`None`: a
 /// `clancy.exe` without it, or no answer, where `changed` alone decides). A status that cannot tell
 /// (no card listed, Wine) prepares nothing by itself; the button still does.
 pub fn due(auto: bool, list: bool, running: bool, changed: bool, status: Option<Status>) -> Due {
@@ -286,6 +286,13 @@ pub fn due(auto: bool, list: bool, running: bool, changed: bool, status: Option<
         Some(s) if matches!(s.reason, Reason::Missing | Reason::Unsaid) => Due::Yes,
         Some(_) => Due::No,
     }
+}
+
+/// Whether the driver no longer has the shaders it compiled for the game, whose pipelines are in
+/// `cache` (`clancy_core::drivershaders`): a few files looked at.
+pub fn driver_lost(cache: &Path) -> bool {
+    use clancy_core::drivershaders::{State, state};
+    state(&cache.join("pipelines"), crate::paths::GAME_EXE) == State::Lost
 }
 
 /// How far back the speed is taken from.
