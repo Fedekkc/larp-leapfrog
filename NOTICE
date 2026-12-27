@@ -1545,6 +1545,11 @@ The final picture's program with motion blur on, made from the one with it off
 (shaders/replace/6318f669e4f17d65.pixel.hlsl): mandy, by MandyFR, commit
 0ca738de2 by underlight3d, GPL-3.0-or-later.
 
+Frame generation's pictures shown from a queue of their own
+(crates/clancy-gpu/src/show_queue.rs, dlssfg.rs ShowSide, host.rs
+let_presenter_go, CLANCY_FG_SHOW_QUEUE): mandy, by MandyFR, commits 129188e96,
+7e9790844, e6ab64e0c and 4e5d9feaa by OreoFR, GPL-3.0-or-later.
+
 Frame generation's list keeps the title's textures it reads and runs behind the
 compute work on them (crates/clancy-gpu/src/dlssfg.rs, host.rs own_behind,
 CLANCY_FG_BEHIND_COMPUTE): Darner (https://git.gtahub.st/TrustNo1/Darner),

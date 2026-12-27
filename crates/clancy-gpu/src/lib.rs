@@ -183,6 +183,7 @@ mod sampler;
 mod sessionwatch;
 pub mod shader_cache;
 pub mod shader_replace;
+mod show_queue;
 pub mod sharpen;
 pub mod stabilise;
 pub mod xess;
