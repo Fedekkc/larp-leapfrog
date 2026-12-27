@@ -3274,6 +3274,7 @@ pub(crate) fn object_created(resource: crate::object::This, kind: crate::resourc
     if kind != crate::resource::Creation::PlacedView
         && let Some((memory, _)) = crate::resource::texture_memory(resource)
     {
+        crate::resource::make_awaited_at(memory as u64);
         with_objects(|o| {
             o.filled.remove(&(memory as u64));
         });

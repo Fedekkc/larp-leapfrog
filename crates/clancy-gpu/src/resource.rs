@@ -2006,7 +2006,32 @@ fn hosted(this: This, make: bool) -> Option<Made> {
 /// copy is made, not the table's lock: the driver may take tens of
 /// milliseconds, and every texture the title makes or lets go needs that lock.
 pub(crate) fn host_copy_stated(resource: This) -> bool {
-    held_texture(resource as usize).is_some_and(|held| copy_if_awaited(&held))
+    let made = held_texture(resource as usize).is_some_and(|held| copy_if_awaited(&held));
+    no_longer_awaited(resource as usize);
+    made
+}
+
+/// Textures whose copy was left to a thread of ours or the next submission at a statement
+/// ([`host_copy_at_statement`]), until one of them has made it.
+static AWAITED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+fn no_longer_awaited(resource: usize) {
+    AWAITED.lock().unwrap_or_else(|e| e.into_inner()).retain(|&r| r != resource);
+}
+
+/// The title makes an object at `address`, and what was stated of the memory there ends with it
+/// (`crate::texevents` `object_created`): the copies still awaited of textures there are made
+/// first, from what the memory holds now. None are awaited but for a moment, so this is a look
+/// at an empty list.
+pub(crate) fn make_awaited_at(address: u64) {
+    let awaited = AWAITED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for resource in awaited {
+        let there = held_texture(resource)
+            .is_some_and(|held| texture_memory(held.get()).is_some_and(|(memory, _)| memory as u64 == address));
+        if there {
+            host_copy_stated(resource as This);
+        }
+    }
 }
 
 /// The host copy of `held` made, if slots wait for it and it has none: whether it was.
@@ -2032,7 +2057,11 @@ fn stated_ahead_on() -> bool {
 ///
 /// Called where the statement found no copy. One made since, or under way now (waited for here),
 /// may hold what was there before the statement: it is filled again.
+///
+/// At most [`MOST_AWAITED`] are left so at a time, since a submission that comes before they are
+/// made waits for them all: past it, the title's thread makes its own.
 pub(crate) fn host_copy_at_statement(resource: This) {
+    const MOST_AWAITED: usize = 4;
     static MAKERS: std::sync::OnceLock<Option<std::sync::Arc<crate::workers::Workers<Held>>>> = std::sync::OnceLock::new();
     if !stated_ahead_on() {
         host_copy_stated(resource);
@@ -2050,6 +2079,22 @@ pub(crate) fn host_copy_at_statement(resource: This) {
     if !crate::descriptor::waits(resource as usize) {
         return;
     }
+    let left = {
+        let mut awaited = AWAITED.lock().unwrap_or_else(|e| e.into_inner());
+        if awaited.contains(&(resource as usize)) {
+            // Its making has not begun (looked at above): it takes this statement too.
+            return;
+        }
+        let room = awaited.len() < MOST_AWAITED;
+        if room {
+            awaited.push(resource as usize);
+        }
+        room
+    };
+    if !left {
+        copy_if_awaited(&held);
+        return;
+    }
     // First, so that a submission from here on makes it whatever the threads do.
     crate::descriptor::stated_late(resource as usize);
     let makers = MAKERS.get_or_init(|| {
@@ -2063,6 +2108,7 @@ pub(crate) fn host_copy_at_statement(resource: This) {
             },
             |held: Held| {
                 copy_if_awaited(&held);
+                no_longer_awaited(held.get() as usize);
             },
         )
     });

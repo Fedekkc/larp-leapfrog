@@ -487,7 +487,9 @@ mod tests {
             shelf.stock(1, || Some(2));
             assert_eq!(waiter.join().unwrap(), Some((2, 0)), "not held up by the other's making");
             go.send(()).unwrap();
-            assert_eq!(maker.join().unwrap(), Some((1, 0)));
+            // The one taken meanwhile has room: the maker uses that, and leaves its own ready.
+            assert_eq!(maker.join().unwrap(), Some((2, K64)));
+            assert_eq!(shelf.place(MOST, || (), || Some(4)), Some((1, 0)));
         });
     }
 }
