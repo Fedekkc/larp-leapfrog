@@ -1367,8 +1367,8 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 /// keeps what it read only if no write was under way and none finished
 /// meanwhile; else it reads again. The reader pays two loads and takes no
 /// lock; writers in a stripe count with no lock either, and the stripes
-/// are a line of memory each, so writers of slots apart do not share one
-/// (slots in a row lie in stripes in a row).
+/// are two lines of memory each, so writers of slots apart do not share one
+/// ([`stripe_of`]).
 ///
 /// The title's own stores into records are not counted: the pool's push
 /// of a freed slot (`crate::slotfree`) stores one word, the free list's
@@ -1380,15 +1380,25 @@ fn write_words(handle: u64, i: u32, generation: u32, carried: Option<[u32; 5]>) 
 /// stores it reads the record before or after, never a mix.
 #[repr(align(128))]
 struct Stripe(std::sync::atomic::AtomicU64);
-const STRIPES: usize = 64;
+/// (64 until 2.2: every two slots 2 KiB apart shared one, and a reader waited for writes of
+/// records it had nothing to do with, up to 1 ms at a time behind a writer that lost its
+/// processor.) Zeros of the program's own memory, 512 KiB: a page is made at its first use.
+const STRIPES: usize = 4096;
 static STRIPE: [Stripe; STRIPES] = [const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES];
 /// A stripe's word: the writes under way below this, the writes done in
 /// units of it.
 const STRIPE_DONE: u64 = 1 << 16;
 
-/// The stripe of the record at `handle`: by its 32-byte slot.
+/// The index of the stripe of the record at `handle`: by its 32-byte slot, the higher bits
+/// mixed in, so that equal places of different tables and heaps lie apart.
+const fn stripe_of(handle: u64) -> usize {
+    let slot = (handle >> 5) as usize;
+    (slot ^ (slot >> 12) ^ (slot >> 24)) & (STRIPES - 1)
+}
+
+/// The stripe of the record at `handle` ([`stripe_of`]).
 fn stripe(handle: u64) -> &'static std::sync::atomic::AtomicU64 {
-    &STRIPE[(handle >> 5) as usize % STRIPES].0
+    &STRIPE[stripe_of(handle)].0
 }
 
 /// A write of the record at a handle under way ([`writing`]).

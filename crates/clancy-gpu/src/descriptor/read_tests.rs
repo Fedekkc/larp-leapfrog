@@ -98,3 +98,18 @@ fn contended_reader_retries_until_the_record_is_published() {
         assert_eq!(reader.join().unwrap(), last);
     });
 }
+
+#[test]
+fn records_that_are_not_one_have_stripes_of_their_own() {
+    use super::{STRIPES, stripe, stripe_of};
+    // From a boundary of as many slots as there are stripes: each once.
+    let first = 0x0000_0212_3456_0000_u64 & !(STRIPES as u64 * 32 - 1);
+    let mut of: Vec<usize> = (0..STRIPES as u64).map(|k| stripe_of(first + k * 32)).collect();
+    of.sort_unstable();
+    assert!(of.iter().copied().eq(0..STRIPES));
+    // Equal places of the tables behind it lie apart, and any byte of a slot says the same.
+    for table in 1..64 {
+        assert_ne!(stripe_of(first), stripe_of(first + table * STRIPES as u64 * 32), "table {table}");
+    }
+    assert!(std::ptr::eq(stripe(first + 64), stripe(first + 95)));
+}
