@@ -1520,6 +1520,11 @@ the file cache (crates/clancy-hle/src/modules/files.rs, CLANCY_FILE_CACHED) and
 the wake boost kept (placement.rs, CLANCY_PRIORITY_BOOST): mandy, by MandyFR,
 commits 253acfc4f, febf067fe and 8b52b9d55 by OreoFR, GPL-3.0-or-later.
 
+A bone looked for within a skeleton's counts, the search of what a frame draws
+that ends, and the stop at a session's end passed (apps/clancy/src/dead_ends.rs,
+CLANCY_BROKEN_HALVES, CLANCY_LIST_SEARCH, CLANCY_END_STOP): mandy, by MandyFR
+(broken_halves.rs, list_search.rs, title_faults.rs), GPL-3.0-or-later.
+
 Installed by the player in mods\vise (or by the launcher from its fixed list),
 not in Clancy's zip nor in this repository, and started by clancy from there
 (apps/clancy/src/script_host.rs, CLANCY_VISE): VISE
