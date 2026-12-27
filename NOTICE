@@ -1563,6 +1563,13 @@ that ends, and the stop at a session's end passed (apps/clancy/src/dead_ends.rs,
 CLANCY_BROKEN_HALVES, CLANCY_LIST_SEARCH, CLANCY_END_STOP): mandy, by MandyFR
 (broken_halves.rs, list_search.rs, title_faults.rs), GPL-3.0-or-later.
 
+The wait for a frame pool not set up yet (crates/clancy-loader/src/frame_pools.rs,
+CLANCY_FRAME_POOL_WAIT), a shader kept while it is drawn with, a list of queues
+that ends and an emptied request passed over (apps/clancy/src/dead_ends.rs,
+CLANCY_KEEP_DRAWN_SHADER, CLANCY_UPLOAD_LIST_END, CLANCY_EMPTY_REQUEST): VIctory
+Bogdy, by ByBogdy, engine 3.2, after Darner by TrustNo1 and its contributors,
+GPL-3.0-or-later.
+
 Installed by the player in mods\vise (or by the launcher from its fixed list),
 not in Clancy's zip nor in this repository, and started by clancy from there
 (apps/clancy/src/script_host.rs, CLANCY_VISE): VISE

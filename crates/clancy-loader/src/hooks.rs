@@ -109,7 +109,7 @@ const KNOWN_ENDS: &[KnownEnd] = &[
     },
     KnownEnd {
         rvas: &[0x31f50, 0x3202c],
-        cause: "the title's own assertion: a per-frame graphics pool ran out of room, at its top (+0x31f50) or at its bottom (+0x3202c); r12 is the pool, r14 its bottom (its top in the high half), r15 (top) or rsi (bottom) the side asked for",
+        cause: "the title's own assertion: a per-frame graphics pool ran out of room (or, with r14 0 at +0x31f50, was asked before the boot had set it up: waited for unless CLANCY_FRAME_POOL_WAIT=0), at its top (+0x31f50) or at its bottom (+0x3202c); r12 is the pool, r14 its bottom (its top in the high half), r15 (top) or rsi (bottom) the side asked for",
         what_helps: "no known fix: send the report with play.log, naming the scene, the render size and the card's memory",
     },
     KnownEnd {

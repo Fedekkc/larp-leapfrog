@@ -1,4 +1,4 @@
-//! Three places where the title dies or never comes back, build 1.0.2.1 only. Each has its switch, on
+//! Six places where the title dies or never comes back, build 1.0.2.1 only. Each has its switch, on
 //! unless `0` or `off`.
 //!
 //! * `CLANCY_BROKEN_HALVES`: what was fixed to an object that breaks in two goes over to its other half.
@@ -16,6 +16,16 @@
 //! * `CLANCY_END_STOP`: as a session ends, a pool of the scripts' objects with some left in it is a stop
 //!   for a debugger (`int3` at title+0x3dde8ad), after which the title takes the pool down all the same.
 //!   Without a debugger that is a crash on the way out. The stop is a no-op here.
+//! * `CLANCY_KEEP_DRAWN_SHADER`: as a graphics option changes, the title frees one of its shaders (the pointer at
+//!   title+0x84dca20) at once and makes another, while a frame put together before still draws with it on other
+//!   threads: a crash at title+0x5387667. The old one stays here, some kilobytes for each such change.
+//! * `CLANCY_UPLOAD_LIST_END`: a job goes round a list of at most 64 queues with work of the card's and takes out
+//!   those that are through, but asks a count that all threads share whether to go on. Work given to a queue as the
+//!   last one is taken out has it go on with an empty list and move memory past the end of the stack (after a
+//!   teleport). It goes by its own list here; the new work is the next job's.
+//! * `CLANCY_EMPTY_REQUEST`: a request of an object's is looked at once more after its lock was waited for, and may
+//!   have been emptied by then: a read at 28h of nothing. Such a one is passed over here, as the title passes over
+//!   one that is empty from the start.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -25,6 +35,9 @@ const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f
 const HALVES: &str = "CLANCY_BROKEN_HALVES";
 const SEARCH: &str = "CLANCY_LIST_SEARCH";
 const STOP: &str = "CLANCY_END_STOP";
+const SHADER: &str = "CLANCY_KEEP_DRAWN_SHADER";
+const UPLOADS: &str = "CLANCY_UPLOAD_LIST_END";
+const REQUEST: &str = "CLANCY_EMPTY_REQUEST";
 
 /// Code of the title's at an offset, compared before anything is written.
 type Code = (usize, &'static [u8]);
@@ -76,6 +89,49 @@ const END: Code = (
     ],
 );
 const END_STOP: usize = 0x3DD_E8AD;
+
+/// The shader freed: the call that empties it, and the one that gives its 64 bytes back.
+const SHADER_FREED: Code = (
+    0x328_F9A1,
+    &[
+        0x48, 0x89, 0xF1, // mov rcx, rsi
+        0xE8, 0x87, 0x06, 0xD2, 0x01, // call title+0x4fb0030
+        0xBA, 0x40, 0x00, 0x00, 0x00, // mov edx, 40h
+        0x48, 0x89, 0xF1, // mov rcx, rsi
+        0xE8, 0x7A, 0xC7, 0xB0, 0x01, // call title+0x4d9c130
+    ],
+);
+/// Past both calls, to where the pointer is set to nothing.
+const SHADER_KEPT: [u8; 2] = [0xEB, 0x13];
+
+/// A queue is out and the list one shorter: `mov eax, [rsi+4]`, `dec eax`, `mov [rsi+4], eax`, `jmp` on. The
+/// job's end is right behind.
+const LIST_ON: Code = (0x53F_EB7B, &[0x8B, 0x46, 0x04, 0xFF, 0xC8, 0x89, 0x46, 0x04, 0xEB, 0xAF]);
+/// `dec dword [rsi+4]`, `mov eax, [rsi+4]`, `jnz` on.
+const LIST_ENDS: [u8; 10] = [0xFF, 0x4E, 0x04, 0x8B, 0x46, 0x04, 0x75, 0xB1, 0x66, 0x90];
+
+/// What a request holds read for the last time: `mov rax, [rdi+10h]`, a mask in `r12`, passed over with a bit
+/// at 28h.
+const REQUEST_READ: Code = (
+    0x1EC_8C2F,
+    &[
+        0x48, 0x8B, 0x47, 0x10, // mov rax, [rdi+10h]
+        0x49, 0xBC, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, // mov r12, 0FFFFFFFF00000000h
+        0x80, 0x78, 0x28, 0x00, // cmp byte [rax+28h], 0
+        0x0F, 0x88, 0x0C, 0x01, 0x00, 0x00, // js next
+    ],
+);
+/// The same, nothing passed over too. (`rbp` is 100000000h on every way to here; nothing less one has the sign the
+/// jump goes by.)
+const REQUEST_ASKED: [u8; 24] = [
+    0x48, 0x8B, 0x47, 0x10, // mov rax, [rdi+10h]
+    0x4C, 0x6B, 0xE5, 0xFF, // imul r12, rbp, -1
+    0x48, 0xFF, 0xC8, // dec rax
+    0x78, 0x04, // js the jump
+    0x80, 0x78, 0x29, 0x00, // cmp byte [rax+29h], 0
+    0x0F, 0x88, 0x0D, 0x01, 0x00, 0x00, // the jump: js next
+    0x90,
+];
 
 type Bone = unsafe extern "system" fn(*const u8, i32, *mut u32) -> *const u8;
 type Named = unsafe extern "system" fn(*const u8, *mut u8, u32) -> u8;
@@ -222,24 +278,31 @@ unsafe fn may(switch: &'static str, base: usize, codes: &[Code]) -> bool {
     same
 }
 
-/// Puts the three in place in the image at `base`, if it is the build above. Called before the title runs.
+/// Puts the six in place in the image at `base`, if it is the build above. Called before the title runs.
 pub fn install(blake3_hex: &str, base: usize) {
     static ONCE: OnceLock<()> = OnceLock::new();
     if ONCE.set(()).is_err() {
         return;
     }
     if blake3_hex != RETAIL_BUILD {
-        tracing::info!("dead ends: none for this build ({HALVES}, {SEARCH}, {STOP})");
+        tracing::info!("dead ends: none for this build ({HALVES}, {SEARCH}, {STOP}, {SHADER}, {UPLOADS}, {REQUEST})");
         return;
     }
     let said = |switch: &str, done: Result<(), clancy_loader::DetourError>| match done {
         Ok(()) => tracing::info!("dead ends: closed ({switch})"),
         Err(e) => tracing::warn!("dead ends: left as it is ({switch}): {e}"),
     };
-    // SAFETY (all three): the retail image (its hash) mapped at `base`, the code around each place compared
+    if clancy_core::switch::on_by_default("CLANCY_FRAME_POOL_WAIT") {
+        match clancy_loader::wait_for_frame_pools(blake3_hex, base) {
+            Ok(()) => tracing::info!("frame pools: one asked for room before it is set up is waited for (CLANCY_FRAME_POOL_WAIT)"),
+            Err(e) => tracing::warn!("frame pools: not waited for: {e}"),
+        }
+    }
+    // SAFETY (all six): the retail image (its hash) mapped at `base`, the code around each place compared
     // first and that at the place itself again by the loader, and no title code runs yet. The two hooks have
     // the signatures of the functions they stand for and either is good without the other; `next_group` goes
-    // on where the jump went or by the function's own way out; a no-op stands for a one-byte stop.
+    // on where the jump went or by the function's own way out; a no-op stands for a one-byte stop,
+    // and the last three write no more bytes than were compared.
     unsafe {
         if may(HALVES, base, &[BONE, NAMED]) {
             BONE_AT.store(base + BONE.0, Ordering::Relaxed);
@@ -255,6 +318,15 @@ pub fn install(blake3_hex: &str, base: usize) {
         }
         if may(STOP, base, &[END]) {
             said(STOP, clancy_loader::patch(base + END_STOP, &[0xCC], &[0x90]));
+        }
+        if may(SHADER, base, &[SHADER_FREED]) {
+            said(SHADER, clancy_loader::patch(base + SHADER_FREED.0, &SHADER_FREED.1[..2], &SHADER_KEPT));
+        }
+        if may(UPLOADS, base, &[LIST_ON]) {
+            said(UPLOADS, clancy_loader::patch(base + LIST_ON.0, LIST_ON.1, &LIST_ENDS));
+        }
+        if may(REQUEST, base, &[REQUEST_READ]) {
+            said(REQUEST, clancy_loader::patch(base + REQUEST_READ.0, REQUEST_READ.1, &REQUEST_ASKED));
         }
     }
 }
@@ -370,5 +442,98 @@ mod tests {
         let groups = [full, given_back, ends, full];
         assert_eq!([1, 2, 3, 4].map(|next| from_the_jump(next, &groups)), [1, 2, 1 << 31, 4]);
         assert_eq!(ENDED.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn the_shaders_jump_ends_behind_the_calls() {
+        assert_eq!((SHADER_KEPT[0], 2 + usize::from(SHADER_KEPT[1])), (0xEB, SHADER_FREED.1.len()));
+    }
+
+    mod upload_list {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree};
+
+        /// Runs the bytes on a list of `count`: whether they go on, with how many, and what the list says then.
+        fn run(bytes: &[u8], count: u32) -> (bool, u32, u32) {
+            const FROM: usize = 0x60;
+            // push rsi; mov rsi, rcx; jmp to the bytes
+            let mut code = vec![0x56, 0x48, 0x89, 0xCE, 0xEB, (FROM - 6) as u8];
+            // On (0x47 before the bytes, as in the engine): bts rax, 32; pop rsi; ret
+            code.resize(FROM - 0x47, 0xCC);
+            code.extend([0x48, 0x0F, 0xBA, 0xE8, 0x20, 0x5E, 0xC3]);
+            code.resize(FROM, 0xCC);
+            code.extend(bytes);
+            // The end: pop rsi; ret
+            code.extend([0x5E, 0xC3]);
+            let mut list = [64, count];
+            // SAFETY: a page of our own with the code above, which keeps the registers a function has to keep.
+            let said = unsafe {
+                let page = VirtualAlloc(std::ptr::null(), code.len(), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                assert!(!page.is_null());
+                page.cast::<u8>().copy_from_nonoverlapping(code.as_ptr(), code.len());
+                let f: extern "system" fn(*mut [u32; 2]) -> u64 = std::mem::transmute(page);
+                let said = f(&mut list);
+                VirtualFree(page, 0, MEM_RELEASE);
+                said
+            };
+            assert_eq!(list[0], 64);
+            (said >> 32 == 1, said as u32, list[1])
+        }
+
+        #[test]
+        fn a_list_ends_when_the_last_is_out() {
+            for count in [64, 3, 2] {
+                assert_eq!(run(super::super::LIST_ON.1, count), (true, count - 1, count - 1));
+                assert_eq!(run(&super::super::LIST_ENDS, count), (true, count - 1, count - 1));
+            }
+            assert_eq!(run(super::super::LIST_ON.1, 1), (true, 0, 0), "the mistake");
+            assert_eq!(run(&super::super::LIST_ENDS, 1), (false, 0, 0));
+        }
+    }
+
+    mod request {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree};
+
+        /// Runs the bytes on a request: whether they passed over it, and what r12 has after them.
+        fn run(bytes: &[u8], request: &[usize; 3]) -> (bool, u64) {
+            // push rdi; push rbp; push r12; mov rdi, rcx; mov rbp, 100000000h
+            let mut code = vec![0x57, 0x55, 0x41, 0x54, 0x48, 0x89, 0xCF, 0x48, 0xBD, 0, 0, 0, 0, 1, 0, 0, 0];
+            code.extend(bytes);
+            // xor ecx, ecx; the end: mov [rdx], r12; mov eax, ecx; pop r12; pop rbp; pop rdi; ret
+            let end = [0x4C, 0x89, 0x22, 0x89, 0xC8, 0x41, 0x5C, 0x5D, 0x5F, 0xC3];
+            let next = code.len() + 0x10C;
+            code.extend([0x31, 0xC9]);
+            code.extend(end);
+            code.resize(next, 0xCC);
+            // next: mov ecx, 1; the end
+            code.extend([0xB9, 1, 0, 0, 0]);
+            code.extend(end);
+            let mut mask = 0;
+            // SAFETY: a page of our own with the code above, which keeps the registers a function has to keep.
+            let passed = unsafe {
+                let page = VirtualAlloc(std::ptr::null(), code.len(), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                assert!(!page.is_null());
+                page.cast::<u8>().copy_from_nonoverlapping(code.as_ptr(), code.len());
+                let f: extern "system" fn(*const [usize; 3], *mut u64) -> u32 = std::mem::transmute(page);
+                let passed = f(request, &mut mask);
+                VirtualFree(page, 0, MEM_RELEASE);
+                passed
+            };
+            (passed == 1, mask)
+        }
+
+        #[test]
+        fn an_emptied_request_is_passed_over_and_the_others_go_as_before() {
+            const MASK: u64 = 0xFFFF_FFFF_0000_0000;
+            let mut held = [0u8; 64];
+            for (state, passes) in [(0u8, false), (1, false), (0x7F, false), (0x80, true), (0xFF, true)] {
+                held[0x28] = state;
+                // (The bytes beside it say the other thing.)
+                (held[0x27], held[0x29]) = (!state, !state);
+                let request = [0, 0, held.as_ptr() as usize];
+                assert_eq!(run(super::super::REQUEST_READ.1, &request), (passes, MASK), "the engine's own, {state:#x}");
+                assert_eq!(run(&super::super::REQUEST_ASKED, &request), (passes, MASK), "{state:#x}");
+            }
+            assert_eq!(run(&super::super::REQUEST_ASKED, &[0, 0, 0]), (true, MASK));
+        }
     }
 }

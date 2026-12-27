@@ -666,6 +666,11 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if unsafe { crate::job_contexts::waited_for_a_context(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
+    // a frame pool asked for room before the boot set it up: it waited, the ask goes on
+    // SAFETY: as above.
+    if unsafe { crate::frame_pools::waited_for_a_pool(info) } {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
     // SAFETY: as above.
     if FATAL.contains(&unsafe { (*(*info).ExceptionRecord).ExceptionCode }) {
         // SAFETY: as above.
