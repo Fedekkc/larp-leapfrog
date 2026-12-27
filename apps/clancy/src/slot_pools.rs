@@ -73,6 +73,9 @@ fn take(free: &AtomicU64, count: u32) -> (usize, bool) {
         let there = word & all;
         if there == 0 {
             looks = looks.saturating_add(1);
+            if looks == 16384 {
+                tracing::warn!("slot pools: all {count} slots of one of the game's pools are taken; it waits for one ({SWITCH})");
+            }
             match looks {
                 0..64 => std::hint::spin_loop(),
                 64..16384 => std::thread::yield_now(),

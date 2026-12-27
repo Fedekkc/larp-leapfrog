@@ -914,9 +914,10 @@ pub fn short_of_ram(hw: &Hardware) -> bool {
     under_40_gb(hw.ram_gb)
 }
 
-/// [`short_of_ram`] of this PC, asked of Windows now.
-pub fn short_of_ram_now() -> bool {
-    under_40_gb(memory().0 as f64 / f64::from(1 << 30))
+/// [`holds_few_pipelines`] of this PC, asked of Windows now (the card with the most memory).
+pub fn holds_few_pipelines_now() -> bool {
+    let card = adapters().iter().map(|a| a.2).max().unwrap_or(0);
+    under_40_gb(memory().0 as f64 / f64::from(1 << 30)) || (card != 0 && card < 10 << 30)
 }
 
 fn under_40_gb(ram_gb: f64) -> bool {

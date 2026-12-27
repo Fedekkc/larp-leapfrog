@@ -1462,7 +1462,7 @@ fn run_environment(s: &Settings, layer: &Layer, preparing: Option<bool>, stamp: 
     let mut env = environment_for(s, layer, title_data(s, layer).is_some(), stamp, Some(int8));
     // An old settings file may have the option on, and a game be started before the PC was looked at,
     // which puts it off (a value among the player's own variables stays).
-    if s.on("pipelines_all") && !s.get("extra").contains("CLANCY_PIPELINES_ALL") && crate::system::short_of_ram_now() {
+    if s.on("pipelines_all") && !s.get("extra").contains("CLANCY_PIPELINES_ALL") && crate::system::holds_few_pipelines_now() {
         env.retain(|(name, _)| name != "CLANCY_PIPELINES_ALL");
     }
     if weather_withheld(s, layer) {

@@ -507,7 +507,8 @@ const ENDED_US: u64 = 100_000;
 /// lives, and those of one that ended only once the submissions started before its end have
 /// finished and [`ENDED_US`] have gone. A Radeon was seen to lose the card in rays that ran by such
 /// an unmapping. The structures are the same; the memory of the most chunks in use stays taken,
-/// until the card is short of it: idle chunks then go by the same rule ([`give_back_due`]).
+/// until the card is short of it: chunks idle for [`IDLE_US`] then go by the same rule, a few of a
+/// buffer at a time ([`give_back_due`]).
 fn ray_tracing_stays_mapped() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -536,7 +537,8 @@ fn give_back_due(now: u64) -> bool {
     if now < last.saturating_add(EVERY_US) || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
         return false;
     }
-    crate::cardmem::figures().is_some_and(|f| f.budget != 0 && f.used > f.target())
+    // (As of the last look: none is made here, under the submissions' lock.)
+    crate::cardmem::room().1 == Some(0)
 }
 
 /// Whether the chunks of a buffer that stays mapped go now: it ended at `at` with submission
@@ -624,8 +626,8 @@ pub(crate) fn send(host: &crate::host::Host) {
         }
         if give_back {
             for e in buffers.values_mut().filter(|e| !e.dead && stays_mapped(keeps, e.class)) {
-                let goes = |k: &Chunk| k.mapped && k.users == 0 && k.idle_at.is_some_and(|at| may_end(k.idle_after, at, finished, now));
-                let gone: Vec<u32> = e.chunks.iter().filter(|(_, k)| goes(k)).map(|(&c, _)| c).collect();
+                let goes = |k: &Chunk| k.mapped && k.users == 0 && k.idle_at.is_some_and(|at| now >= at + IDLE_US && may_end(k.idle_after, at, finished, now));
+                let gone: Vec<u32> = e.chunks.iter().filter(|(_, k)| goes(k)).map(|(&c, _)| c).take(8).collect();
                 let (tiles, class) = ((e.chunk / TILE) as u32, e.class as usize);
                 for c in gone {
                     let Some(k) = e.chunks.remove(&c) else { continue };

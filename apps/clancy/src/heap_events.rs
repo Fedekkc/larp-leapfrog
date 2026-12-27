@@ -389,12 +389,12 @@ unsafe fn walk_pages(
             }
             let mut record: usize = load(entry + head_at);
             // A chain another thread changes meanwhile may lead back into itself: a page seen
-            // before (kept at every doubling of the count) ends the walk.
+            // before (kept at every doubling of the count) ends its walk.
             let (mut seen_before, mut on_chain) = (0, 0usize);
             while record != 0 {
                 if record == seen_before {
                     seen(WALK_STOPPED, 1);
-                    return;
+                    break;
                 }
                 on_chain += 1;
                 if on_chain.is_power_of_two() {
