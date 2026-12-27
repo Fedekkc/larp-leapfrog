@@ -127,9 +127,11 @@ impl Shard {
         // (The block's own size, up to a quarter over the bytes in it.)
         let cost = bytes.capacity();
         if bytes.is_empty() || cost > limit {
+            self.let_go.push(bytes);
             return Put::TooLarge;
         }
         if self.entries.contains_key(&key) {
+            self.let_go.push(bytes);
             return Put::Had;
         }
         let gone = self.make_room(cost, limit);
@@ -198,6 +200,8 @@ impl Cache {
         // nothing is kept past the new limit after its pass.
         let held = self.pressure.load(Relaxed);
         if now > held {
+            drop(shard);
+            self.free(bytes);
             return Put::TooLarge;
         }
         let put = shard.put(key, bytes, decode_ns, self.shard_limit(held));
@@ -211,10 +215,14 @@ impl Cache {
     /// ([`block`]) if no request is still copying from them.
     fn free(&self, bytes: Arc<Vec<u8>>) {
         if let Some(block) = Arc::into_inner(bytes) {
-            // At most a sixteenth of what the cache may hold now, over it.
-            let most = self.shard_limit(self.pressure.load(Relaxed)) * SHARDS / 16;
-            BLOCKS.give(block, most);
+            BLOCKS.give(block, self.blocks_most(self.pressure.load(Relaxed)));
         }
+    }
+
+    /// The most bytes of [`BLOCKS`] kept at `pressure`: a sixteenth of what
+    /// the cache may hold then, over it.
+    fn blocks_most(&self, pressure: u8) -> usize {
+        self.shard_limit(pressure) * SHARDS / 16
     }
 
     /// The limit a look at the pressure `now` keys requests within: the
@@ -343,9 +351,7 @@ fn cache() -> Option<&'static Cache> {
 fn pressure_changed(pressure: u8) {
     let Some(cache) = cache() else { return };
     let (gone, freed) = cache.trim(pressure);
-    if pressure > 1 {
-        BLOCKS.clear();
-    }
+    BLOCKS.shrink(cache.blocks_most(pressure));
     count(&LET_GO, gone);
     if gone > 0 {
         let (held, entries) = cache.held();

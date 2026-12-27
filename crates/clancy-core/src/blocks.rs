@@ -61,24 +61,43 @@ impl Blocks {
         Self { kept: [const { Mutex::new(Vec::new()) }; CLASSES], bytes: AtomicUsize::new(0) }
     }
 
+    /// A block kept, of the class `len` bytes go in: empty, with room for them.
+    fn reused(&self, len: usize) -> Option<Vec<u8>> {
+        let (size, i) = class(len).filter(|_| on())?;
+        let block = self.kept[i].lock().unwrap_or_else(|e| e.into_inner()).pop()?;
+        self.bytes.fetch_sub(size, Relaxed);
+        Some(block)
+    }
+
+    /// The size asked of the heap for `len` bytes: their class's, so that the block can be kept.
+    fn room(len: usize) -> usize {
+        class(len).filter(|_| on()).map_or(len, |(size, _)| size)
+    }
+
     /// An empty vector with room for `len` bytes, or none without memory for it. What the block
     /// held before is not read through it: its length is 0.
     pub fn take(&self, len: usize) -> Option<Vec<u8>> {
-        let size = match class(len).filter(|_| on()) {
-            Some((size, i)) => {
-                // (The guard goes before the count: nothing else is done under it.)
-                let found = self.kept[i].lock().unwrap_or_else(|e| e.into_inner()).pop();
-                if let Some(block) = found {
-                    self.bytes.fetch_sub(size, Relaxed);
-                    return Some(block);
-                }
-                size
+        self.reused(len).or_else(|| {
+            let mut block = Vec::new();
+            block.try_reserve_exact(Self::room(len)).ok()?;
+            Some(block)
+        })
+    }
+
+    /// `len` zeros. A new block is asked of the heap as zeros, which for a large one are pages
+    /// nothing has touched yet; only one used again is written over.
+    pub fn zeroed(&self, len: usize) -> Vec<u8> {
+        match self.reused(len) {
+            Some(mut block) => {
+                block.resize(len, 0);
+                block
             }
-            None => len,
-        };
-        let mut block = Vec::new();
-        block.try_reserve_exact(size).ok()?;
-        Some(block)
+            None => {
+                let mut block = vec![0; Self::room(len)];
+                block.truncate(len);
+                block
+            }
+        }
     }
 
     /// `block` is done with: kept while the blocks kept are under `most` bytes with it, else
@@ -95,14 +114,13 @@ impl Blocks {
         self.kept[i].lock().unwrap_or_else(|e| e.into_inner()).push(block);
     }
 
-    /// Every block kept is freed.
-    pub fn clear(&self) {
-        for (kept, size) in self.kept.iter().map(|k| std::mem::take(&mut *k.lock().unwrap_or_else(|e| e.into_inner()))).map(|k| {
-            let size: usize = k.iter().map(Vec::capacity).sum();
-            (k, size)
-        }) {
-            self.bytes.fetch_sub(size, Relaxed);
-            drop(kept);
+    /// Blocks kept are freed, the largest first, until at most `most` bytes are left.
+    pub fn shrink(&self, most: usize) {
+        for kept in self.kept.iter().rev() {
+            while self.bytes() > most {
+                let Some(block) = kept.lock().unwrap_or_else(|e| e.into_inner()).pop() else { break };
+                self.bytes.fetch_sub(block.capacity(), Relaxed);
+            }
         }
     }
 
@@ -154,9 +172,24 @@ mod tests {
             blocks.give(blocks.take(n).unwrap(), 1 << 20);
         }
         assert!(blocks.bytes() > 0);
-        blocks.clear();
+        blocks.shrink(10_000);
+        assert_eq!(blocks.bytes(), 4096 + 5120, "the largest goes first");
+        blocks.shrink(0);
         assert_eq!(blocks.bytes(), 0);
         assert!(blocks.kept.iter().all(|k| k.lock().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn zeros_are_zeros_in_a_new_block_and_in_one_used_again() {
+        let blocks = Blocks::new();
+        for len in [0, 1, 4096, 5000, 700_001, MOST, MOST + 1] {
+            let mut b = blocks.zeroed(len);
+            assert!(b.len() == len && b.iter().all(|&x| x == 0), "{len} new");
+            b.fill(9);
+            blocks.give(b, usize::MAX / 2);
+            let b = blocks.zeroed(len);
+            assert!(b.len() == len && b.iter().all(|&x| x == 0), "{len} again");
+        }
     }
 
     #[test]
@@ -176,7 +209,7 @@ mod tests {
                 });
             }
         });
-        BLOCKS.clear();
+        BLOCKS.shrink(0);
         assert_eq!(BLOCKS.bytes(), 0);
     }
 }

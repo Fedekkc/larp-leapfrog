@@ -448,6 +448,15 @@ static BLOCKS: clancy_core::blocks::Blocks = clancy_core::blocks::Blocks::new();
 /// The most of it kept while no buffer has it.
 const BLOCKS_MOST: usize = 32 << 20;
 
+/// [`BLOCKS_MOST`] under the memory pressure: half while tight, none while critical.
+fn blocks_most(pressure: u8) -> usize {
+    match pressure {
+        0 => BLOCKS_MOST,
+        1 => BLOCKS_MOST / 2,
+        _ => 0,
+    }
+}
+
 // SAFETY: plain heap memory, written by the storage workers through their
 // requests' destinations (each request its own bytes) and read by the
 // detiling once every byte has landed.
@@ -459,16 +468,9 @@ impl Memory {
     fn zeroed(len: usize) -> Arc<Memory> {
         static HOOK: std::sync::Once = std::sync::Once::new();
         HOOK.call_once(|| {
-            crate::lowram::on_memory_pressure(|pressure| {
-                if pressure > 1 {
-                    BLOCKS.clear();
-                }
-            });
+            crate::lowram::on_memory_pressure(|pressure| BLOCKS.shrink(blocks_most(pressure)));
         });
-        let mut bytes = if len > clancy_core::blocks::MOST { vec![0; len] } else { BLOCKS.take(len).unwrap_or_default() };
-        // Zeroed over what an earlier buffer left in it.
-        bytes.resize(len, 0);
-        let mut bytes = std::mem::ManuallyDrop::new(bytes);
+        let mut bytes = std::mem::ManuallyDrop::new(BLOCKS.zeroed(len));
         Arc::new(Memory { at: bytes.as_mut_ptr(), len, room: bytes.capacity() })
     }
 
@@ -487,12 +489,7 @@ impl Drop for Memory {
     fn drop(&mut self) {
         // SAFETY: the vector `zeroed` made, all `len` bytes of it written, taken back only here.
         let bytes = unsafe { Vec::from_raw_parts(self.at, self.len, self.room) };
-        let most = match crate::lowram::memory_pressure() {
-            0 => BLOCKS_MOST,
-            1 => BLOCKS_MOST / 2,
-            _ => 0,
-        };
-        BLOCKS.give(bytes, most);
+        BLOCKS.give(bytes, blocks_most(crate::lowram::memory_pressure()));
     }
 }
 
