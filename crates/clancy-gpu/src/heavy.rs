@@ -69,6 +69,10 @@ pub fn stretch() -> Stretch {
     let asked = !RAISED.load(Ordering::Acquire) && ASKED.take();
     if asked {
         set(true);
+        // Raised between the look and the call: either this sees it, or the raise comes after.
+        if RAISED.load(Ordering::Acquire) {
+            set(false);
+        }
     }
     Stretch(asked)
 }

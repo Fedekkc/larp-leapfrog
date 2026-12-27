@@ -134,7 +134,7 @@ fn report(lparam: isize) {
     }
     if super::owns_capture(game) && !super::held_by_a_menu() {
         super::take_raw_motion(lparam);
-        // Let go meanwhile, on the game's thread: nothing of it is left for when it is taken again.
+        // Let go meanwhile, on the game's thread: this report is not for when it is taken again.
         if !super::owns_capture(game) {
             super::RAW_DX.store(0, Ordering::Relaxed);
             super::RAW_DY.store(0, Ordering::Relaxed);

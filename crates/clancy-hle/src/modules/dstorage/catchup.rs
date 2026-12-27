@@ -4,8 +4,8 @@
 //! helpers), and none of them reads less, later or smaller: they only say who
 //! runs, and in which order.
 //!
-//! - `CLANCY_DSTORAGE_CATCH_UP`: workers below normal priority (the default
-//!   on a processor of more than 12 logical processors) run at normal while a
+//! - `CLANCY_DSTORAGE_CATCH_UP`: workers below normal priority (on a processor
+//!   of more than 12 logical processors: while they compute) run at normal while a
 //!   request is [`LATE`]. A small processor's workers are at normal already.
 //! - `CLANCY_DSTORAGE_LATE_BOOST`: that, and while a request is
 //!   [`VERY_LATE`] the [`BOOSTED`] workers that hold the oldest ones run above
