@@ -911,7 +911,16 @@ pub fn holds_few_pipelines(hw: &Hardware) -> bool {
 /// in place of 8, and on two PCs of 32 GB that froze the city many times a minute. A size that is
 /// not known (0) is not under it.
 pub fn short_of_ram(hw: &Hardware) -> bool {
-    hw.ram_gb > 0.0 && hw.ram_gb < 40.0
+    under_40_gb(hw.ram_gb)
+}
+
+/// [`short_of_ram`] of this PC, asked of Windows now.
+pub fn short_of_ram_now() -> bool {
+    under_40_gb(memory().0 as f64 / f64::from(1 << 30))
+}
+
+fn under_40_gb(ram_gb: f64) -> bool {
+    ram_gb > 0.0 && ram_gb < 40.0
 }
 
 /// The upscaler at Performance, in the family `upscaler` is of (`dlss quality` gives `dlss

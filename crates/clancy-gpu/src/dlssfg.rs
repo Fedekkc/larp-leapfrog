@@ -1620,7 +1620,7 @@ struct Presenting {
     /// The time between the title's last two presents.
     step: Duration,
     /// The usual one, and whether the last was a gap ([`long_gap`]).
-    usual: Option<Duration>,
+    usual: Option<(Duration, u32)>,
     gap: bool,
     failures: u32,
     /// The first generated picture of the title's last frame, until the card
@@ -2306,14 +2306,17 @@ fn history_breaks() -> bool {
 }
 
 /// Whether `step`, the time between the title's last two presents, is a gap no picture is to be
-/// generated across: over 100 ms, or over three times the `usual` one, which this keeps.
-fn long_gap(usual: &mut Option<Duration>, step: Duration) -> bool {
-    if step > Duration::from_millis(100) || usual.is_some_and(|u| step > u * 3) {
+/// generated across: over 100 ms, or over three times the `usual` one, which this keeps with how
+/// many steps it is of. (The first few after a gap, a short one that catches up among them, are no
+/// measure yet.)
+fn long_gap(usual: &mut Option<(Duration, u32)>, step: Duration) -> bool {
+    const SETTLED: u32 = 8;
+    if step > Duration::from_millis(100) || usual.is_some_and(|(u, of)| of >= SETTLED && step > u * 3) {
         *usual = None;
         return true;
     }
     if !step.is_zero() {
-        *usual = Some(usual.map_or(step, |u| (u * 7 + step) / 8));
+        *usual = Some(usual.map_or((step, 1), |(u, of)| ((u * 7 + step) / 8, of.saturating_add(1))));
     }
     false
 }
@@ -2376,8 +2379,8 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     map.set_pointer(c"DLSSG.ClipToLensClip", identity.as_ptr().cast());
     map.set_pointer(c"DLSSG.ClipToPrevClip", e.clip_to_earlier.as_ptr().cast());
     map.set_pointer(c"DLSSG.PrevClipToClip", e.earlier_to_clip.as_ptr().cast());
-    // The upscaler's jitter is in render pixels, as NGX reads it here (Streamline is told it in
-    // clip space, as the title gives it to its shaders: twice it, with y down, over the size).
+    // The upscaler's jitter is in render pixels, as NGX reads it here (in clip space it is twice
+    // it, with y down, over the size).
     let jitter = if jitter_in_clip_space() {
         [2.0 * inputs.jitter[0] / width, -2.0 * inputs.jitter[1] / height]
     } else {
@@ -2457,7 +2460,10 @@ fn a_gap_is_told_from_an_uneven_step() {
     }
     assert!(long_gap(&mut usual, ms(101)));
     assert_eq!(usual, None);
-    assert!(!long_gap(&mut usual, ms(16)) && !long_gap(&mut usual, ms(16)));
+    // A catch-up after a gap, then short and long steps in turn: none of them is a gap.
+    for step in [3, 12].into_iter().cycle().take(60) {
+        assert!(!long_gap(&mut usual, ms(step)), "{step}");
+    }
     assert!(long_gap(&mut usual, ms(60)), "over three times the usual step");
 }
 

@@ -4,7 +4,7 @@
 adv_show_note = Lassen Sie sie, wie sie sind, außer man bittet Sie um eine Änderung.
 agility_missing = fehlt (erforderlich)
 all_pipes = Alle bekannten Pipelines beim Start erstellen
-all_pipes_note = Belegt etwa 5 GB mehr Arbeitsspeicher und über 1 GB Grafikspeicher; langsamerer Start
+all_pipes_note = Weniger Ruckler; belegt etwa 5 GB mehr Arbeitsspeicher und über 1 GB Grafikspeicher; langsamerer Start
 all_pipes_ram = Auf PCs mit 32 GB Arbeitsspeicher oder weniger nicht verfügbar: Das Spiel belegt dann etwa 13 GB, und die Stadt ruckelt mehr.
 all_pipes_small = Auf Karten unter 10 GB nicht verfügbar: Es belegt über 1 GB ihres Speichers.
 aniso = Anisotrope Filterung 16x

@@ -4,7 +4,7 @@
 adv_show_note = Zostaw je bez zmian, chyba że ktoś poprosi o zmianę.
 agility_missing = brak (wymagane)
 all_pipes = Twórz wszystkie znane potoki przy starcie
-all_pipes_note = Zajmuje około 5 GB więcej pamięci komputera i ponad 1 GB pamięci karty; wolniejszy start
+all_pipes_note = Mniej przycięć; zajmuje około 5 GB więcej pamięci komputera i ponad 1 GB pamięci karty; wolniejszy start
 all_pipes_ram = Niedostępne na komputerach z 32 GB pamięci lub mniej: gra zajmuje wtedy około 13 GB, a miasto częściej się zacina.
 all_pipes_small = Niedostępne na kartach poniżej 10 GB: zajmuje ponad 1 GB ich pamięci.
 aniso = Filtrowanie anizotropowe 16x

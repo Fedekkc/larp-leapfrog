@@ -146,6 +146,8 @@ struct Chunk {
     tiles: crate::heaps::Tiles,
     mapped: bool,
     idle_at: Option<u64>,
+    /// The last submission started when its last user went ([`may_end`]).
+    idle_after: u64,
 }
 
 /// A buffer alive, by its id: its chunks with memory, by index. `dead`: its owner and spans are
@@ -377,6 +379,9 @@ impl Sparse {
         // other user of a reserved buffer, the submission too, would wait with it. Asked again
         // where chunks went meanwhile; pieces too many go back at the end, after the lock.
         let mut pieces: Vec<crate::heaps::Tiles> = Vec::new();
+        // Whether a piece could not be had: looked at once more, as another user may have given the
+        // missing chunk its memory meanwhile (the last piece there was).
+        let mut refused = false;
         loop {
             let mut r = registry();
             let Registry { buffers, to_map, .. } = &mut *r;
@@ -388,7 +393,7 @@ impl Sparse {
                         k.users += 1;
                         k.idle_at = None;
                     } else if let Some(tiles) = pieces.pop() {
-                        entry.chunks.insert(c, Chunk { users: 1, tiles, mapped: false, idle_at: None });
+                        entry.chunks.insert(c, Chunk { users: 1, tiles, mapped: false, idle_at: None, idle_after: 0 });
                         to_map.insert((self.id, c));
                         HELD[self.class as usize].fetch_add(self.chunk, Ordering::Relaxed);
                     }
@@ -402,6 +407,10 @@ impl Sparse {
             while pieces.len() < missing {
                 let piece = crate::heaps::tiles(&host.device, crate::heaps::tiles_kind(), self.class.pool(), self.chunk);
                 let Some(piece) = piece else {
+                    if !refused {
+                        refused = true;
+                        break;
+                    }
                     REFUSED[self.class as usize].fetch_add(1, Ordering::Relaxed);
                     static SAID: std::sync::Once = std::sync::Once::new();
                     SAID.call_once(|| {
@@ -478,6 +487,7 @@ fn release(r: &mut Registry, id: u64, first: u32, last: u32) {
         }
         if k.mapped {
             k.idle_at = Some(now);
+            k.idle_after = crate::host::started();
             idle.push_back((now, id, c));
             PENDING.store(true, Ordering::Release);
         } else {
@@ -496,7 +506,8 @@ const ENDED_US: u64 = 100_000;
 /// ray tracing's buffers (its structures, their positions) is mapped to NULL while the buffer
 /// lives, and those of one that ended only once the submissions started before its end have
 /// finished and [`ENDED_US`] have gone. A Radeon was seen to lose the card in rays that ran by such
-/// an unmapping. The structures are the same; the memory of the most chunks in use stays taken.
+/// an unmapping. The structures are the same; the memory of the most chunks in use stays taken,
+/// until the card is short of it: idle chunks then go by the same rule ([`give_back_due`]).
 fn ray_tracing_stays_mapped() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -514,6 +525,18 @@ fn ray_tracing_stays_mapped() -> bool {
 /// Whether idle chunks of `class` stay mapped, with [`ray_tracing_stays_mapped`] `on`.
 fn stays_mapped(on: bool, class: Class) -> bool {
     on && class != Class::Geometry
+}
+
+/// Whether the idle chunks that stay mapped are looked at in this [`send`] to give their memory
+/// back: at most once a second, while the card's memory in use is past the layer's target.
+fn give_back_due(now: u64) -> bool {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    const EVERY_US: u64 = 1_000_000;
+    let last = LAST.load(Ordering::Relaxed);
+    if now < last.saturating_add(EVERY_US) || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return false;
+    }
+    crate::cardmem::figures().is_some_and(|f| f.budget != 0 && f.used > f.target())
 }
 
 /// Whether the chunks of a buffer that stays mapped go now: it ended at `at` with submission
@@ -536,11 +559,13 @@ struct Op {
 /// [`IDLE_US`], and every mapped chunk of a buffer that ended, mapped to NULL, its piece going
 /// back once this submission has finished (and an ended buffer with it).
 pub(crate) fn send(host: &crate::host::Host) {
-    if !PENDING.load(Ordering::Acquire) {
+    let keeps = ray_tracing_stays_mapped();
+    let now = crate::host::now_us();
+    let give_back = keeps && give_back_due(now);
+    if !give_back && !PENDING.load(Ordering::Acquire) {
         return;
     }
-    let now = crate::host::now_us();
-    let (keeps, finished) = (ray_tracing_stays_mapped(), crate::host::finished());
+    let finished = crate::host::finished();
     let (mut maps, mut unmaps) = (Vec::new(), Vec::new());
     // Whether a chunk of the pieces' buffers is among those mapped (module comment), or among
     // the idle ones unmapped from a buffer still alive: the copy queue goes on writing that
@@ -582,7 +607,7 @@ pub(crate) fn send(host: &crate::host::Host) {
             if !e.chunks.get(&c).is_some_and(|k| k.mapped && k.users == 0 && k.idle_at == Some(at)) {
                 continue;
             }
-            // (It goes with its buffer.)
+            // (It goes with its buffer, or below where the card is short of memory.)
             if stays_mapped(keeps, e.class) {
                 continue;
             }
@@ -596,6 +621,21 @@ pub(crate) fn send(host: &crate::host::Host) {
             MAPPED[class].fetch_sub(1, Ordering::Relaxed);
             UNMAPS[class].fetch_add(1, Ordering::Relaxed);
             HELD[class].fetch_sub(e.chunk, Ordering::Relaxed);
+        }
+        if give_back {
+            for e in buffers.values_mut().filter(|e| !e.dead && stays_mapped(keeps, e.class)) {
+                let goes = |k: &Chunk| k.mapped && k.users == 0 && k.idle_at.is_some_and(|at| may_end(k.idle_after, at, finished, now));
+                let gone: Vec<u32> = e.chunks.iter().filter(|(_, k)| goes(k)).map(|(&c, _)| c).collect();
+                let (tiles, class) = ((e.chunk / TILE) as u32, e.class as usize);
+                for c in gone {
+                    let Some(k) = e.chunks.remove(&c) else { continue };
+                    unmaps.push(Op { resource: e.resource.clone(), tile: c * tiles, tiles, heap: None });
+                    back.push(k.tiles);
+                    MAPPED[class].fetch_sub(1, Ordering::Relaxed);
+                    UNMAPS[class].fetch_add(1, Ordering::Relaxed);
+                    HELD[class].fetch_sub(e.chunk, Ordering::Relaxed);
+                }
+            }
         }
         for (id, after, at) in std::mem::take(dead) {
             if buffers.get(&id).is_some_and(|e| stays_mapped(keeps, e.class)) && !may_end(after, at, finished, now) {

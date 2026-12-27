@@ -388,7 +388,18 @@ unsafe fn walk_pages(
                 return;
             }
             let mut record: usize = load(entry + head_at);
+            // A chain another thread changes meanwhile may lead back into itself: a page seen
+            // before (kept at every doubling of the count) ends the walk.
+            let (mut seen_before, mut on_chain) = (0, 0usize);
             while record != 0 {
+                if record == seen_before {
+                    seen(WALK_STOPPED, 1);
+                    return;
+                }
+                on_chain += 1;
+                if on_chain.is_power_of_two() {
+                    seen_before = record;
+                }
                 pages += 1;
                 if pages > most {
                     seen(WALK_STOPPED, 1);

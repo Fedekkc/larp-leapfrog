@@ -4,7 +4,7 @@
 adv_show_note = 除非有人請你修改，否則保持原樣。
 agility_missing = 缺少（必要）
 all_pipes = 啟動時建立所有已知管線
-all_pipes_note = 多占用約 5 GB 記憶體和超過 1 GB 顯示記憶體；啟動較慢
+all_pipes_note = 頓挫更少；多占用約 5 GB 記憶體和超過 1 GB 顯示記憶體；啟動較慢
 all_pipes_ram = 記憶體為 32 GB 或更少的電腦無法使用：遊戲會占用約 13 GB 記憶體，城市中頓挫更多。
 all_pipes_small = 顯示記憶體低於 10 GB 的顯示卡無法使用：它會占用超過 1 GB 顯示記憶體。
 aniso = 16x 非等向性過濾

@@ -4,7 +4,7 @@
 adv_show_note = Déjalas como están salvo que te pidan cambiarlas.
 agility_missing = falta (obligatorio)
 all_pipes = Crear todos los pipelines conocidos al iniciar
-all_pipes_note = Usa unos 5 GB más de la memoria del PC y más de 1 GB de la tarjeta; inicio más lento
+all_pipes_note = Menos tirones; usa unos 5 GB más de la memoria del PC y más de 1 GB de la tarjeta; inicio más lento
 all_pipes_ram = No disponible en PC con 32 GB de memoria o menos: el juego pasa a usar unos 13 GB y la ciudad se congela más.
 all_pipes_small = No disponible en tarjetas de menos de 10 GB: ocupa más de 1 GB de su memoria.
 aniso = Filtrado anisotrópico 16x

@@ -6258,17 +6258,25 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint4 head = vb.Load4(bias);
     float3 offset = asfloat(head.xyz);
     float3 scale = asfloat(vb.Load3(bias + 16u));
+    // With `points` the header decides for the whole shape, by the farthest a vertex of it can lie
+    // (24 bits a component): some vertices at zero and their neighbours far off would be triangles
+    // that rays meet.
+    if (points != 0u) {
+        uint3 far = asuint(abs(offset) + abs(scale) * 16777216.0f) & 0x7FFFFFFFu;
+        if (far.x > 0x501502F9u || far.y > 0x501502F9u || far.z > 0x501502F9u) {
+            outb.Store3(12u * v, uint3(0u, 0u, 0u));
+            return;
+        }
+    }
     uint2 d = vb.Load2(bias + 32u + stride * v);
     float3 q = float3(float(d.x >> 8), float(((d.y & 0xFFFFu) << 8) | (d.x & 0xFFu)), float(d.y >> 16));
     float3 p = q * scale + offset;
     float3 o = head.w == 0u ? p.zyx : (head.w == 1u ? p.yzx : p);
     uint3 u = asuint(o);
     uint3 m = u & 0x7FFFFFFFu;
-    // NaN, +/-Inf, or |coord| > 1e10 (0x501502F9): quiet NaN (a DXR inactive triangle), or with
-    // `points` zeros (an active triangle with no area).
+    // NaN, +/-Inf, or |coord| > 1e10 (0x501502F9): quiet NaN (a DXR inactive triangle).
     if (m.x > 0x501502F9u || m.y > 0x501502F9u || m.z > 0x501502F9u) {
-        uint w = points != 0u ? 0u : 0x7FC00000u;
-        u = uint3(w, w, w);
+        u = uint3(0x7FC00000u, 0x7FC00000u, 0x7FC00000u);
     }
     outb.Store3(12u * v, u);
 }
@@ -7866,6 +7874,12 @@ mod meshlet_bounds_tests {
                 12,
             ));
             assert_eq!(points, vec![0; 3], "not a point: {bad_offset:?}");
+        }
+        // The header decides for the whole shape: this vertex is in range, others of it may not be.
+        for (scale, want) in [(1.0e4f32, [0u32; 3]), (0.5, [0.5f32.to_bits(); 3])] {
+            let bytes = build_pos([0.0; 3], [scale; 3]);
+            let out = to_u32s(run_pass(&positions, &POSITIONS_ROOT, &bytes, &[1, 8, 0, 1], 12));
+            assert_eq!(out, want, "scale {scale}");
         }
 
         // 10. INSTANCES: a transform with a value no structure can take is the identity with mask

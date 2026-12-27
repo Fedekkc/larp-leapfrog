@@ -1651,9 +1651,10 @@ impl Transition {
 }
 
 /// The length of the longest start of `each` in which no two transitions meet
-/// ([`Transition::meets`]).
+/// ([`Transition::meets`]), of 64 at most (a group is read up to [`MOST_RECORDS`]).
 fn apart(each: &[Transition]) -> usize {
-    (1..each.len()).find(|&i| each[..i].iter().any(|t| t.meets(&each[i]))).unwrap_or(each.len())
+    let most = each.len().min(64);
+    (1..most).find(|&i| each[..i].iter().any(|t| t.meets(&each[i]))).unwrap_or(most)
 }
 
 /// The transitions of one barrier call of the title's, in its order: as few host `Barrier`
@@ -1710,6 +1711,7 @@ mod transition_tests {
         assert_eq!(apart(&[of(1, 0), of(2, 0), of(1, 0), of(3, 0)]), 2);
         assert_eq!(apart(&[of(1, 5), of(1, u32::MAX)]), 1);
         assert_eq!(apart(&[of(1, u32::MAX), of(2, 0), of(1, 3)]), 2);
+        assert_eq!(apart(&(0..2000).map(|i| of(i, 0)).collect::<Vec<_>>()), 64);
     }
 }
 
