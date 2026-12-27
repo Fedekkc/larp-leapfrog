@@ -2088,6 +2088,9 @@ pub(crate) fn host_copy_at_statement(resource: This) {
         let room = awaited.len() < MOST_AWAITED;
         if room {
             awaited.push(resource as usize);
+            // With the lock held: whoever finds it awaited may submit at once, and that
+            // submission must know of it, whatever the threads do.
+            crate::descriptor::stated_late(resource as usize);
         }
         room
     };
@@ -2095,8 +2098,6 @@ pub(crate) fn host_copy_at_statement(resource: This) {
         copy_if_awaited(&held);
         return;
     }
-    // First, so that a submission from here on makes it whatever the threads do.
-    crate::descriptor::stated_late(resource as usize);
     let makers = MAKERS.get_or_init(|| {
         crate::workers::start(
             "clancy-textures-ahead",
