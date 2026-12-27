@@ -2036,13 +2036,88 @@ struct Span<T = crate::shadow::Shadow> {
 /// `u64::MAX`, which is admitted once.
 /// Publish the stamp after recording all descriptor updates and refresh requests.
 struct HeapPass<'a> {
-    completed: &'a AtomicU64,
+    gate: &'a HeapGate,
     stamp: u64,
     _lock: std::sync::MutexGuard<'a, ()>,
 }
 
+/// Which pass was done and which is under way.
+struct HeapGate {
+    /// The stamp of the newest pass done.
+    completed: AtomicU64,
+    /// The stamp of the pass under way, which holds `lock`; 0 for none.
+    running: AtomicU64,
+    lock: Mutex<()>,
+}
+
+/// The gate of the once-a-frame pass over the heap's buffer views.
+static HEAP_GATE: HeapGate = HeapGate::new();
+
+/// What a list that asks for its frame's pass does.
+enum PassTurn<'a> {
+    /// It runs the pass.
+    Run(HeapPass<'a>),
+    /// The pass is done.
+    Done,
+    /// Another thread runs it: the list goes on recording, and does not close before the pass of
+    /// this stamp is done ([`HeapGate::settle`]).
+    Owed(u64),
+}
+
+/// `CLANCY_HEAP_PASS_OWED` (read once): on unless turned off.
+fn pass_owed_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on_by_default("CLANCY_HEAP_PASS_OWED");
+        tracing::info!(on, "buffer views picked by index: a list records on while another thread runs the pass over them (CLANCY_HEAP_PASS_OWED)");
+        on
+    })
+}
+
+/// A list that recorded on behind the pass of `stamp` closes ([`HeapGate::settle`]).
+pub(crate) fn settle_heap_pass(stamp: u64) {
+    HEAP_GATE.settle(stamp);
+}
+
+impl HeapGate {
+    const fn new() -> Self {
+        Self { completed: AtomicU64::new(0), running: AtomicU64::new(0), lock: Mutex::new(()) }
+    }
+
+    /// The turn of a list at `frame`'s pass. With `owe`, one that finds it under way does not
+    /// wait. A pass under way for an older frame is waited for whatever `owe` says: no one may
+    /// have begun this frame's yet.
+    fn turn(&self, frame: u64, owe: bool) -> PassTurn<'_> {
+        let stamp = frame.saturating_add(1);
+        if owe && self.completed.load(Ordering::Acquire) < stamp && self.running.load(Ordering::Acquire) >= stamp {
+            return PassTurn::Owed(stamp);
+        }
+        HeapPass::begin(self, frame).map_or(PassTurn::Done, PassTurn::Run)
+    }
+
+    /// Waits for the pass of `stamp`, which a thread was running when a list came to owe it
+    /// ([`PassTurn::Owed`]). It holds the lock to its end, so the lock had once is enough: a pass
+    /// not done then has unwound, and there is nothing to wait for.
+    fn settle(&self, stamp: u64) {
+        if self.completed.load(Ordering::Acquire) >= stamp {
+            return;
+        }
+        let began = std::time::Instant::now();
+        drop(self.lock.lock().unwrap_or_else(|e| e.into_inner()));
+        crate::hitch::heap_pass_waited(began.elapsed().as_micros() as u64);
+    }
+}
+
+impl Drop for HeapPass<'_> {
+    fn drop(&mut self) {
+        // (Before the lock goes, which is this one's field.)
+        self.gate.running.store(0, Ordering::Release);
+    }
+}
+
 impl<'a> HeapPass<'a> {
-    fn begin(completed: &'a AtomicU64, lock: &'a Mutex<()>, frame: u64) -> Option<Self> {
+    fn begin(gate: &'a HeapGate, frame: u64) -> Option<Self> {
+        let HeapGate { completed, running, lock } = gate;
         let stamp = frame.saturating_add(1);
         if completed.load(Ordering::Acquire) >= stamp {
             return None;
@@ -2058,11 +2133,15 @@ impl<'a> HeapPass<'a> {
             }
         };
         // A recorder for this frame or a newer one may have finished while we waited.
-        (completed.load(Ordering::Relaxed) < stamp).then_some(Self { completed, stamp, _lock: guard })
+        if completed.load(Ordering::Relaxed) >= stamp {
+            return None;
+        }
+        running.store(stamp, Ordering::Release);
+        Some(Self { gate, stamp, _lock: guard })
     }
 
     fn finish(self) {
-        self.completed.store(self.stamp, Ordering::Release);
+        self.gate.completed.store(self.stamp, Ordering::Release);
     }
 }
 
@@ -5035,11 +5114,14 @@ impl State {
         // frame.
         // shortcut: what the title writes into such buffers between lists
         // of one frame is seen a frame late.
-        static FRAME: AtomicU64 = AtomicU64::new(0);
-        static WHOLE_PASS: Mutex<()> = Mutex::new(());
         let frame = crate::frame::current();
-        let Some(pass) = HeapPass::begin(&FRAME, &WHOLE_PASS, frame) else {
-            return Some(gpu);
+        let pass = match HEAP_GATE.turn(frame, pass_owed_on()) {
+            PassTurn::Run(pass) => pass,
+            PassTurn::Done => return Some(gpu),
+            PassTurn::Owed(stamp) => {
+                list.owe_heap_pass(stamp);
+                return Some(gpu);
+            }
         };
         let started = std::time::Instant::now();
         // Diagnostics: the pass is a phase of its own (`crate::vmcalls`).
@@ -9956,9 +10038,9 @@ mod hud_scissors_reuse_tests {
 #[cfg(test)]
 mod picks_tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::Ordering;
 
-    use super::{HeapPass, Mutex, Picked, Picks};
+    use super::{HeapGate, HeapPass, PassTurn, Picked, Picks};
 
     fn snap_sorted(picks: &mut Picks<u32>) -> Vec<(u32, u64, u64)> {
         let mut out: Vec<(u32, u64, u64)> =
@@ -10082,56 +10164,95 @@ mod picks_tests {
     }
 
     #[test]
-    fn heap_pass_publishes_only_after_refresh() {
-        let completed = AtomicU64::new(0);
-        let lock = Mutex::new(());
-        let pass = HeapPass::begin(&completed, &lock, 0).unwrap();
-        // Another recorder can read this stamp while the first is still refreshing.
-        assert_eq!(completed.load(Ordering::Acquire), 0);
-        pass.finish();
-        assert_eq!(completed.load(Ordering::Acquire), 1);
-        assert!(HeapPass::begin(&completed, &lock, 0).is_none());
+    fn a_list_records_on_behind_its_frames_pass_and_waits_for_it_at_its_close() {
+        let gate = HeapGate::new();
+        let PassTurn::Run(pass) = gate.turn(4, true) else { panic!("the first runs it") };
+        assert!(matches!(gate.turn(4, true), PassTurn::Owed(5)));
+        assert!(matches!(gate.turn(3, true), PassTurn::Owed(4)), "a newer pass covers an older frame");
+        std::thread::scope(|s| {
+            let closing = s.spawn(|| {
+                gate.settle(5);
+                gate.completed.load(Ordering::Acquire)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(!closing.is_finished());
+            pass.finish();
+            assert_eq!(closing.join().unwrap(), 5);
+        });
+        assert!(matches!(gate.turn(4, true), PassTurn::Done));
+        gate.settle(5);
     }
 
-    fn run_heap_pass(gate: &AtomicU64, lock: &Mutex<()>, frame: u64) -> bool {
-        let Some(pass) = HeapPass::begin(gate, lock, frame) else { return false };
+    #[test]
+    fn a_pass_that_unwound_holds_no_list_up_and_the_next_runs_it() {
+        let gate = HeapGate::new();
+        let PassTurn::Run(pass) = gate.turn(1, true) else { panic!("the first runs it") };
+        drop(pass);
+        gate.settle(2);
+        assert!(matches!(gate.turn(1, true), PassTurn::Run(_)));
+    }
+
+    #[test]
+    fn a_newer_frames_pass_is_not_owed_to_an_older_one() {
+        let gate = HeapGate::new();
+        std::thread::scope(|s| {
+            let PassTurn::Run(old) = gate.turn(6, true) else { panic!("the first runs it") };
+            let newer = s.spawn(|| matches!(gate.turn(7, true), PassTurn::Run(_)));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(!newer.is_finished(), "waits for the older one, then runs its own");
+            old.finish();
+            assert!(newer.join().unwrap());
+        });
+    }
+
+    #[test]
+    fn heap_pass_publishes_only_after_refresh() {
+        let gate = HeapGate::new();
+        let pass = HeapPass::begin(&gate, 0).unwrap();
+        // Another recorder can read this stamp while the first is still refreshing.
+        assert_eq!(gate.completed.load(Ordering::Acquire), 0);
+        pass.finish();
+        assert_eq!(gate.completed.load(Ordering::Acquire), 1);
+        assert!(HeapPass::begin(&gate, 0).is_none());
+    }
+
+    fn run_heap_pass(gate: &HeapGate, frame: u64) -> bool {
+        let Some(pass) = HeapPass::begin(gate, frame) else { return false };
         pass.finish();
         true
     }
 
     #[test]
     fn heap_pass_frame_gate_rejects_out_of_order_and_duplicate_frames() {
-        let gate = AtomicU64::new(0);
-        let lock = Mutex::new(());
+        let gate = HeapGate::new();
         let frames = [0u64, 0, 11, 10, 11, 12];
-        let admitted: Vec<bool> = frames.iter().map(|&f| run_heap_pass(&gate, &lock, f)).collect();
+        let admitted: Vec<bool> = frames.iter().map(|&f| run_heap_pass(&gate, f)).collect();
         assert_eq!(admitted, vec![true, false, true, false, false, true]);
-        assert_eq!(gate.load(Ordering::Relaxed), 13);
+        assert_eq!(gate.completed.load(Ordering::Relaxed), 13);
 
-        assert!(run_heap_pass(&gate, &lock, u64::MAX - 2));
-        assert_eq!(gate.load(Ordering::Acquire), u64::MAX - 1);
-        assert!(run_heap_pass(&gate, &lock, u64::MAX - 1));
-        assert_eq!(gate.load(Ordering::Acquire), u64::MAX);
-        assert!(!run_heap_pass(&gate, &lock, u64::MAX));
-        assert!(!run_heap_pass(&gate, &lock, 0));
+        assert!(run_heap_pass(&gate, u64::MAX - 2));
+        assert_eq!(gate.completed.load(Ordering::Acquire), u64::MAX - 1);
+        assert!(run_heap_pass(&gate, u64::MAX - 1));
+        assert_eq!(gate.completed.load(Ordering::Acquire), u64::MAX);
+        assert!(!run_heap_pass(&gate, u64::MAX));
+        assert!(!run_heap_pass(&gate, 0));
     }
 
     #[test]
     fn heap_pass_fast_path_and_gate_agree_at_saturation() {
-        let gate = AtomicU64::new(0);
-        let lock = Mutex::new(());
-        let fast_path = |frame: u64| gate.load(Ordering::Acquire) >= frame.saturating_add(1);
+        let gate = HeapGate::new();
+        let fast_path = |frame: u64| gate.completed.load(Ordering::Acquire) >= frame.saturating_add(1);
 
         assert!(!fast_path(u64::MAX - 2));
-        assert!(run_heap_pass(&gate, &lock, u64::MAX - 2));
+        assert!(run_heap_pass(&gate, u64::MAX - 2));
         assert!(fast_path(u64::MAX - 2));
 
         // Both recorders miss the fast path. By the time the earlier frame
         // acquires the mutex, the later frame has already finished.
         assert!(!fast_path(u64::MAX - 1));
         assert!(!fast_path(u64::MAX));
-        assert!(run_heap_pass(&gate, &lock, u64::MAX));
-        assert!(!run_heap_pass(&gate, &lock, u64::MAX - 1));
+        assert!(run_heap_pass(&gate, u64::MAX));
+        assert!(!run_heap_pass(&gate, u64::MAX - 1));
 
         assert!(fast_path(u64::MAX - 2));
         assert!(fast_path(u64::MAX - 1));

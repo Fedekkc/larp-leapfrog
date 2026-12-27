@@ -4523,6 +4523,10 @@ pub(crate) struct HostList {
     notes: Mutex<Vec<Note>>,
     /// Open PIX `BeginEvent` depth currently recorded into `list` (for balanced `close`).
     pix_depth: std::sync::atomic::AtomicU32,
+    /// The stamp of the pass over the heap's buffer views another thread was running when the
+    /// list asked for it (`crate::draw` `PassTurn::Owed`); 0 for none. The list does not close
+    /// before that pass is done.
+    owed_pass: std::sync::atomic::AtomicU64,
     /// With `CLANCY_GPU_TIMING`: a GPU timestamp before each noted command
     /// and at the end, and where they are read back.
     #[cfg(feature = "diagnostics")]
@@ -9855,6 +9859,7 @@ impl Host {
                 draw_counts: crate::draw::ListDrawCounts::new(),
                 notes: Mutex::default(),
                 pix_depth: std::sync::atomic::AtomicU32::new(0),
+                owed_pass: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "diagnostics")]
                 stamps: OnceLock::new(),
                 #[cfg(feature = "diagnostics")]
@@ -14142,7 +14147,17 @@ impl HostList {
         times
     }
 
+    /// The list records on behind the pass of `stamp` ([`HostList::owed_pass`]).
+    pub(crate) fn owe_heap_pass(&self, stamp: u64) {
+        self.owed_pass.fetch_max(stamp, Ordering::Relaxed);
+    }
+
     pub(crate) fn close(&self) {
+        // First: what that pass writes and refreshes is there before a list that reads it can run.
+        let owed = self.owed_pass.swap(0, Ordering::Relaxed);
+        if owed != 0 {
+            crate::draw::settle_heap_pass(owed);
+        }
         self.leave_mesh();
         crate::query::close(self);
         self.card_budget_out();
@@ -14286,6 +14301,7 @@ impl HostList {
         }
         self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pix_depth.store(0, Ordering::Relaxed);
+        self.owed_pass.store(0, Ordering::Relaxed);
         {
             let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
             (scratch.current, scratch.used) = (0, 0);
@@ -22424,6 +22440,7 @@ pub(crate) mod pix_test_support {
             draw_counts: crate::draw::ListDrawCounts::new(),
             notes: Mutex::default(),
             pix_depth: AtomicU32::new(0),
+            owed_pass: std::sync::atomic::AtomicU64::new(0),
             #[cfg(feature = "diagnostics")]
             stamps: OnceLock::new(),
             #[cfg(feature = "diagnostics")]

@@ -1472,6 +1472,13 @@ CLANCY_UPLOAD_RETRY): after the uploadretry.rs of Leila
 (https://github.com/tshadofr/Leila), by tshado, GPL-3.0-or-later (v2.2,
 commit 8c58ecf9f), written anew for this tree without its waits.
 
+Lists that record on while another thread runs the once-a-frame pass over
+the heap's buffer views, and wait for it at their close
+(crates/clancy-gpu/src/draw.rs, HeapGate; CLANCY_HEAP_PASS_OWED): after
+VODKA (https://github.com/skuza-oss/vodka), by skuza, GPL-3.0-or-later,
+commits 976bcc1d and 7e9185a3 (the latter crediting Ibn-batutta), written
+anew for this tree.
+
 Installed by the player in mods\vise (or by the launcher from its fixed list),
 not in Clancy's zip nor in this repository, and started by clancy from there
 (apps/clancy/src/script_host.rs, CLANCY_VISE): VISE
