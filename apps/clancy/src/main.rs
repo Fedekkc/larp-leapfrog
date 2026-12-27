@@ -70,12 +70,12 @@ mod script_host;
 mod segment_heap;
 mod shader;
 mod shader_manifest;
+mod slot_pools;
 mod subrender;
 mod tablewriters;
 #[cfg(windows)]
 mod tdr_cmd;
 #[cfg(test)]
-mod slot_pools;
 mod title_exe;
 mod title_cpu;
 mod title_spin;
