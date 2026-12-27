@@ -1736,6 +1736,7 @@ impl App {
                     // The game's own shaders went with them: what the last PLAY was told no longer holds.
                     self.prep.status = None;
                     self.prep.driver_lost.set(None);
+                    self.s.set("driver_prepared", "");
                     self.say(self.t(if stayed == 0 { "m_driver_cleared" } else { "m_cache_in_use" }).to_owned(), if stayed == 0 { Kind::Info } else { Kind::Warning });
                 }
             }
@@ -2988,6 +2989,11 @@ impl App {
         // clancy.exe says it).
         let known = status.is_some() || !self.has_cap(caps::PRELOAD_PROGRESS);
         let driver = status.is_some_and(|s| s.reason == preload::Reason::DriverShaders);
+        // One a day by itself, also where the version or the driver changed: a preparation that fails is not run before
+        // every game.
+        if due == preload::Due::Yes && driver && !preload::driver_rested(self.s.get("driver_prepared"), preload::now_s()) {
+            return preload::Due::No;
+        }
         if due == preload::Due::Yes && known && !driver && preload::stuck(self.s.get("prepare_tries"), &now, status.map(|s| s.pending)) {
             return preload::Due::No;
         }
@@ -2995,7 +3001,11 @@ impl App {
     }
 
     /// [`preload::driver_lost`], looked at again after [`DRIVER_LOOK`]: Home asks at every repaint.
+    /// Only an AMD card's: another's would never write the record anew, after a card was changed.
     fn driver_lost(&self, layer: &paths::Layer) -> bool {
+        if !self.hw.as_ref().is_some_and(|h| system::amd(&h.gpu)) || preload::driver_check_off(self.s.get("extra")) {
+            return false;
+        }
         if let Some((at, lost)) = self.prep.driver_lost.get()
             && at.elapsed() < DRIVER_LOOK
         {
@@ -3040,7 +3050,12 @@ impl App {
                 }
             }
         }
-        match self.prepare_due_here(layer, said) {
+        let answer = self.prepare_due_here(layer, said);
+        // Nothing to make for the driver after all: not asked again before every game.
+        if said.is_some_and(|s| s.reason != preload::Reason::DriverShaders) && self.driver_lost(layer) {
+            self.s.set("driver_prepared", preload::now_s().to_string());
+        }
+        match answer {
             preload::Due::No => false,
             // No list yet, or nothing left to make (ready): kept as prepared for this version and driver.
             preload::Due::Nothing => {

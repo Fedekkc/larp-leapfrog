@@ -9,16 +9,16 @@
 //!
 //! `CLANCY_DRIVER_SHADERS_CHECK=0`: neither.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clancy_core::drivershaders::{self, State};
 
 /// A load from a blob that took this long was a compile: loads take 1 to 25 ms, and the longest
 /// in play over 32 hours of players' logs took 75.
 const SLOW_US: u64 = 200_000;
-/// How many in play say that shaders are gone: one can be a disk that slept.
+/// How many in play, one after another ([`apart`]), say that shaders are gone: one can be a disk that slept.
 const SLOW_IN_PLAY: u64 = 3;
 /// Before play all the workers load at once, which a slow disk alone can hold up: there it takes
 /// this many, and half of all the loads.
@@ -77,13 +77,29 @@ pub(super) fn recheck() -> bool {
     state() != State::Kept && super::make::preload_run()
 }
 
-/// A load of `took` that ended well, `in_play` or not.
-pub(super) fn note_load(took: Duration, in_play: bool) {
+/// The end of the last slow load in play that was counted: those under way at the same time count as one, which a
+/// disk or the whole PC standing still for a moment would make of them.
+static COUNTED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether a load from `began` to `ended` did not run beside the one `counted` last, which it then becomes.
+fn apart(counted: &mut Option<Instant>, began: Instant, ended: Instant) -> bool {
+    let apart = counted.is_none_or(|last| began >= last);
+    if apart {
+        *counted = Some(ended);
+    }
+    apart
+}
+
+/// A load from `began` that took `took` and ended well. In play: a title thread waits for it (`waited`), or the
+/// menu has been let go, where the workers make what the game draws with.
+pub(super) fn note_load(began: Instant, took: Duration, waited: bool) {
     let loads = LOADS.fetch_add(1, Relaxed) + 1;
     if u64::try_from(took.as_micros()).unwrap_or(u64::MAX) < SLOW_US || !applies() || super::make::preload_run() {
         return;
     }
     let slow = SLOW.fetch_add(1, Relaxed) + 1;
+    let in_play = (waited || super::make::past_the_hold())
+        && apart(&mut COUNTED.lock().unwrap_or_else(|e| e.into_inner()), began, began + took);
     let played = SLOW_PLAYED.fetch_add(in_play.into(), Relaxed) + u64::from(in_play);
     if !says_lost(played, slow, loads) || SAID.swap(true, Relaxed) {
         return;
@@ -113,7 +129,17 @@ pub(super) fn save() {
 
 #[cfg(test)]
 mod tests {
-    use super::says_lost;
+    use super::{apart, says_lost};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn slow_loads_side_by_side_count_as_one() {
+        let (at, ms) = (Instant::now(), Duration::from_millis);
+        let mut counted = None;
+        assert!(apart(&mut counted, at, at + ms(300)));
+        assert!(!apart(&mut counted, at + ms(100), at + ms(900)), "beside the first");
+        assert!(apart(&mut counted, at + ms(300), at + ms(600)), "after it");
+    }
 
     #[test]
     fn a_few_slow_loads_in_play_or_most_of_those_before_it_say_so() {

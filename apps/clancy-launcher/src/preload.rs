@@ -299,6 +299,13 @@ pub fn driver_lost(layer: &Layer, cache: &Path) -> bool {
     exe.is_some_and(|exe| latest(&cache.join("pipelines"), exe) == State::Lost)
 }
 
+/// Whether the player's own variables (`extra`) turn that look off.
+pub fn driver_check_off(extra: &str) -> bool {
+    extra.split(';').filter_map(|v| v.split_once('=')).any(|(name, value)| {
+        name.trim().eq_ignore_ascii_case("CLANCY_DRIVER_SHADERS_CHECK") && matches!(value.trim(), "0" | "off" | "false" | "no")
+    })
+}
+
 /// The least time, in seconds, between two preparations PLAY makes for a driver that lost its
 /// shaders: one that loses them again and again (a cache size limit of its own) does not have the
 /// player wait before every game.
@@ -400,6 +407,7 @@ mod tests {
         let day = DRIVER_REST_S;
         assert!(driver_rested("", 5) && driver_rested("x", 5) && driver_rested("90", 5));
         assert!(!driver_rested("100", 100 + day - 1) && driver_rested("100", 100 + day));
+        assert!(driver_check_off("A=1; clancy_driver_shaders_check = 0") && !driver_check_off("CLANCY_DRIVER_SHADERS_CHECK=1;x"));
         let said = parse_status("pending\t84131\nreason\tdriver-shaders\n").expect("read");
         assert_eq!((said.reason, due(true, true, false, true, Some(said))), (Reason::DriverShaders, Due::Yes));
     }

@@ -2462,6 +2462,11 @@ static PHASES_HOOKED: AtomicBool = AtomicBool::new(false);
 /// When (host ms) the menu's hold ended; 0 while it has not.
 static HOLD_ENDED_MS: AtomicU64 = AtomicU64::new(0);
 
+/// Whether the title's menu has been let go: from then on a pipeline is made because the game draws with it.
+pub(super) fn past_the_hold() -> bool {
+    HOLD_ENDED_MS.load(Ordering::Relaxed) != 0
+}
+
 /// The longest the world-load window stays open after the hold, in case the
 /// render phases are never built (a title left at its menu).
 const WORLD_LOAD_WINDOW_MS: u64 = 600_000;
