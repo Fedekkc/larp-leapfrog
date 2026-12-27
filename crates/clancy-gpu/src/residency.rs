@@ -8,12 +8,13 @@
 //! ranks with cold textures unless it is said here.
 //!
 //! So ([`by_size`], `CLANCY_RESIDENCY_BY_SIZE`, on since 2.2): a committed resource
-//! with one of the flags keeps what Windows gave it, and a heap of the card's
-//! memory gets the same, `HIGH` plus its size. Until 2.2 (`=0`) targets were put
-//! at a bare `HIGH`, and unordered-access textures and buffers, the title's
-//! graphics memory among them, at `0x9000_0000`: under what Windows gives them.
+//! with one of the flags keeps what Windows gave it. Heaps have the tiers below:
+//! a large one ranked by its size would stay before the frame's own targets,
+//! cold data in it included. Until 2.2 (`=0`) committed targets were put
+//! at a bare `HIGH`, and committed unordered-access textures and buffers at
+//! `0x9000_0000`: under what Windows gives them.
 //!
-//! With `=0`, four tiers within D3D12's guaranteed range (`LOW`..=`HIGH`;
+//! The four tiers (of heaps; of those committed resources only with `=0`), within D3D12's guaranteed range (`LOW`..=`HIGH`;
 //! `MAXIMUM` is not guaranteed on all systems):
 //!
 //! - [`Priority::Critical`] (`D3D12_RESIDENCY_PRIORITY_HIGH`, `0xA001_0000`):
@@ -85,7 +86,7 @@ impl Priority {
 /// buffer, unordered access.
 const RANKED_BY_WINDOWS: u32 = 0x1 | 0x2 | 0x4;
 
-/// Whether the card's memory is ranked as Windows ranks what the frame writes: high, plus
+/// Whether committed resources the frame writes keep the rank Windows gives them: high, plus
 /// the size (`CLANCY_RESIDENCY_BY_SIZE`, on; `0`: the fixed tiers of before 2.2).
 fn by_size() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -96,21 +97,10 @@ fn by_size() -> bool {
     })
 }
 
-/// `HIGH` plus `size` in steps of 10 MB, in the low 16 bits.
-fn high_and_size(size: u64) -> D3D12_RESIDENCY_PRIORITY {
-    let steps = (size / (10 << 20)).min(0xFFFF) as i32;
-    D3D12_RESIDENCY_PRIORITY(D3D12_RESIDENCY_PRIORITY_HIGH.0 | steps)
-}
-
 /// What a committed resource of `flags` is set to: nothing where Windows ranked it already.
 fn for_resource(priority: Priority, flags: u32, by_size: bool) -> Option<D3D12_RESIDENCY_PRIORITY> {
     let ranked = by_size && priority != Priority::Low && flags & RANKED_BY_WINDOWS != 0;
     (!ranked).then(|| priority.raw())
-}
-
-/// What a heap of `size` bytes is set to.
-fn for_heap(priority: Priority, size: u64, by_size: bool) -> D3D12_RESIDENCY_PRIORITY {
-    if by_size && priority != Priority::Low { high_and_size(size) } else { priority.raw() }
 }
 
 /// Applied residency priority calls by tier (`[Critical, Elevated, Low]`) plus failures.
@@ -236,10 +226,8 @@ pub(crate) fn set_heap(device: &ID3D12Device, heap: &ID3D12Heap, priority: Prior
     if !enabled() || !SUPPORTED.load(Ordering::Relaxed) {
         return;
     }
-    // SAFETY: a plain query of a live heap.
-    let size = unsafe { heap.GetDesc() }.SizeInBytes;
     if let Ok(pageable) = heap.cast::<ID3D12Pageable>() {
-        set_pageable(device, &pageable, priority, for_heap(priority, size, by_size()));
+        set_pageable(device, &pageable, priority, priority.raw());
     }
 }
 
@@ -471,7 +459,7 @@ mod tests {
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
-    use super::{Priority, counts, flag_on, for_heap, for_resource, for_texture_flags, set_heap, set_resource};
+    use super::{Priority, counts, flag_on, for_resource, for_texture_flags, set_heap, set_resource};
 
     #[test]
     fn env_flag_defaults_on_and_respects_disable_values() {
@@ -517,7 +505,6 @@ mod tests {
 
     #[test]
     fn nothing_the_frame_writes_ranks_under_what_windows_gives_it() {
-        let high = D3D12_RESIDENCY_PRIORITY_HIGH.0 as u32;
         for flags in [0x1, 0x2, 0x4, 0x4 | 0x8] {
             for priority in [Priority::Critical, Priority::Elevated] {
                 assert_eq!(for_resource(priority, flags, true), None, "Windows ranked it: {flags:#x}");
@@ -527,12 +514,6 @@ mod tests {
             assert_eq!(for_resource(Priority::Low, flags, true), Some(D3D12_RESIDENCY_PRIORITY_LOW));
         }
         assert_eq!(for_resource(Priority::Elevated, 0, true), Some(Priority::Elevated.raw()));
-        let heap = |size: u64| for_heap(Priority::Elevated, size, true).0 as u32;
-        assert_eq!([heap(65536), heap(16 << 20), heap(512 << 20)], [high, high + 1, high + 51]);
-        assert_eq!(heap(u64::MAX), high + 0xFFFF);
-        assert!(heap(u64::MAX) < D3D12_RESIDENCY_PRIORITY_MAXIMUM.0 as u32);
-        assert_eq!(for_heap(Priority::Critical, 512 << 20, false), D3D12_RESIDENCY_PRIORITY_HIGH);
-        assert_eq!(for_heap(Priority::Low, 512 << 20, true), D3D12_RESIDENCY_PRIORITY_LOW);
     }
 
     #[test]
