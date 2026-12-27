@@ -388,7 +388,7 @@ pub fn status() -> String {
         return String::new();
     }
     // Waiting for XeSS (`xess_hint` says so) with no generator running: nothing else is to start.
-    if waits_for_xess(xess_asked(), false, runs_or_goes_on().is_some()) {
+    if waits_for_xess(xess_asked(), false, runs_or_goes_on() == Some(chosen())) {
         return String::new();
     }
     if let Some(said) = crate::slfg::status() {
@@ -3205,9 +3205,6 @@ fn switch(
     (generator, wanted): (Generator, u32),
 ) -> u32 {
     let current = generated_each();
-    if wanted == 0 {
-        GOES_ON.store(0, Relaxed);
-    }
     if wanted == current && (wanted == 0 || running() == Some(generator)) {
         return current;
     }
@@ -3243,6 +3240,7 @@ fn switch(
             // Of frames before it was on, and maybe of one long before.
             forget_inputs();
             let Some(made) = Presenting::new(host, swap_chain, window) else {
+                GOES_ON.store(0, Relaxed);
                 give_up(generator, format_args!("no fence"), || None);
                 return 0;
             };
@@ -3292,6 +3290,7 @@ pub(crate) fn present(
     let target = wanted();
     if target.1 == 0 && generated_each() == 0 {
         // Off: nothing of ours is left, or what is waits for our fence.
+        GOES_ON.store(0, Relaxed);
         if PARKED.load(Relaxed) {
             release_parked();
         }

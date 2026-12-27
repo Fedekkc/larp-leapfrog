@@ -19181,12 +19181,13 @@ impl Host {
                 let on = |queue: &ID3D12CommandQueue| {
                     factory.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None).and_then(|s| s.cast::<IDXGISwapChain3>())
                 };
-                if let Some(queue) = crate::show_queue::for_swap_chain(&self.device) {
+                // With the texture a frame that is not generated to is drawn into there: with no room for that, such
+                // a frame would not be shown at all.
+                if let Some(queue) = crate::show_queue::for_swap_chain(&self.device)
+                    && crate::show_queue::ready_for(&desc)
+                {
                     match on(queue) {
-                        // The texture a frame that is not generated to is drawn into there, made with it: with no
-                        // room for that later, such a frame would not be shown at all.
-                        Ok(made) if crate::show_queue::ready_for(&made) => return Ok((made, crate::show_queue::On::Own)),
-                        Ok(unused) => drop(unused),
+                        Ok(made) => return Ok((made, crate::show_queue::On::Own)),
                         Err(e) => crate::show_queue::give_up(&e),
                     }
                 }

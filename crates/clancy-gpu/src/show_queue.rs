@@ -235,20 +235,27 @@ pub(crate) fn at_boundary(let_go: impl FnOnce() -> bool) {
 /// The texture the graphics queue draws a frame into in place of the swap chain's buffer `back`: one, in the state a
 /// buffer rests in, since that queue waits for the copy of it before its next list ([`present_behind`]).
 pub(crate) fn stand_in(back: &ID3D12Resource) -> Option<ID3D12Resource> {
-    let s = queue()?;
     // SAFETY: a live buffer.
-    let mut desc = unsafe { back.GetDesc() };
+    stand_in_like(unsafe { back.GetDesc() })
+}
+
+/// [`stand_in`] for a buffer of `desc`.
+fn stand_in_like(mut desc: D3D12_RESOURCE_DESC) -> Option<ID3D12Resource> {
+    let s = queue()?;
     let key = (desc.Width, desc.Height, desc.Format.0);
     let held = || s.stand_in.lock().unwrap_or_else(|e| e.into_inner());
     let before = held().clone();
     if let Some((texture, _)) = before.as_ref().filter(|(_, of)| *of == key) {
         return Some(texture.clone());
     }
-    if before.is_some() {
+    if let Some(before) = before {
         // The copies of the one before have run (outside its lock: a present takes it under the queue's).
         if !idle() {
             return None;
         }
+        // Gone before the next is made: the card may not have room for both.
+        *held() = None;
+        drop(before);
     }
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     desc.Alignment = 0;
@@ -260,10 +267,20 @@ pub(crate) fn stand_in(back: &ID3D12Resource) -> Option<ID3D12Resource> {
     Some(texture)
 }
 
-/// Whether the stand-in for the buffers of `swap_chain`, just made on this queue, is there or could be made.
-pub(crate) fn ready_for(swap_chain: &IDXGISwapChain3) -> bool {
-    // SAFETY: a live swap chain; the buffer is let go at once.
-    unsafe { swap_chain.GetBuffer::<ID3D12Resource>(0) }.is_ok_and(|back| stand_in(&back).is_some())
+/// Whether the stand-in for the buffers of a swap chain of `of` is there or could be made: asked before the swap
+/// chain is, which without it is made on the graphics queue.
+pub(crate) fn ready_for(of: &windows::Win32::Graphics::Dxgi::DXGI_SWAP_CHAIN_DESC1) -> bool {
+    stand_in_like(D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: of.Width.into(),
+        Height: of.Height,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: of.Format,
+        SampleDesc: of.SampleDesc,
+        ..Default::default()
+    })
+    .is_some()
 }
 
 /// A closed list that copies the stand-in into the current buffer of `swap_chain`, to be behind `value`.
@@ -472,7 +489,7 @@ mod tests {
             "swap_chain.Present(",
             "wait(&s.ran, ran)",
         ]);
-        in_order("another stand-in", &here, "pub(crate) fn stand_in(", &["!idle()", "crate::dlssfg::texture(", "*held() = Some("]);
+        in_order("another stand-in", &here, "fn stand_in_like(", &["!idle()", "*held() = None", "crate::dlssfg::texture(", "*held() = Some("]);
         in_order("a swap chain let go", &host, "    fn let_presenter_go(", &[
             "holders(&p.swap_chain)",
             "settle_now(",
