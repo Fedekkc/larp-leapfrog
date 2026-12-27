@@ -1534,9 +1534,8 @@ CLANCY_FIRST_MOVE) and the far corners of the view in double precision
 the exposure as the phone comes out (CLANCY_WATER_GLASS, CLANCY_PHONE_EXPOSURE):
 coroq, by Coroq, commits 761f18cf and c8f3d200. GPL-3.0-or-later.
 
-What the frame writes keeps the rank Windows gives it in a full card's memory,
-and the card's heaps for buffers take the same (crates/clancy-gpu/src/
-residency.rs, CLANCY_RESIDENCY_BY_SIZE); 4,096 stripes for the descriptor
+What the frame writes keeps the rank Windows gives it in a full card's memory
+(crates/clancy-gpu/src/residency.rs, CLANCY_RESIDENCY_BY_SIZE); 4,096 stripes for the descriptor
 records (descriptor.rs stripe_of), as in VODKA by skuza: Darner
 (https://git.gtahub.st/TrustNo1/Darner), commits 5cc16033, f53993eb and 76ce99da
 by trustno1-coder, GPL-3.0-or-later.
