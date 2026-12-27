@@ -3576,18 +3576,20 @@ const LOCK_COUNTS: Counts = Counts { textures: LOCK_TEXTURES, bytes: LOCK_BYTES,
 /// are not the title's goes whole). The textures uploaded.
 ///
 /// A texture of `found` with no host copy and slots waiting for one
-/// (`crate::descriptor` `WAITING`) gets its copy here, once the statement is
-/// recorded and with no lock of the objects' held: its making fills it from
-/// the statement ([`object_made`]) and notes it made, so the next submission
-/// makes those slots and then sends the fill, both ahead of its lists.
+/// (`crate::descriptor` `WAITING`) gets its copy once the statement is
+/// recorded and with no lock of the objects' held, on a thread of ours or at
+/// the next submission at the latest (`host_copy_at_statement`): its making
+/// fills it from the statement ([`object_made`]) and notes it made, so that
+/// submission makes those slots and then sends the fill, both ahead of its lists.
 fn feed(address: u64, found: Vec<crate::resource::AtAddress>, fill: Fill, counts: &Counts, from: u32) -> usize {
     let mut unmade = Vec::new();
     let uploaded = feed_made(address, found, fill, counts, from, &mut unmade);
     for resource in unmade {
-        if crate::resource::host_copy_stated(resource) {
-            #[cfg(feature = "diagnostics")]
+        #[cfg(feature = "diagnostics")]
+        if crate::descriptor::waits(resource as usize) {
             crate::descriptor::MAKINGS[crate::descriptor::COPY_AT_STATEMENT].fetch_add(1, Relaxed);
         }
+        crate::resource::host_copy_at_statement(resource);
     }
     uploaded
 }

@@ -1284,8 +1284,12 @@ pub(crate) fn make_waiting() {
     // The copies a drain left to this submission ([`stated_late`]), first:
     // each making notes its texture made, for the slots below.
     let stated = std::mem::take(&mut *STATED_LATE.lock().unwrap_or_else(|e| e.into_inner()));
-    for resource in stated {
-        crate::resource::host_copy_stated(resource as This);
+    if !stated.is_empty() {
+        // (What the frame waits for, a making under way on a thread of ours included.)
+        let _took = crate::hitch::DriverCall::of("textures due at a submission");
+        for resource in stated {
+            crate::resource::host_copy_stated(resource as This);
+        }
     }
     let made = std::mem::take(&mut *MADE_LATE.lock().unwrap_or_else(|e| e.into_inner()));
     for resource in made {

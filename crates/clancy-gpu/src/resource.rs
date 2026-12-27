@@ -2002,14 +2002,73 @@ fn hosted(this: This, make: bool) -> Option<Made> {
 /// inside a submission's drain found it so (`crate::descriptor`
 /// `stated_late`): if slots wait for its copy, the copy is made now, and its
 /// making fills it from the statement. Whether it was. `resource` may be
-/// gone by now (whoever found it holds nothing of it): it is looked up
-/// under the table's lock, which a texture leaves before it is freed.
+/// gone by now (whoever found it holds nothing of it): it is held while its
+/// copy is made, not the table's lock: the driver may take tens of
+/// milliseconds, and every texture the title makes or lets go needs that lock.
 pub(crate) fn host_copy_stated(resource: This) -> bool {
-    let all = textures();
-    all.contains(&(resource as usize))
-        && crate::descriptor::waits(resource as usize)
-        && host_waits(resource)
-        && hosted(resource, true).is_some()
+    held_texture(resource as usize).is_some_and(|held| copy_if_awaited(&held))
+}
+
+/// The host copy of `held` made, if slots wait for it and it has none: whether it was.
+fn copy_if_awaited(held: &Held) -> bool {
+    let resource = held.get();
+    crate::descriptor::waits(resource as usize) && host_waits(resource) && hosted(resource, true).is_some()
+}
+
+/// `CLANCY_TEXTURES_STATED_AHEAD` (read once): on unless turned off.
+fn stated_ahead_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on_by_default("CLANCY_TEXTURES_STATED_AHEAD");
+        tracing::info!(on, "textures: the host copy of one the title has filled made on a thread of ours (CLANCY_TEXTURES_STATED_AHEAD)");
+        on
+    })
+}
+
+/// [`host_copy_stated`] at a statement of the title's: on a thread of ours, so that the title's
+/// goes on while the driver makes the texture. The next submission makes what is not made by
+/// then, or waits for it, before its slots and its lists (`crate::descriptor` `make_waiting`), as
+/// it does for one a drain found: no list runs without it.
+///
+/// Called where the statement found no copy. One made since, or under way now (waited for here),
+/// may hold what was there before the statement: it is filled again.
+pub(crate) fn host_copy_at_statement(resource: This) {
+    static MAKERS: std::sync::OnceLock<Option<std::sync::Arc<crate::workers::Workers<Held>>>> = std::sync::OnceLock::new();
+    if !stated_ahead_on() {
+        host_copy_stated(resource);
+        return;
+    }
+    let Some(held) = held_texture(resource as usize) else { return };
+    if let Some(host) = made_copy(resource) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let side = &self::resource(resource).host;
+        if side.evented.load(Relaxed) || side.locked.load(Relaxed) {
+            crate::texevents::object_made(resource, &host);
+        }
+        return;
+    }
+    if !crate::descriptor::waits(resource as usize) {
+        return;
+    }
+    // First, so that a submission from here on makes it whatever the threads do.
+    crate::descriptor::stated_late(resource as usize);
+    let makers = MAKERS.get_or_init(|| {
+        crate::workers::start(
+            "clancy-textures-ahead",
+            2,
+            Some(256),
+            || {
+                crate::host::frame_thread();
+                crate::hitch::makes_ahead();
+            },
+            |held: Held| {
+                copy_if_awaited(&held);
+            },
+        )
+    });
+    if let Some(makers) = makers {
+        makers.push(held);
+    }
 }
 
 /// The host copy of title texture `this` if it is made, without making it.
