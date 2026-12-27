@@ -21,17 +21,19 @@ const SLOW_US: u64 = 200_000;
 /// How many in play, one after another ([`apart`]), say that shaders are gone: one can be a disk that slept.
 const SLOW_IN_PLAY: u64 = 3;
 /// Before play all the workers load at once, which a slow disk alone can hold up: there it takes
-/// this many, and half of all the loads.
+/// this many of the last [`WINDOW`]. Not of all: the first hundreds may be there still, or be quick to compile.
 const SLOW_BEFORE: u64 = 100;
+/// The loads counted together before play; then the count begins anew.
+const WINDOW: u64 = 200;
 
 static LOADS: AtomicU64 = AtomicU64::new(0);
 static SLOW: AtomicU64 = AtomicU64::new(0);
 static SLOW_PLAYED: AtomicU64 = AtomicU64::new(0);
 static SAID: AtomicBool = AtomicBool::new(false);
 
-/// Whether that many slow loads say that the driver's shaders are gone.
-fn says_lost(in_play: u64, slow: u64, loads: u64) -> bool {
-    in_play >= SLOW_IN_PLAY || (slow >= SLOW_BEFORE && slow >= loads / 2)
+/// Whether that many slow loads, `slow` of them in this [`WINDOW`], say that the driver's shaders are gone.
+fn says_lost(in_play: u64, slow: u64) -> bool {
+    in_play >= SLOW_IN_PLAY || slow >= SLOW_BEFORE
 }
 
 /// This executable's file name.
@@ -94,6 +96,9 @@ fn apart(counted: &mut Option<Instant>, began: Instant, ended: Instant) -> bool 
 /// menu has been let go, where the workers make what the game draws with.
 pub(super) fn note_load(began: Instant, took: Duration, waited: bool) {
     let loads = LOADS.fetch_add(1, Relaxed) + 1;
+    if loads % WINDOW == 0 {
+        SLOW.store(0, Relaxed);
+    }
     if u64::try_from(took.as_micros()).unwrap_or(u64::MAX) < SLOW_US || !applies() || super::make::preload_run() {
         return;
     }
@@ -101,7 +106,7 @@ pub(super) fn note_load(began: Instant, took: Duration, waited: bool) {
     let in_play = (waited || super::make::past_the_hold())
         && apart(&mut COUNTED.lock().unwrap_or_else(|e| e.into_inner()), began, began + took);
     let played = SLOW_PLAYED.fetch_add(in_play.into(), Relaxed) + u64::from(in_play);
-    if !says_lost(played, slow, loads) || SAID.swap(true, Relaxed) {
+    if !says_lost(played, slow) || SAID.swap(true, Relaxed) {
         return;
     }
     let (Some(dir), Some(exe)) = (super::blobs::entries_dir(), exe()) else { return };
@@ -129,7 +134,7 @@ pub(super) fn save() {
 
 #[cfg(test)]
 mod tests {
-    use super::{apart, says_lost};
+    use super::{SLOW_BEFORE, WINDOW, apart, says_lost};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -143,8 +148,8 @@ mod tests {
 
     #[test]
     fn a_few_slow_loads_in_play_or_most_of_those_before_it_say_so() {
-        assert!(!says_lost(2, 2, 5000) && says_lost(3, 3, 5000));
-        assert!(!says_lost(0, 99, 99) && says_lost(0, 100, 200));
-        assert!(!says_lost(0, 400, 5000), "a slow disk's");
+        assert!(!says_lost(2, 2) && says_lost(3, 3));
+        assert!(!says_lost(0, SLOW_BEFORE - 1) && says_lost(0, SLOW_BEFORE));
+        assert_eq!(SLOW_BEFORE, WINDOW / 2, "most of them");
     }
 }
