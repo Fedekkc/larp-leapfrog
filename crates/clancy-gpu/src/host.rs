@@ -19183,7 +19183,10 @@ impl Host {
                 };
                 if let Some(queue) = crate::show_queue::for_swap_chain(&self.device) {
                     match on(queue) {
-                        Ok(made) => return Ok((made, crate::show_queue::On::Own)),
+                        // The texture a frame that is not generated to is drawn into there, made with it: with no
+                        // room for that later, such a frame would not be shown at all.
+                        Ok(made) if crate::show_queue::ready_for(&made) => return Ok((made, crate::show_queue::On::Own)),
+                        Ok(unused) => drop(unused),
                         Err(e) => crate::show_queue::give_up(&e),
                     }
                 }

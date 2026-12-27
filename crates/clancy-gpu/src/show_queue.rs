@@ -260,6 +260,12 @@ pub(crate) fn stand_in(back: &ID3D12Resource) -> Option<ID3D12Resource> {
     Some(texture)
 }
 
+/// Whether the stand-in for the buffers of `swap_chain`, just made on this queue, is there or could be made.
+pub(crate) fn ready_for(swap_chain: &IDXGISwapChain3) -> bool {
+    // SAFETY: a live swap chain; the buffer is let go at once.
+    unsafe { swap_chain.GetBuffer::<ID3D12Resource>(0) }.is_ok_and(|back| stand_in(&back).is_some())
+}
+
 /// A closed list that copies the stand-in into the current buffer of `swap_chain`, to be behind `value`.
 fn copy_list(s: &ShowQueue, swap_chain: &IDXGISwapChain3, value: u64) -> windows::core::Result<ID3D12GraphicsCommandList> {
     let from = s.stand_in.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(texture, _)| texture.clone());

@@ -388,7 +388,7 @@ pub fn status() -> String {
         return String::new();
     }
     // Waiting for XeSS (`xess_hint` says so) with no generator running: nothing else is to start.
-    if waits_for_xess(xess_asked(), false, running().is_some()) {
+    if waits_for_xess(xess_asked(), false, runs_or_goes_on().is_some()) {
         return String::new();
     }
     if let Some(said) = crate::slfg::status() {
@@ -446,7 +446,7 @@ fn wanted() -> (Generator, u32) {
     let generator = chosen();
     // XeSS asked for and Intel's swap chain not presenting (asked while another generated, frame generation off at
     // the start, its libraries missing, or it failed): no other generator starts in its place; one that runs goes on.
-    if waits_for_xess(xess_asked(), crate::xefg::presents(), running() == Some(generator)) {
+    if waits_for_xess(xess_asked(), crate::xefg::presents(), runs_or_goes_on() == Some(generator)) {
         return (generator, 0);
     }
     match offered_by(generator) {
@@ -481,6 +481,9 @@ pub(crate) fn ours_generates() -> bool {
 /// side exactly while they are not 0.
 static GENERATED_EACH: AtomicU32 = AtomicU32::new(0);
 static RUNNING: AtomicU32 = AtomicU32::new(0);
+/// The generator that ran when the swap chain went for another ([`swap_chain_goes`]), as [`RUNNING`]:
+/// it goes on at the next present, so for [`waits_for_xess`] it runs still. 0 once one runs or none is asked for.
+static GOES_ON: AtomicU32 = AtomicU32::new(0);
 
 /// The frames generated to each of the title's now (0: off).
 pub fn generated_each() -> u32 {
@@ -490,6 +493,11 @@ pub fn generated_each() -> u32 {
 /// The generator that generates now.
 pub fn running() -> Option<Generator> {
     Generator::ALL.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
+}
+
+/// [`running`], or the one that goes on once the swap chain is made again.
+fn runs_or_goes_on() -> Option<Generator> {
+    running().or_else(|| Generator::ALL.into_iter().find(|g| g.index() as u32 + 1 == GOES_ON.load(Relaxed)))
 }
 
 /// Whether direct NGX DLSS Frame Generation is running or selected with
@@ -3197,6 +3205,9 @@ fn switch(
     (generator, wanted): (Generator, u32),
 ) -> u32 {
     let current = generated_each();
+    if wanted == 0 {
+        GOES_ON.store(0, Relaxed);
+    }
     if wanted == current && (wanted == 0 || running() == Some(generator)) {
         return current;
     }
@@ -3244,6 +3255,7 @@ fn switch(
     }
     GENERATED_EACH.store(wanted, Relaxed);
     RUNNING.store(generator.index() as u32 + 1, Relaxed);
+    GOES_ON.store(0, Relaxed);
     tracing::info!(
         generated_each = wanted,
         "{} frame generation: on, {wanted} generated to each frame of the title ({}x)",
@@ -3741,7 +3753,10 @@ pub(crate) fn swap_chain_goes() -> bool {
     forget_inputs();
     PARKED.store(false, Relaxed);
     GENERATED_EACH.store(0, Relaxed);
-    RUNNING.store(0, Relaxed);
+    let ran = RUNNING.swap(0, Relaxed);
+    if ran != 0 {
+        GOES_ON.store(ran, Relaxed);
+    }
     true
 }
 
