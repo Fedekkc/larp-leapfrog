@@ -93,6 +93,9 @@ struct Shard {
     /// The clock: one place per entry held, the hand at the front.
     order: VecDeque<Key>,
     entries: HashMap<Key, Entry>,
+    /// Bytes let go under the lock, freed (or kept for the next copy,
+    /// [`BLOCKS`]) by the caller past it.
+    let_go: Vec<Arc<Vec<u8>>>,
 }
 
 impl Shard {
@@ -112,7 +115,8 @@ impl Shard {
             if std::mem::take(&mut entry.served) {
                 self.order.push_back(key);
             } else if let Some(entry) = self.entries.remove(&key) {
-                self.used -= entry.bytes.len();
+                self.used -= entry.bytes.capacity();
+                self.let_go.push(entry.bytes);
                 gone += 1;
             }
         }
@@ -120,8 +124,9 @@ impl Shard {
     }
 
     fn put(&mut self, key: Key, bytes: Arc<Vec<u8>>, decode_ns: u64, limit: usize) -> Put {
-        let cost = bytes.len();
-        if cost == 0 || cost > limit {
+        // (The block's own size, up to a quarter over the bytes in it.)
+        let cost = bytes.capacity();
+        if bytes.is_empty() || cost > limit {
             return Put::TooLarge;
         }
         if self.entries.contains_key(&key) {
@@ -195,7 +200,21 @@ impl Cache {
         if now > held {
             return Put::TooLarge;
         }
-        shard.put(key, bytes, decode_ns, self.shard_limit(held))
+        let put = shard.put(key, bytes, decode_ns, self.shard_limit(held));
+        let let_go = std::mem::take(&mut shard.let_go);
+        drop(shard);
+        let_go.into_iter().for_each(|b| self.free(b));
+        put
+    }
+
+    /// Bytes no entry holds any more: their block is the next copy's
+    /// ([`block`]) if no request is still copying from them.
+    fn free(&self, bytes: Arc<Vec<u8>>) {
+        if let Some(block) = Arc::into_inner(bytes) {
+            // At most a sixteenth of what the cache may hold now, over it.
+            let most = self.shard_limit(self.pressure.load(Relaxed)) * SHARDS / 16;
+            BLOCKS.give(block, most);
+        }
     }
 
     /// The limit a look at the pressure `now` keys requests within: the
@@ -220,7 +239,12 @@ impl Cache {
             let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
             let before = s.used;
             let n = s.make_room(0, limit);
-            (gone + n, freed + (before - s.used))
+            let freed = freed + (before - s.used);
+            let let_go = std::mem::take(&mut s.let_go);
+            // Given back to Windows, which is short of memory: past the lock.
+            drop(s);
+            drop(let_go);
+            (gone + n, freed)
         })
     }
 
@@ -319,6 +343,9 @@ fn cache() -> Option<&'static Cache> {
 fn pressure_changed(pressure: u8) {
     let Some(cache) = cache() else { return };
     let (gone, freed) = cache.trim(pressure);
+    if pressure > 1 {
+        BLOCKS.clear();
+    }
     count(&LET_GO, gone);
     if gone > 0 {
         let (held, entries) = cache.held();
@@ -402,6 +429,15 @@ pub(super) fn look(request: &Request) -> Option<Reuse> {
             Reuse::Miss(key)
         }
     })
+}
+
+/// Blocks of entries let go of, for the next entries' bytes.
+static BLOCKS: clancy_core::blocks::Blocks = clancy_core::blocks::Blocks::new();
+
+/// An empty vector for the `len` bytes a missed request decoded to
+/// ([`keep`]); none without memory for them.
+pub(super) fn block(len: usize) -> Option<Vec<u8>> {
+    BLOCKS.take(len)
 }
 
 /// Keeps the bytes a missed request decoded to, which took `decode_ns`.
@@ -512,7 +548,7 @@ mod tests {
     /// The shard's own bookkeeping agrees with what it holds.
     fn consistent(s: &Shard, limit: usize) {
         assert!(s.used <= limit, "{} over {limit}", s.used);
-        assert_eq!(s.used, s.entries.values().map(|e| e.bytes.len()).sum::<usize>());
+        assert_eq!(s.used, s.entries.values().map(|e| e.bytes.capacity()).sum::<usize>());
         assert_eq!(s.order.len(), s.entries.len());
         assert!(s.entries.len() <= MOST_ENTRIES);
     }
@@ -569,6 +605,37 @@ mod tests {
         }
         assert_eq!(s.entries.len(), MOST_ENTRIES);
         consistent(&s, usize::MAX / 2);
+    }
+
+    #[test]
+    fn what_a_full_cache_lets_go_serves_the_next_copies_and_never_one_in_use() {
+        // (A budget of its own; the blocks are the process's, so only this
+        // test's sizes are looked at.)
+        let cache = Cache::new(SHARDS * (3 << 20), 0);
+        let copy = |v: u8| {
+            let mut b = block(700_001).unwrap();
+            b.resize(700_001, v);
+            Arc::new(b)
+        };
+        let first = copy(1);
+        let at = first.as_ptr();
+        assert_eq!(cache.put(key(0), first, 0, 0), Put::Kept(0));
+        let (in_use, _) = cache.get(&key(0)).unwrap();
+        for i in 1..400 {
+            cache.put(key(i), copy((i % 251) as u8), 0, 0);
+            assert!(in_use.iter().all(|&x| x == 1), "a copy in use is written over");
+            for s in &cache.shards {
+                let s = s.lock().unwrap();
+                consistent(&s, cache.shard_limit(0));
+                assert!(s.let_go.is_empty());
+            }
+        }
+        assert_eq!(in_use.as_ptr(), at);
+        for i in 1..400 {
+            if let Some((b, _)) = cache.get(&key(i)) {
+                assert!(b.len() == 700_001 && b.iter().all(|&x| x == (i % 251) as u8));
+            }
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Shared plumbing for every clancy crate and tool.
 //!
+//! * [`blocks`]: blocks of memory used again rather than given back.
 //! * [`config`]: where the user's files live (never inside the repository).
 //! * [`policy`]: the runtime half of rule #1, refusing to write
 //!   game-derived data into the source tree.
@@ -9,6 +10,7 @@
 //! * [`processors`]: the processors the process may run on, and whether
 //!   they make a small processor.
 
+pub mod blocks;
 pub mod config;
 pub mod cpusets;
 pub mod exitcode;

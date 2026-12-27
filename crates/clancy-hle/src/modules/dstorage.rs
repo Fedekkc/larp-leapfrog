@@ -1901,8 +1901,7 @@ fn execute_once(request: &Request, into: Option<&Destination>) -> Result<Served,
             if let Some((_, from)) = &miss {
                 let ns = u64::try_from(from.elapsed().as_nanos()).unwrap_or(u64::MAX);
                 // Without memory for the copy it is only not kept.
-                let mut copy = Vec::new();
-                if copy.try_reserve_exact(n).is_ok() {
+                if let Some(mut copy) = inflate_cache::block(n) {
                     copy.extend_from_slice(&out[..n]);
                     decoded = Some((copy, ns));
                 }

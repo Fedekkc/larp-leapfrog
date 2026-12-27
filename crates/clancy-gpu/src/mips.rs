@@ -438,7 +438,15 @@ struct Buffer {
 struct Memory {
     at: *mut u8,
     len: usize,
+    /// The allocation's size ([`BLOCKS`]).
+    room: usize,
 }
+
+/// Transient buffers' memory done with, for the next ones: a drive goes through thousands a
+/// second.
+static BLOCKS: clancy_core::blocks::Blocks = clancy_core::blocks::Blocks::new();
+/// The most of it kept while no buffer has it.
+const BLOCKS_MOST: usize = 32 << 20;
 
 // SAFETY: plain heap memory, written by the storage workers through their
 // requests' destinations (each request its own bytes) and read by the
@@ -449,8 +457,19 @@ unsafe impl Sync for Memory {}
 impl Memory {
     /// `len` zeroed bytes.
     fn zeroed(len: usize) -> Arc<Memory> {
-        let at = Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>();
-        Arc::new(Memory { at, len })
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        HOOK.call_once(|| {
+            crate::lowram::on_memory_pressure(|pressure| {
+                if pressure > 1 {
+                    BLOCKS.clear();
+                }
+            });
+        });
+        let mut bytes = if len > clancy_core::blocks::MOST { vec![0; len] } else { BLOCKS.take(len).unwrap_or_default() };
+        // Zeroed over what an earlier buffer left in it.
+        bytes.resize(len, 0);
+        let mut bytes = std::mem::ManuallyDrop::new(bytes);
+        Arc::new(Memory { at: bytes.as_mut_ptr(), len, room: bytes.capacity() })
     }
 
     /// The bytes, to read.
@@ -466,8 +485,14 @@ impl Memory {
 
 impl Drop for Memory {
     fn drop(&mut self) {
-        // SAFETY: the box `zeroed` made, freed only here.
-        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.at, self.len)) });
+        // SAFETY: the vector `zeroed` made, all `len` bytes of it written, taken back only here.
+        let bytes = unsafe { Vec::from_raw_parts(self.at, self.len, self.room) };
+        let most = match crate::lowram::memory_pressure() {
+            0 => BLOCKS_MOST,
+            1 => BLOCKS_MOST / 2,
+            _ => 0,
+        };
+        BLOCKS.give(bytes, most);
     }
 }
 
