@@ -152,8 +152,8 @@ pub(crate) fn heap_pass_waited(us: u64) {
 fn pass_part([took, naming, looking, views, waited, longest]: [u64; 6]) -> String {
     let ms = |us: u64| us as f64 / 1e3;
     format!(
-        "the pass over buffer views {:.0} ms (finding {:.0}, looking at {views} {:.0}), threads waited {:.0} ms for it, \
-         {:.0} the longest",
+        "the pass over buffer views {:.0} ms (finding them {:.0} ms, looking at {views} of them {:.0} ms), threads \
+         waited {:.0} ms for it, the longest {:.0} ms",
         ms(took),
         ms(naming),
         ms(looking),
@@ -182,7 +182,7 @@ impl Drop for DriverCall<'_> {
         IN_CALL.set(false);
         let us = began.elapsed().as_micros() as u64;
         if us >= SLOW_US && threshold_ms() != 0 {
-            let ahead = AHEAD.get().then(|| format!("{} made ahead", self.what));
+            let ahead = AHEAD.get().then(|| format!("{}{MADE_AHEAD}", self.what));
             add_slow(&mut SLOW.lock().unwrap_or_else(|e| e.into_inner()), ahead.as_deref().unwrap_or(self.what), us);
         }
     }
@@ -202,17 +202,32 @@ pub(crate) fn waited_for_card(us: u64) {
 
 /// The driver's part of a frame: the slow calls to it, the longest first, summed over
 /// threads, and the threads' wait for the card (us).
+///
+/// Those of the threads that make things ahead ([`makes_ahead`]) apart: the frame does not wait
+/// for them as such.
 fn driver_part(mut slow: Vec<(String, u32, u64)>, card_us: u64) -> String {
     slow.sort_by_key(|s| std::cmp::Reverse(s.2));
+    let (ahead, slow): (Vec<_>, Vec<_>) = slow.into_iter().partition(|s| s.0.ends_with(MADE_AHEAD));
+    let told = |calls: &[(String, u32, u64)]| {
+        let all: u64 = calls.iter().map(|s| s.2).sum();
+        let each: Vec<String> = calls
+            .iter()
+            .take(5)
+            .map(|(what, n, us)| format!("{} {:.0} ms in {n}", what.trim_end_matches(MADE_AHEAD), *us as f64 / 1e3))
+            .collect();
+        format!("{:.0} ms over the threads ({})", all as f64 / 1e3, each.join(", "))
+    };
     let made = if slow.is_empty() {
         "no slow call to the driver among those timed".to_owned()
     } else {
-        let all: u64 = slow.iter().map(|s| s.2).sum();
-        let each: Vec<String> = slow.iter().take(5).map(|(what, n, us)| format!("{what} {:.0} ms in {n}", *us as f64 / 1e3)).collect();
-        format!("slow calls to the driver {:.0} ms over the threads ({})", all as f64 / 1e3, each.join(", "))
+        format!("slow calls to the driver {}", told(&slow))
     };
-    format!("{made}; threads waited {:.0} ms for the card", card_us as f64 / 1e3)
+    let ahead = if ahead.is_empty() { String::new() } else { format!("; besides, on the threads that work ahead {}", told(&ahead)) };
+    format!("{made}{ahead}; threads waited {:.0} ms for the card", card_us as f64 / 1e3)
 }
+
+/// What the name of a call by a thread that works ahead ends with in [`SLOW`].
+const MADE_AHEAD: &str = " made ahead";
 
 /// The counts at the last present.
 static MOMENT: Mutex<Option<Moment>> = Mutex::new(None);
@@ -305,10 +320,21 @@ mod tests {
     }
 
     #[test]
+    fn a_hitch_tells_work_ahead_apart() {
+        let slow = vec![("a heap made ahead".to_owned(), 2, 90_000), ("a heap".to_owned(), 1, 30_000)];
+        assert_eq!(
+            driver_part(slow, 0),
+            "slow calls to the driver 30 ms over the threads (a heap 30 ms in 1); besides, on the threads that work \
+             ahead 90 ms over the threads (a heap 90 ms in 2); threads waited 0 ms for the card"
+        );
+    }
+
+    #[test]
     fn a_hitch_says_what_the_pass_over_buffer_views_took() {
         assert_eq!(
             pass_part([45_200, 5_000, 38_400, 5_120, 210_000, 44_000]),
-            "the pass over buffer views 45 ms (finding 5, looking at 5120 38), threads waited 210 ms for it, 44 the longest"
+            "the pass over buffer views 45 ms (finding them 5 ms, looking at 5120 of them 38 ms), threads waited 210 ms \
+             for it, the longest 44 ms"
         );
     }
 

@@ -129,14 +129,21 @@ impl<H: Clone> Shelf<H> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Makes heaps with `new_heap` until `most` stand ready, or one is refused.
-    fn stock(&self, most: usize, new_heap: impl Fn() -> Option<H>) {
-        while self.state().ready.len() < most {
-            let Some(heap) = new_heap() else { return };
-            self.state().ready.push(heap);
-            // One that waits for another thread's making takes this one.
-            self.made.notify_all();
+    /// Makes a heap with `new_heap` where fewer than `most` stand ready. Whether more are due:
+    /// one at a time, since the thread that makes them has other work that a title thread may
+    /// need sooner.
+    fn stock(&self, most: usize, new_heap: impl FnOnce() -> Option<H>) -> bool {
+        if self.state().ready.len() >= most {
+            return false;
         }
+        let Some(heap) = new_heap() else { return false };
+        let mut state = self.state();
+        state.ready.push(heap);
+        let more = state.ready.len() < most;
+        drop(state);
+        // One that waits for another thread's making takes this one.
+        self.made.notify_all();
+        more
     }
 
     /// A place for `size` bytes in the heap being filled, else in one that
@@ -181,9 +188,20 @@ impl<H: Clone> Shelf<H> {
         drop(state);
         let turn = Turn(self);
         let heap = new_heap()?;
+        let mut state = self.state();
+        // Another took one that was made ahead meanwhile, and it has room: this one is kept.
+        if let Some(f) = state.filling.as_mut()
+            && let Some(offset) = f.cutter.cut(size)
+        {
+            let place = (f.heap.clone(), offset);
+            state.ready.push(heap);
+            drop(state);
+            return Some(place);
+        }
         let mut cutter = Cutter::default();
         let offset = cutter.cut(size)?;
-        let old = self.state().filling.replace(Filling { heap: heap.clone(), cutter });
+        let old = state.filling.replace(Filling { heap: heap.clone(), cutter });
+        drop(state);
         drop(turn);
         // Perhaps the heap's last reference: released with no lock held.
         drop(old);
@@ -206,12 +224,27 @@ static REFUSED: AtomicU64 = AtomicU64::new(0);
 /// A place for a copy of `size` bytes: a heap and the offset in it. A new
 /// heap where the one being filled has no room.
 fn place(size: u64) -> Option<(ID3D12Heap, u64)> {
-    FILLING.place(size, || ask_ahead(|| FILLING.stock(READY, new_heap)), new_heap)
+    FILLING.place(size, || ask_ahead(stock_card), new_heap)
 }
 
-/// Asks the thread of `crate::ahead` to fill a shelf, where heaps are made ahead.
+/// One heap made ahead for [`FILLING`], and the next asked for behind the thread's other work.
+fn stock_card() {
+    if FILLING.stock(READY, new_heap) {
+        ask_ahead(stock_card);
+    }
+}
+
+/// [`stock_card`] for [`FILLING_MAPPED`].
+fn stock_mapped() {
+    if FILLING_MAPPED.stock(READY, new_mapped_heap) {
+        ask_ahead(stock_mapped);
+    }
+}
+
+/// Asks the thread of `crate::ahead` to fill a shelf, where heaps are made ahead; not while the
+/// PC's memory is tight.
 fn ask_ahead(fill: fn()) {
-    if ahead_on() {
+    if ahead_on() && !crate::lowram::tight() {
         crate::ahead::ask(fill);
     }
 }
@@ -258,7 +291,7 @@ pub(crate) fn mapped_buffer(
         return None;
     }
     let placed = FILLING_MAPPED
-        .place(size, || ask_ahead(|| FILLING_MAPPED.stock(READY, new_mapped_heap)), new_mapped_heap)
+        .place(size, || ask_ahead(stock_mapped), new_mapped_heap)
         .and_then(|(heap, offset)| make(&heap, offset).filter(|buffer| hold(buffer, &heap)));
     match placed {
         Some(_) => PLACED.fetch_add(1, Relaxed),
@@ -418,9 +451,9 @@ mod tests {
             next.set(next.get() + 1);
             Some(next.get())
         };
-        shelf.stock(2, make);
+        while shelf.stock(2, make) {}
         assert_eq!(next.get(), 12, "as many as asked");
-        shelf.stock(2, make);
+        while shelf.stock(2, make) {}
         assert_eq!(next.get(), 12, "none more while they stand ready");
         let taken = std::cell::Cell::new(0);
         let place = |size| shelf.place(size, || taken.set(taken.get() + 1), || Some(1));
@@ -430,7 +463,7 @@ mod tests {
         assert_eq!(place(MOST), Some((11, 0)));
         assert_eq!(place(MOST), Some((1, 0)), "none ready: made where it ran out");
         assert_eq!(taken.get(), 3);
-        shelf.stock(2, || None);
+        assert!(!shelf.stock(2, || None));
         assert_eq!(place(MOST), Some((1, 0)), "a refusal leaves the shelf as it was");
     }
 

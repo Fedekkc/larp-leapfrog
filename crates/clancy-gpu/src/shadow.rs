@@ -6139,16 +6139,20 @@ pub(crate) fn far(va: u64) -> String {
     }
     for (gb, what) in [(4u64, "4 GB"), (16, "16 GB")] {
         if let Some(copy) = va.checked_sub(gb << 30).and_then(|at| within(&all, at)) {
-            text.push_str(&format!("; {what} below it: {copy}"));
+            text.push_str(&format!("; {what} below it, perhaps by chance: {copy}"));
         }
     }
     text
 }
 
-/// The copy of `all` that holds the card's address `at`, in words.
+/// The copy of `all` that holds the card's address `at`, in words, else the one that begins at
+/// most 1 MB above it (an offset that went below zero from near a copy's start).
 fn within(all: &[(u64, u64, u64)], at: u64) -> Option<String> {
-    let &(gpu, start, len) = all.iter().find(|c| (c.0..c.0.saturating_add(c.2)).contains(&at))?;
-    Some(format!("the copy of title memory {start:#x}+{len:#x} at host {gpu:#x}, offset {:#x}", at - gpu))
+    if let Some(&(gpu, start, len)) = all.iter().find(|c| (c.0..c.0.saturating_add(c.2)).contains(&at)) {
+        return Some(format!("the copy of title memory {start:#x}+{len:#x} at host {gpu:#x}, offset {:#x}", at - gpu));
+    }
+    let &(gpu, start, len) = all.iter().filter(|c| c.0 > at && c.0 - at <= 1 << 20).min()?;
+    Some(format!("{:#x} before the copy of title memory {start:#x}+{len:#x} at host {gpu:#x}", gpu - at))
 }
 
 /// For device-removed reports: the copy of title memory whose host range
@@ -6183,7 +6187,9 @@ mod tests {
             within(&all, 0x10ff).as_deref(),
             Some("the copy of title memory 0x9000+0x100 at host 0x1000, offset 0xff")
         );
-        assert!(within(&all, 0x1100).is_none() && within(&all, 0xfff).is_none());
+        assert_eq!(within(&all, 0xfff).as_deref(), Some("0x1 before the copy of title memory 0x9000+0x100 at host 0x1000"));
+        assert!(within(&all, 0x2010).is_none());
+        assert!(within(&[(0x20_0000, 0x9000, 0x100)], 0xf_ffff).is_none());
         assert!(within(&all, 0x200f).is_some());
     }
 

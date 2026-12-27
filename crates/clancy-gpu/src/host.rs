@@ -13868,6 +13868,10 @@ impl Host {
                 Ok(crumbs) => crumbs,
                 // Without the settings the runtime answers DXGI_ERROR_UNSUPPORTED
                 // (0x887A0004), which reads like the removal's reason: it is not.
+                Err(_) if !dred_on() && faults_on() => {
+                    text.push_str("; no breadcrumbs: page faults alone are kept (CLANCY_D3D12_FAULTS)");
+                    return text;
+                }
                 Err(_) if !dred_on() => {
                     text.push_str(
                         "; no breadcrumbs: device-removed data is off (CLANCY_D3D12_DRED=1 records the command \

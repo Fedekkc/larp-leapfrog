@@ -2405,10 +2405,22 @@ fn let_go(gone: Vec<Picked>) {
         if all.len() > MOST { std::mem::take(&mut *all) } else { Vec::new() }
     };
     drop(late);
-    crate::ahead::ask(|| {
-        let gone = std::mem::take(&mut *GONE.lock().unwrap_or_else(|e| e.into_inner()));
+    /// A few at a time, behind the thread's other work.
+    fn some() {
+        const AT_ONCE: usize = 64;
+        let (gone, more) = {
+            let mut all = GONE.lock().unwrap_or_else(|e| e.into_inner());
+            let from = all.len().saturating_sub(AT_ONCE);
+            (all.split_off(from), from > 0)
+        };
+        let took = crate::hitch::DriverCall::of("host copies let go");
         drop(gone);
-    });
+        drop(took);
+        if more {
+            crate::ahead::ask(some);
+        }
+    }
+    crate::ahead::ask(some);
 }
 
 impl<T> Picks<T> {
