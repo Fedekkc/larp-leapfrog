@@ -1504,6 +1504,16 @@ A packed shape whose header is not loaded built as a point
 (crates/clancy-gpu/src/rt.rs, CLANCY_RT_BROKEN_POINTS): coroq, by Coroq,
 commit 02b35678, GPL-3.0-or-later.
 
+DLSS frame generation's jitter in pixels, its depth separation, and the
+history started anew after a gap or a camera cut (crates/clancy-gpu/src/
+dlssfg.rs, CLANCY_FG_JITTER_CLIP, CLANCY_FG_HISTORY_BREAKS): coroq, by Coroq,
+commits 2783d7cc, fe8c3bd3 and a747439d, GPL-3.0-or-later.
+
+A compute batch's constants from every page its context holds
+(apps/clancy/src/heap_events.rs, CLANCY_COMPUTE_PAGES): VIctory Suspect
+(https://github.com/DKSus17/Suspect), by DKSuspect, 2.0.0, commit c223a94,
+GPL-3.0-or-later.
+
 Installed by the player in mods\vise (or by the launcher from its fixed list),
 not in Clancy's zip nor in this repository, and started by clancy from there
 (apps/clancy/src/script_host.rs, CLANCY_VISE): VISE

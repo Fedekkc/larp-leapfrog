@@ -1619,6 +1619,9 @@ struct Presenting {
     anew: bool,
     /// The time between the title's last two presents.
     step: Duration,
+    /// The usual one, and whether the last was a gap ([`long_gap`]).
+    usual: Option<Duration>,
+    gap: bool,
     failures: u32,
     /// The first generated picture of the title's last frame, until the card
     /// has made it: our fence's value behind it, and the title's present.
@@ -1840,6 +1843,8 @@ impl Presenting {
             earlier: None,
             anew: true,
             step: Duration::from_micros(33_333),
+            usual: None,
+            gap: false,
             failures: 0,
             anchor: None,
             meter: ShownMeter::new(),
@@ -2284,6 +2289,45 @@ fn refused_at_any_size(result: u32) -> bool {
     matches!(result, 0xBAD0_0001 | 0xBAD0_0004)
 }
 
+/// `CLANCY_FG_JITTER_CLIP=1` (read once): NGX is told the jitter in clip space, as before 2.2.
+fn jitter_in_clip_space() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| clancy_core::switch::on("CLANCY_FG_JITTER_CLIP"))
+}
+
+/// `CLANCY_FG_HISTORY_BREAKS` (read once), on unless turned off: [`breaks`].
+fn history_breaks() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = clancy_core::switch::on_by_default("CLANCY_FG_HISTORY_BREAKS");
+        tracing::info!(on, "frame generation starts anew after a long gap or a cut of the camera the title does not tell (CLANCY_FG_HISTORY_BREAKS)");
+        on
+    })
+}
+
+/// Whether `step`, the time between the title's last two presents, is a gap no picture is to be
+/// generated across: over 100 ms, or over three times the `usual` one, which this keeps.
+fn long_gap(usual: &mut Option<Duration>, step: Duration) -> bool {
+    if step > Duration::from_millis(100) || usual.is_some_and(|u| step > u * 3) {
+        *usual = None;
+        return true;
+    }
+    if !step.is_zero() {
+        *usual = Some(usual.map_or(step, |u| (u * 7 + step) / 8));
+    }
+    false
+}
+
+/// Whether the camera was cut between `before` and `now`: moved by more than 25 units, turned by
+/// more than 60 degrees, or its field of view changed by more than 0.35 radians. A fast turn
+/// alone is none.
+fn camera_cut(before: &View, now: &View) -> bool {
+    let moved: f64 = (0..3).map(|i| (now.to_world[3][i] - before.to_world[3][i]).powi(2)).sum();
+    // The trace of the rotation between them: 1 + 2 cos(angle).
+    let trace: f64 = (0..3).flat_map(|a| (0..3).map(move |i| now.to_world[a][i] * before.to_world[a][i])).sum();
+    moved > 25.0 * 25.0 || trace < 2.0 || (now.fov - before.fov).abs() > 0.35
+}
+
 /// What one of NGX's evaluations is told, besides its index.
 struct Evaluation<'a> {
     feature: &'a NgxFeature,
@@ -2332,10 +2376,15 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     map.set_pointer(c"DLSSG.ClipToLensClip", identity.as_ptr().cast());
     map.set_pointer(c"DLSSG.ClipToPrevClip", e.clip_to_earlier.as_ptr().cast());
     map.set_pointer(c"DLSSG.PrevClipToClip", e.earlier_to_clip.as_ptr().cast());
-    // The upscaler's jitter is in render pixels; in clip space as the title
-    // gives it to its shaders: twice it, with y down, over the size.
-    map.set_f32(c"DLSSG.JitterOffsetX", 2.0 * inputs.jitter[0] / width);
-    map.set_f32(c"DLSSG.JitterOffsetY", -2.0 * inputs.jitter[1] / height);
+    // The upscaler's jitter is in render pixels, as NGX reads it here (Streamline is told it in
+    // clip space, as the title gives it to its shaders: twice it, with y down, over the size).
+    let jitter = if jitter_in_clip_space() {
+        [2.0 * inputs.jitter[0] / width, -2.0 * inputs.jitter[1] / height]
+    } else {
+        inputs.jitter
+    };
+    map.set_f32(c"DLSSG.JitterOffsetX", jitter[0]);
+    map.set_f32(c"DLSSG.JitterOffsetY", jitter[1]);
     map.set_f32(c"DLSSG.MvecScaleX", scale(inputs.vectors_scale[0]));
     map.set_f32(c"DLSSG.MvecScaleY", scale(inputs.vectors_scale[1]));
     map.set_f32(c"DLSSG.CameraPinholeOffsetX", 0.0);
@@ -2366,6 +2415,10 @@ fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32
     map.set_u32(c"DLSSG.MvecDilated", 0);
     map.set_u32(c"DLSSG.MvecJittered", u32::from(inputs.vectors_jittered));
     map.set_u32(c"DLSSG.MenuDetectionEnabled", 0);
+    // As Streamline gives them: 40 is its default (`sl_consts.h`), 0 what `crate::slfg` is told.
+    map.set_u32(c"DLSSG.AutomodeOverrideReset", 0);
+    map.set_f32(c"DLSSG.MvecInvalidValue", 0.0);
+    map.set_f32(c"DLSSG.MinRelativeLinearDepthObjectSeparation", 40.0);
     // The title's textures may be larger than the part a frame uses.
     for (base, size, used) in [
         ([c"DLSSG.MVecsSubrectBaseX", c"DLSSG.MVecsSubrectBaseY"], [c"DLSSG.MVecsSubrectWidth", c"DLSSG.MVecsSubrectHeight"], inputs.vectors_size),
@@ -2392,6 +2445,35 @@ fn color_buffers_hdr(format: DXGI_FORMAT, hdr10: bool) -> bool {
         DXGI_FORMAT_R10G10B10A2_UNORM => hdr10,
         _ => false,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_gap_is_told_from_an_uneven_step() {
+    let ms = Duration::from_millis;
+    let mut usual = None;
+    for step in [24, 24, 40, 12, 60, 24] {
+        assert!(!long_gap(&mut usual, ms(step)), "{step}");
+    }
+    assert!(long_gap(&mut usual, ms(101)));
+    assert_eq!(usual, None);
+    assert!(!long_gap(&mut usual, ms(16)) && !long_gap(&mut usual, ms(16)));
+    assert!(long_gap(&mut usual, ms(60)), "over three times the usual step");
+}
+
+#[cfg(test)]
+#[test]
+fn a_cut_is_told_from_a_fast_turn() {
+    let view = |yaw: f64, x: f64, fov: f32| {
+        let (s, c) = yaw.to_radians().sin_cos();
+        let m = [[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0], [x, 0.0, 0.0, 1.0]];
+        View { to_world: m, from_world: m, to_clip: m, from_clip: m, near: 0.1, far: 1000.0, fov, aspect: 1.7 }
+    };
+    let before = view(0.0, 0.0, 1.0);
+    assert!(!camera_cut(&before, &view(40.0, 5.0, 1.1)));
+    assert!(camera_cut(&before, &view(0.0, 26.0, 1.0)));
+    assert!(camera_cut(&before, &view(61.0, 0.0, 1.0)));
+    assert!(camera_cut(&before, &view(0.0, 0.0, 1.4)));
 }
 
 #[cfg(test)]
@@ -2760,6 +2842,7 @@ pub(crate) fn present(
     let now = Instant::now();
     if let Some(last) = p.last.replace(now) {
         p.step = now.duration_since(last);
+        p.gap = long_gap(&mut p.usual, p.step);
         // Half the last step and half the one before: one long frame does
         // not double the next frame's steps.
         let step = clamp_step(p.step);
@@ -2840,6 +2923,10 @@ pub(crate) fn present(
         );
         return aside(p, failed);
     };
+    // (A break the title does not tell: nothing of the frame before is of use.)
+    if history_breaks() && p.earlier.is_some_and(|before| p.gap || camera_cut(&before, &view)) {
+        p.earlier = None;
+    }
     let reset = p.anew || inputs.reset || p.earlier.is_none();
     let earlier = p.earlier.unwrap_or(view);
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);

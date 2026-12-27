@@ -51,7 +51,10 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, scripted input (a path that a test harness gives each
 /// run), logging and this switch itself.
-const RUNTIME_ONLY: [&str; 327] = [
+const RUNTIME_ONLY: [&str; 330] = [
+    "CLANCY_COMPUTE_PAGES",
+    "CLANCY_FG_HISTORY_BREAKS",
+    "CLANCY_FG_JITTER_CLIP",
     "CLANCY_BARRIER_GROUPS",
     "CLANCY_RT_STAYS_MAPPED",
     "CLANCY_RT_BROKEN_POINTS",
