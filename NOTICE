@@ -1514,6 +1514,12 @@ A compute batch's constants from every page its context holds
 (https://github.com/DKSus17/Suspect), by DKSuspect, 2.0.0, commit c223a94,
 GPL-3.0-or-later.
 
+The slots of the title's two small pools taken by their own bit
+(apps/clancy/src/slot_pools.rs, CLANCY_SLOT_POOLS), its read-only files through
+the file cache (crates/clancy-hle/src/modules/files.rs, CLANCY_FILE_CACHED) and
+the wake boost kept (placement.rs, CLANCY_PRIORITY_BOOST): mandy, by MandyFR,
+commits 253acfc4f, febf067fe and 8b52b9d55 by OreoFR, GPL-3.0-or-later.
+
 Installed by the player in mods\vise (or by the launcher from its fixed list),
 not in Clancy's zip nor in this repository, and started by clancy from there
 (apps/clancy/src/script_host.rs, CLANCY_VISE): VISE

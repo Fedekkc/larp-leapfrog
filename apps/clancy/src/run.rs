@@ -335,6 +335,7 @@ pub fn run(
     crate::title_spin::install(&hash, image.base());
     crate::record_set::install(&hash, image.base());
     crate::pool_empty::install(&hash, image.base());
+    crate::slot_pools::install(&hash, image.base());
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;

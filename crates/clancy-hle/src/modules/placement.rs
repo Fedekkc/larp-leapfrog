@@ -644,6 +644,31 @@ fn parse_priority_cap(value: Option<&std::ffi::OsStr>) -> Option<bool> {
     clancy_core::switch::word_in("CLANCY_TITLE_PRIORITY_CAP", value, &words).map(|w| !off.contains(&w))
 }
 
+/// `CLANCY_PRIORITY_BOOST=1` (read once, off by default): the title's calls that turn Windows' wake
+/// boost off are answered and not passed on. It turns the boost off for its whole process at its
+/// start, the layer's threads with it: a thread woken from a wait then waits for its turn at its base
+/// priority. A call that asks the boost on is always passed on.
+fn boost_answered(disable: i32) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    disable != 0 && *ON.get_or_init(|| clancy_core::switch::on("CLANCY_PRIORITY_BOOST"))
+}
+
+/// The title's `SetProcessPriorityBoost` ([`boost_answered`]).
+pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i32) -> i32 {
+    if boost_answered(disable) {
+        return 1;
+    }
+    host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(process, disable)
+}
+
+/// The title's `SetThreadPriorityBoost` ([`boost_answered`]).
+pub extern "system" fn SetThreadPriorityBoost(thread: *mut c_void, disable: i32) -> i32 {
+    if boost_answered(disable) {
+        return 1;
+    }
+    host!("kernel32.dll", "SetThreadPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(thread, disable)
+}
+
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "placement",
@@ -658,6 +683,8 @@ pub(crate) fn module() -> HleModule {
             hle_export!(SetThreadAffinityMask),
             hle_export!(CreateThread),
             hle_export!(SetThreadPriority),
+            hle_export!(SetProcessPriorityBoost),
+            hle_export!(SetThreadPriorityBoost),
         ],
     }
 }

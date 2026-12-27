@@ -323,6 +323,36 @@ fn mode_units<'a, C: Copy + Default + PartialEq>(mode: *const C) -> &'a [C] {
     }
 }
 
+/// `CLANCY_FILE_CACHED=1` (read once, off by default): a read-only open of the title's that is not
+/// overlapped goes to the host without `FILE_FLAG_NO_BUFFERING` and `FILE_FLAG_RANDOM_ACCESS`, so
+/// Windows' file cache and read-ahead serve its small reads in place of the drive at each. The
+/// bytes read are the same.
+fn open_flags(access: u32, flags: u32) -> u32 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    flags_sent(access, flags, *ON.get_or_init(|| clancy_core::switch::on("CLANCY_FILE_CACHED")))
+}
+
+fn flags_sent(access: u32, flags: u32, on: bool) -> u32 {
+    const NO_BUFFERING: u32 = 0x2000_0000;
+    const RANDOM_ACCESS: u32 = 0x1000_0000;
+    const OVERLAPPED: u32 = 0x4000_0000;
+    // `GENERIC_WRITE`, `GENERIC_ALL`, `FILE_WRITE_DATA`, `FILE_APPEND_DATA`.
+    const WRITES: u32 = 0x4000_0000 | 0x1000_0000 | 0x2 | 0x4;
+    if on && access & WRITES == 0 && flags & OVERLAPPED == 0 { flags & !(NO_BUFFERING | RANDOM_ACCESS) } else { flags }
+}
+
+#[cfg(test)]
+#[test]
+fn only_read_only_synchronous_opens_go_through_the_file_cache() {
+    const READ: u32 = 0x8000_0000;
+    assert_eq!(flags_sent(READ, 0x3000_0080, true), 0x80);
+    assert_eq!(flags_sent(READ, 0x3000_0080, false), 0x3000_0080);
+    assert_eq!(flags_sent(READ, 0x6000_0000, true), 0x6000_0000, "overlapped");
+    for writes in [READ | 0x4000_0000, 0x2, 0x4, 0x1000_0000] {
+        assert_eq!(flags_sent(writes, 0x2000_0000, true), 0x2000_0000);
+    }
+}
+
 // kernel32 and its file API sets.
 
 pub extern "system" fn CreateFileW(
@@ -335,6 +365,7 @@ pub extern "system" fn CreateFileW(
     template: Handle,
 ) -> Handle {
     let p = wide(path);
+    let flags = open_flags(access, flags);
     let handle = host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
         p.ptr(),
         access,
@@ -357,6 +388,7 @@ pub extern "system" fn CreateFileA(
     flags: u32,
     template: Handle,
 ) -> Handle {
+    let flags = open_flags(access, flags);
     match narrow(path) {
         Some(p) => {
             let handle = host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
