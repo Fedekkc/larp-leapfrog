@@ -1520,6 +1520,14 @@ the file cache (crates/clancy-hle/src/modules/files.rs, CLANCY_FILE_CACHED) and
 the wake boost kept (placement.rs, CLANCY_PRIORITY_BOOST): mandy, by MandyFR,
 commits 253acfc4f, febf067fe and 8b52b9d55 by OreoFR, GPL-3.0-or-later.
 
+Defects of the title's in the picture: the camera's fast turns, a drawable's
+first way (apps/clancy/src/picture_fixes.rs, CLANCY_FAST_TURNS,
+CLANCY_FIRST_MOVE) and the far corners of the view in double precision
+(near_detail.rs, CLANCY_STEADY_NEAR_DETAIL): mandy, by MandyFR, commits
+78d1e6609, 8f69786b5 and d41df1c7c by OreoFR; glass seen from under water and
+the exposure as the phone comes out (CLANCY_WATER_GLASS, CLANCY_PHONE_EXPOSURE):
+coroq, by Coroq, commits 761f18cf and c8f3d200. GPL-3.0-or-later.
+
 Frame generation's list keeps the title's textures it reads and runs behind the
 compute work on them (crates/clancy-gpu/src/dlssfg.rs, host.rs own_behind,
 CLANCY_FG_BEHIND_COMPUTE): Darner (https://git.gtahub.st/TrustNo1/Darner),

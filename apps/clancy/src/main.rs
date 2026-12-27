@@ -51,6 +51,7 @@ mod job_contexts;
 mod mips;
 mod mods;
 #[cfg(windows)]
+mod near_detail;
 mod nvprofile;
 // Only in the instrumented build of `tools/pgo.ps1`.
 #[cfg(clancy_pgo_gen)]
@@ -58,6 +59,7 @@ mod pgo;
 mod phase_order;
 mod phase_room;
 mod photodump;
+mod picture_fixes;
 mod pieces;
 mod queue_put;
 mod pool_empty;
