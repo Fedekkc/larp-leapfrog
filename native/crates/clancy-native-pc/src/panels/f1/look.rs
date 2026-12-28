@@ -271,6 +271,10 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 &["+vignette", "+aim_vignette", "+darkening_strength", "+screen_gradient", "+screen_overlay", "+lens_flares", "+film_grain", "+depth_of_field", "+heat_haze", "+fog_filter", "+weather"],
             ),
             ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
+            (
+                "look.section.filters",
+                &["color_cine", "color_saturation", "color_contrast", "color_tint", "color_tint_strength", "color_two_strip", "color_split", "color_shadow_tint", "color_light_tint", "color_neutral_greys", "color_clarity", "color_sharpness", "color_grain", "color_vignette"],
+            ),
         ],
     ),
     (

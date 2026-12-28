@@ -64,6 +64,7 @@ pub(crate) mod engine;
 mod fast;
 mod field;
 pub(crate) mod figures;
+pub(crate) mod filters;
 mod filling;
 mod finished;
 pub mod generate;

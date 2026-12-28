@@ -131,6 +131,8 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Ours(Ours::SpeakerVolume) => part(text, 0.0, 8.0),
         Target::Exposure if word != "off" => text.parse().ok().filter(|v| (-2.0..=2.0).contains(v)),
         Target::HudScale => part(text, 0.5, 1.5),
+        // (Any number a filter takes, and for a color its hue in degrees.)
+        Target::Filter(filter) => choice(of, text).flatten().map(|i| of.choices[i].value).or_else(|| crate::render::filters::value(filter, text)),
         Target::FrameWarpReach => text.trim_end_matches('°').trim().parse().ok().filter(|v| (0.5..=15.0).contains(v)),
         // (As a number: how many pictures there are then for each the engine makes.)
         Target::FrameGeneration if text.parse::<u32>().is_ok() => match text.parse().unwrap_or(0) {
@@ -473,6 +475,7 @@ fn tell(o: &Opt) {
         Target::HudPlacement => crate::render::laid::set_radar_at_edge(value == Some(1.0)),
         Target::HudScale => crate::render::laid::set_radar_scale(value.unwrap_or(1.0) as f32),
         Target::Exposure => crate::render::laid::set_exposure(value.unwrap_or(0.0) as f32),
+        Target::Filter(of) => crate::render::filters::set(of, value),
         Target::Warmth => crate::render::laid::set_warmth(value.unwrap_or(0.0) as f32),
         Target::NeuralRendering => crate::render::neural::ask(value == Some(1.0)),
         Target::NeuralRenderingScale => crate::render::neural::ask_part(value.unwrap_or(1.0) as f32),

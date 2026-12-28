@@ -22,6 +22,37 @@ pub enum Kind {
     F32,
 }
 
+/// A filter of the finished picture (`render/filters` of the engine's crate).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    Cine,
+    Saturation,
+    Contrast,
+    TintHue,
+    TintStrength,
+    TwoStrip,
+    Split,
+    ShadowHue,
+    LightHue,
+    NeutralGreys,
+    Clarity,
+    Sharpness,
+    Grain,
+    Vignette,
+}
+
+impl Filter {
+    /// What it is by itself.
+    pub const fn usual(self) -> &'static str {
+        match self {
+            Filter::Saturation | Filter::Contrast => "1.0",
+            Filter::TintHue | Filter::LightHue => "orange",
+            Filter::ShadowHue => "teal",
+            _ => "off",
+        }
+    }
+}
+
 /// What an option sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -71,6 +102,8 @@ pub enum Target {
     Fsr4Int8,
     /// Which of FSR 4's models runs: 1 INT8, 2 INT8 for RX 6000, 3 Lite; AMD's own pick else.
     Fsr4Model,
+    /// A filter of the finished picture.
+    Filter(Filter),
     /// Reflections for every pixel: 0 off, 1 on.
     FullReflections,
     /// DLSS 5 neural rendering on the finished picture
@@ -189,6 +222,7 @@ impl Target {
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
             Target::Fsr4Model => Some("AMD's own pick"),
             Target::FullReflections => Some("off"),
+            Target::Filter(of) => Some(of.usual()),
             Target::DlssPreset => Some("m, k at native"),
             Target::RrPreset => Some("auto"),
             Target::RrRaw => Some("off"),
@@ -246,6 +280,7 @@ impl Target {
             | Target::Fsr4Int8
             | Target::Fsr4Model
             | Target::FullReflections
+            | Target::Filter(_)
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
@@ -994,6 +1029,146 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "color_cine",
+        page: Page::Picture,
+        label: "Cinema look",
+        about: "A film look: richer colors, a little more contrast and warmer light.",
+        target: Target::Filter(Filter::Cine),
+        choices: &[c("off", 0.0), c("0.25", 0.25), c("0.5", 0.5), c("0.75", 0.75), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_CINE"),
+    },
+    Setting {
+        key: "color_saturation",
+        page: Page::Picture,
+        label: "Saturation",
+        about: "To the left, paler colors, down to black and white; to the right, more vivid ones.",
+        target: Target::Filter(Filter::Saturation),
+        choices: &[c("0.0", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1.0", 1.0), c("1.1", 1.1), c("1.2", 1.2), c("1.3", 1.3), c("1.4", 1.4), c("1.5", 1.5)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_SATURATION"),
+    },
+    Setting {
+        key: "color_contrast",
+        page: Page::Picture,
+        label: "Contrast",
+        about: "To the left, a flatter picture; to the right, darker shadows and brighter lights.",
+        target: Target::Filter(Filter::Contrast),
+        choices: &[c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1.0", 1.0), c("1.1", 1.1), c("1.2", 1.2), c("1.3", 1.3), c("1.4", 1.4), c("1.5", 1.5)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_CONTRAST"),
+    },
+    Setting {
+        key: "color_tint",
+        page: Page::Picture,
+        label: "Tint color",
+        about: "The color laid over the picture.",
+        target: Target::Filter(Filter::TintHue),
+        choices: &[c("red", 0.0), c("orange", 30.0), c("gold", 50.0), c("green", 120.0), c("teal", 180.0), c("blue", 215.0), c("violet", 275.0), c("rose", 330.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_TINT"),
+    },
+    Setting {
+        key: "color_tint_strength",
+        page: Page::Picture,
+        label: "Tint strength",
+        about: "How much of the tint goes into the picture.",
+        target: Target::Filter(Filter::TintStrength),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_TINT_STRENGTH"),
+    },
+    Setting {
+        key: "color_two_strip",
+        page: Page::Picture,
+        label: "Early color film",
+        about: "Like the first color films: skin and reds turn orange, sky and leaves blue-green.",
+        target: Target::Filter(Filter::TwoStrip),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_TWO_STRIP"),
+    },
+    Setting {
+        key: "color_split",
+        page: Page::Picture,
+        label: "Shadow and light tint",
+        about: "Tints the dark parts and the bright parts, each in a color of its own: the two rows below.",
+        target: Target::Filter(Filter::Split),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_SPLIT"),
+    },
+    Setting {
+        key: "color_shadow_tint",
+        page: Page::Picture,
+        label: "Shadows' color",
+        about: "The color the dark parts take.",
+        target: Target::Filter(Filter::ShadowHue),
+        choices: &[c("red", 0.0), c("orange", 30.0), c("gold", 50.0), c("green", 120.0), c("teal", 180.0), c("blue", 215.0), c("violet", 275.0), c("rose", 330.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_SHADOW_TINT"),
+    },
+    Setting {
+        key: "color_light_tint",
+        page: Page::Picture,
+        label: "Lights' color",
+        about: "The color the bright parts take.",
+        target: Target::Filter(Filter::LightHue),
+        choices: &[c("red", 0.0), c("orange", 30.0), c("gold", 50.0), c("green", 120.0), c("teal", 180.0), c("blue", 215.0), c("violet", 275.0), c("rose", 330.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_LIGHT_TINT"),
+    },
+    Setting {
+        key: "color_neutral_greys",
+        page: Page::Picture,
+        label: "Grays without pink",
+        about: "Takes the pink out of roads, pavements and light walls, and leaves the other colors alone.",
+        target: Target::Filter(Filter::NeutralGreys),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_NEUTRAL_GREYS"),
+    },
+    Setting {
+        key: "color_clarity",
+        page: Page::Picture,
+        label: "Clarity",
+        about: "Brings out the relief: walls, leaves, faces.",
+        target: Target::Filter(Filter::Clarity),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_CLARITY"),
+    },
+    Setting {
+        key: "color_sharpness",
+        page: Page::Picture,
+        label: "Final sharpness",
+        about: "Sharpens the finished picture. It adds to the upscaler's sharpening: one of the two is enough.",
+        target: Target::Filter(Filter::Sharpness),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_SHARPNESS"),
+    },
+    Setting {
+        key: "color_grain",
+        page: Page::Picture,
+        label: "Film grain",
+        about: "A fine grain over the picture, as on film.",
+        target: Target::Filter(Filter::Grain),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_GRAIN"),
+    },
+    Setting {
+        key: "color_vignette",
+        page: Page::Picture,
+        label: "Darker corners",
+        about: "Gently darkens the picture towards its corners.",
+        target: Target::Filter(Filter::Vignette),
+        choices: &[c("off", 0.0), c("0.1", 0.1), c("0.2", 0.2), c("0.3", 0.3), c("0.4", 0.4), c("0.5", 0.5), c("0.6", 0.6), c("0.7", 0.7), c("0.8", 0.8), c("0.9", 0.9), c("1", 1.0)],
+        when: When::Now,
+        env: Some("CLANCY_COLOR_VIGNETTE"),
     },
     Setting {
         key: "exposure",
