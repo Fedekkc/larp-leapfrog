@@ -38,6 +38,7 @@ mod queue_put;
 pub mod rain;
 mod rain_range;
 mod ranges;
+mod ray_scene;
 mod record_guard;
 mod record_room;
 pub mod full_reflections;
@@ -126,7 +127,7 @@ fn jump_to(code: usize) -> [u8; 14] {
 }
 
 /// Whether `name` leaves what it switches on: all but `0`, `off`, `false` and `no` do.
-fn stays_on(name: &str) -> bool {
+pub(crate) fn stays_on(name: &str) -> bool {
     !std::env::var(name).is_ok_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)))
 }
 
@@ -147,6 +148,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     let hooks = places()?;
     // SAFETY: by contract.
     unsafe {
+        ray_scene::install(base);
         ranges::install(base, hooks)?;
         tables::install(base, hooks)?;
         bones::install(base)?;

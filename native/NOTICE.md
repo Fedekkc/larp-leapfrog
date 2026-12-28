@@ -699,3 +699,11 @@ switches are those of today).
 
 `pack/crates/clancy-native-shader/src/emit/lower.rs`:
 - (pull requests 384, 637 and 4426 of the translator's origin; GPL-3.0-or-later)
+
+`crates/clancy-native-pc/src/render/mapper.rs` (mappings by range), `met.rs` and `pipelines.rs` (what is made ahead, and by how many threads), `files.rs`,
+`files_card.rs` and `system/reads.rs` (first views before finer levels, work outside the locks), `views.rs` (`became_ours`), `rays.rs` (`Drops`),
+`resources.rs` (`free_place`), `hooks.rs` (`Report`), `engine/ray_scene.rs`, `engine/jobs.rs` (the count of who looks on), `panels/paint.rs` (empty texts),
+`crates/clancy-native-loader/src/script_guard.rs` (the kinds of weather):
+- From Mandy 2.2.3 by OreoFR and others (GPL-3.0-or-later; `b2ce0e121`, `c239d39dd`, `1c050185b`, `b00a3817b`, `713d50a76`, `b679c72ea`, `58571e1b1`,
+  `171cb6d1d`, `abec40b98`, `2707e2588`, and the size of `space.rs`'s heaps, `27f063eba`), which has parts of them from vodka-continued 1.1.3, from
+  recompdev/tequila 0.8.0 (Ememas07, albiiced) and `ray_scene.rs` from COROQ 1.5.1, all GPL-3.0-or-later.
