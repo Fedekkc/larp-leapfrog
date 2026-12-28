@@ -1603,7 +1603,10 @@ and an object's part that are not there (the loader's script_guard.rs), memory
 that stays in reach of AMD's cards (system/pieces.rs) and less work for the
 processor (render/files.rs, kept.rs, layouts.rs, space.rs, system/streamed.rs):
 commits 07b54005d, c88b932f8, e6c184443, 90ff77ced, 08594a97d and 21d76145b by
-OreoFR. The
+OreoFR, and the points of a vehicle's detail (engine/detail_points.rs) and the
+jobs beside the title's pool (engine/spare_jobs.rs): a0be2d6d8 and 9de701f5b by
+OreoFR. The locks of motion tasks given back (engine/node_lock.rs): tequila,
+c31ba278 by recompdev, GPL-3.0-or-later. The
 wait before the exposure's sums (render/recorder.rs) and views of released
 textures: tequila, commits f8be5fa3 and ad8ec87a by recompdev, GPL-3.0-or-later.
 

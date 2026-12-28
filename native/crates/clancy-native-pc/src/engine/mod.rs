@@ -8,6 +8,9 @@ use std::sync::atomic::AtomicUsize;
 use clancy_native_game::hooks::{Function, Hooks};
 
 pub(crate) mod bones;
+mod detail_points;
+mod node_lock;
+mod spare_jobs;
 pub mod budget;
 pub mod car_detail;
 pub mod crowds;
@@ -109,6 +112,13 @@ pub(crate) fn thread_block() -> usize {
     }
 }
 
+/// The stub for [`clancy_native_loader::call_stub`] that goes on into `code`: a jump by the address behind it.
+fn jump_to(code: usize) -> [u8; 14] {
+    let mut stub = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    stub[6..].copy_from_slice(&code.to_le_bytes());
+    stub
+}
+
 /// Whether `name` leaves what it switches on: all but `0`, `off`, `false` and `no` do.
 fn stays_on(name: &str) -> bool {
     !std::env::var(name).is_ok_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)))
@@ -161,6 +171,9 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     vehicle_pool::install(crate::title::BUILD, base);
     queue_put::install(crate::title::BUILD, base);
     phase_room::install(crate::title::BUILD, base);
+    node_lock::install(crate::title::BUILD, base);
+    detail_points::install(crate::title::BUILD, base);
+    spare_jobs::install(crate::title::BUILD, base);
     // (Mistakes of the game's own in its picture; each has its switch.)
     picture_fixes::install(crate::title::BUILD, base);
     near_detail::install(crate::title::BUILD, base);
