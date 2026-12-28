@@ -434,6 +434,10 @@ only samples them, and they are far more than anything else. As soon as there is
 gives its textures back and they come again into the card. 2 GiB of the PC's memory stay free. The log's line of the files' textures ends with
 "N MiB of heaps beside the card". What it costs in frames is not measured.
 
+Without being asked the same happens while the game has more on the card than there is room for, once that has lasted three seconds: then as many of
+these textures go as it takes until 256 MiB are free, and they come back when there is room. Else Windows chooses what lies outside: on a player's card
+of 8 GB it took what the rays walk through, and a frame took 300 ms from then on. `CLANCY_CARD_RELIEF=0` turns that off.
+
 F3 names what nobody shows any more and only stays while there is room "KEPT FOR LATER", beside the files' textures. It fills a card up to 1 GiB below what
 Windows gives (one of 24 GB up to 3.3 GiB below), and goes first when anything needs the room; so it does not count where F3 decides whether to write the card's memory in red.
 

@@ -63,6 +63,7 @@ pub(super) fn install() {
     #[cfg(clancy_profile_train)]
     super::training::begin();
     clancy_native_loader::before_a_crash_ends_it(crashed);
+    clancy_native_loader::before_a_crash_is_written(waits_for_the_card);
 }
 
 /// The process is about to end, for the code at `at` crashed. What was handed in to be saved still goes to disk, and nothing goes on shaking.
@@ -75,6 +76,23 @@ fn crashed(at: usize) {
     }
     within(Duration::from_secs(4), clancy_native_core::logging::written);
     within(Duration::from_secs(4), last_things);
+}
+
+/// The card's device is gone, and somebody is finding out why.
+static CARD_IS_GONE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn card_is_gone() {
+    CARD_IS_GONE.store(true, Release);
+}
+
+/// Before the crash at `at` is written down. The game ends itself after half a minute without a frame, which looks like a crash of its own. If it is the
+/// card that is gone, whoever is finding out why gets the time for that, writes it down and ends the game ([`lost`]).
+fn waits_for_the_card(at: usize) {
+    const LONGEST: Duration = Duration::from_secs(60);
+    if STOOD_STILL.contains(&at.wrapping_sub(super::base())) && CARD_IS_GONE.load(Acquire) {
+        std::thread::sleep(LONGEST);
+        lost("nothing that was sent to the card comes back; the card's device is gone, and Windows did not say why within a minute");
+    }
 }
 
 /// Who waits for whom, and whether it is the card.
@@ -216,6 +234,13 @@ extern "system" fn given_up() -> ! {
 /// The card stopped answering: what is known of that is written down, and the game ends.
 pub(crate) fn lost(what: &str) -> ! {
     const REMOVED: u32 = 0x887A_0005;
+    static ENDS: AtomicBool = AtomicBool::new(false);
+    if ENDS.swap(true, AcqRel) {
+        // (Somebody else is at it, and ends the process.)
+        loop {
+            std::thread::park();
+        }
+    }
     tracing::error!("{}: {what}", crate::session::LOST);
     clancy_native_loader::log_crash(&format!("clancy: host GPU failure: {what}"));
     last_things();

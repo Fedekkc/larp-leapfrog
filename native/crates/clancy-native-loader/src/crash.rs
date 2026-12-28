@@ -132,6 +132,16 @@ pub fn before_a_crash_ends_it(last: fn(usize)) {
     let _ = LAST.set(last);
 }
 
+/// What runs before a crash that ends the process is written down.
+static FIRST: std::sync::OnceLock<fn(usize)> = std::sync::OnceLock::new();
+
+/// `first` runs before the crash that ends the process is written down, with
+/// the address of the code that crashed: it may know better what it is, write
+/// that down and end the process itself. The first one counts.
+pub fn before_a_crash_is_written(first: fn(usize)) {
+    let _ = FIRST.set(first);
+}
+
 /// Install only the final crash reporter for tools that run the GPU driver
 /// without loading the title. Do not intercept handled exceptions or emulate
 /// any title instructions during offline shader compilation.
@@ -142,7 +152,11 @@ pub fn report_unhandled_crashes() {
 }
 
 unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
-    // SAFETY: the system passes the exception being dispatched.
+    if let Some(first) = FIRST.get() {
+        // SAFETY: the system passes the exception being dispatched.
+        first(unsafe { (*(*info).ContextRecord).Rip } as usize);
+    }
+    // SAFETY: as above.
     unsafe { report_unhandled(info) };
     if let Some(last) = LAST.get() {
         // SAFETY: as above.

@@ -46,7 +46,7 @@ mod tls_watch;
 mod windows;
 
 pub use crash::{
-    before_a_crash_ends_it, step_over_checks, locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+    before_a_crash_ends_it, before_a_crash_is_written, step_over_checks, locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
     report_unhandled_crashes, take_back_the_reports, tell_about_memory,
 };
 pub use parachute_guard::enable_parachute_guard;

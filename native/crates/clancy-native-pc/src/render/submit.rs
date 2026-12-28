@@ -402,7 +402,13 @@ impl Submission {
             let done = self.land();
             if done.contains(&u64::MAX) {
                 if !std::mem::replace(&mut gone, true) {
-                    tracing::error!("PC renderer: nothing that was sent to the card comes back{}", super::crash::told(&self.device));
+                    // (Said first: to ask why may take half a minute, for Windows writes a report of its own meanwhile.)
+                    crate::system::card_is_gone();
+                    let told = super::crash::told(&self.device);
+                    tracing::error!("PC renderer: nothing that was sent to the card comes back{told}");
+                    // (As a rule a present fails first and says it. While the game waits for the card there is none.)
+                    std::thread::sleep(Duration::from_secs(3));
+                    crate::system::lost(&format!("nothing that was sent to the card comes back{told}"));
                 }
                 std::thread::sleep(Duration::from_millis(5));
                 continue;

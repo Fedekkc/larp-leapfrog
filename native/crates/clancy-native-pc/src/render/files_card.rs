@@ -697,6 +697,7 @@ pub(super) struct Card {
     back: Mutex<(Back, u64)>,
     /// What is left until textures go beside the card ([`limit::left`]), less what was made since that was looked at.
     left: AtomicI64,
+    fullness: Mutex<limit::Fullness>,
     room: Mutex<Room>,
     snapshots: Arc<SnapshotPool>,
     jobs: Mutex<Jobs>,
@@ -741,6 +742,7 @@ impl Card {
                 keep_heaps: AtomicBool::new(crate::panels::on_wine()),
                 back: Mutex::default(),
                 left: AtomicI64::new(i64::MAX),
+                fullness: Mutex::default(),
                 room: Mutex::default(),
                 snapshots: Arc::new(SnapshotPool::default()),
                 jobs: Mutex::default(),
@@ -993,7 +995,8 @@ impl Card {
         unsafe { self.adapter.as_ref()?.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
         let (room, used) = (limit::of(info.Budget), info.CurrentUsage);
         self.short.store(used + SHORT > room, Relaxed);
-        self.left.store(limit::left([used, room]), Relaxed);
+        lock(&self.fullness).look([used, room]);
+        self.left.store(limit::left_for_files([used, room]), Relaxed);
         Some((room, used))
     }
 
