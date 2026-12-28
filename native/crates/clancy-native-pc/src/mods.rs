@@ -251,6 +251,10 @@ pub fn load_mods() {
     let program = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
     let clancys = program.as_deref().and_then(clancys).map(Path::to_owned);
     let _name = host_name::apply(clancys.as_deref());
+    match crate::system::program::can_be_read() {
+        0 => {}
+        pages => tracing::info!("mods: {pages} KiB of the program that nobody may read can be read now: loaders look through all of it"),
+    }
     if let Some(program) = &program {
         load_proxies(program);
         let misplaced = misplaced(program, Path::is_file);

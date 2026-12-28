@@ -330,6 +330,39 @@ pub fn shows_the_original(info: &ImageInfo) -> bool {
     crate::mods::host_name::list_size(base, info.size_of_image).is_some() && shown
 }
 
+/// Lets this process's program be read from one end to the other; how many KiB could not be. Two of its sections are the linker's notes, which ask for no
+/// access at all, and mods' loaders that look for something in the whole of it end the game there. Nothing is written.
+pub fn can_be_read() -> usize {
+    // SAFETY: the handle of the process's program, mapped for as long as the process lives.
+    let base = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) } as usize;
+    // SAFETY: as above.
+    unsafe { opened(base) >> 10 }
+}
+
+/// Makes what lies in the mapping at `base` with no access readable; how many bytes that was.
+///
+/// # Safety
+/// `base` is where a mapping of this process begins, which stays.
+unsafe fn opened(base: usize) -> usize {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_NOACCESS, PAGE_READONLY, VirtualProtect, VirtualQuery};
+    let (mut at, mut bytes) = (base, 0);
+    loop {
+        // SAFETY: plain numbers; Windows fills them.
+        let mut part: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a question about an address, answered into our own.
+        let known = unsafe { VirtualQuery(at as *const _, &mut part, size_of::<MEMORY_BASIC_INFORMATION>()) } != 0;
+        if !known || part.AllocationBase as usize != base || part.RegionSize == 0 {
+            return bytes;
+        }
+        if part.State == MEM_COMMIT && part.Protect == PAGE_NOACCESS {
+            let mut was = 0;
+            // SAFETY: pages of that mapping, which nobody could touch until now.
+            bytes += if unsafe { VirtualProtect(part.BaseAddress, part.RegionSize, PAGE_READONLY, &mut was) } != 0 { part.RegionSize } else { 0 };
+        }
+        at = part.BaseAddress as usize + part.RegionSize;
+    }
+}
+
 /// # Safety
 /// `base` is an image Windows has mapped.
 unsafe fn shows(base: usize, size: u32, sections: u16) -> bool {
@@ -463,6 +496,24 @@ mod tests {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::FreeLibrary;
     use windows_sys::Win32::System::LibraryLoader::{DONT_RESOLVE_DLL_REFERENCES, GetProcAddress, LoadLibraryExW};
+
+    /// Pages nobody may touch can be read afterwards, the others are as they were, and what follows the mapping is left alone.
+    #[test]
+    fn what_nobody_may_read_can_be_read() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect};
+        // SAFETY: our own three pages, given back at the end.
+        unsafe {
+            let at = VirtualAlloc(std::ptr::null(), 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            assert!(!at.is_null());
+            let (base, mut was) = (at as usize, 0);
+            ((base + 0x1000) as *mut u32).write(7);
+            assert_ne!(VirtualProtect((base + 0x1000) as *const _, 0x1000, PAGE_NOACCESS, &mut was), 0);
+            assert_eq!((opened(base), opened(base)), (0x1000, 0));
+            assert_eq!(((base + 0x1000) as *const u32).read(), 7);
+            ((base + 0x2000) as *mut u32).write(8);
+            VirtualFree(at, 0, MEM_RELEASE);
+        }
+    }
 
     /// A copy of `original` as [`make`] writes it, mapped by Windows (which runs none of it), shown to `look` with its base.
     fn mapped(original: &[u8], look: impl FnOnce(windows_sys::Win32::Foundation::HMODULE)) {
