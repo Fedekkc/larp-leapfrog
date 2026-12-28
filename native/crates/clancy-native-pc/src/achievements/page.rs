@@ -3,6 +3,7 @@
 //!
 //! Up and down go through a page, left and right to another, LB and RB (Q and E) to another tab, X or Space to another order (the game's,
 //! the rarest first, the most common first), A or Enter pins the chosen one or no longer, B, Esc or Backspace goes back to the pause menu.
+//! The mouse picks a tab or a row, its wheel goes through the list, and a click on a button at the foot does what that says.
 //! Pins are kept beside the progress, in Clancy's `pinned-achievements.txt`.
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -10,7 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::rarity::{self, Order};
-use super::{Progress, SECRET, WORTH, text};
+use super::{Progress, SECRET, WORTH, text, tongue};
 use crate::panels::awards::{HubDetail, HubRow, HubView, Prompts, set_background, set_icons};
 
 /// Rows a page.
@@ -31,6 +32,9 @@ pub(crate) enum Go {
     Order,
     Pin,
     Back,
+    /// The mouse: a tab, and a row of the page shown.
+    Tab(usize),
+    Row(usize),
 }
 
 #[derive(Debug)]
@@ -144,6 +148,8 @@ pub(crate) fn go(what: Go, pad: bool) {
         Go::TabBefore => (h.tab, h.at) = ((h.tab + TABS.len() - 1) % TABS.len(), 0),
         Go::TabAfter => (h.tab, h.at) = ((h.tab + 1) % TABS.len(), 0),
         Go::Order => (h.order, h.at) = (h.order.next(), 0),
+        Go::Tab(tab) => (h.tab, h.at) = (tab.min(TABS.len() - 1), 0),
+        Go::Row(row) => h.at = (h.at / ROWS * ROWS + row.min(ROWS - 1)).min(last),
         Go::Pin | Go::Back => {
             if let Some(&id) = list.get(h.at) {
                 let pins = h.pins.get_or_insert_default();
@@ -190,7 +196,7 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
             index: i,
             name: name(i),
             points: WORTH[i],
-            share: rarity::share(i),
+            share: share(i),
             rare: rarity::rare(i),
             unlocked: p.0[i].got > 0,
             pinned: h.pins().contains(&i),
@@ -203,7 +209,7 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
             description = filled("achievements.secret", &description);
         }
         let note = if e.got > 0 {
-            filled("achievements.unlocked_on", &date(e.got))
+            filled("achievements.unlocked_on", &date(e.got, tongue()))
         } else if e.percent > 0 {
             format!("{}%", e.percent)
         } else {
@@ -216,7 +222,7 @@ fn view(h: &mut Hub, p: &Progress) -> HubView {
             status: text(if e.got > 0 { "achievements.hub.unlocked_one" } else { "achievements.hub.locked_one" }),
             unlocked: e.got > 0,
             points: WORTH[i],
-            share: filled("achievements.hub.share", &rarity::share(i)),
+            share: filled("achievements.hub.share", &share(i)),
             note,
         }
     });
@@ -259,8 +265,17 @@ fn filled(key: &str, with: &str) -> String {
     text(key).replace("{0}", with)
 }
 
-/// The day, as Howard Hinnant counts them.
-fn date(seconds: u64) -> String {
+/// How many players have it, with the decimal comma of the languages that use one.
+fn share(i: usize) -> String {
+    figures(rarity::share(i), tongue())
+}
+
+fn figures(text: String, tag: &str) -> String {
+    if tag.starts_with("en") || tag.starts_with("zh") { text } else { text.replace('.', ",") }
+}
+
+/// The day, as Howard Hinnant counts them, and as the language writes it.
+fn date(seconds: u64, tag: &str) -> String {
     let z = (seconds / 86_400) as i64 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -270,7 +285,11 @@ fn date(seconds: u64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
+    match tag.split('-').next() {
+        Some("pt" | "es" | "fr" | "it") => format!("{d:02}/{m:02}/{y:04}"),
+        Some("de" | "ru" | "pl" | "tr" | "cs") => format!("{d:02}.{m:02}.{y:04}"),
+        _ => format!("{y:04}-{m:02}-{d:02}"),
+    }
 }
 
 #[cfg(test)]
@@ -303,8 +322,8 @@ mod tests {
         let mut h = Hub { tab: 0, order: Order::Rarest, at: 0, pins: None, save_failed: false, pad: false, opened: None };
         let v = view(&mut h, &Progress::default());
         assert!(v.count_left.ends_with(&text("achievements.hub.rarest")), "{}", v.count_left);
-        assert_eq!((v.rows[0].index, v.rows[0].share.as_str(), v.rows[0].rare), (12, "0.6%", true));
-        assert!(v.detail.is_some_and(|d| d.index == 12 && d.share.contains("0.6%")));
+        assert_eq!((v.rows[0].index, v.rows[0].share.as_str(), v.rows[0].rare), (12, share(12).as_str(), true));
+        assert!(v.detail.is_some_and(|d| d.index == 12 && d.share.contains(&share(12))));
     }
 
     /// The order is kept from tab to tab, and each change of either starts at the top.
@@ -326,6 +345,11 @@ mod tests {
         assert_eq!(now(), (4, Order::Common, 0));
         go(Go::Order, false);
         assert_eq!(now(), (4, Order::Title, 0));
+        go(Go::Tab(0), false);
+        go(Go::PageAfter, false);
+        go(Go::Row(3), false);
+        assert_eq!(now(), (0, Order::Title, 11), "the row of the page that is shown");
+        go(Go::Tab(0), false);
     }
 
     #[test]
@@ -341,6 +365,8 @@ mod tests {
 
     #[test]
     fn days() {
-        assert_eq!([0, 951_782_400, 1_797_379_200].map(date), ["1970-01-01", "2000-02-29", "2026-12-16"]);
+        assert_eq!([0, 951_782_400, 1_797_379_200].map(|at| date(at, "en")), ["1970-01-01", "2000-02-29", "2026-12-16"]);
+        assert_eq!(["pt-BR", "de", "zh-CN"].map(|tag| date(1_797_379_200, tag)), ["16/12/2026", "16.12.2026", "2026-12-16"]);
+        assert_eq!(["pt-BR", "en"].map(|tag| figures("35.4%".into(), tag)), ["35,4%", "35.4%"]);
     }
 }

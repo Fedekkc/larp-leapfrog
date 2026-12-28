@@ -582,6 +582,17 @@ impl Panels {
         {
             awards_page::go(what, false);
         }
+        // (A click made before the page came was for something else.)
+        let (clicks, notches) = (f1::base::mouse::take_menu_clicks(), f1::base::mouse::take_menu_wheel());
+        if self.awards.is_some() {
+            for _ in 0..notches.unsigned_abs().min(8) {
+                awards_page::go(if notches > 0 { Go::Up } else { Go::Down }, false);
+            }
+            // (One at a time: the next is for the page as it is then.)
+            if let Some(what) = clicks.into_iter().find_map(|(at, window)| awards::hit(at, window)) {
+                awards_page::go(what, false);
+            }
+        }
         let pads = clancy_native_input::pads_now();
         let held = wanted_of_pad(&pads);
         // (What was held while the page opened was meant for the game.)

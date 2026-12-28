@@ -1,11 +1,13 @@
-//! The achievements' page over the whole picture, as [`crate::achievements`] fills it. (Clancy's `overlay/hub.rs`, GPL-3.0-or-later.) Laid out on
-//! 1920 x 1080 and scaled: title and tabs at the top, eight rows a page on the left with a bar, the chosen one on the right with its picture,
-//! all progress under it, and the buttons at the bottom. Behind it a picture ([`set_background`]) or the pause menu's colours.
+//! The achievements' page over the whole picture, as [`crate::achievements`] fills it, in the look of the menu's card and the panels. Laid out on
+//! 1920 x 1080 and scaled: the build, the title and all progress at the top, the tabs under them, eight rows a page on the left with a bar, the
+//! chosen one on a card at the right, and the buttons at the bottom. Behind it the player's own picture ([`set_background`]), darkened, or the ground.
 
 use std::sync::{Arc, Mutex};
 
-use super::f1::overlay::dfont::{Canvas, Face, Rgb, mix};
 use super::awards_glyphs as glyphs;
+use crate::achievements::page::Go;
+use super::overlay::canvas::{Align, Canvas, Face, Type, measure, rounded_cover};
+use super::overlay::medium::{ACCENT, AMBER, GREEN, LABEL, LINE, QUIET, SOFT, WHITE, ty};
 
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,7 +86,7 @@ pub(crate) enum Prompts {
 }
 
 /// The prompts the page uses; the first four have pictures.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Button {
     Prev,
     Next,
@@ -191,21 +193,30 @@ fn icons() -> Option<Arc<Vec<Option<Vec<u8>>>>> {
     ICONS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// How high the pad's buttons are beside the tabs and in the foot, a little over the keys.
-const TAB_PAD: f32 = 27.0;
-const FOOT_PAD: f32 = 30.0;
+/// The grid the page is laid out on.
 const GRID: (f32, f32) = (1920.0, 1080.0);
-const FG: Rgb = (0xF6, 0xEA, 0xF7);
-const MUTED: Rgb = (0xD1, 0xBB, 0xD4);
-const ACCENT: Rgb = (0xF4, 0xA3, 0xD0);
-const INK: Rgb = (0x21, 0x19, 0x23);
-const PAPER: Rgb = (0xF9, 0xF7, 0xFA);
-const SELECTED: Rgb = (0xD9, 0xC8, 0xDF);
-const SELECTED_FG: Rgb = (0x35, 0x21, 0x39);
-const SELECTED_MUTED: Rgb = (0x61, 0x48, 0x67);
-const TRACK: Rgb = (0x8A, 0x62, 0x93);
-/// The gradient's corners: top left, top right, bottom left, bottom right.
-const CORNERS: [Rgb; 4] = [(0x5B, 0x3A, 0x6A), (0x93, 0x55, 0x8E), (0x3B, 0x25, 0x4B), (0x6E, 0x40, 0x72)];
+/// The list's sides, the card's, and where both begin and end.
+const LIST: (f32, f32) = (96.0, 1040.0);
+const CARD: (f32, f32) = (1096.0, 1824.0);
+const TOP: f32 = 252.0;
+const BOTTOM: f32 = 956.0;
+const ROW: f32 = (BOTTOM - TOP) / 8.0;
+/// The ground, as the panels' darkest, and how much of it lies over the player's picture.
+const GROUND: [u8; 3] = [13, 14, 17];
+const OVER_PICTURE: f32 = 0.86;
+
+const BRAND: Type = ty(Face::Names, 17.0, 400, 0.12, false);
+const TITLE: Type = ty(Face::Large, 46.0, 600, 0.0, false);
+const TAB: Type = ty(Face::Names, 18.0, 400, 0.08, false);
+const HEAD: Type = ty(Face::Names, 16.0, 400, 0.12, false);
+const NAME: Type = ty(Face::Ui, 24.0, 600, 0.0, false);
+const FIGURE: Type = ty(Face::Figures, 20.0, 400, 0.0, true);
+const SCORE: Type = ty(Face::Large, 30.0, 600, 0.0, true);
+const SMALL: Type = ty(Face::Ui, 17.0, 400, 0.0, false);
+const BIG_NAME: Type = ty(Face::Large, 34.0, 600, 0.0, false);
+const BODY: Type = ty(Face::Ui, 21.0, 400, 0.0, false);
+const CAP: Type = ty(Face::Names, 16.0, 400, 0.04, false);
+const KEY: Type = ty(Face::Ui, 19.0, 400, 0.0, false);
 
 /// Where the grid lands on the output: scale and offset.
 #[derive(Clone, Copy)]
@@ -221,171 +232,219 @@ impl Fit {
         Fit { s, x: (w as f32 - GRID.0 * s) / 2.0, y: (h as f32 - GRID.1 * s) / 2.0 }
     }
 
-    fn px(self, v: f32) -> f32 {
-        v * self.s
-    }
-
-    fn at(self, x: f32, y: f32) -> (i32, i32) {
-        ((self.x + x * self.s).round() as i32, (self.y + y * self.s).round() as i32)
-    }
-
-    fn rect(self, x: f32, y: f32, w: f32, h: f32) -> (f32, f32, f32, f32) {
-        let (x0, y0) = (self.x + x * self.s, self.y + y * self.s);
-        (x0, y0, x0 + w * self.s, y0 + h * self.s)
-    }
-
-    fn face(self, size: f32, bold: bool) -> Face {
-        Face::ui((size * self.s).round().max(9.0) as u32, bold)
+    fn rect(self, (x, y, w, h): Rect) -> Rect {
+        (self.x + x * self.s, self.y + y * self.s, w * self.s, h * self.s)
     }
 }
+
+/// A rectangle `(x, y, w, h)` on the grid.
+type Rect = (f32, f32, f32, f32);
 
 struct Paint {
     c: Canvas,
     f: Fit,
+    /// What a click does, and where on the grid.
+    spots: Vec<(Rect, Go)>,
+}
+
+/// The page as last painted: its size, and what a click does where.
+static SPOTS: Mutex<Option<([u32; 2], Vec<(Rect, Go)>)>> = Mutex::new(None);
+
+/// What a click at `(x, y)` in a window of that size does on the page last painted.
+pub(super) fn hit((x, y): (i32, i32), (wide, high): (i32, i32)) -> Option<Go> {
+    let spots = SPOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let ([w, h], spots) = spots.as_ref()?;
+    if wide <= 0 || high <= 0 {
+        return None;
+    }
+    let f = Fit::new(*w, *h);
+    let at = ((x as f32 + 0.5) * *w as f32 / wide as f32, (y as f32 + 0.5) * *h as f32 / high as f32);
+    let on = |rect: Rect| {
+        let (l, t, w, h) = f.rect(rect);
+        at.0 >= l && at.1 >= t && at.0 < l + w && at.1 < t + h
+    };
+    spots.iter().find(|(rect, _)| on(*rect)).map(|&(_, go)| go)
 }
 
 impl Paint {
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, col: Rgb, alpha: f32) {
-        let r = self.f.rect(x, y, w, h);
-        let radius = self.f.px(radius);
-        self.c.round_rect(r, radius, col, col, alpha, None);
+    fn rect(&mut self, rect: Rect, radius: f32, colour: [u8; 3], alpha: f32) {
+        self.c.round_rect(self.f.rect(rect), radius * self.f.s, colour, alpha);
     }
 
-    /// Text in a box: left, centred or right; shrunk (then cut) to fit its width; centred
-    /// in the box's height.
-    /// The picture of achievement `index` in a square box, or `false` when there is none.
-    fn picture(&mut self, icons: Option<&[Option<Vec<u8>>]>, index: usize, x: f32, y: f32, size: f32, radius: f32, dim: bool) -> bool {
-        let Some(Some(bgra)) = icons.and_then(|i| i.get(index)) else { return false };
-        let (x0, y0, x1, _) = self.f.rect(x, y, size, size);
-        self.c.image(bgra, ICON_SIDE, (x0, y0, x1 - x0), self.f.px(radius), dim);
-        true
+    fn ring(&mut self, rect: Rect, radius: f32, colour: [u8; 3], alpha: f32) {
+        self.c.round_ring(self.f.rect(rect), radius * self.f.s, (1.2 * self.f.s).max(1.0), colour, alpha);
     }
 
-    fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, col: Rgb, bold: bool, align: Align) {
-        if s.is_empty() {
+    fn hairline(&mut self, from: f32, to: f32, y: f32) {
+        let (x, y, w, _) = self.f.rect((from, y, to - from, 0.0));
+        self.c.round_rect((x, y.round(), w, (1.2 * self.f.s).round().max(1.0)), 0.0, LINE, 0.09);
+    }
+
+    fn line(&mut self, points: &[(f32, f32)], colour: [u8; 3], width: f32) {
+        let points: Vec<_> = points.iter().map(|&(x, y)| (self.f.x + x * self.f.s, self.f.y + y * self.f.s)).collect();
+        self.c.polyline(&points, &vec![colour; points.len() - 1], width * self.f.s, 1.0);
+    }
+
+    fn wide(&self, t: Type, text: &str) -> f32 {
+        measure(t.at(self.f.s), text) / self.f.s
+    }
+
+    /// `text` from `x`, or ending there. Returns its width.
+    fn write(&mut self, x: f32, baseline: f32, t: Type, colour: [u8; 3], align: Align, text: &str) -> f32 {
+        let (x, y, ..) = self.f.rect((x, baseline, 0.0, 0.0));
+        self.c.write(x, y, t.at(self.f.s), colour, 1.0, align, text) / self.f.s
+    }
+
+    /// `text` with its middle at `x`.
+    fn middle(&mut self, x: f32, baseline: f32, t: Type, colour: [u8; 3], text: &str) {
+        self.write(x - self.wide(t, text) / 2.0, baseline, t, colour, Align::Left, text);
+    }
+
+    /// `text` cut with an ellipsis to fit `room`.
+    fn fit(&self, t: Type, text: &str, room: f32) -> String {
+        if self.wide(t, text) <= room {
+            return text.to_owned();
+        }
+        let mut cut = text.to_owned();
+        while cut.pop().is_some() {
+            let shown = format!("{}\u{2026}", cut.trim_end());
+            if self.wide(t, &shown) <= room {
+                return shown;
+            }
+        }
+        String::new()
+    }
+
+    /// `text` in lines no wider than `room`, at most `most` of them: between words, or between the letters where there are no spaces.
+    fn wrap(&self, t: Type, text: &str, room: f32, most: usize) -> Vec<String> {
+        let mut lines = vec![String::new()];
+        for word in text.split_inclusive(' ') {
+            let letters: Vec<String> = if self.wide(t, word) > room { word.chars().map(String::from).collect() } else { vec![word.to_owned()] };
+            for piece in letters {
+                let line = lines.last_mut().expect("there is one");
+                if !line.is_empty() && self.wide(t, format!("{line}{piece}").trim_end()) > room {
+                    lines.push(piece);
+                } else {
+                    line.push_str(&piece);
+                }
+            }
+        }
+        if lines.len() > most {
+            let rest = lines.split_off(most - 1).concat();
+            lines.push(self.fit(t, &rest, room));
+        }
+        lines
+    }
+
+    /// A square straight-alpha BGRA picture, `side` pixels a side, on the grid's square `(x, y, size)`; grey and dark when `dim`.
+    fn image(&mut self, bgra: &[u8], side: u32, (x, y, size): (f32, f32, f32), radius: f32, dim: bool) {
+        if side == 0 || bgra.len() < (side * side * 4) as usize {
             return;
         }
-        let room = self.f.px(w) as i32;
-        let mut face = self.f.face(size, bold);
-        let width = self.c.text_width(s, face);
-        if width > room && width > 0 {
-            face = self.f.face((size * room as f32 / width as f32).max(12.0), bold);
-        }
-        let s = self.c.fitted(s, face, room).to_owned();
-        let (tw, th) = self.c.text_size(&s, face);
-        let (left, top) = self.f.at(x, y);
-        let ty = top + (self.f.px(h) as i32 - th) / 2;
-        let tx = match align {
-            Align::Left => left,
-            Align::Centre => left + (room - tw) / 2,
-            Align::Right => left + room - tw,
+        let rect = self.f.rect((x, y, size, size));
+        let (x0, y0, size, _) = rect;
+        let step = side as f32 / size;
+        let sample = |u: f32, v: f32| {
+            let (u, v) = (u.clamp(0.0, (side - 1) as f32), v.clamp(0.0, (side - 1) as f32));
+            let (u0, v0) = (u as u32, v as u32);
+            let (u1, v1) = ((u0 + 1).min(side - 1), (v0 + 1).min(side - 1));
+            let at = |u: u32, v: u32, c: usize| f32::from(bgra[((v * side + u) * 4) as usize + c]);
+            [0, 1, 2, 3].map(|c| {
+                let line = |v| at(u0, v, c) + (at(u1, v, c) - at(u0, v, c)) * u.fract();
+                line(v0) + (line(v1) - line(v0)) * v.fract()
+            })
         };
-        self.c.text(tx, ty, &s, face, col, 0);
-    }
-
-    /// Text wrapped on words into `lines` lines at most, centred.
-    fn wrapped(&mut self, s: &str, x: f32, y: f32, w: f32, line_h: f32, lines: usize, size: f32, col: Rgb) {
-        let face = self.f.face(size, false);
-        let room = self.f.px(w) as i32;
-        let mut out: Vec<String> = Vec::new();
-        let mut line = String::new();
-        for word in s.split_whitespace() {
-            let tried = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if self.c.text_width(&tried, face) <= room || line.is_empty() {
-                line = tried;
-            } else {
-                out.push(std::mem::replace(&mut line, word.to_owned()));
+        for py in y0.floor() as i32..(y0 + size).ceil() as i32 {
+            for px in x0.floor() as i32..(x0 + size).ceil() as i32 {
+                let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+                let cover = rounded_cover(cx, cy, rect, radius * self.f.s);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let [b, g, r, a] = sample((cx - x0) * step - 0.5, (cy - y0) * step - 0.5);
+                let colour = if dim { [(0.299 * r + 0.587 * g + 0.114 * b) * 0.5; 3] } else { [r, g, b] };
+                self.c.put(px, py, colour.map(|v| v.round() as u8), a / 255.0 * cover);
             }
-        }
-        if !line.is_empty() {
-            out.push(line);
-        }
-        if out.len() > lines {
-            out.truncate(lines);
-            if let Some(last) = out.last_mut() {
-                last.push('…');
-            }
-        }
-        for (i, l) in out.iter().enumerate() {
-            self.text(l, x, y + i as f32 * line_h, w, line_h, size, col, false, Align::Centre);
         }
     }
 
-    /// Prompt `b` with its left edge at `x`, centred on `mid`: the pad's button
-    /// picture `pad` high, or a key cap `key_h` high. Returns its width.
-    fn prompt(&mut self, prompts: Prompts, b: Button, x: f32, mid: f32, pad: f32, key_h: f32) -> f32 {
+    /// An achievement's picture, or a tile with what it is worth where there is none.
+    fn tile(&mut self, icons: Option<&[Option<Vec<u8>>]>, index: usize, points: u32, unlocked: bool, (x, y, size): (f32, f32, f32)) {
+        let radius = size * 0.13;
+        if let Some(Some(bgra)) = icons.and_then(|i| i.get(index)) {
+            self.image(bgra, ICON_SIDE, (x, y, size), radius, !unlocked);
+            return;
+        }
+        let rect = (x, y, size, size);
+        self.rect(rect, radius, if unlocked { ACCENT } else { LINE }, if unlocked { 0.92 } else { 0.06 });
+        if !unlocked {
+            self.ring(rect, radius, LINE, 0.10);
+        }
+        let (figure, ink) = (ty(Face::Large, size * 0.40, 600, 0.0, false), if unlocked { WHITE } else { LABEL });
+        self.middle(x + size / 2.0, y + size * 0.56, figure, ink, &points.to_string());
+        self.middle(x + size / 2.0, y + size * 0.83, ty(Face::Names, size * 0.22, 400, 0.04, false), ink, "G");
+    }
+
+    /// A tick or a lock in a square of `size` at `(x, y)`.
+    fn state(&mut self, unlocked: bool, x: f32, y: f32, size: f32) {
+        let at = |u: f32, v: f32| (x + u * size, y + v * size);
+        if unlocked {
+            return self.line(&[at(0.12, 0.55), at(0.40, 0.82), at(0.90, 0.24)], GREEN, size * 0.13);
+        }
+        self.line(&[at(0.30, 0.48), at(0.30, 0.28), at(0.40, 0.14), at(0.60, 0.14), at(0.70, 0.28), at(0.70, 0.48)], QUIET, size * 0.10);
+        self.rect((x + size * 0.16, y + size * 0.46, size * 0.68, size * 0.46), size * 0.09, QUIET, 1.0);
+    }
+
+    /// How wide [`Paint::prompt`] is.
+    fn prompt_wide(&self, prompts: Prompts, b: Button) -> f32 {
+        if prompts == Prompts::Keys { (self.wide(CAP, prompts.key(b)) + 18.0).max(PROMPT) } else { PROMPT }
+    }
+
+    /// The pad's button or the key, its middle on `mid`. Returns its width.
+    fn prompt(&mut self, prompts: Prompts, b: Button, x: f32, mid: f32) -> f32 {
+        let wide = self.prompt_wide(prompts, b);
+        let top = mid - PROMPT / 2.0;
         if let Some(bgra) = prompts.glyph(b) {
-            let (x0, y0, x1, _) = self.f.rect(x, mid - pad / 2.0, pad, pad);
-            self.c.image(bgra, glyphs::SIDE, (x0, y0, x1 - x0), 0.0, false);
-            return pad;
+            self.image(bgra, glyphs::SIDE, (x, top, PROMPT), 0.0, false);
+        } else if prompts == Prompts::Keys {
+            let rect = (x, top, wide, PROMPT);
+            self.rect(rect, 6.0, LINE, 0.08);
+            self.ring(rect, 6.0, LINE, 0.28);
+            self.middle(x + wide / 2.0, mid + 6.0, CAP, SOFT, prompts.key(b));
+        } else {
+            self.left_button(prompts, x, mid);
         }
-        if prompts != Prompts::Keys {
-            self.left_button(prompts, x, mid, pad);
-            return pad;
-        }
-        let key = prompts.key(b);
-        let w = if key.chars().count() > 2 { 48.0 } else { 31.0 };
-        self.badge(x, mid - key_h / 2.0, w, key_h, key);
-        w
+        wide
     }
 
     /// The left of a pad's four buttons (X, or the square), drawn to match the pictures of the others.
-    fn left_button(&mut self, prompts: Prompts, x: f32, mid: f32, side: f32) {
-        let white = (0xFF, 0xFF, 0xFF);
-        self.rect(x, mid - side / 2.0, side, side, side / 2.0, white, 1.0);
+    fn left_button(&mut self, prompts: Prompts, x: f32, mid: f32) {
+        let (side, white) = (PROMPT, [255; 3]);
+        self.rect((x, mid - side / 2.0, side, side), side / 2.0, white, 1.0);
         if prompts == Prompts::Xbox {
-            return self.text("X", x, mid - side / 2.0, side, side, side * 0.72, (0, 0, 0), true, Align::Centre);
+            return self.middle(x + side / 2.0, mid + side * 0.25, ty(Face::Large, side * 0.72, 600, 0.0, false), [0; 3], "X");
         }
         let (edge, line) = (side * 0.46, side * 0.09);
-        let at = |inset: f32| (x + (side - edge) / 2.0 + inset, mid - edge / 2.0 + inset, edge - 2.0 * inset);
-        for (inset, col) in [(0.0, (0, 0, 0)), (line, white)] {
-            let (x, y, w) = at(inset);
-            self.rect(x, y, w, w, 0.0, col, 1.0);
+        for (inset, colour) in [(0.0, [0; 3]), (line, white)] {
+            let w = edge - 2.0 * inset;
+            self.rect((x + (side - w) / 2.0, mid - w / 2.0, w, w), 0.0, colour, 1.0);
         }
     }
-
-    /// A key cap with its name.
-    fn badge(&mut self, x: f32, y: f32, w: f32, h: f32, key: &str) {
-        self.rect(x, y, w, h, 5.0, INK, 1.0);
-        self.rect(x + 1.5, y + 1.5, w - 3.0, h - 3.0, 3.7, PAPER, 1.0);
-        let size = if key.chars().count() > 2 { 12.0 } else { 16.0 };
-        self.text(key, x + 2.0, y, w - 4.0, h, size, INK, true, Align::Centre);
-    }
 }
 
-#[derive(Clone, Copy)]
-enum Align {
-    Left,
-    Centre,
-    Right,
-}
+/// How high keys and the pad's buttons are.
+const PROMPT: f32 = 30.0;
 
-/// The tabs' left edges and widths on the grid.
-fn tab_boxes(n: usize) -> Vec<(f32, f32)> {
-    let mut x = 92.0;
-    (0..n)
-        .map(|_| {
-            let b = (x, 180.0);
-            x += 186.0;
-            b
-        })
-        .collect()
-}
-
-fn background(p: &mut Paint) {
-    let (w, h) = (p.c.width, p.c.height);
-    if let Some(bgr) = background_for(w, h) {
-        p.c.fill_bgr(&bgr);
-        return;
-    }
-    let band = 6u32;
-    let mut y = 0;
-    while y < h {
-        let t = (y as f32 + band as f32 / 2.0) / h as f32;
-        let left = mix(CORNERS[0], CORNERS[2], t);
-        let right = mix(CORNERS[1], CORNERS[3], t);
-        p.c.shade((0.0, y as f32, w as f32, (y + band).min(h) as f32), left, right, 1.0, 1.0);
-        y += band;
+/// The ground, over the player's picture where there is one.
+fn ground(c: &mut Canvas) {
+    let behind = background_for(c.w, c.h);
+    let [r, g, b] = GROUND;
+    match behind {
+        None => c.px.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[r, g, b, 255])),
+        Some(bgr) => {
+            let over = |ground: u8, under: u8| (f32::from(ground) * OVER_PICTURE + f32::from(under) * (1.0 - OVER_PICTURE)) as u8;
+            c.px.chunks_exact_mut(4).zip(bgr.chunks_exact(3)).for_each(|(p, u)| p.copy_from_slice(&[over(r, u[2]), over(g, u[1]), over(b, u[0]), 255]));
+        }
     }
 }
 
@@ -395,122 +454,160 @@ pub(super) fn paint(v: &HubView, [w, h]: [u32; 2]) -> Option<super::Pane> {
     if f.s < 0.3 {
         return None;
     }
-    let mut p = Paint { c: Canvas::new(w, h)?, f };
-    p.c.clear(CORNERS[2]);
-    background(&mut p);
+    let mut p = Paint { c: Canvas::new(w, h), f, spots: Vec::new() };
+    ground(&mut p.c);
     let icons = icons();
     let icons = icons.as_deref().map(Vec::as_slice);
-
-    // Title and tabs.
-    p.text(&v.title.to_uppercase(), 46.0, 25.0, 1000.0, 54.0, 36.0, (0xF8, 0xEF, 0xF8), true, Align::Left);
-    p.prompt(v.prompts, Button::Prev, 45.0, 116.5, TAB_PAD, 23.0);
-    let boxes = tab_boxes(v.tabs.len());
-    for (i, (label, &(x, tw))) in v.tabs.iter().zip(&boxes).enumerate() {
-        let active = i == v.tab;
-        if active {
-            p.rect(x, 98.0, tw, 37.0, 2.0, (0xF6, 0xEF, 0xF7), 1.0);
-        } else {
-            p.rect(x, 98.0, tw, 37.0, 2.0, (0xF0, 0xD8, 0xF4), 0.18);
-        }
-        let col = if active { (0x2D, 0x20, 0x31) } else { (0xF2, 0xE5, 0xF2) };
-        p.text(&label.to_uppercase(), x + 11.0, 98.0, tw - 22.0, 37.0, 21.0, col, true, Align::Centre);
+    head(&mut p, v);
+    list(&mut p, v, icons);
+    if let Some(d) = &v.detail {
+        card(&mut p, d, icons);
     }
-    let after = boxes.last().map_or(92.0, |&(x, tw)| x + tw + 12.0);
-    p.prompt(v.prompts, Button::Next, after, 116.5, TAB_PAD, 23.0);
+    foot(&mut p, v);
+    *SPOTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(([w, h], std::mem::take(&mut p.spots)));
+    Some(super::Pane { at: [0, 0], size: [w, h], texels: p.c.texels() })
+}
 
-    // The list.
-    p.text(&v.count_left, 47.0, 172.0, 460.0, 34.0, 21.0, FG, true, Align::Left);
-    p.text(&v.count_right, 500.0, 172.0, 306.0, 34.0, 18.0, MUTED, false, Align::Right);
+/// The build, the title, all progress at the right, and the tabs.
+fn head(p: &mut Paint, v: &HubView) {
+    let (left, right) = (LIST.0, CARD.1);
+    let name = p.write(left, 74.0, BRAND, ACCENT, Align::Left, "CLANCY");
+    p.write(left + name + 8.0, 74.0, ty(Face::Ui, 16.0, 400, 0.0, false), QUIET, Align::Left, env!("CARGO_PKG_VERSION"));
+    let title = p.fit(TITLE, &v.title, LIST.1 - LIST.0);
+    p.write(left - 2.0, 126.0, TITLE, WHITE, Align::Left, &title);
+
+    // All progress: its share, its bar, and the two sums under it.
+    let from = CARD.0;
+    p.write(from, 74.0, HEAD, LABEL, Align::Left, &v.progress_label.to_uppercase());
+    p.write(right, 76.0, SCORE, WHITE, Align::Right, &format!("{:.0}%", v.progress * 100.0));
+    p.rect((from, 90.0, right - from, 6.0), 3.0, LINE, 0.12);
+    if v.progress > 0.0 {
+        p.rect((from, 90.0, ((right - from) * v.progress).clamp(6.0, right - from), 6.0), 3.0, ACCENT, 1.0);
+    }
+    let sum = p.write(from, 126.0, FIGURE, WHITE, Align::Left, &v.earned);
+    p.write(from + sum + 9.0, 126.0, SMALL, LABEL, Align::Left, &v.earned_label.to_lowercase());
+    let label = p.write(right, 126.0, SMALL, LABEL, Align::Right, &v.score_label);
+    p.write(right - label - 9.0, 126.0, FIGURE, WHITE, Align::Right, &v.score);
+
+    let mut x = left;
+    x += p.prompt(v.prompts, Button::Prev, x, 181.0) + 12.0;
+    for (i, label) in v.tabs.iter().enumerate() {
+        let (word, lit) = (label.to_uppercase(), i == v.tab);
+        let wide = p.wide(TAB, &word) + 30.0;
+        p.spots.push(((x, 164.0, wide, 34.0), Go::Tab(i)));
+        p.rect((x, 164.0, wide, 34.0), 8.0, if lit { ACCENT } else { LINE }, if lit { 0.92 } else { 0.06 });
+        p.write(x + 15.0, 187.5, TAB, if lit { WHITE } else { SOFT }, Align::Left, &word);
+        x += wide + 8.0;
+    }
+    p.prompt(v.prompts, Button::Next, x + 4.0, 181.0);
+}
+
+fn list(p: &mut Paint, v: &HubView, icons: Option<&[Option<Vec<u8>>]>) {
+    let (left, right) = LIST;
+    p.write(left, 236.0, HEAD, LABEL, Align::Left, &v.count_left.to_uppercase());
+    p.write(right, 236.0, HEAD, LABEL, Align::Right, &v.count_right.to_uppercase());
+    p.hairline(left, right, TOP - 4.0);
     if let Some(empty) = &v.empty {
-        p.text(empty, 47.0, 221.0, 759.0, 78.0, 25.0, MUTED, false, Align::Left);
+        p.write(left, TOP + 52.0, BODY, LABEL, Align::Left, empty);
     }
     for (slot, row) in v.rows.iter().enumerate() {
-        let y = 221.0 + slot as f32 * 84.0;
-        let selected = slot == v.selected;
-        if selected {
-            p.rect(47.0, y, 759.0, 78.0, 3.0, SELECTED, 1.0);
+        let (y, picked) = (TOP + slot as f32 * ROW, slot == v.selected);
+        let mid = y + ROW / 2.0;
+        p.spots.push(((left - 14.0, y, right - left + 28.0, ROW), Go::Row(slot)));
+        if picked {
+            p.rect((left - 14.0, y + 3.0, right - left + 28.0, ROW - 6.0), 10.0, ACCENT, 0.20);
+            p.rect((left - 14.0, y + 16.0, 4.0, ROW - 32.0), 2.0, ACCENT, 1.0);
+        } else if slot > 0 && slot != v.selected + 1 {
+            p.hairline(left, right, y);
         }
-        let (fg, muted) = if selected { (SELECTED_FG, SELECTED_MUTED) } else { (FG, MUTED) };
-        // The mark where the art would be: filled when unlocked.
-        let mark = if row.unlocked { ACCENT } else { muted };
-        p.rect(59.0, y + 13.0, 52.0, 52.0, 6.0, if selected { (0xC4, 0xAE, 0xCB) } else { (0x4C, 0x31, 0x58) }, 1.0);
-        if !p.picture(icons, row.index, 59.0, y + 13.0, 52.0, 6.0, !row.unlocked) {
-            p.rect(71.0, y + 25.0, 28.0, 28.0, 14.0, mark, if row.unlocked { 1.0 } else { 0.45 });
-        }
-        p.text(&row.name, 126.0, y, 527.0, 78.0, 25.0, fg, true, Align::Left);
+        p.tile(icons, row.index, row.points, row.unlocked, (left, mid - 30.0, 60.0));
+        let mut end = right;
+        p.state(row.unlocked, end - 24.0, mid - 12.0, 24.0);
+        end -= 48.0;
+        p.write(end, mid + 7.0, FIGURE, if row.rare { AMBER } else { LABEL }, Align::Right, &row.share);
+        end -= 86.0;
         if row.pinned {
-            p.rect(663.0, y + 33.0, 12.0, 12.0, 6.0, muted, 1.0);
+            p.line(&[(end - 14.0, mid + 10.0), (end - 14.0, mid - 11.0), (end, mid - 11.0), (end, mid + 10.0), (end - 7.0, mid + 3.0), (end - 14.0, mid + 10.0)], AMBER, 2.2);
         }
-        p.text(if row.unlocked { "✓" } else { "•" }, 695.0, y, 30.0, 78.0, 22.0, if row.unlocked { if selected { (0x72, 0x51, 0x74) } else { ACCENT } } else { muted }, true, Align::Centre);
-        p.text(&format!("{} G", row.points), 733.0, y + 9.0, 56.0, 32.0, 20.0, muted, false, Align::Right);
-        let share = if row.rare && !selected { ACCENT } else { muted };
-        p.text(&row.share, 733.0, y + 41.0, 56.0, 26.0, 17.0, share, row.rare, Align::Right);
+        end -= 30.0;
+        let name = p.fit(NAME, &row.name, end - left - 82.0);
+        p.write(left + 82.0, mid + 8.5, NAME, if row.unlocked || picked { WHITE } else { SOFT }, Align::Left, &name);
     }
     if v.pages > 1 {
-        p.rect(823.0, 221.0, 4.0, 670.0, 2.0, (0xFF, 0xE6, 0xFF), 0.12);
-        let thumb = (670.0 / v.pages as f32).max(36.0);
-        let offset = (670.0 - thumb) * v.page as f32 / (v.pages - 1).max(1) as f32;
-        p.rect(823.0, 221.0 + offset, 4.0, thumb, 2.0, (0xCF, 0xAC, 0xC8), 1.0);
+        let (x, tall) = (right + 24.0, BOTTOM - TOP);
+        p.rect((x, TOP, 4.0, tall), 2.0, LINE, 0.08);
+        let thumb = (tall / v.pages as f32).max(36.0);
+        let offset = (tall - thumb) * v.page as f32 / (v.pages - 1) as f32;
+        p.rect((x, TOP + offset, 4.0, thumb), 2.0, LINE, 0.42);
     }
-    p.text(&v.counter, 47.0, 919.0, 500.0, 48.0, 27.0, FG, false, Align::Left);
+}
+
+/// The chosen one.
+fn card(p: &mut Paint, d: &HubDetail, icons: Option<&[Option<Vec<u8>>]>) {
+    let (left, right) = CARD;
+    let rect = (left, TOP, right - left, BOTTOM - TOP);
+    p.rect(rect, 14.0, LINE, 0.04);
+    p.ring(rect, 14.0, LINE, 0.10);
+    let (from, room) = (left + 44.0, right - left - 88.0);
+    p.tile(icons, d.index, d.points, d.unlocked, (from, TOP + 44.0, 200.0));
+
+    // Beside the picture: whether the player has it, and since when or how far.
+    let (x, side) = (from + 236.0, room - 236.0);
+    p.state(d.unlocked, x, TOP + 76.0, 28.0);
+    let status = p.fit(NAME, &d.status, side - 42.0);
+    p.write(x + 42.0, TOP + 98.0, NAME, if d.unlocked { WHITE } else { SOFT }, Align::Left, &status);
+    let note = p.fit(SMALL, &d.note, side);
+    p.write(x, TOP + 132.0, SMALL, LABEL, Align::Left, &note);
+    let points = p.write(x, TOP + 186.0, SCORE, WHITE, Align::Left, &d.points.to_string());
+    p.write(x + points + 7.0, TOP + 186.0, HEAD, LABEL, Align::Left, "G");
+    let share = p.fit(SMALL, &d.share, side);
+    p.write(x, TOP + 220.0, SMALL, LABEL, Align::Left, &share);
+
+    let mut y = TOP + 312.0;
+    for line in p.wrap(BIG_NAME, &d.name, room, 2) {
+        p.write(from, y, BIG_NAME, WHITE, Align::Left, &line);
+        y += 44.0;
+    }
+    y += 6.0;
+    p.hairline(from, from + room, y - 22.0);
+    y += 14.0;
+    for line in p.wrap(BODY, &d.description, room, 8) {
+        p.write(from, y, BODY, SOFT, Align::Left, &line);
+        y += 32.0;
+    }
+}
+
+/// The place in the list, and what the buttons do.
+fn foot(p: &mut Paint, v: &HubView) {
+    let (left, mid) = (LIST.0, 1012.0);
+    p.hairline(left, CARD.1, 976.0);
+    let mut from = left;
+    if !v.counter.is_empty() {
+        from += p.write(from, mid + 7.0, FIGURE, LABEL, Align::Left, &v.counter) + 28.0;
+    }
     if !v.note.is_empty() {
-        p.text(&v.note, 47.0, 970.0, 759.0, 28.0, 17.0, ACCENT, false, Align::Left);
+        p.write(from, mid + 6.0, SMALL, AMBER, Align::Left, &v.note);
     }
-
-    // The selected one.
-    if let Some(d) = &v.detail {
-        p.rect(1254.0, 224.0, 260.0, 260.0, 9.0, (0x04, 0x00, 0x0E), 0.3);
-        p.rect(1266.0, 230.0, 236.0, 236.0, 6.0, (0x4C, 0x31, 0x58), 1.0);
-        if !p.picture(icons, d.index, 1266.0, 230.0, 236.0, 6.0, !d.unlocked) {
-            let mark = if d.unlocked { ACCENT } else { MUTED };
-            p.rect(1324.0, 288.0, 120.0, 120.0, 60.0, mark, if d.unlocked { 1.0 } else { 0.35 });
-            p.text(&format!("{}", d.points), 1324.0, 318.0, 120.0, 40.0, 38.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
-            p.text("G", 1324.0, 356.0, 120.0, 26.0, 20.0, if d.unlocked { INK } else { FG }, true, Align::Centre);
-        }
-        p.text(&d.name.to_uppercase(), 909.0, 486.0, 950.0, 60.0, 36.0, (0xFF, 0xF1, 0xFD), true, Align::Centre);
-        p.wrapped(&d.description, 915.0, 548.0, 938.0, 31.0, 2, 23.0, (0xE0, 0xCE, 0xE4));
-        let status = format!("{} {}    {} G    {}", if d.unlocked { "✓" } else { "•" }, d.status, d.points, d.share);
-        p.text(&status, 909.0, 622.0, 950.0, 40.0, 22.0, if d.unlocked { ACCENT } else { MUTED }, true, Align::Centre);
-        p.text(&d.note, 909.0, 662.0, 950.0, 38.0, 17.0, MUTED, false, Align::Centre);
+    let mut right = CARD.1;
+    let all = [Some((&v.back, Button::Back)), v.primary.as_ref().map(|t| (t, Button::Select)), Some((&v.sort, Button::Sort))];
+    for (caption, b) in all.into_iter().flatten() {
+        let end = right;
+        right -= p.write(right, mid + 7.0, KEY, SOFT, Align::Right, caption) + 10.0;
+        right -= p.prompt_wide(v.prompts, b);
+        p.prompt(v.prompts, b, right, mid);
+        let go = [(Button::Back, Go::Back), (Button::Select, Go::Pin)].into_iter().find(|w| w.0 == b).map_or(Go::Order, |w| w.1);
+        p.spots.push(((right, mid - PROMPT / 2.0, end - right, PROMPT), go));
+        right -= 30.0;
     }
-
-    // Overall progress and gamerscore.
-    p.text(&v.progress_label.to_uppercase(), 908.0, 733.0, 850.0, 50.0, 28.0, FG, true, Align::Left);
-    p.text(&format!("{:.0}%", v.progress * 100.0), 1730.0, 733.0, 144.0, 50.0, 28.0, ACCENT, true, Align::Right);
-    p.rect(908.0, 792.0, 966.0, 6.0, 3.0, TRACK, 1.0);
-    if v.progress > 0.0 {
-        p.rect(908.0, 792.0, (966.0 * v.progress).max(6.0), 6.0, 3.0, (0xEA, 0x95, 0xC9), 1.0);
-    }
-    p.rect(910.0, 836.0, 29.0, 29.0, 14.5, ACCENT, 1.0);
-    p.rect(912.5, 838.5, 24.0, 24.0, 12.0, (0x6E, 0x45, 0x75), 1.0);
-    p.text("G", 910.0, 835.0, 29.0, 30.0, 18.0, ACCENT, true, Align::Centre);
-    p.text(&v.score, 949.0, 822.0, 291.0, 56.0, 31.0, FG, true, Align::Left);
-    p.text(&v.score_label, 908.0, 873.0, 332.0, 30.0, 18.0, MUTED, false, Align::Left);
-    p.text(&v.earned, 1250.0, 822.0, 332.0, 56.0, 31.0, FG, true, Align::Left);
-    p.text(&v.earned_label, 1250.0, 873.0, 332.0, 30.0, 18.0, MUTED, false, Align::Left);
-
-    // The footer, right-aligned: [primary] [badge]   [back] [badge].
-    let mut right = 1866.0;
-    let mut item = |p: &mut Paint, caption: &str, b: Button| {
-        let bw = if v.prompts == Prompts::Keys { if v.prompts.key(b).chars().count() > 2 { 48.0 } else { 31.0 } } else { 42.0 };
-        let face = p.f.face(24.0, true);
-        let tw = (p.c.text_width(caption, face) as f32 / p.f.s).ceil().clamp(1.0, 480.0) + 4.0;
-        let bx = right - bw;
-        p.prompt(v.prompts, b, bx, 1036.0, FOOT_PAD, 29.0);
-        p.text(caption, bx - 11.0 - tw, 1036.0 - 22.5, tw, 42.0, 24.0, (0xFF, 0xF9, 0xFD), true, Align::Right);
-        right = bx - 11.0 - tw - 20.0;
-    };
-    item(&mut p, &v.back, Button::Back);
-    if let Some(primary) = &v.primary {
-        item(&mut p, primary, Button::Select);
-    }
-    item(&mut p, &v.sort, Button::Sort);
-    let texel = |[r, g, b, a]: [u8; 4]| u32::from_le_bytes([b, g, r, a]);
-    Some(super::Pane { at: [0, 0], size: [w, h], texels: p.c.rgba(CORNERS[2], 0xFF).into_iter().map(texel).collect() })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// What is painted last is what the mouse finds.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
     #[test]
     fn the_grid_fits_inside_any_output_and_is_centred() {
         let f = super::Fit::new(2560, 1440);
@@ -547,11 +644,24 @@ mod tests {
         assert_ne!(Prompts::Xbox.glyph(Button::Select), Prompts::PlayStation.glyph(Button::Select));
     }
 
+    /// In every language the tabs stay on the page.
     #[test]
-    fn five_tabs_fit_left_of_the_chosen_ones_picture() {
-        let b = super::tab_boxes(5);
-        assert_eq!(b.len(), 5);
-        assert!(b[4].0 + b[4].1 + 12.0 + super::TAB_PAD < 1254.0);
+    fn the_tabs_fit_in_every_language() {
+        let p = Paint { c: Canvas::new(8, 8), f: Fit::new(1920, 1080), spots: Vec::new() };
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+        let mut read = 0;
+        for file in std::fs::read_dir(folder).unwrap().flatten() {
+            let texts = std::fs::read_to_string(file.path()).unwrap();
+            let word = |key: &str| {
+                let from = texts.split_once(&format!("\"achievements.hub.{key}\": \""))?.1;
+                Some(from.split('"').next()?.to_uppercase())
+            };
+            let Some(all) = ["all", "unlocked", "locked", "pinned", "rare"].into_iter().map(word).collect::<Option<Vec<_>>>() else { continue };
+            let wide: f32 = all.iter().map(|w| p.wide(TAB, w) + 38.0).sum();
+            assert!(LIST.0 + 2.0 * (PROMPT + 16.0) + wide < CARD.1, "{:?}: {wide}", file.file_name());
+            read += 1;
+        }
+        assert!(read >= 12, "{read}");
     }
 
     #[test]
@@ -584,7 +694,74 @@ mod tests {
         let pane = super::paint(&view, [1280, 720]).expect("a page");
         assert_eq!((pane.at, pane.size, pane.texels.len()), ([0, 0], [1280, 720], 1280 * 720));
         assert!(pane.texels.iter().all(|t| t >> 24 == 0xFF), "nothing of the game shows through");
-        assert_eq!(pane.texels[173 * 1280 + 35] & 0xFF_FFFF, 0xD9_C8DF, "the chosen row");
+        // The chosen row has its red edge, and the mouse finds it, also in a window of another size.
+        let [x, y] = [84.0, 252.0 + 44.0].map(|v| (v * 1280.0 / 1920.0) as usize);
+        let [_, r, g, b] = pane.texels[y * 1280 + x].to_be_bytes();
+        assert!(r > 200 && g < 80 && b < 80, "{r} {g} {b}");
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        super::paint(&view, [1280, 720]);
+        assert_eq!([(300, 296), (1800, 1012), (160, 181), (1400, 600)].map(|at| hit(at, (1920, 1080))), [Some(Go::Row(0)), Some(Go::Back), Some(Go::Tab(0)), None]);
+        assert_eq!(hit((150, 148), (960, 540)), Some(Go::Row(0)));
         assert!(super::paint(&view, [320, 200]).is_none());
+    }
+
+    fn example(prompts: Prompts, empty: bool) -> HubView {
+        let row = |index: usize, name: &str| HubRow { index, name: name.into(), points: 15 + 5 * index as u32, share: format!("{}.4%", 61 - 8 * index), rare: index > 5, unlocked: index % 3 == 0, pinned: index == 2 };
+        let names = ["No para\u{ed}so", "Para\u{ed}so perdido", "Sexo, festas e dinheiro sujo", "Vice City, meu bem!", "No topo do mundo, m\u{e3}e!", "Saiba a hora de parar", "Um nome muito comprido que n\u{e3}o cabe na linha da lista de conquistas do jogo", "Fim"];
+        HubView {
+            title: "Conquistas".into(),
+            tabs: ["Todas", "Desbloqueadas", "Bloqueadas", "Fixadas", "Raras"].map(String::from).into(),
+            tab: 0,
+            count_left: "54 conquistas".into(),
+            count_right: "12 desbloqueadas".into(),
+            rows: if empty { Vec::new() } else { names.iter().enumerate().map(|(i, n)| row(i, n)).collect() },
+            selected: 3,
+            page: 1,
+            pages: 7,
+            counter: "4 / 54".into(),
+            empty: empty.then(|| "Nenhum resultado".into()),
+            detail: (!empty).then(|| HubDetail { index: 3, name: names[3].into(), description: "Termine o cap\u{ed}tulo 3.".into(), status: "Desbloqueada".into(), unlocked: true, points: 30, share: "37.4% dos jogadores".into(), note: "Desbloqueada em 2026-12-16".into() }),
+            progress_label: "Progresso geral".into(),
+            progress: 0.22,
+            score: "285 / 1000".into(),
+            score_label: "Gamerscore".into(),
+            earned: "12 / 54".into(),
+            earned_label: "Desbloqueadas".into(),
+            sort: "Ordenar".into(),
+            primary: (!empty).then(|| "Fixar".into()),
+            back: "Voltar".into(),
+            prompts,
+            note: String::new(),
+        }
+    }
+
+    /// Whatever the picture's shape, the page covers it and nothing of the game shows through; `CLANCY_NATIVE_TEST_PICTURE` (a folder) keeps them.
+    #[test]
+    fn the_page_covers_pictures_of_every_shape() {
+        for (name, size, prompts, empty) in [("teclas", [1920, 1080], Prompts::Keys, false), ("xbox", [1280, 800], Prompts::Xbox, false), ("larga", [3440, 1440], Prompts::PlayStation, false), ("vazia", [1280, 720], Prompts::Keys, true)] {
+            let pane = {
+                let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                paint(&example(prompts, empty), size).expect("large enough")
+            };
+            assert_eq!((pane.at, pane.size, pane.texels.len()), ([0, 0], size, (size[0] * size[1]) as usize));
+            assert!(pane.texels.iter().all(|t| t >> 24 >= 254), "{name}");
+            if let Ok(folder) = std::env::var("CLANCY_NATIVE_TEST_PICTURE") {
+                let head = format!("P6 {} {} 255\n", size[0], size[1]).into_bytes();
+                let bytes = head.into_iter().chain(pane.texels.iter().flat_map(|t| [(t >> 16) as u8, (t >> 8) as u8, *t as u8])).collect::<Vec<_>>();
+                std::fs::write(std::path::Path::new(&folder).join(format!("{name}.ppm")), bytes).unwrap();
+            }
+        }
+        assert!(paint(&example(Prompts::Keys, false), [320, 200]).is_none());
+    }
+
+    #[test]
+    fn long_texts_are_cut_and_wrapped_to_their_room() {
+        let p = Paint { c: Canvas::new(8, 8), f: Fit::new(1920, 1080), spots: Vec::new() };
+        let text = "a word and another word and one more, over and over again";
+        let lines = p.wrap(BODY, text, 200.0, 2);
+        assert!(lines.len() == 2 && lines.iter().all(|l| p.wide(BODY, l.trim_end()) <= 200.0) && lines[1].ends_with('\u{2026}'), "{lines:?}");
+        assert!(p.wide(BODY, &p.fit(BODY, text, 90.0)) <= 90.0);
+        assert_eq!(p.wrap(BODY, "short", 200.0, 2), ["short"]);
+        assert!(p.wrap(BODY, &"\u{5b57}".repeat(40), 200.0, 9).len() > 2, "without spaces too");
     }
 }

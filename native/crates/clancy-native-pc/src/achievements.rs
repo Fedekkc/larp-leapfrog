@@ -145,10 +145,10 @@ fn text_in(all: &str, key: &str) -> Option<String> {
     Some(text)
 }
 
-/// The texts in the player's language: the one named, else that of Windows.
-fn texts() -> &'static str {
-    static TEXT: OnceLock<&str> = OnceLock::new();
-    TEXT.get_or_init(|| {
+/// The player's language, as [`TEXTS`] names it: the one named, else that of Windows.
+fn tongue() -> &'static str {
+    static TAG: OnceLock<&str> = OnceLock::new();
+    TAG.get_or_init(|| {
         let named = std::env::var("CLANCY_LANGUAGE").ok().filter(|tag| !matches!(tag.trim(), "" | "auto" | "system"));
         let tag = named.unwrap_or_else(|| {
             let mut name = [0; 85];
@@ -156,13 +156,21 @@ fn texts() -> &'static str {
             let n = unsafe { windows_sys::Win32::Globalization::GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
             String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize])
         });
-        language(&tag)
+        known(&tag).0
     })
 }
 
-fn language(tag: &str) -> &'static str {
+fn texts() -> &'static str {
+    language(tongue())
+}
+
+fn known(tag: &str) -> &'static (&'static str, &'static str) {
     let known = clancy_native_core::i18n::language_tag(tag);
-    TEXTS.iter().find(|(name, _)| Some(*name) == known).unwrap_or(&TEXTS[0]).1
+    TEXTS.iter().find(|(name, _)| Some(*name) == known).unwrap_or(&TEXTS[0])
+}
+
+fn language(tag: &str) -> &'static str {
+    known(tag).1
 }
 
 fn text(key: &str) -> String {

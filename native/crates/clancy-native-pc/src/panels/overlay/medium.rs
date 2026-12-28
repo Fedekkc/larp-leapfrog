@@ -30,7 +30,7 @@ pub(in crate::panels) const SOFT: [u8; 3] = [196, 200, 208];
 pub(in crate::panels) const LABEL: [u8; 3] = [148, 153, 162];
 pub(in crate::panels) const QUIET: [u8; 3] = [116, 121, 131];
 pub(in crate::panels) const ACCENT: [u8; 3] = [229, 57, 53];
-pub(super) const GREEN: [u8; 3] = [102, 187, 106];
+pub(in crate::panels) const GREEN: [u8; 3] = [102, 187, 106];
 pub(in crate::panels) const AMBER: [u8; 3] = [255, 179, 64];
 const RED: [u8; 3] = [239, 83, 80];
 /// The graph's colour while frames come evenly.
