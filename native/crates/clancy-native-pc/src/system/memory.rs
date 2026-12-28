@@ -62,10 +62,25 @@ pub(super) fn commit(at: usize, bytes: usize) -> bool {
         unsafe { GetLastError() == ERROR_COMMITMENT_LIMIT }
     });
     if !done {
-        tracing::error!("memory: Windows gave none for {bytes:#x} bytes at {at:#x}: {}", windows::core::Error::from_thread());
+        let why = windows::core::Error::from_thread();
+        tracing::error!("memory: Windows gave none for {bytes:#x} bytes at {at:#x}: {why}");
+        if why.code() == ERROR_COMMITMENT_LIMIT.to_hresult() {
+            tell_the_report();
+        }
     }
     slow::spent(On::Memory, began.elapsed());
     done
+}
+
+/// What crashes soon after such a refusal may lie anywhere, in a library of Windows' too: its report says that there was no memory left. (The launcher
+/// looks for these words.)
+fn tell_the_report() {
+    static SAID: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    if said.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
+        *said = Some(Instant::now());
+        clancy_native_loader::note_title_output("(Clancy) Windows refused memory: the PC's commit limit was reached");
+    }
 }
 
 /// Does what `gets` memory again and again while there is `none` left, for [`PATIENCE`] at the most. Where that was in vain, nobody waits like that for

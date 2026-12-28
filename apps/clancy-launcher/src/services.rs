@@ -123,6 +123,10 @@ fn newest_in(text: &str, build: &str) -> Option<Crash> {
             if let Some(read) = entry.iter().find_map(|l| l.trim().strip_prefix("the read that failed: ")) {
                 what.push_str(&format!(" ({read})"));
             }
+            // Windows had no memory left to promise (the native engine's report says it on a line of its own).
+            if !what.contains("commit limit was reached") && entry.iter().any(|l| l.contains("the PC's commit limit was reached")) {
+                what.push_str(" (the PC's commit limit was reached)");
+            }
             let field = |name: &str| {
                 fields.split(',').find_map(|f| f.trim().strip_prefix(name)).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
             };
@@ -732,6 +736,8 @@ mod hint_tests {
         assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image-b99f876b74d4a77f.dll+0x2237178"), "hint_rpf_mount");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x1ce6e13"), "hint_game_file");
         assert_eq!(crash_hint("allocation failed: E_OUTOFMEMORY"), "hint_memory");
+        let log = "unix time 1798434241, process 14384\nclancy: unhandled exception 0xc00000fd at D3D12Core.dll+0x2c553b\n  rax 0x0\n  title said: (Clancy) Windows refused memory: the PC's commit limit was reached\n";
+        assert_eq!(crash_hint(&super::newest_in(log, "v3.1.0").expect("a crash").what), "hint_commit_limit");
         assert_eq!(
             crash_hint("clancy: out of memory: an allocation of 116736 bytes was refused; the PC's commit limit was reached (commit in use 23900 MB of a limit of 23960 MB, RAM and page file together; this process 9693 MB)"),
             "hint_commit_limit"
