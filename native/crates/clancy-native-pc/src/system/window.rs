@@ -466,6 +466,11 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
     {
         crate::panels::typed(text);
     }
+    match message {
+        WM_ACTIVATEAPP => super::shortcuts::in_front(wparam != 0),
+        WM_SETFOCUS => super::shortcuts::in_front(true),
+        _ => {}
+    }
     crate::panels::pointer(window, message, wparam, lparam);
     if crate::panels::message(message, wparam, lparam) {
         return Some(0);

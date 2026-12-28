@@ -4,6 +4,7 @@ mod aim;
 mod alone;
 pub mod census;
 pub(crate) mod comfort;
+mod shortcuts;
 pub(crate) mod cores;
 pub(crate) mod ending;
 mod files;
