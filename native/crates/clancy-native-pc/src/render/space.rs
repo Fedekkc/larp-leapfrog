@@ -1742,7 +1742,16 @@ impl Space {
         // (All of it the card's: nothing is left that would need a copy there.)
         let (card, own) = if on_card == tiles * GRANULE { (tiles, 0) } else { (card, own) };
         let copy = (own != 0).then(|| self.heap(own * GRANULE)).transpose()?;
-        // SAFETY: two mappings that stay (below), on 64 KiB each; memory of a new heap is nought.
+        // (A new heap is to be nought, but now and then the driver gives one with what lay in another of this process's before. The copy goes to the card
+        // in whole lines, with what the engine said nothing of.)
+        if let Some(c) = &copy {
+            // SAFETY: the new heap's mapping, which is as long as that; nobody else knows it yet.
+            unsafe {
+                std::ptr::write_bytes(c.cpu as *mut u8, 0, (own * GRANULE) as usize);
+                std::arch::x86_64::_mm_sfence();
+            }
+        }
+        // SAFETY: two mappings that stay (below), on 64 KiB each; the copy is nought, and the engine's own is what it is from the start.
         let mut cached = copy.as_ref().map(|c| unsafe { Cached::new(cpu + (card * GRANULE) as usize, c.cpu, (own * GRANULE) as usize) });
         let (mut copy, mut mirror) = (copy, None);
         if self.frames_on_card && copy.is_some() {
@@ -2499,7 +2508,17 @@ mod tests {
                     // SAFETY: as above.
                     unsafe { if n < 100 { assert!(space.written_back(own + off, n)) } else { space.written_back_whole(own + off, n) } };
                     must[off..off + n].copy_from_slice(&mine[off..off + n]);
-                    assert!(seen() == must, "turn {turn}, {n} bytes at {off}: the card read something else");
+                    let got = seen();
+                    let others: Vec<usize> = (0..must.len()).filter(|&i| got[i] != must[i]).collect();
+                    assert!(
+                        others.is_empty(),
+                        "turn {turn}, {n} bytes at {off}: the card read something else in {} places from {:?} to {:?}: {:?} for {:?}",
+                        others.len(),
+                        others.first(),
+                        others.last(),
+                        others.iter().take(8).map(|&i| got[i]).collect::<Vec<_>>(),
+                        others.iter().take(8).map(|&i| must[i]).collect::<Vec<_>>()
+                    );
                 }
                 // What the card wrote there meanwhile is overwritten too, though the engine says the same again.
                 let (window, at) = space.place(frames + READ).expect("a window");
