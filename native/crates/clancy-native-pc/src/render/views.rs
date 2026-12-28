@@ -59,6 +59,8 @@ pub(crate) const BLOCK: u32 = 256;
 pub(crate) const ARENA_BYTES: u64 = 0x7fff_0000;
 /// Entries of the shift and stride lists.
 const LISTED: u32 = 1 << 21;
+/// The bits of an address on the card; above them stands how many constants there are.
+const ADDRESS: u32 = 48;
 /// Samplers of the title's heap.
 pub(crate) const SAMPLERS: u32 = 128;
 /// Samplers of ours: programs name them by number too, some with a number of up to eleven bits.
@@ -669,7 +671,15 @@ impl Views {
     /// The card's address of the first byte the title's view shows (0: it is no view of bytes).
     #[inline]
     pub(crate) fn va(&self, slot: u32) -> u64 {
-        self.va_of[slot as usize].load(Relaxed)
+        self.va_of[slot as usize].load(Relaxed) & ((1 << ADDRESS) - 1)
+    }
+    /// How many bytes of constants the slot shows (0: none, or that is not known).
+    #[inline]
+    pub(crate) fn constants_in(&self, slot: u32) -> u32 {
+        match (self.va_of[slot as usize].load(Relaxed) >> ADDRESS) as u32 {
+            0 => 0,
+            size => size + 1,
+        }
     }
     /// Where the words of a ready table of the engine's that begins at a persistent record lie in the tables' buffer, in bytes.
     #[inline]
@@ -778,7 +788,8 @@ impl Views {
             // SAFETY: a view inside a live window (or of nothing), in our own heap.
             unsafe { self.device.CreateConstantBufferView(Some(&desc), h.at(slot)) };
         }
-        self.says(slot, va, short, 0, 0);
+        // (Their number goes above the address.)
+        self.says(slot, va | u64::from(size.clamp(1, 0x1_0000) - 1) << ADDRESS, short, 0, 0);
     }
 
     /// Copies constants out of the title's own memory, for as long as `slot` shows them: where the copy lies.

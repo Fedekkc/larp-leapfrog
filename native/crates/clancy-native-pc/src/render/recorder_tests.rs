@@ -760,7 +760,7 @@ fn a_plain_table_word_reuses_the_cell_view_and_rejects_a_stale_one() {
         RawView::None | RawView::Other => panic!("the record is a buffer view"),
     };
     d.rec.last_view = Some((first, v));
-    let cell = Cell { record: second, slot: NONE, short: 0, va: 0, known: true };
+    let cell = Cell { record: second, slot: NONE, short: 0, va: 0, size: 0, known: true };
     // SAFETY: this cell's record is valid and the recorder records on this thread.
     let slot = unsafe { d.rec.slot_of_cell(1, 0, 0, cell) };
     assert_ne!(slot, NONE);
@@ -1512,3 +1512,9 @@ mod structures;
 mod estimate;
 #[path = "smooth_hook_tests.rs"]
 mod smooth;
+
+#[test]
+fn constants_are_copied_longer_where_a_program_reads_past_them() {
+    assert_eq!([padded(256, 260), padded(16, 16), padded(16, 256), padded(32, 0x1_0000)], [512, 0, 256, 0x1_0000]);
+    assert_eq!([padded(260, 260), padded(32, 0x1_0010), padded(0, 100), padded(300, 0)], [0; 4]);
+}

@@ -128,6 +128,8 @@ fn fog_is_evened_out_behind_the_step_that_makes_it() {
 
 #[test]
 fn water_is_gathered_behind_the_step_that_resolves_it() {
+    // (Ahead of the desk, which others make with this in hand: the other way round the two wait for each other.)
+    let _rays = rr::MEASURES.lock().unwrap_or_else(|e| e.into_inner());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let textures = [
         (42, 4, 30, Some(6)),
@@ -155,7 +157,6 @@ fn water_is_gathered_behind_the_step_that_resolves_it() {
     }
     assert!(step.row(7, 3).iter().all(|w| w.0 == 7));
     // Ray Reconstruction does it itself, but only where DLSS makes the pictures: chosen with another upscaler it leaves this one its work.
-    let _rays = rr::MEASURES.lock().unwrap_or_else(|e| e.into_inner());
     let there = rr::there();
     rr::ask(true);
     rr::offered(Ok(()));

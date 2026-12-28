@@ -677,6 +677,8 @@ pub struct SettingsManager {
     pub lod_init: Function,
     /// First float only. The settings apply stores block +0x524 (`object_detail_distance`) here.
     pub world_lod: usize,
+    /// The least step of the title's clock in seconds, a float: one frame of the frame-rate cap, written at every apply and read every frame.
+    pub least_step: usize,
     /// `frame_settings_mgr_apply(manager, settings, flag)`: copies a settings
     /// block (0x6F8 bytes) over the manager's current one and applies it. The
     /// only writer of the current block: the boot preset, the pending and the
@@ -1987,6 +1989,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             rip_relative: &[9],
         },
         world_lod: 0x0A15_E200,
+        least_step: 0x684_9844,
         apply: Function {
             rva: 0x1D7_0C40,
             // push r15, r14, r13, r12, rsi, rdi, rbp, rbx.

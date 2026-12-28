@@ -273,6 +273,12 @@ struct Feature {
     model: u32,
 }
 
+/// Whether a picture so long ago says nothing of the next one. `CLANCY_UPSCALER_PAUSE_RESET=0`: it always does.
+fn too_old(ago: Duration) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    ago > Duration::from_secs(1) && *ON.get_or_init(|| !std::env::var("CLANCY_UPSCALER_PAUSE_RESET").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
+
 #[derive(Default)]
 struct Asked {
     flags: u32,
@@ -292,6 +298,8 @@ struct Asked {
     refused: Option<([u32; 2], [u32; 2], u32)>,
     /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
     last: Option<bool>,
+    /// When that was.
+    at: Option<Instant>,
 }
 
 static CONTEXTS: Mutex<Option<HashMap<usize, Asked>>> = Mutex::new(None);
@@ -605,6 +613,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     let reset = unsafe { field::<u8>(desc, 0x198) } != 0;
     let mut all = held(&CONTEXTS);
     let asked = all.as_mut().and_then(|all| all.get_mut(&name)).ok_or("the engine did not begin with it")?;
+    // (Behind the map or the pause menu the world is not drawn: what is left of it in the history is another picture.)
+    let old = asked.at.replace(Instant::now()).is_some_and(|at| too_old(at.elapsed()));
+    let reset = reset || old;
     // (Nought where the engine has no such mask. Ray Reconstruction takes the first, for raw reflections.)
     let masks = if asked.fsr.is_some() || (rr::on() && rr::raw()) { [0xD8, 0x108].map(|offset| renderer.textures.get(at(offset))) } else { [None, None] };
     let auto_exposure = asked.flags & AUTO_EXPOSURE != 0 || exposure.is_none();
@@ -642,6 +653,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         inverted: asked.flags & DEPTH_INVERTED != 0,
         vectors_jittered: asked.flags & VECTORS_JITTERED != 0,
     };
+    let area = if vectors_at_output { output } else { render };
     let record = |list: &ID3D12GraphicsCommandList7| {
         turn(list, &out.resource, Is::Home, Is::Written);
         if let Some(context) = &mut asked.fsr {
@@ -649,11 +661,13 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             let mut read: Vec<_> = textures.into_iter().flatten().collect();
             read.sort_by_key(|t| t.id);
             read.dedup_by_key(|t| t.id);
-            read.iter().for_each(|t| turn(list, &t.resource, Is::Home, Is::Read));
+            let clean = super::clean::clean(&renderer.device, list, [(&color, render), (&vectors, area)]);
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Home, Is::Read));
             let [a, b, c, d, e, f] = textures.map(|t| t.map(|t| &t.resource));
+            let (a, c) = (clean[0].as_ref().or(a), clean[1].as_ref().or(c));
             // SAFETY: the engine's description; an open list of ours, which keeps the textures.
-            done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
-            read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength(), old) };
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
             if done.is_ok() {
                 inputs = super::generate::copied(list, &depth, &vectors, said);
@@ -671,12 +685,13 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             let mut read: Vec<_> = [&color, &depth, &vectors].into_iter().chain(&exposure).collect();
             read.sort_by_key(|t| t.id);
             read.dedup_by_key(|t| t.id);
-            read.iter().for_each(|t| turn(list, &t.resource, Is::Home, Is::Read));
+            let clean = super::clean::clean(&renderer.device, list, [(&color, render), (&vectors, area)]);
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Home, Is::Read));
             let picture = xess::Picture {
                 flags: asked.flags,
-                color: &color.resource,
+                color: clean[0].as_ref().unwrap_or(&color.resource),
                 depth: &depth.resource,
-                vectors: &vectors.resource,
+                vectors: clean[1].as_ref().unwrap_or(&vectors.resource),
                 exposure: exposure.as_ref().map(|t| &t.resource),
                 out: between.as_ref().unwrap_or(&out.resource),
                 render,
@@ -687,7 +702,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 reset,
             };
             done = side.record(&renderer.device, list, &picture);
-            read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Read, Is::Home));
             match &between {
                 Some(between) if done.is_ok() => sharpen::record(&renderer.device, list, between, &out, output, hdr),
                 Some(between) => turn(list, between, Is::Written, Is::Home),
@@ -713,13 +728,15 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             turn(list, between, Is::Home, Is::Written);
         }
         let most = [asked.most[0].max(render[0]), asked.most[1].max(render[1])];
+        let clean = super::clean::clean(&renderer.device, list, [(&color, render), (&vectors, area)]);
+        let seen = [clean[0].as_ref().unwrap_or(&color.resource), clean[1].as_ref().unwrap_or(&vectors.resource)];
         // What both of its kinds are told; the answer of the library.
         let make = |f: &Feature, fresh: bool, picture: &ID3D12Resource| {
             let map = Map(f.params as *mut Params);
             map.resource(c"Color", picture.as_raw());
             map.resource(c"Output", between.as_ref().unwrap_or(&out.resource).as_raw());
             map.resource(c"Depth", depth.resource.as_raw());
-            map.resource(c"MotionVectors", vectors.resource.as_raw());
+            map.resource(c"MotionVectors", seen[1].as_raw());
             map.resource(c"ExposureTexture", exposure.as_ref().map_or(std::ptr::null_mut(), |t| t.resource.as_raw()));
             let or_one = |v: f32| if v == 0.0 { 1.0 } else { v };
             for (name, value) in [
@@ -747,9 +764,9 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             &renderer.device,
             list,
             &super::sparkles::Picture {
-                colour: (&color.resource, plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(color.view_format(0, false, 0).unwrap_or(color.format) as i32))),
+                colour: (seen[0], plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(color.view_format(0, false, 0).unwrap_or(color.format) as i32))),
                 depth: &depth.resource,
-                vectors: &vectors.resource,
+                vectors: seen[1],
                 render,
                 vectors_scale: [number(0x170), number(0x174)],
                 vectors_at_output,
@@ -758,7 +775,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                 pre_exposure: number(0x194),
             },
         );
-        let picture = calm.as_ref().unwrap_or(&color.resource);
+        let picture = calm.as_ref().unwrap_or(seen[0]);
         done = (|| {
             if let Some(found) = &found {
                 let made = (|| {
@@ -810,7 +827,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             // (No DLSS is made for one picture or two: its memory is more than a full card has.)
             if rr::on() && asked.feature.is_none() && stretch::wanted(missed) {
                 let format = |f: u32| plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(f as i32));
-                let from = (&color.resource, format(color.view_format(0, false, 0).unwrap_or(color.format)));
+                let from = (seen[0], format(color.view_format(0, false, 0).unwrap_or(color.format)));
                 let into = (between.as_ref().unwrap_or(&out.resource), format(out.format));
                 match stretch::record(&renderer.device, list, from, render, into, output, jitter) {
                     Ok(()) => {
@@ -860,6 +877,11 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_from_before_the_pause_menu_counts_no_more() {
+        assert!(!too_old(Duration::from_millis(900)) && too_old(Duration::from_millis(1100)));
+    }
 
     #[test]
     fn a_missing_file_is_named_and_a_card_without_it_is_not_blamed_on_a_file() {

@@ -508,6 +508,7 @@ fn tell(o: &Opt) {
         Target::RrRaw => crate::render::rr::ask_raw(value == Some(1.0)),
         Target::Fsr4Int8 => crate::render::fsr::ask_own(value == Some(1.0)),
         Target::ReflectionSparkles => crate::render::sparkles::ask(value == Some(1.0)),
+        Target::FastMenus => crate::render::frames::set_menus_fast(value == Some(1.0)),
         Target::FullReflections => crate::engine::full_reflections::set(value == Some(1.0)),
         Target::Fsr4Model => crate::render::fsr::model::ask(value.map(|v| v as u32)),
         Target::RayReconstruction => crate::render::rr::ask(value == Some(1.0)),
@@ -1131,6 +1132,10 @@ extern "system" fn asked(manager: usize) -> u64 {
     if let Some(m) = engine::places().ok().and_then(|places| places.settings.as_ref()) {
         // SAFETY: as above.
         unsafe { look(manager, m) };
+        if let Some(base) = BASE.get() {
+            // SAFETY: the engine's number, in the program of this build.
+            unsafe { crate::render::frames::menus(clancy_native_input::paused, (base + m.least_step) as *mut f32) };
+        }
     }
     // SAFETY: the engine's function, with its own argument.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(ASKED.load(Relaxed)) };

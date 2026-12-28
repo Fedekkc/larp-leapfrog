@@ -1619,6 +1619,17 @@ commit 207a096c, GPL-3.0-or-later. Reflections for every pixel
 (render/filters/, shaders/filters.hlsl, finished.hlsl) and calmer reflections with
 DLSS (render/sparkles.rs, shaders/sparkles.hlsl), with their texts: mandy, by
 MandyFR, GPL-3.0-or-later.
+The shadows' bias in a depth of 16 bits (render/formats.rs), noughts behind
+constants that are read past their end (render/recorder.rs) and the texels that
+are no number taken out ahead of the upscaler (render/clean.rs, shaders/clean.hlsl):
+tequila, by recompdev, GPL-3.0-or-later. A sampler of many samples that covers one
+texel (render/samplers.rs): the idea is mandy's.
+In the converter of the native engine (native/pack), after 3.0.0: the sun shadow
+tiles' flags, the fences and meetings of group memory (by_hash/group_fences.rs,
+halves_meet.rs), the reflections' caches and panes of glass, the water's texels no
+ray wrote, the bound of the shadow tiles' balance (by_hash.rs, by_hash/code.rs,
+lower.rs) and the noise of the material masks (f0c91b4d2578f5bf): mandy, by MandyFR,
+GPL-3.0-or-later.
 That copies of a character's decorations have to be cut to the level they go into
 (render/transfer.rs; written here): found by edsuuu, VI-BR-PORT 7377418, by way
 of hanpa111's leonida-meshcompute.

@@ -25,11 +25,54 @@ pub fn limit(most: Option<u32>) {
     MOST.store(most.unwrap_or(0), Relaxed);
 }
 
+/// Whether the menus go on at [`MENUS`] frames a second at the least (`menus_60`), and whether one is open.
+static MENUS_FAST: AtomicBool = AtomicBool::new(false);
+static MENU: AtomicBool = AtomicBool::new(false);
+const MENUS: u32 = 60;
+
+pub(crate) fn set_menus_fast(on: bool) {
+    MENUS_FAST.store(on, Relaxed);
+}
+
+fn in_a_menu(limit: u32, menu: bool) -> u32 {
+    if menu { limit.max(MENUS) } else { limit }
+}
+
+/// Once a frame, on the thread that looks after the engine's settings: while the pause menu or the map is open, and the player wants that, the limit is
+/// no less than [`MENUS`]. The engine's time never goes on by less than one frame of the limit, so that step ([`step`], in seconds) has to follow, or its
+/// menus would run twice as fast. Only the two are touched, not the setting: that one the engine may write into its file.
+///
+/// # Safety
+/// `step` is the engine's number.
+pub(crate) unsafe fn menus(open: impl FnOnce() -> bool, step: *mut f32) {
+    let limit = MOST.load(Relaxed);
+    let was = MENU.load(Relaxed);
+    let now = MENUS_FAST.load(Relaxed) && limit > 0 && limit < MENUS && open();
+    if !was && !now {
+        return;
+    }
+    // SAFETY: by contract; an aligned number, which the engine only reads elsewhere.
+    unsafe {
+        let has = step.read_volatile();
+        let [own, fast] = [limit, MENUS].map(|n| 1.0 / n.max(1) as f32);
+        // (Another number is somebody else's.)
+        if ![own, fast].iter().any(|n| (has - n).abs() < 1e-4) {
+            MENU.store(false, Relaxed);
+            return;
+        }
+        let wanted = if now { fast } else { own };
+        if has != wanted {
+            step.write_volatile(wanted);
+        }
+    }
+    MENU.store(now, Relaxed);
+}
+
 pub(crate) fn most() -> Option<u32> {
     if super::idle::rests() {
         return Some(super::idle::RATE);
     }
-    let asked = Some(MOST.load(Relaxed)).filter(|&n| n > 0);
+    let asked = Some(MOST.load(Relaxed)).filter(|&n| n > 0).map(|n| in_a_menu(n, MENU.load(Relaxed)));
     match for_screen() {
         Some(few) => Some(asked.map_or(few, |n| n.min(few))),
         None => asked,
@@ -369,6 +412,31 @@ impl Rate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_goes_on_faster_and_the_engines_step_with_it() {
+        assert_eq!([(30, true), (30, false), (120, true)].map(|(n, menu)| in_a_menu(n, menu)), [60, 30, 120]);
+        let before = MOST.swap(30, Relaxed);
+        let mut step = 1.0 / 30.0;
+        // SAFETY: a number of our own.
+        let mut frame = |open: bool, step: &mut f32| unsafe { menus(|| open, step) };
+        frame(true, &mut step);
+        assert_eq!(step, 1.0 / 30.0, "off by itself");
+        set_menus_fast(true);
+        frame(true, &mut step);
+        assert_eq!((step, MENU.load(Relaxed)), (1.0 / 60.0, true));
+        // The engine takes over settings meanwhile.
+        step = 1.0 / 30.0;
+        frame(true, &mut step);
+        assert_eq!(step, 1.0 / 60.0);
+        frame(false, &mut step);
+        assert_eq!((step, MENU.load(Relaxed)), (1.0 / 30.0, false));
+        step = 0.5;
+        frame(true, &mut step);
+        assert_eq!((step, MENU.load(Relaxed)), (0.5, false), "that is not the number we know");
+        set_menus_fast(false);
+        MOST.store(before, Relaxed);
+    }
 
     #[test]
     fn the_rate_is_said_every_few_seconds_with_the_longest_frame() {

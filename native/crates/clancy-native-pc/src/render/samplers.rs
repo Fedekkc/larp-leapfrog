@@ -130,6 +130,9 @@ fn plain(w: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     let number = |i: usize| f32::from_bits(w[i]);
     let mixes = |f: u32| u32::from(f == 1 || f == 3);
     let several = w[1] >= 2 || w[2] >= 2;
+    // (Several samples of a single texel, and only one of them: that mixes nothing, where the PC's filter for several always does.)
+    let single = w[13] <= 1 && (w[1] == 2 || w[2] == 2);
+    let several = several && !single;
     // (There the instruction says that it compares, and the sampler only how. Here a sampler that compares is another one.)
     let makes = match w[5] {
         1 => 2,

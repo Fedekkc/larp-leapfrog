@@ -1442,6 +1442,8 @@
         "setting.pom_quality.label": "Relevo de superfícies (POM)",
         "setting.reflection_sparkles.about": "Com o DLSS, remove a maioria dos pontos brancos que piscam nos reflexos de pisos brilhantes. Custa um pouco de FPS e de memória de vídeo.",
         "setting.reflection_sparkles.label": "Reflexos mais calmos",
+        "setting.menus_60.about": "Com o limite de FPS abaixo de 60, o menu de pausa e o mapa rodam a até 60 FPS mesmo assim. De volta ao jogo, vale o seu limite.",
+        "setting.menus_60.label": "Menus a 60 FPS",
         "setting.full_reflections.about": "Reflexos mais finos na água, nos vidros e no chão molhado, em qualquer qualidade. Custa FPS. Desligado é o visual padrão do jogo.",
         "setting.full_reflections.label": "Reflexos com todo o detalhe",
         "setting.reflection_quality.about": "Qualidade dos reflexos. Com Ray Reconstruction, controla a fração de pixels com raios por quadro: baixo 25%, médio 50% (padrão), alto 75%, ultra 100%. Mais alto fica mais limpo; mais baixo dá mais FPS.",

@@ -47,6 +47,15 @@ impl Formats {
     }
 }
 
+/// A depth bias the engine gives in steps of its depth format, in steps of ours. One of 16 bits is 256 of a 32-bit depth between a half and one, where
+/// one step of those is 2^-24; nearer to zero ours are finer, and the bias is less than the engine's, never more. `CLANCY_D16_BIAS=0`: the engine's
+/// number as it is.
+pub fn depth_bias(format: DXGI_FORMAT, bias: i32) -> i32 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = || *ON.get_or_init(|| !std::env::var("CLANCY_D16_BIAS").is_ok_and(|v| matches!(v.trim(), "0" | "off")));
+    if format.0 == 118 && bias != 0 && on() { bias.saturating_mul(256) } else { bias }
+}
+
 /// The format of anything else (depth, a texture that is only read, a vertex value) for the engine's `format`.
 pub fn plain(format: DXGI_FORMAT) -> DXGI_FORMAT {
     match format.0 {
@@ -70,6 +79,8 @@ mod tests {
         for f in [DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R8_UINT] {
             assert_eq!((refusing.target(f), plain(f)), (f, f));
         }
+        assert_eq!([-4, 0, 3, i32::MIN].map(|b| depth_bias(DXGI_FORMAT(118), b)), [-1024, 0, 768, i32::MIN]);
+        assert_eq!([40, 55, 20].map(|f| depth_bias(DXGI_FORMAT(f), -4)), [-4; 3]);
         assert_eq!([118, 119, 120].map(|f| plain(DXGI_FORMAT(f)).0), [20, 21, 22]);
         assert_eq!(refusing.target(DXGI_FORMAT(118)), DXGI_FORMAT_D32_FLOAT_S8X24_UINT);
     }

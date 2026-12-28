@@ -1466,6 +1466,8 @@
         "setting.pom_quality.label": "Parallax occlusion quality",
         "setting.reflection_sparkles.about": "With DLSS, takes away most of the white dots that flash in reflections on shiny floors. Costs a little frame rate and video memory.",
         "setting.reflection_sparkles.label": "Calmer reflections",
+        "setting.menus_60.about": "With a frame-rate cap under 60, the pause menu and the map run at up to 60 FPS all the same. Back in the game, your cap counts again.",
+        "setting.menus_60.label": "Menus at 60 FPS",
         "setting.full_reflections.about": "Finer reflections on water, glass and wet ground at every quality. Costs FPS. Off is the title's own look.",
         "setting.full_reflections.label": "Reflections in full detail",
         "setting.reflection_quality.about": "Quality of reflections. With Ray Reconstruction on, the share of pixels that trace a reflection ray each frame: low a quarter, medium half (default), high three quarters, ultra all. Higher is cleaner, lower is faster.",

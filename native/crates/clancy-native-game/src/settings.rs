@@ -104,6 +104,8 @@ pub enum Target {
     Fsr4Model,
     /// A filter of the finished picture.
     Filter(Filter),
+    /// The pause menu and the map at 60 frames a second under a lower limit: 0 off, 1 on.
+    FastMenus,
     /// Fewer points that flash in reflections: 0 off, 1 on.
     ReflectionSparkles,
     /// Reflections for every pixel: 0 off, 1 on.
@@ -223,7 +225,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
             Target::Fsr4Model => Some("AMD's own pick"),
-            Target::FullReflections | Target::ReflectionSparkles => Some("off"),
+            Target::FullReflections | Target::ReflectionSparkles | Target::FastMenus => Some("off"),
             Target::Filter(of) => Some(of.usual()),
             Target::DlssPreset => Some("m, k at native"),
             Target::RrPreset => Some("auto"),
@@ -282,6 +284,7 @@ impl Target {
             | Target::Fsr4Int8
             | Target::Fsr4Model
             | Target::FullReflections
+            | Target::FastMenus
             | Target::ReflectionSparkles
             | Target::Filter(_)
             | Target::NeuralRendering
@@ -835,6 +838,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("116", 116.0), c("120", 120.0), c("138", 138.0), c("144", 144.0), c("158", 158.0), c("165", 165.0), c("224", 224.0), c("240", 240.0), c("unlimited", 1000.0)],
         when: When::Now,
         env: Some("CLANCY_FRAME_RATE"),
+    },
+    Setting {
+        key: "menus_60",
+        page: Page::Picture,
+        label: "Menus at 60 FPS",
+        about: "With a frame-rate cap under 60, the pause menu and the map run at up to 60 FPS all the same. Back in the game, your cap counts again.",
+        target: Target::FastMenus,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("CLANCY_MENUS_60"),
     },
     Setting {
         key: "upscaler",

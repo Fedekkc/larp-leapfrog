@@ -508,6 +508,11 @@ fn sums_exposure(program: Option<u64>) -> bool {
     program == Some(EXPOSURE_SUMS)
 }
 
+/// How long a copy of `size` bytes of constants is that a program reads up to byte `end` (0: it needs none).
+fn padded(size: u32, end: u32) -> u32 {
+    if size != 0 && end > size && end <= 0x1_0000 { end.next_multiple_of(256) } else { 0 }
+}
+
 /// Where a table's entry leads.
 #[derive(Clone, Copy, Debug)]
 struct Cell {
@@ -519,11 +524,13 @@ struct Cell {
     short: u32,
     /// The card's address of its bytes (0: no bytes).
     va: u64,
+    /// How many bytes of constants, if the record is a draw's own and has some (else 0).
+    size: u32,
     /// Whether `slot`, `short` and `va` are found out.
     known: bool,
 }
 
-const EMPTY: Cell = Cell { record: 0, slot: NULL, short: 0, va: 0, known: true };
+const EMPTY: Cell = Cell { record: 0, slot: NULL, short: 0, va: 0, size: 0, known: true };
 
 /// Which table words a cached entry of a table holds: the plan and stage whose special entries it was built for, the
 /// title's slot and whether raw views carry their shift. (Of a table without such entries plan, stage and slot are 0.)
@@ -663,6 +670,8 @@ pub(crate) struct Recorder {
     frame: u64,
     /// Constants copied for this list, by the title's address and size: their places in the tables' buffer.
     beside: Map<(u64, u32), (u64, u64)>,
+    /// Copies with noughts behind them ([`Self::longer`]): of what, and how long they are.
+    longer: Map<(u64, u32, u32), u64>,
     /// Queries that have begun in this list.
     asking: Vec<Asking>,
     /// Our piece of the tables' buffer and our block of the ring, and what is used of them.
@@ -738,6 +747,7 @@ impl Recorder {
             went: 0,
             frame: 0,
             beside: Map::default(),
+            longer: Map::default(),
             asking: Vec::new(),
             piece: (0, PIECE),
             ring: (0, BLOCK),
@@ -864,6 +874,7 @@ impl Recorder {
         self.state = 0;
         self.targets_of = None;
         self.beside.clear();
+        self.longer.clear();
         // What is left of a piece or a block goes with its frame: some frames on it is another recorder's. (Each of the engine's: a copy shows what a
         // view was then.)
         let frame = r.ends.all();
@@ -1041,8 +1052,9 @@ impl Recorder {
     pub(crate) fn texture_barrier(&mut self, layouts: [u32; 2], object: usize, sub: [u32; 6]) {
         const WRITTEN: u32 = 3;
         let [before, after] = layouts;
-        // What a copy or shaders wrote, without a change of our layout to wait for it.
-        if matches!(before, WRITTEN | 8 | 10) {
+        // What a copy or shaders wrote, without a change of our layout to wait for it. (And a copy over what is still being read: both are the same
+        // layout of ours.)
+        if matches!(before, WRITTEN | 8 | 10) || matches!(after, 8 | 10) {
             self.tracker.memory();
         }
         if let Some(tex) = self.r.texture(object, after == WRITTEN) {
@@ -1907,7 +1919,7 @@ impl Recorder {
             // SAFETY: a variable of the engine's.
             let record = unsafe { get::<u64>(self.r.engine.views) } + 32 * u64::from(place);
             let slot = self.r.views.of(place);
-            return Cell { record, slot, short: 0, va: self.r.views.va(slot), known: true };
+            return Cell { record, slot, short: 0, va: self.r.views.va(slot), size: 0, known: true };
         }
         let Some(&c) = t.cells.get(entry as usize) else { return EMPTY };
         if c.known {
@@ -1926,7 +1938,7 @@ impl Recorder {
         let r = self.shared();
         if let Some(place) = self.persistent(record) {
             let slot = r.views.of(place);
-            return Cell { record, slot, short: 0, va: 0, known: true };
+            return Cell { record, slot, short: 0, va: 0, size: 0, known: true };
         }
         // Made for this draw. Constants stand whole in their record.
         // SAFETY: the caller's: 32 bytes the engine wrote.
@@ -1951,6 +1963,7 @@ impl Recorder {
         match bytes {
             Some((address, len)) => {
                 let address = r.space.title_address(address);
+                let size = if constants.is_some() { len as u32 } else { 0 };
                 let (short, va) = match r.space.known_bytes(address, len) {
                     Some((va, short)) => (if short != 0 { short_word(short) } else { 0 }, va),
                     None => {
@@ -1962,13 +1975,13 @@ impl Recorder {
                 if short == 0 && constants.is_some() {
                     // SAFETY: bytes the card would read.
                     if let Some((va, short)) = unsafe { self.copy_constants(address, len as u32) } {
-                        return Cell { record, slot: NONE, short: short_word(short), va, known: true };
+                        return Cell { record, slot: NONE, short: short_word(short), va, size, known: true };
                     }
                     r.why_of("constants of a draw the programs cannot name", || format!("{len} bytes at {address:#x}"));
                 }
-                Cell { record, slot: NONE, short, va, known: true }
+                Cell { record, slot: NONE, short, va, size, known: true }
             }
-            None => Cell { record, slot: NONE, short: 0, va: 0, known: true },
+            None => Cell { record, slot: NONE, short: 0, va: 0, size: 0, known: true },
         }
     }
 
@@ -2124,6 +2137,61 @@ impl Recorder {
         }
     }
 
+    /// How many bytes of constants an entry shows, after [`Self::bytes_of`] looked it up (`u32::MAX`: none, or nobody knows).
+    #[inline]
+    fn constants_of(&self, n: usize, i: usize, entry: u32) -> u32 {
+        let t = &self.tables[n][i];
+        let slot = if t.run != NONE {
+            let place = t.run + entry;
+            if place >= TITLE { NONE } else { self.r.views.of(place) }
+        } else {
+            match t.cells.get(entry as usize) {
+                Some(c) if c.size != 0 => return c.size,
+                Some(c) if c.known => c.slot,
+                _ => NONE,
+            }
+        };
+        match if slot < TITLE { self.r.views.constants_in(slot) } else { 0 } {
+            0 => u32::MAX,
+            size => size,
+        }
+    }
+
+    /// The card's address of a copy of an entry's constants with noughts behind them up to byte `end`, made once a list, for a program that reads so
+    /// far: the console gives noughts there, and a root view of a PC's card whatever lies there. 0: only the card has them. `CLANCY_CBV_PAD=0`: they
+    /// are read as they lie.
+    #[cold]
+    unsafe fn longer(&mut self, n: usize, i: usize, entry: u32, end: u32) -> u64 {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| !std::env::var("CLANCY_CBV_PAD").is_ok_and(|v| matches!(v.trim(), "0" | "off"))) {
+            return 0;
+        }
+        // SAFETY: the caller's: a record the engine wrote, and bytes the card would read.
+        unsafe {
+            let record = self.cell(n, i, entry).record;
+            let Some((address, size)) = (record != 0).then(|| Views::constants_at(record)).flatten() else { return 0 };
+            let (address, all) = (self.r.space.title_address(address), padded(size, end));
+            if all == 0 {
+                return 0;
+            }
+            if let Some(&va) = self.longer.get(&(address, size, all)) {
+                return va;
+            }
+            let (at, to) = self.room(u64::from(all), 256);
+            let to = to.cast::<u8>();
+            if !self.r.space.read(address, to.cast(), u64::from(size)) {
+                return 0;
+            }
+            to.add(size as usize).write_bytes(0, (all - size) as usize);
+            self.tally.beside += 1;
+            self.tally.beside_bytes += u64::from(all);
+            self.r.why_of("constants that are read past their end", || format!("{size} bytes at {address:#x}, read up to {end}"));
+            let va = self.r.views.tables.va + at;
+            self.longer.insert((address, size, all), va);
+            va
+        }
+    }
+
     /// A copy of constants of the title's on a multiple of 256 bytes: its address on the card, and the short one. It serves until their memory
     /// is written again ([`Kept`]); where nobody sees that it is one of this list's, in the tables' buffer. `None`: they have no memory.
     unsafe fn copy_constants(&mut self, address: u64, size: u32) -> Option<(u64, u64)> {
@@ -2231,7 +2299,7 @@ impl Recorder {
                         Some(c) if c.record != 0 && c.record.wrapping_sub(first) / 32 < u64::from(TITLE) => {
                             let place = (c.record.wrapping_sub(first) / 32) as u32;
                             let slot = r.views.of(place);
-                            let c = Cell { record: c.record, slot, short: 0, va: 0, known: true };
+                            let c = Cell { record: c.record, slot, short: 0, va: 0, size: 0, known: true };
                             self.tables[n][i].cells[e as usize] = c;
                             c
                         }
@@ -2335,6 +2403,7 @@ impl Recorder {
             for v in &stage.cbvs {
                 let va = match roots.table_at(v.slot) {
                     Some(i) => match self.bytes_of(n, i, v.entry) {
+                        _ if v.end != 0 && v.end > self.constants_of(n, i, v.entry) && let longer @ 1.. = self.longer(n, i, v.entry, v.end) => longer,
                         va if va % 256 == 0 => va,
                         _ => self.beside(n, i, v.entry).map_or(0, |(va, _)| va),
                     },

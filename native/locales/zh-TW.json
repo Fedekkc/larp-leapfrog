@@ -1445,6 +1445,8 @@
         "setting.pom_quality.label": "視差遮蔽品質",
         "setting.reflection_sparkles.about": "使用 DLSS 時，去除光亮地面反射中閃爍的大部分白點。會佔用少量影格率和顯示記憶體。",
         "setting.reflection_sparkles.label": "更平穩的反射",
+        "setting.menus_60.about": "當幀率上限低於 60 時，暫停選單和地圖仍可達到 60 FPS。返回遊戲後恢復您的上限。",
+        "setting.menus_60.label": "選單 60 FPS",
         "setting.full_reflections.about": "在任何品質下，水面、玻璃和濕地面的反射都更精細。會降低 FPS。關閉即為遊戲原本的畫面。",
         "setting.full_reflections.label": "全細節反射",
         "setting.reflection_quality.about": "反射品質。開啟光線重建時，每幀追蹤反射光線的像素比例：低 四分之一，中 一半（預設），高 四分之三，極高 全部。越高越乾淨，越低越快。",

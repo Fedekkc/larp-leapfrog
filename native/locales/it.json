@@ -1449,6 +1449,8 @@
         "setting.pom_quality.label": "Qualità del parallax occlusion",
         "setting.reflection_sparkles.about": "Con il DLSS, toglie la maggior parte dei puntini bianchi che lampeggiano nei riflessi sui pavimenti lucidi. Costa un po' di fotogrammi e di memoria video.",
         "setting.reflection_sparkles.label": "Riflessi più calmi",
+        "setting.menus_60.about": "Con un limite di FPS inferiore a 60, il menu di pausa e la mappa girano comunque fino a 60 FPS. Tornando al gioco vale di nuovo il tuo limite.",
+        "setting.menus_60.label": "Menu a 60 FPS",
         "setting.full_reflections.about": "Riflessi più fini su acqua, vetri e terreno bagnato, con qualsiasi qualità. Costa FPS. Disattivato è l'aspetto originale del gioco.",
         "setting.full_reflections.label": "Riflessi in pieno dettaglio",
         "setting.reflection_quality.about": "Qualità dei riflessi. Con Ray Reconstruction, la quota di pixel che traccia un raggio di riflesso a ogni fotogramma: basso un quarto, medio metà (predefinito), alto tre quarti, ultra tutti. Più alto è più pulito, più basso è più veloce.",

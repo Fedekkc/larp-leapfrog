@@ -1442,6 +1442,8 @@
         "setting.pom_quality.label": "Kvalita mapování paralaxy (POM)",
         "setting.reflection_sparkles.about": "S DLSS odstraní většinu bílých bodů, které blikají v odrazech na lesklých podlahách. Stojí trochu FPS a videopaměti.",
         "setting.reflection_sparkles.label": "Klidnější odrazy",
+        "setting.menus_60.about": "S limitem FPS pod 60 běží nabídka pauzy a mapa i tak až na 60 FPS. Po návratu do hry opět platí váš limit.",
+        "setting.menus_60.label": "Nabídky při 60 FPS",
         "setting.full_reflections.about": "Jemnější odrazy na vodě, skle a mokré zemi při každé kvalitě. Stojí FPS. Vypnuto je původní vzhled hry.",
         "setting.full_reflections.label": "Odrazy v plných detailech",
         "setting.reflection_quality.about": "Kvalita odrazů.",

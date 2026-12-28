@@ -1444,6 +1444,8 @@
         "setting.pom_quality.label": "Calidad de oclusión por paralaje",
         "setting.reflection_sparkles.about": "Con DLSS, quita la mayoría de los puntos blancos que parpadean en los reflejos de los suelos brillantes. Cuesta algo de fotogramas y de memoria de vídeo.",
         "setting.reflection_sparkles.label": "Reflejos más estables",
+        "setting.menus_60.about": "Con un límite de FPS inferior a 60, el menú de pausa y el mapa funcionan igualmente a hasta 60 FPS. Al volver al juego se aplica tu límite.",
+        "setting.menus_60.label": "Menús a 60 FPS",
         "setting.full_reflections.about": "Reflejos más finos en el agua, los cristales y el suelo mojado, con cualquier calidad. Cuesta FPS. Desactivado es el aspecto propio del juego.",
         "setting.full_reflections.label": "Reflejos con todo el detalle",
         "setting.reflection_quality.about": "Calidad de los reflejos. Con Ray Reconstruction, la parte de píxeles que traza un rayo de reflejo en cada fotograma: bajo un cuarto, medio la mitad (predeterminado), alto tres cuartos, ultra todos. Más alto es más limpio, más bajo es más rápido.",

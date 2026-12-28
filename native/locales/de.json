@@ -1446,6 +1446,8 @@
         "setting.pom_quality.label": "POM-Qualität",
         "setting.reflection_sparkles.about": "Entfernt mit DLSS die meisten weißen Punkte, die in Spiegelungen auf glänzenden Böden aufblitzen. Kostet etwas Bildrate und Grafikspeicher.",
         "setting.reflection_sparkles.label": "Ruhigere Spiegelungen",
+        "setting.menus_60.about": "Bei einem FPS-Limit unter 60 laufen Pausenmenü und Karte trotzdem mit bis zu 60 FPS. Zurück im Spiel gilt wieder dein Limit.",
+        "setting.menus_60.label": "Menüs mit 60 FPS",
         "setting.full_reflections.about": "Feinere Reflexionen auf Wasser, Glas und nassem Boden, bei jeder Qualität. Kostet FPS. Aus entspricht dem Original des Spiels.",
         "setting.full_reflections.label": "Reflexionen in vollem Detail",
         "setting.reflection_quality.about": "Qualität von Reflexionen. Mit Ray Reconstruction der Anteil der Pixel, die pro Bild einen Reflexionsstrahl verfolgen: niedrig ein Viertel, mittel die Hälfte (Standard), hoch drei Viertel, ultra alle. Höher ist sauberer, niedriger schneller.",

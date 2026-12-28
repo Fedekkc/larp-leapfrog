@@ -89,7 +89,7 @@ fn the_engine_s_calls_go_on_with_our_device_list_and_textures() {
         turn(list, &color, Is::Home, Is::Read);
         turn(list, &out, Is::Home, Is::Written);
         // SAFETY: a description as the engine's, an open list.
-        unsafe { context.record(list, (&raw const picture).cast(), [Some(&color), None, None, None, None, None, Some(&out)], 0.5) }.unwrap();
+        unsafe { context.record(list, (&raw const picture).cast(), [Some(&color), None, None, None, None, None, Some(&out)], 0.5, false) }.unwrap();
         turn(list, &color, Is::Read, Is::Home);
         turn(list, &out, Is::Written, Is::Home);
     });
@@ -189,7 +189,7 @@ fn the_library_makes_a_picture_larger() {
             turn(list, &out, Is::Home, Is::Written);
             reads.iter().for_each(|t| turn(list, t, Is::Home, Is::Read));
             // SAFETY: a description as the engine's, an open list; the textures live until it has run.
-            unsafe { context.record(list, (&raw const picture).cast(), textures, 0.0) }.unwrap();
+            unsafe { context.record(list, (&raw const picture).cast(), textures, 0.0, false) }.unwrap();
             reads.iter().for_each(|t| turn(list, t, Is::Read, Is::Home));
             turn(list, &out, Is::Written, Is::Home);
         });
