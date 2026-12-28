@@ -707,3 +707,14 @@ switches are those of today).
 - From Mandy 2.2.3 by OreoFR and others (GPL-3.0-or-later; `b2ce0e121`, `c239d39dd`, `1c050185b`, `b00a3817b`, `713d50a76`, `b679c72ea`, `58571e1b1`,
   `171cb6d1d`, `abec40b98`, `2707e2588`, and the size of `space.rs`'s heaps, `27f063eba`), which has parts of them from vodka-continued 1.1.3, from
   recompdev/tequila 0.8.0 (Ememas07, albiiced) and `ray_scene.rs` from COROQ 1.5.1, all GPL-3.0-or-later.
+
+`pack/crates/clancy-native-pack/src/lib.rs` (`EXACT`) and `pack/crates/clancy-native-shader/src/emit/mod.rs` (`with_exact_floats`):
+- From victory-bogdy 3.3.0 (GPL-3.0-or-later; #711).
+
+`pack/shaders/replace/shadow_atlas_byte.hlsli`, the seven programs that include it and `crates/clancy-native-pc/src/render/renewed/lamps.rs`,
+`crates/clancy-native-pc/src/render/runaway.rs`, `pipelines.rs` (`plain_raster`), `recorder.rs` (`MOST_WORDS`), `space.rs` (`only_copied`),
+`rr/energy.rs` and `shaders/rr_energy.hlsl` (samples without end), and the numbers of joined programs in `pack/crates/clancy-native-pack`:
+- From Mandy by OreoFR and others (GPL-3.0-or-later; `23575cb98`, `7398b545b`, `742a4ea76`, `4090bfd21`, `dbd2f9065`, `878361788`, `bcdc0a5af`).
+
+`crates/clancy-native-pc/src/render/rays/room.rs`:
+- From recompdev/tequila by Ememas07 (GPL-3.0-or-later; `ff6eb5b0`, `f98d88b1`).
