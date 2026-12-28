@@ -3429,15 +3429,18 @@ impl App {
             // Past its listing: the count (while it lists, its total grows).
             Some(pr) if pr.counted() => {
                 let sep = self.lang.thousands();
-                let mut words = fmt(self.t(if p.native { "eng_progress" } else { "prep_progress" }), &[&paths::thousands(pr.made, sep), &paths::thousands(pr.total, sep)]);
+                let (made, total) = (paths::thousands(pr.made, sep), paths::thousands(pr.total, sep));
+                // Two steps: which one it is in place of what is made, or the time left has no room.
+                // (With the shaders not prepared by themselves there is no second.)
+                let mut words = if p.second || p.native && self.s.on("prepare_auto") {
+                    format!("{} \u{b7} {made} / {total}", fmt(self.t("eng_step"), &[if p.second { "2" } else { "1" }]))
+                } else {
+                    fmt(self.t(if p.native { "eng_progress" } else { "prep_progress" }), &[&made, &total])
+                };
                 if pr.counting()
                     && let Some(left) = p.rate.left(pr.total)
                 {
                     words = format!("{words} {}", fmt(self.t("prep_eta"), &[&preload::minutes(left).to_string()]));
-                }
-                // (With the shaders not prepared by themselves there is no second.)
-                if p.second || p.native && self.s.on("prepare_auto") {
-                    words = format!("{} · {words}", fmt(self.t("eng_step"), &[if p.second { "2" } else { "1" }]));
                 }
                 (words, Some((pr.made as f32 / pr.total as f32).clamp(0.0, 1.0)))
             }
@@ -6848,6 +6851,17 @@ mod tests {
             p.rate.note(std::time::Duration::from_secs(20), 1000);
         }
         assert_eq!(words(&app), ("Preparing shaders: 1,000 / 5,000 (≈ 2 min)".to_owned(), Some(0.2)));
+        // The native engine's two steps: which one, the count and the time left.
+        app.s.set("prepare_auto", "on");
+        for (second, step) in [(false, "1"), (true, "2")] {
+            if let Some(p) = &mut app.preparing {
+                (p.native, p.second) = (!second, second);
+            }
+            assert_eq!(words(&app).0, format!("Step {step} of 2 \u{b7} 1,000 / 5,000 (≈ 2 min)"));
+        }
+        if let Some(p) = &mut app.preparing {
+            (p.native, p.second) = (false, false);
+        }
         // Rewritten with the same time: not read again.
         put("made\t4000\ntotal\t5000\nphase\tcompiling\ndone\t0\n", 2);
         app.poll_prepare(&ctx);
