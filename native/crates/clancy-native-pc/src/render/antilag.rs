@@ -111,9 +111,9 @@ static TOLD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// The interface, or why there is none; looked for when it is first wanted.
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 
-/// On by itself; 2: beside FSR's frame generation too.
+/// Off unless it is asked for: what it holds back can cost a frame or two a second. 2: beside FSR's frame generation too.
 pub(crate) fn set(value: Option<f64>) {
-    WANTED.store(value != Some(0.0), Relaxed);
+    WANTED.store(value.is_some_and(|v| v != 0.0), Relaxed);
     BESIDE.store(value == Some(2.0), Relaxed);
 }
 

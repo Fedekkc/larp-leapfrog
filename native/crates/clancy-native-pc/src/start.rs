@@ -245,7 +245,6 @@ fn set_up() -> Result<Option<usize>, String> {
         achievements::tell_of_steps();
         scripthook::install(title::BUILD, base);
         trainer::install(base);
-        player::photos::install(base);
         impulse::install();
         engine::finish(base, image.info());
     }
