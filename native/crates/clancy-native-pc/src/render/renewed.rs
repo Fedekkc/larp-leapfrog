@@ -8,18 +8,20 @@
 //! * the sorting of tiles for projected decals, translated: with waves of 32 a tile of two objects, one in its upper and one in its lower half,
 //!   was taken for one, and whole squares of 8 by 8 pixels lost their stains. Ours; its source is beside it in `shaders/programs`;
 //!
-//! and these, from `shaders/replace`:
-//! * the shadows of local lights, five programs: a tile's entry in the atlas and its flags reached half of the tile's pixels by luck; and
-//!   (ours) they count the rays a light asks for through the typed view the title made of that list, where they did so raw;
-//! * their two filters: the sum of nine values, where their mean was meant, does not fit the atlas's byte;
-//! * the masks of materials: the surface's specular colour by the game's own curve.
+//! * the masks of materials, from `shaders/replace`: the surface's specular colour by the game's own curve.
+//!
+//! The shadows of local lights ([`LAMPS`]), all seven programs of their atlas together: what the lighting reads there is the visibility itself, not its
+//! root with the class beside it, which drew the edges of the tiles (`shadow_atlas_byte.hlsli`; origin: NOTICE.md). Their sources are the pack's, which
+//! has them as they were: so `CLANCY_NATIVE_LAMP_SHADOWS=0` has the pack's own run.
 //!
 //! And one that a single kind of PC runs ([`ROUNDS_ON_RADV`]): the program that works out animation graphs in rounds. On AMD cards under
 //! vkd3d-proton RADV can read old values between two rounds, which deforms faces; ours keeps the first 4096 words in group memory. Nobody
 //! has seen the fault on another PC, and the pack's stays there. Its source is beside it in `shaders/programs`.
 //!
 //! They are made with `dxc -T cs_6_6 -E main -HV 2021 -O3 -Qstrip_reflect -Qstrip_debug -DCLANCY_VIEW_HEAP_SIZE=1000000u -I shaders/replace`
-//! from `shaders/replace/<hash>.compute.hlsl`, those with `.tabled` with `-DCLANCY_PACK_TABLES` too, as `crates/clancy-native-pack/build.rs` makes them.
+//! from `shaders/replace/<hash>.compute.hlsl`, those with `.tabled` with `-DCLANCY_PACK_TABLES` too, those of [`LAMPS`] with
+//! `-DCLANCY_NATIVE_PLAIN_LAMPS`, and `.no-rays` with `#include "no_rays.hlsli"` before all else, as `crates/clancy-native-pack/build.rs` makes them.
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use super::desc::Stage;
@@ -27,20 +29,49 @@ use super::desc::Stage;
 const AMD: u32 = 0x1002;
 
 /// Compute programs by hash, each in the forms a pack may have it in.
-static RENEWED: [(u64, &[&[u8]]); 9] = [
-    (0x002e_93a6_cc2a_a355, &[include_bytes!("../../shaders/programs/002e93a6cc2aa355.dxil")]),
-    (0x07c9_3bfb_77fe_cebb, &[include_bytes!("../../shaders/programs/07c93bfb77fecebb.dxil")]),
-    (0x0e64_f14f_ae06_0d04, &[include_bytes!("../../shaders/programs/0e64f14fae060d04.dxil")]),
+static RENEWED: [(u64, &[&[u8]]); 2] = [
     (0x0e90_505e_ff27_4aa4, &[include_bytes!("../../shaders/programs/0e90505eff274aa4.dxil")]),
-    (0x96cc_b14e_f981_fd85, &[include_bytes!("../../shaders/programs/96ccb14ef981fd85.dxil")]),
-    (0xdbdb_f362_9872_7135, &[include_bytes!("../../shaders/programs/dbdbf36298727135.dxil")]),
-    (0xb1eb_5db3_61c1_0621, &[include_bytes!("../../shaders/programs/b1eb5db361c10621.tabled.dxil"), include_bytes!("../../shaders/programs/b1eb5db361c10621.dxil")]),
-    (0xc078_2359_1d4c_66c0, &[include_bytes!("../../shaders/programs/c07823591d4c66c0.tabled.dxil"), include_bytes!("../../shaders/programs/c07823591d4c66c0.dxil")]),
     (0xf0c9_1b4d_2578_f5bf, &[include_bytes!("../../shaders/programs/f0c91b4d2578f5bf.tabled.dxil"), include_bytes!("../../shaders/programs/f0c91b4d2578f5bf.dxil")]),
 ];
 
 /// For AMD cards under Wine alone. (Of the size of a wave it asks nothing: it goes by the group's own numbers, and has no operation on waves.)
 static ROUNDS_ON_RADV: (u64, &[&[u8]]) = (0x0aa7_9340_9479_4dbf, &[include_bytes!("../../shaders/programs/0aa7934094794dbf.dxil")]);
+
+macro_rules! lamps {
+    ($($hash:literal $name:literal: $one:literal, $other:literal);* $(;)?) => {
+        [$(($hash, &[
+            include_bytes!(concat!("../../shaders/programs/", $name, $one, ".dxil")),
+            include_bytes!(concat!("../../shaders/programs/", $name, $other, ".dxil")),
+        ])),*]
+    };
+}
+
+/// The programs of the lamps' shadow atlas. One of the pack's among these would write what the others do not read: all or none.
+static LAMPS: [(u64, &[&[u8]]); 7] = lamps! {
+    0x96cc_b14e_f981_fd85 "96ccb14ef981fd85": "", ".no-rays";
+    0x0e64_f14f_ae06_0d04 "0e64f14fae060d04": "", ".no-rays";
+    0x002e_93a6_cc2a_a355 "002e93a6cc2aa355": "", ".no-rays";
+    0xdbdb_f362_9872_7135 "dbdbf36298727135": "", ".no-rays";
+    0x07c9_3bfb_77fe_cebb "07c93bfb77fecebb": "", ".no-rays";
+    0xb1eb_5db3_61c1_0621 "b1eb5db361c10621": ".tabled", "";
+    0xc078_2359_1d4c_66c0 "c07823591d4c66c0": ".tabled", "";
+};
+
+/// `CLANCY_NATIVE_LAMP_SHADOWS=0`: the pack's own programs of the lamps' shadows run.
+fn plain_lamps() -> bool {
+    static IS: OnceLock<bool> = OnceLock::new();
+    *IS.get_or_init(|| {
+        let is = !is_off(std::env::var("CLANCY_NATIVE_LAMP_SHADOWS").ok().as_deref());
+        if !is {
+            tracing::info!("PC renderer: the lamps' shadows are the pack's own (CLANCY_NATIVE_LAMP_SHADOWS=0)");
+        }
+        is
+    })
+}
+
+fn is_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
 
 /// The renderer's card is AMD's, and this is Wine.
 static RADV: AtomicBool = AtomicBool::new(false);
@@ -94,18 +125,38 @@ fn declared(code: &[u8]) -> Option<Vec<[u32; 4]>> {
 
 /// The newer code for program `hash`, of which a pack has `code`.
 pub(super) fn of(hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
-    on(RADV.load(Relaxed), hash, stage, code)
+    on(all(RADV.load(Relaxed), plain_lamps()), hash, stage, code)
 }
 
-fn on(radv: bool, hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
+/// Another name when other programs of ours run in the place of the pack's: what was compiled of those before is of no use, and the pack's file says
+/// nothing of it.
+pub(super) fn named() -> super::compiled::Name {
+    named_by(all(RADV.load(Relaxed), plain_lamps()))
+}
+
+type Program = (u64, &'static [&'static [u8]]);
+
+/// Those that run in the place of the pack's.
+fn all(radv: bool, lamps: bool) -> impl Iterator<Item = &'static Program> {
+    RENEWED.iter().chain(radv.then_some(&ROUNDS_ON_RADV)).chain(lamps.then_some(&LAMPS).into_iter().flatten())
+}
+
+fn named_by<'a>(programs: impl Iterator<Item = &'a (u64, &'a [&'a [u8]])>) -> super::compiled::Name {
+    use super::compiled::{NAMELESS, name};
+    programs.fold(NAMELESS, |of, (hash, forms)| forms.iter().fold(name(of, &hash.to_le_bytes()), |of, form| name(of, blake3::hash(form).as_bytes())))
+}
+
+fn on(mut all: impl Iterator<Item = &'static Program>, hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
     if stage != Stage::Compute {
         return None;
     }
-    let forms = RENEWED.iter().chain(radv.then_some(&ROUNDS_ON_RADV)).find(|r| r.0 == hash)?.1;
+    let forms = all.find(|r| r.0 == hash)?.1;
     let there = declared(code)?;
     forms.iter().copied().find(|new| declared(new).as_ref() == Some(&there) && (traces(code) || !traces(new)))
 }
 
+#[cfg(test)]
+mod lamps;
 #[cfg(test)]
 mod leaves;
 #[cfg(test)]
@@ -123,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_newer_program_takes_the_place_of_one_that_binds_the_same() {
-        for (hash, forms) in RENEWED {
+        for &(hash, forms) in all(false, true) {
             for (n, form) in forms.iter().enumerate() {
                 assert!(form.starts_with(b"DXBC") && u32::from_le_bytes(form[24..28].try_into().unwrap()) as usize == form.len(), "{hash:016x}");
                 assert!(!declared(form).unwrap().is_empty());
@@ -137,13 +188,14 @@ mod tests {
     /// The shadows of local lights trace. In a pack for a card without rays that program does not, and stays, though it may bind the same.
     #[test]
     fn a_program_that_traces_takes_no_place_of_one_that_does_not() {
-        let tracing: Vec<_> = RENEWED.iter().filter(|(_, forms)| traces(forms[0])).collect();
+        let tracing: Vec<_> = LAMPS.iter().filter(|(_, forms)| traces(forms[0])).collect();
         assert_eq!(tracing.len(), 5);
         for (hash, forms) in tracing {
             let mut without = forms[0].to_vec();
             let wants = part(&without, b"SFI0").unwrap().as_ptr() as usize - without.as_ptr() as usize;
             without[wants + 2] &= !0x10;
             assert!(!traces(&without) && declared(&without) == declared(forms[0]));
+            // (With no ray it binds other things, which has the form for that kind of pack taken.)
             assert!(of(*hash, Stage::Compute, &without).is_none() && of(*hash, Stage::Compute, forms[0]).is_some(), "{hash:016x}");
         }
     }
@@ -153,15 +205,15 @@ mod tests {
         let (hash, forms) = ROUNDS_ON_RADV;
         for (vendor, wine, ours) in [(AMD, true, true), (AMD, false, false), (0x10de, true, false), (0x10de, false, false), (0x8086, true, false), (0, true, false)] {
             assert_eq!(is_radv(vendor, wine), ours, "{vendor:#x} {wine}");
-            let new = on(is_radv(vendor, wine), hash, Stage::Compute, forms[0]);
+            let new = on(all(is_radv(vendor, wine), true), hash, Stage::Compute, forms[0]);
             assert_eq!(new.map(<[u8]>::as_ptr), ours.then_some(forms[0].as_ptr()), "{vendor:#x} {wine}");
             // The others do not ask for the card.
-            assert!(RENEWED.iter().all(|(hash, forms)| on(is_radv(vendor, wine), *hash, Stage::Compute, forms[0]).is_some()));
+            assert!(RENEWED.iter().all(|(hash, forms)| on(all(is_radv(vendor, wine), true), *hash, Stage::Compute, forms[0]).is_some()));
         }
         // Nobody has said which card it is (and none of these tests does): the pack's.
         assert!(of(hash, Stage::Compute, forms[0]).is_none());
         // Not where the pack's binds anything else, and not in another stage.
-        assert!(on(true, hash, Stage::Compute, RENEWED[0].1[0]).is_none() && on(true, hash, Stage::Pixel, forms[0]).is_none());
+        assert!(on(all(true, true), hash, Stage::Compute, RENEWED[0].1[0]).is_none() && on(all(true, true), hash, Stage::Pixel, forms[0]).is_none());
     }
 
     /// What the converter's own binds in a pack for any card: the words, the constants of its table at a register, the tables' lists.
@@ -190,7 +242,7 @@ mod tests {
     #[ignore = "needs the pack of the game's programs"]
     fn every_one_has_its_place_in_the_real_pack() {
         let pack = super::super::pack::Pack::open(&super::super::pack::tests::real()).unwrap();
-        for (hash, forms) in RENEWED {
+        for &(hash, forms) in all(false, true) {
             let program = pack.program(hash, Stage::Compute).unwrap();
             assert!(forms.iter().any(|f| **f == program.code[..]), "{hash:016x}");
         }

@@ -332,6 +332,7 @@ pub(super) fn to_do(device: &ID3D12Device, places: &Places) -> Option<Ready> {
         return None;
     }
     let program = std::env::current_exe().ok()?;
+    let head = [&head[..], &super::renewed::named().to_le_bytes()].concat();
     let ready = Ready::new(&folder, &program, &head, &depends(places));
     if ready.is() {
         return None;
