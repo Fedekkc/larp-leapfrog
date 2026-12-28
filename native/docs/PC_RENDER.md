@@ -148,6 +148,13 @@ six frames after the last one went (frames that count, see below). It is card me
   follows the copies too. What the processor writes all the time (the frames' data, tables of views, constants) lies in ordinary memory that the card
   reads over the bus. What it reads of a buffer it reads in the engine's own memory, where the copy came from; the log counts writes that came from
   elsewhere. `CLANCY_NATIVE_RENDER_GPU_UPLOAD=0` without `nvapi_cvv` does the same on any card.
+  The part of the frames' data that the processor reads too, 100 MiB, has its like in the card's own memory (`mirror.rs`;
+  `CLANCY_NATIVE_RENDER_FRAMES_ON_CARD=0`: not). The copy beside the card stays: what the engine says it is done with goes there and is marked, in lines of
+  64 bytes, and the marked bytes go along with the next lists or the count of the frame, before either. All of it goes, not only what is another now:
+  the card writes into the frames' heaps too, and lines left out because the processor had written the same before kept what the card had put there.
+  So have the pages that contexts fill while they record (constants, tables; `filled.rs`; `CLANCY_NATIVE_RENDER_PAGES_ON_CARD=0`: not), 27 MiB. Nobody
+  says of those what is done, but a context takes room in its page from the end downwards, and the card reads none of it before the segment is
+  submitted: what was taken since the last segment's end goes along with this one's lists.
 * **Crawling** (`crawl.rs`): on a few PCs the card reads what the processor wrote into its memory in place hundreds of times too slowly: half a frame a second,
   1.9 s of the card's time a frame, nearly all of it in programs that read buffers. By copies the same PC had 54 frames a second. Nothing the card, its
   driver or Windows says tells such a PC apart, and why it is so is not known. So where the frames looked at (`clock.rs`) take the card 180 ms or more, and it is not more than a tenth over its memory, a
@@ -1037,6 +1044,10 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `CLANCY_WHAT_LIMITS_FPS=1` | the panel that says what limits the frames (F2) is there from the start |
 | `CLANCY_NATIVE_RENDER_LEARN=0` | tells the driver every second that what it learnt about the programs is of no use any more, so that it compiles none again beside the game (`driver.rs`) |
 | `CLANCY_NATIVE_SCALE=<0.2 to 1>` | how much of the output's width and height the title draws itself under its own upscaler (`scale.rs`). Its own is two thirds: 1706x960 for 2560x1440. 1 draws every pixel |
+| `CLANCY_NATIVE_RENDER_FRAMES_ON_CARD=0` | by copies, the card reads the frames' data that the processor reads too over the bus, and not in its own memory (`mirror.rs`); the pages of the next line too |
+| `CLANCY_NATIVE_RENDER_PAGES_ON_CARD=0` | by copies, the card reads the pages that contexts fill while they record over the bus, and not in its own memory (`filled.rs`) |
+| `CLANCY_NATIVE_RENDER_SHORTCUTS=0` | a format's family is looked for in a list each time, and materials' constants are marked as taken 16 bytes at a time, not by a table and by whole words (`decode.rs`, `pool.rs`; the results are the same) |
+| `CLANCY_NATIVE_DLSS_MASK=0` | DLSS is not told where the picture of now counts for more (the engine's mask of what is seen through and of particles) |
 | `CLANCY_NATIVE_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`CLANCY_CVV=1`), or copies in their place |
 | `CLANCY_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
 | `CLANCY_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh; pictures of Streamline's frame generation wait for the refresh, where it says that they can |

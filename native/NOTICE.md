@@ -734,3 +734,9 @@ switches are those of today).
 `crates/clancy-native-pc/src/engine/job_share.rs`, and in `src/render` `mirror.rs`, `filled.rs` and their parts of `carry.rs`, `cached.rs`, `mapper.rs`, `space.rs`,
 `submit.rs` and `hooks.rs` (the frames' data on a card without Resizable BAR):
 - From Mandy by OreoFR and others (GPL-3.0-or-later; `c7dd21f3c`, `15a5bd8af`, `793839d1a`).
+
+`crates/clancy-native-pc/src/render/itself.rs`:
+- From TrustNo1/Darner v2026.12.27.01 (GPL-3.0-or-later; `b60b90be`, `a1c03f62`, `20999b80`, `a8860e49`, `234959e4`), by way of Mandy by OreoFR (`653f8ef05`).
+
+`crates/clancy-native-pc/src/render/pool.rs` (`take`) and `decode.rs` (`FAMILY`), and the engine's mask for DLSS in `dlss.rs`:
+- From recompdev/tequila (GPL-3.0-or-later; `d2ef39c6`, `b3739cd6`, `d3048c85`).

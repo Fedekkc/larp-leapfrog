@@ -90,6 +90,7 @@ pub(crate) mod libraries;
 pub(crate) mod limit;
 pub(crate) mod mapper;
 mod meanwhile;
+mod itself;
 mod met;
 mod mirror;
 mod filled;
@@ -319,4 +320,11 @@ pub(crate) fn landed(landing: Landing, bytes: usize, ok: bool) {
 /// Streamed memory goes back to its pool, and others get it: nothing of it may be seen any more.
 pub(crate) fn memory_goes(address: usize, bytes: usize) {
     hooks::streamed_out(address, bytes);
+}
+
+/// Whether formats' families come from a table and the materials' constants are marked by whole words (`CLANCY_NATIVE_RENDER_SHORTCUTS=0`: looked for in a
+/// list, and marked one by one). Both ways say the same.
+fn shortcuts() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::engine::stays_on("CLANCY_NATIVE_RENDER_SHORTCUTS"))
 }
