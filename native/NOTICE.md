@@ -727,3 +727,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/mods/truekeys.rs`, and in `crates/clancy-native-input` the pad's calls (`engine.rs`), `pad.rs` (`stand_in`) and `mouselook.rs` (`raw_mouse_for_a_mod`):
 - From recompdev/tequila (GPL-3.0-or-later; `e0df9136`, `ec8af2ab`).
+
+`crates/clancy-native-pc/src/render/views.rs` (`nothing`: views of nothing by their kind):
+- From Mandy by OreoFR (GPL-3.0-or-later; `042848940`), after vodka-continued 1.1.3 (`8ff2471`, GPL-3.0-or-later).

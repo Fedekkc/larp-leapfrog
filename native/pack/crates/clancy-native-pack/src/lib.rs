@@ -126,7 +126,8 @@ const REFUSED: [u64; 32] = [
 
 /// The same for AMD's: the program that chooses the rays of the indirect light. A driver of an RX 9070 (32.0.31041.1004) crashes on it, and without it
 /// that light is what its buffers held before: trees and grass are red and magenta.
-const REFUSED_BY_AMD: [u64; 1] = [0x39f0_e9ae_b156_a61c];
+/// And one of the particles', which the compiler of a newer one (32.0.32031.5009, RX 9070 XT) does not get through.
+const REFUSED_BY_AMD: [u64; 2] = [0x39f0_e9ae_b156_a61c, 0xc1ee_e35d_bc50_a9ef];
 
 fn refused_by(card: Card) -> &'static [u64] {
     match card {

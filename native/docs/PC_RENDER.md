@@ -244,7 +244,8 @@ A PC card takes constant buffers on multiples of 256 bytes, the console's on 16.
 (`hooks.rs::constants_memory`); the pool of materials' constants hands out blocks on 256 (`pool.rs`, and see Sizes); where the engine asks its allocators for room
 for constants of a frame, the number in its code that said 16 says 256 (`on256.rs`, 18 places); constants inside the files' memory are copied once and kept until their 64 KiB are written again (`kept.rs`, which tells by
 `Space::stamp`). Whatever is left is copied for the list that uses it and counted (`beside`). Copies of constants that the card itself writes would go
-stale; no such constants are copied since they lie on 256 from the start.
+stale; no such constants are copied since they lie on 256 from the start. A program that picks a slot of the heap by a number it computes has no table
+to look at: for those the slot of constants between two multiples of 256 shows them as bytes, with a stride of 1 (`views.rs::bytes_of_constants`).
 
 ### Sizes
 
@@ -436,7 +437,7 @@ gives its textures back and they come again into the card. 2 GiB of the PC's mem
 
 Without being asked the same happens while the game has more on the card than there is room for, once that has lasted three seconds: then as many of
 these textures go as it takes until 256 MiB are free, and they come back when there is room. Else Windows chooses what lies outside: on a player's card
-of 8 GB it took what the rays walk through, and a frame took 300 ms from then on. `CLANCY_CARD_RELIEF=0` turns that off.
+of 8 GB it took what the rays walk through, and a frame took 300 ms from then on. `CLANCY_CARD_RELIEF=0` turns that off. They come back as soon as 128 MiB more than they need are free, and what is surely over with (below) counts as free.
 
 F3 names what nobody shows any more and only stays while there is room "KEPT FOR LATER", beside the files' textures. It fills a card up to 1 GiB below what
 Windows gives (one of 24 GB up to 3.3 GiB below), and goes first when anything needs the room; so it does not count where F3 decides whether to write the card's memory in red.

@@ -1956,7 +1956,8 @@ impl Recorder {
         let words = unsafe { get::<Words>(record as usize) };
         let constants = super::records::constants_of(&words);
         let bytes = match constants {
-            Some((address, size)) => Some((address, u64::from(size))),
+            // (Constants of nothing have no bytes: the card's address of the title's nought is memory that is not there, and reading it loses the card.)
+            Some((address, size)) => (address != 0 && size != 0).then_some((address, u64::from(size))),
             None => match r.views.raw_view_of(&words) {
                 RawView::Buffer(v) => {
                     let raw = (v.form == super::decode::Form::Raw && !v.unordered)

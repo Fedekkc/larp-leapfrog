@@ -145,6 +145,8 @@ The F10 unit tests set `CLANCY_TEST_F10_CONTROLS_CHILD` to the parent test proce
 | `CLANCY_CALM_REFLECTIONS` | `1` to enable | off | Native engine, NVIDIA cards with DLSS. Also the `F10` **Calmer reflections** row (`reflection_sparkles`): points that flash in reflections are brought down before DLSS gets the picture |
 | `CLANCY_MENUS_60` | `1` to enable | off | Native engine. Also the `F10` **Menus at 60 FPS** row (`menus_60`): with a frame-rate cap under 60, the pause menu and the map run at up to 60 FPS |
 | `CLANCY_D16_BIAS` | `0` to disable | on | Native engine: the offset that keeps lamps' and headlights' shadows off the surfaces they fall on, in the steps of the depth format used on PC |
+| `CLANCY_CONSTANTS_AS_BYTES` | `0` to disable | on | Native engine: constants that do not begin on 256 bytes are shown as bytes to shaders that pick them by number (hair colour samples, live thumbnails) |
+| `CLANCY_NATIVE_RENDER_NOTHING_BY_KIND` | `0` to disable | on | Native engine: a missing texture or buffer that a shader writes to is an empty view of the kind it expects |
 | `CLANCY_CBV_PAD` | `0` to disable | on | Native engine: constants a shader reads past their end are zero, as on the console |
 | `CLANCY_UPSCALER_CLEAN` | `0` to disable | on | Native engine: broken pixels (NaN, infinity) are taken out of the picture and the motion vectors before DLSS, FSR or XeSS gets them |
 | `CLANCY_COPY_FIT` | `0` to disable | on | Native engine. A copy between textures is cut to what it goes into: a character's decorations (tattoos, dirt, badges) reach the smaller levels of their textures |
