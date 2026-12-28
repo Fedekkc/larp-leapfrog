@@ -982,6 +982,8 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
     let translated = || match radeon() {
         Some(Radeon::Rdna2) => structure::without_live_quads(|| translate_structured(c, native, p)),
         Some(Radeon::Later) if by_hash::hash(c) == TEXTURED_EIGHT => structure::without_live_quads(|| translate_structured(c, native, p)),
+        // (Their compiler crashes on this one where its branches are taken by the whole wave: each lane has its own descriptor.)
+        Some(Radeon::Later) if by_hash::hash(c) == LANES_OWN_VIEWS => lower::with_split_joins(|| translate_structured(c, native, p)),
         Some(Radeon::Later) => lower::with_kills_going_on(|| translate_structured(c, native, p)),
         None => translate_structured(c, native, p),
     };
@@ -993,6 +995,9 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
         r => r,
     }
 }
+
+/// Crashes the compiler of the RX 9000's driver (`amdxc64.dll+0x861b9f`) in its usual form.
+const LANES_OWN_VIEWS: u64 = 0xc1ee_e35d_bc50_a9ef;
 
 /// Lost AMD's later cards with its killed lanes going on.
 const TEXTURED_EIGHT: u64 = 0xc5d4_ff74_b695_d1f2;
