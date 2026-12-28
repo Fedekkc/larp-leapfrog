@@ -29,6 +29,7 @@ use super::generate::{self, Generator, Inputs, single};
 
 mod pace;
 mod unlock;
+pub(super) mod upscale;
 
 pub(super) const PART: &str = "libxess_fg.dll";
 pub(super) const LATENCY: &str = "libxell.dll";

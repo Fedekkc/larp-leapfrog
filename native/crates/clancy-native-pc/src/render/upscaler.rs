@@ -19,6 +19,7 @@ pub(crate) enum Who {
     Own,
     Dlss,
     Fsr,
+    Xess,
 }
 
 impl Who {
@@ -28,6 +29,7 @@ impl Who {
             Who::Own => true,
             Who::Dlss => super::dlss::there(),
             Who::Fsr => super::fsr::there(),
+            Who::Xess => super::xess::upscale::there(),
         }
     }
 
@@ -36,11 +38,12 @@ impl Who {
             Who::Own => "the engine's own",
             Who::Dlss => "DLSS",
             Who::Fsr => "FSR",
+            Who::Xess => "XeSS",
         }
     }
 }
 
-/// Those of ours, the best first.
+/// Those of ours that are taken where nobody chose, the best first. (Intel's is loaded only for who chooses it.)
 const OURS: [Who; 2] = [Who::Dlss, Who::Fsr];
 
 /// Whether there is one of ours at all.
@@ -80,7 +83,7 @@ pub(crate) fn ask_part(part: Option<f64>) {
 
 /// Whether the player wants one of ours, as far as is known before there is a card: whether it is to be had shows later.
 pub(super) fn may_be_ours() -> bool {
-    matches!(ASKED.load(Relaxed), NOTHING | 1 | 2)
+    matches!(ASKED.load(Relaxed), NOTHING | 1 | 2 | 4)
 }
 
 /// Who that number means: one that is not to be had leaves the engine's own.
@@ -89,6 +92,7 @@ fn meant(which: u32, there: impl Fn(Who) -> bool) -> Who {
         NOTHING => OURS.into_iter().find(|&w| there(w)),
         1 => Some(Who::Dlss),
         2 => Some(Who::Fsr),
+        4 => Some(Who::Xess),
         _ => None,
     };
     one.filter(|&w| there(w)).unwrap_or(Who::Own)
@@ -107,7 +111,8 @@ pub(crate) fn status() -> String {
     if !LOOKED.load(Relaxed) {
         return String::new();
     }
-    not_there(ASKED.load(Relaxed), Who::there, super::dlss::is_file_missing())
+    let which = ASKED.load(Relaxed);
+    not_there(which, Who::there, if which == 4 { super::xess::upscale::is_file_missing() } else { super::dlss::is_file_missing() })
 }
 
 fn not_there(which: u32, there: impl Fn(Who) -> bool, file: bool) -> String {
@@ -117,6 +122,9 @@ fn not_there(which: u32, there: impl Fn(Who) -> bool, file: bool) -> String {
         1 if there(Who::Fsr) => "DLSS is not in use: it does not start on this card. The game's own upscaler works instead. FSR works here.",
         1 => "DLSS is not in use: it does not start on this card. The game's own upscaler works instead.",
         2 if !there(Who::Fsr) => "FSR is not in use: its library was not loaded. The game's own upscaler works instead.",
+        4 if there(Who::Xess) => "",
+        4 if file => "XeSS is not in use: its file is missing (chosen in the launcher, it is fetched). The game's own upscaler works instead.",
+        4 => "XeSS is not in use: it does not start on this card. The game's own upscaler works instead.",
         _ => "",
     };
     said.into()
@@ -176,7 +184,7 @@ pub(super) fn is_own() -> bool {
 /// Which one in the place of the engine's own it has, and the size it draws in for a picture so large (none: its own, or nobody has asked yet).
 pub(super) fn draws_for([width, height]: [u32; 2]) -> Option<(&'static str, [u32; 2])> {
     let Choice { who, part } = (*held(&TAKEN)).filter(|taken| taken.who != Who::Own)?;
-    Some((who.name(), [width, height].map(|n| drawn(n as i32, f32::from_bits(part)) as u32)))
+    Some((who.name(), [width, height].map(|n| drawn_for(who, n as i32, f32::from_bits(part)) as u32)))
 }
 
 /// How long a wish stands before a reset is asked for: the card holds all the old targets until it is through with them, and somebody who goes
@@ -249,6 +257,12 @@ fn drawn(output: i32, part: f32) -> i32 {
     steps.min(output / GRID).max(1) * GRID
 }
 
+/// The same for one of them: Intel's takes no less than a third.
+fn drawn_for(who: Who, output: i32, part: f32) -> i32 {
+    let n = drawn(output, part);
+    if who == Who::Xess && n * 3 < output { n + GRID } else { n }
+}
+
 extern "system" fn size(fsr: usize, width: *mut i32, height: *mut i32, of_width: i32, of_height: i32) -> i32 {
     // SAFETY: the function whose place this took, called as it was.
     let engine: extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32 = unsafe { std::mem::transmute(SIZE.load(Acquire)) };
@@ -258,7 +272,7 @@ extern "system" fn size(fsr: usize, width: *mut i32, height: *mut i32, of_width:
         return said;
     }
     let part = f32::from_bits(part);
-    let (w, h) = (drawn(of_width, part), drawn(of_height, part));
+    let [w, h] = [of_width, of_height].map(|n| drawn_for(who, n, part));
     // SAFETY: the two answers the engine's function has just written.
     unsafe {
         width.write(w);
@@ -325,6 +339,9 @@ mod tests {
         assert_eq!((drawn(2560, 1.0), drawn(1440, 1.0)), (2560, 1440));
         assert_eq!((drawn(2560, 2.0 / 3.0), drawn(1440, 2.0 / 3.0)), (1704, 960));
         assert_eq!((drawn(1080, 1.0), drawn(4, 0.5)), (1080, 8));
+        // Intel's takes a third and no less.
+        let third = |who, n| drawn_for(who, n, 1.0 / 3.0);
+        assert_eq!((third(Who::Fsr, 3440), third(Who::Xess, 3440), third(Who::Xess, 2560), third(Who::Xess, 1440)), (1144, 1152, 856, 480));
     }
 
     #[test]
@@ -338,6 +355,7 @@ mod tests {
         assert!(!says(1, &[], false).contains("FSR"));
         assert!(says(1, &[Who::Fsr], true).contains("get-dlss"));
         assert!(says(2, &[Who::Dlss], false).starts_with("FSR is not in use"));
+        assert!(says(4, &both, true).contains("file is missing") && says(4, &both, false).contains("this card") && says(4, &[Who::Xess], false).is_empty());
         // Nothing chosen, or off, asks for none of them.
         assert_eq!((says(NOTHING, &[], false), says(0, &[], false)), (String::new(), String::new()));
     }
@@ -351,10 +369,10 @@ mod tests {
 
     #[test]
     fn one_that_is_not_to_be_had_leaves_the_engine_s_own() {
-        let all = [NOTHING, 0, 1, 2, 3];
-        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Own]);
-        assert_eq!(all.map(|n| meant(n, |w| w == Who::Fsr)), [Who::Fsr, Who::Own, Who::Own, Who::Fsr, Who::Own]);
-        assert_eq!(all.map(|n| meant(n, |_| false)), [Who::Own; 5]);
+        let all = [NOTHING, 0, 1, 2, 3, 4];
+        assert_eq!(all.map(|n| meant(n, |_| true)), [Who::Dlss, Who::Own, Who::Dlss, Who::Fsr, Who::Own, Who::Xess]);
+        assert_eq!(all.map(|n| meant(n, |w| w == Who::Fsr)), [Who::Fsr, Who::Own, Who::Own, Who::Fsr, Who::Own, Who::Own]);
+        assert_eq!(all.map(|n| meant(n, |_| false)), [Who::Own; 6]);
     }
 
     #[test]

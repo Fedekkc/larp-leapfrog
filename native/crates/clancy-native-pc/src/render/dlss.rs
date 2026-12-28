@@ -1,4 +1,4 @@
-//! NVIDIA's DLSS in the place of the engine's upscaler, and the engine's calls to it, which go on to AMD's FSR if that is to do it ([`super::fsr`]).
+//! NVIDIA's DLSS in the place of the engine's upscaler, and the engine's calls to it, which go on to AMD's FSR or Intel's XeSS if that is to do it ([`super::fsr`], [`super::xess::upscale`]).
 //!
 //! The engine can hand its picture to an upscaler that is not its own ([`super::upscaler`]: which, and how large the engine draws for it). It then
 //! calls four functions of a library of AMD's (their descriptions are public: `ffx_api.h`, `ffx_upscale.h`). Those four are here and are answered by
@@ -21,6 +21,7 @@ use super::rr;
 use super::sharpen;
 use super::stretch;
 use super::upscaler::{self, Who};
+use super::xess::upscale as xess;
 
 pub(super) type Params = c_void;
 type Init = unsafe extern "C" fn(*const u8, i32, *const u8, *const u16, *mut c_void, u32, *const Info) -> u32;
@@ -286,6 +287,8 @@ struct Asked {
     before: Option<rr::View>,
     /// AMD's, if that is who does it ([`super::fsr`]).
     fsr: Option<fsr::Context>,
+    /// Intel's, if that is who does it ([`super::xess::upscale`]).
+    xess: Option<xess::Side>,
     refused: Option<([u32; 2], [u32; 2], u32)>,
     /// Which made the picture before this one (that with the rays: `true`); none: there is nothing before the next.
     last: Option<bool>,
@@ -296,6 +299,8 @@ static CONTEXTS: Mutex<Option<HashMap<usize, Asked>>> = Mutex::new(None);
 static LEFT: Mutex<Vec<(Instant, usize, usize)>> = Mutex::new(Vec::new());
 /// The same of AMD's contexts.
 static LEFT_FSR: Mutex<Vec<(Instant, fsr::Context)>> = Mutex::new(Vec::new());
+/// The same of Intel's.
+static LEFT_XESS: Mutex<Vec<xess::Side>> = Mutex::new(Vec::new());
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 static MADE: AtomicU64 = AtomicU64::new(0);
 
@@ -304,7 +309,7 @@ pub(super) fn held<T>(lock: &'static Mutex<T>) -> std::sync::MutexGuard<'static,
 }
 
 /// The card is through with everything recorded so long ago.
-const GONE: Duration = Duration::from_secs(5);
+pub(super) const GONE: Duration = Duration::from_secs(5);
 
 /// Whether the one with the rays has made all pictures for a while, so that the other can give its memory back. (By the clock too: a card that is
 /// full shows few pictures a second, and needs that memory most.)
@@ -350,7 +355,9 @@ extern "system" fn create(context: *mut usize, desc: *const u8, _memory: usize) 
             return UNKNOWN;
         }
         let mut asked = Asked { flags: field(desc, 0x10), most: [field(desc, 0x14), field(desc, 0x18)], ..Asked::default() };
+        held(&LEFT_XESS).retain_mut(|side| !side.is_gone());
         // (The engine begins anew with every reset, which is when another upscaler counts.)
+        asked.xess = (upscaler::who() == Who::Xess).then(xess::Side::default);
         if upscaler::who() == Who::Fsr {
             held(&LEFT_FSR).retain(|(since, _)| since.elapsed() < GONE);
             let device = super::card::get().map(|card| card.device.clone());
@@ -378,6 +385,10 @@ extern "system" fn destroy(context: *mut usize, _memory: usize) -> u32 {
             leave(asked.feature);
             leave(asked.rays);
             held(&LEFT_FSR).extend(asked.fsr.map(|context| (Instant::now(), context)));
+            held(&LEFT_XESS).extend(asked.xess.map(|mut side| {
+                side.leave();
+                side
+            }));
         }
         None => return WRONG,
     }
@@ -611,7 +622,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     }
     let jitter = [number(0x168), number(0x16C)];
     let (hdr, vectors_at_output) = (asked.flags & HDR != 0, asked.flags & VECTORS_AT_OUTPUT != 0);
-    let found = if rr::on() && asked.fsr.is_none() {
+    let found = if rr::on() && asked.fsr.is_none() && asked.xess.is_none() {
         rr::find(&renderer, &rr::Wanted { render, jitter, depth: &depth, vectors: &vectors, hdr, vectors_at_output })
     } else {
         None
@@ -643,6 +654,45 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             // SAFETY: the engine's description; an open list of ours, which keeps the textures.
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
             read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            turn(list, &out.resource, Is::Written, Is::Home);
+            if done.is_ok() {
+                inputs = super::generate::copied(list, &depth, &vectors, said);
+            }
+            neural = super::neural::copied(list, &depth, &vectors, said, inputs.as_ref().map(|i| &i.copies));
+            return;
+        }
+        if let Some(side) = &mut asked.xess {
+            clock::part("XeSS");
+            // (To be sharpened, the picture goes into a texture of ours first.)
+            let between = sharpen::between(&renderer.device, &out, output);
+            if let Some(between) = &between {
+                turn(list, between, Is::Home, Is::Written);
+            }
+            let mut read: Vec<_> = [&color, &depth, &vectors].into_iter().chain(&exposure).collect();
+            read.sort_by_key(|t| t.id);
+            read.dedup_by_key(|t| t.id);
+            read.iter().for_each(|t| turn(list, &t.resource, Is::Home, Is::Read));
+            let picture = xess::Picture {
+                flags: asked.flags,
+                color: &color.resource,
+                depth: &depth.resource,
+                vectors: &vectors.resource,
+                exposure: exposure.as_ref().map(|t| &t.resource),
+                out: between.as_ref().unwrap_or(&out.resource),
+                render,
+                output,
+                jitter,
+                vectors_scale: [number(0x170), number(0x174)],
+                pre_exposure: number(0x194),
+                reset,
+            };
+            done = side.record(&renderer.device, list, &picture);
+            read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            match &between {
+                Some(between) if done.is_ok() => sharpen::record(&renderer.device, list, between, &out, output, hdr),
+                Some(between) => turn(list, between, Is::Written, Is::Home),
+                None => {}
+            }
             turn(list, &out.resource, Is::Written, Is::Home);
             if done.is_ok() {
                 inputs = super::generate::copied(list, &depth, &vectors, said);

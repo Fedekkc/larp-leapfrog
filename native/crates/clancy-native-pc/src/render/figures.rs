@@ -56,7 +56,11 @@ pub(crate) fn made(window: [u32; 2]) -> Made {
         size => [(size >> 32) as u32, size as u32],
     };
     let upscaler = upscaler::draws_for(output);
-    let upscaler_named = upscaler.map_or_else(String::new, |(name, _)| if name == "FSR" { super::fsr::RUNS.named(name) } else { name.to_owned() });
+    let upscaler_named = upscaler.map_or_else(String::new, |(name, _)| match name {
+        "FSR" => super::fsr::RUNS.named(name),
+        "XeSS" => super::xess::upscale::RUNS.named(name),
+        _ => name.to_owned(),
+    });
     Made { output, upscaler, upscaler_named, hdr: hdr::on(), reflex: reflex::now(), rays: hooks::rays(), reconstruction: rr::state() }
 }
 

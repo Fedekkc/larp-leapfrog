@@ -1505,7 +1505,7 @@
     "setting.tree_tessellation_enabled.about": "Тесселяция стволов и веток деревьев.",
     "setting.tree_tessellation_enabled.label": "Тесселяция деревьев",
     "setting.upscaler.about": "Чем масштабируется картинка вместо средств игры: NVIDIA DLSS или AMD FSR (FSR 4 на поддерживающих картах, иначе FSR 3.1). Выключено — как в игре.",
-    "setting.upscaler.about.native": "Апскейлер изображения: NVIDIA DLSS (карты RTX) или AMD FSR (FSR 4, если карта его поддерживает, иначе FSR 3.1). Выкл: апскейлер самой игры, по масштабу рендера.",
+    "setting.upscaler.about.native": "Апскейлер изображения: NVIDIA DLSS (карты RTX), AMD FSR (FSR 4, если карта его поддерживает, иначе FSR 3.1) или Intel XeSS (любая карта). Выкл: апскейлер самой игры, по масштабу рендера.",
     "setting.upscaler.label": "Апскейлер",
     "setting.upscaler_mode.about": "Масштаб рендера для DLSS, FSR или DittoSR: натив 1.0 (только сглаживание), ультра кач. 0.77, качество 0.667, баланс 0.58, производ. 0.5, ультра произв. 0.333.",
     "setting.upscaler_mode.label": "Режим DLSS/FSR4",

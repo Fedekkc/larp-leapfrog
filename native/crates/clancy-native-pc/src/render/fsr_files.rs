@@ -20,6 +20,14 @@ pub(in super::super) fn places_of_intels(home: Option<&Path>) -> Vec<Place> {
     beside(Place { what: "CLANCY_XESS_PATH", folder: of("CLANCY_XESS_PATH"), files: &FILES }, "xess", program.as_deref(), fetched)
 }
 
+/// The same for its upscaler, which is a file of its own.
+pub(in super::super) fn places_of_intels_upscaler(home: Option<&Path>) -> Vec<Place> {
+    const FILES: [&str; 1] = [super::super::xess::upscale::FILE];
+    let program = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
+    let fetched = Place { what: "Clancy's folder", folder: home.map(|h| h.join("intel-xess")), files: &FILES };
+    beside(Place { what: "CLANCY_XESS_PATH", folder: of("CLANCY_XESS_PATH"), files: &FILES }, "xess", program.as_deref(), fetched)
+}
+
 /// A folder to look in, what it is, and the files it has to have.
 pub(in super::super) struct Place {
     what: &'static str,

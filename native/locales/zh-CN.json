@@ -1511,7 +1511,7 @@
         "setting.tree_tessellation_enabled.about": "树木曲面细分。",
         "setting.tree_tessellation_enabled.label": "树木曲面细分",
         "setting.upscaler.about": "代替游戏自带方式放大画面：NVIDIA DLSS 或 AMD FSR（支持的显卡用 FSR 4，否则用 FSR 3.1）。关：使用游戏自带方式。",
-        "setting.upscaler.about.native": "画面超分辨率技术：NVIDIA DLSS（RTX 显卡）或 AMD FSR（显卡支持时用 FSR 4，否则 FSR 3.1）。关闭：使用游戏自带超分，按渲染比例。",
+        "setting.upscaler.about.native": "画面超分辨率技术：NVIDIA DLSS（RTX 显卡）、AMD FSR（显卡支持时用 FSR 4，否则 FSR 3.1）或 Intel XeSS（任何显卡）。关闭：使用游戏自带超分，按渲染比例。",
         "setting.upscaler.label": "超分辨率",
         "setting.upscaler_mode.about": "开启 DLSS/FSR 时的渲染比例：质量 0.667、平衡 0.58、性能 0.5、超级性能 0.333（按 16 像素对齐）。",
         "setting.upscaler_mode.label": "DLSS/FSR4 模式",

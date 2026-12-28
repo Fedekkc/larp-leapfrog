@@ -1508,7 +1508,7 @@
         "setting.tree_tessellation_enabled.about": "Ağaç mozaiklemesi.",
         "setting.tree_tessellation_enabled.label": "Ağaç mozaiklemesi",
         "setting.upscaler.about": "Oyununki yerine görüntüyü ölçekleyen: NVIDIA DLSS veya AMD FSR (destekleyen kartlarda FSR 4, yoksa FSR 3.1). Kapalı, oyununkini korur.",
-        "setting.upscaler.about.native": "Görüntü ölçekleyici: NVIDIA DLSS (RTX kartlar) veya AMD FSR (kart destekliyorsa FSR 4, yoksa FSR 3.1). Kapalı: oyunun kendi ölçekleyicisi, render ölçeğine göre.",
+        "setting.upscaler.about.native": "Görüntü ölçekleyici: NVIDIA DLSS (RTX kartlar), AMD FSR (kart destekliyorsa FSR 4, yoksa FSR 3.1) veya Intel XeSS (tüm kartlar). Kapalı: oyunun kendi ölçekleyicisi, render ölçeğine göre.",
         "setting.upscaler.label": "Ölçekleyici",
         "setting.upscaler_mode.about": "DLSS/FSR açıkken işleme ölçeği: kalite 0,667, dengeli 0,58, performans 0,5, ultra perf. 0,333.",
         "setting.upscaler_mode.label": "DLSS/FSR4 modu",

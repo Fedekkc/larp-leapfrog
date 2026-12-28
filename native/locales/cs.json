@@ -1507,7 +1507,7 @@
         "setting.tree_tessellation_enabled.about": "Teselace stromů.",
         "setting.tree_tessellation_enabled.label": "Teselace stromů",
         "setting.upscaler.about": "Co zvětšuje obraz místo hry: NVIDIA DLSS nebo AMD FSR (FSR 4 na kartách, které ho umí, jinak FSR 3.1). Vypnuto ponechá řešení hry.",
-        "setting.upscaler.about.native": "Technologie škálování obrazu: NVIDIA DLSS (karty RTX) nebo AMD FSR (FSR 4, pokud ho karta podporuje, jinak FSR 3.1). Vypnuto: škálování hry podle nastaveného měřítka vykreslování.",
+        "setting.upscaler.about.native": "Technologie škálování obrazu: NVIDIA DLSS (karty RTX), AMD FSR (FSR 4, pokud ho karta podporuje, jinak FSR 3.1) nebo Intel XeSS (jakákoli karta). Vypnuto: škálování hry podle nastaveného měřítka vykreslování.",
         "setting.upscaler.label": "Škálování obrazu",
         "setting.upscaler_mode.about": "Při zapnutém DLSS, FSR nebo DittoSR určuje vnitřní rozlišení jako podíl výstupního. Nativní 1, maximální kvalita 0,77, kvalita 0,667, vyvážený 0,58, výkon 0,5 a maximální výkon 0,333. Rozměry se zaokrouhlují na nejbližší násobek 16 pixelů. Nativní režim pouze vyhlazuje hrany.",
         "setting.upscaler_mode.label": "DLSS/FSR4",

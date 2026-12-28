@@ -1508,7 +1508,7 @@
         "setting.tree_tessellation_enabled.about": "Tessellazione degli alberi.",
         "setting.tree_tessellation_enabled.label": "Tessellazione degli alberi",
         "setting.upscaler.about": "Ciò che ingrandisce l'immagine al posto del gioco: NVIDIA DLSS o AMD FSR (FSR 4 sulle schede che lo hanno, altrimenti FSR 3.1). Disattivato mantiene quello del gioco.",
-        "setting.upscaler.about.native": "Cosa fa l'upscaling dell'immagine: NVIDIA DLSS (schede RTX) o AMD FSR (FSR 4 se la scheda lo supporta, altrimenti FSR 3.1). Disattivato: l'upscaler del gioco, secondo la scala di rendering.",
+        "setting.upscaler.about.native": "Cosa fa l'upscaling dell'immagine: NVIDIA DLSS (schede RTX), AMD FSR (FSR 4 se la scheda lo supporta, altrimenti FSR 3.1) o Intel XeSS (qualsiasi scheda). Disattivato: l'upscaler del gioco, secondo la scala di rendering.",
         "setting.upscaler.label": "Upscaler",
         "setting.upscaler_mode.about": "Dimensione di rendering mentre DLSS, FSR o DittoSR fanno l'upscaling, ogni lato come frazione di quello dell'uscita: nativo 1 (solo anti-aliasing), ultra qualità 0,77, qualità 0,667, bilanciato 0,58, prestazioni 0,5, ultra prestazioni 0,333, al multiplo di 16 pixel più vicino.",
         "setting.upscaler_mode.label": "Modalità DLSS/FSR4",

@@ -1511,7 +1511,7 @@
         "setting.tree_tessellation_enabled.about": "Tessellation von Bäumen.",
         "setting.tree_tessellation_enabled.label": "Baum-Tessellation",
         "setting.upscaler.about": "Was das Bild anstelle des Spiels hochskaliert: NVIDIA DLSS oder AMD FSR (FSR 4 auf Karten, die es können, sonst FSR 3.1). Aus behält das des Spiels.",
-        "setting.upscaler.about.native": "Bild-Upscaling: NVIDIA DLSS (RTX-Karten) oder AMD FSR (FSR 4, wo die Karte es hat, sonst FSR 3.1). Aus: der Upscaler des Spiels, nach der Renderskalierung.",
+        "setting.upscaler.about.native": "Bild-Upscaling: NVIDIA DLSS (RTX-Karten), AMD FSR (FSR 4, wo die Karte es hat, sonst FSR 3.1) oder Intel XeSS (jede Karte). Aus: der Upscaler des Spiels, nach der Renderskalierung.",
         "setting.upscaler.label": "Upscaler",
         "setting.upscaler_mode.about": "Rendergröße bei DLSS/FSR relativ zur Ausgabe: Qualität 0,667, Ausgewogen 0,58, Leistung 0,5, Ultra-Leistung 0,333.",
         "setting.upscaler_mode.label": "DLSS/FSR4-Modus",

@@ -1531,7 +1531,7 @@
         "setting.tree_tessellation_enabled.about": "Tessellation of trees.",
         "setting.tree_tessellation_enabled.label": "Tree tessellation",
         "setting.upscaler.about": "What upscales the picture in place of the game's own: NVIDIA DLSS or AMD FSR (FSR 4 on the cards that have it, else FSR 3.1). Off keeps the game's.",
-        "setting.upscaler.about.native": "What upscales the picture: NVIDIA DLSS (RTX cards) or AMD FSR (FSR 4 where the card has it, else FSR 3.1). Off: the game's own upscaler, by the render scale.",
+        "setting.upscaler.about.native": "What upscales the picture: NVIDIA DLSS (RTX cards), AMD FSR (FSR 4 where the card has it, else FSR 3.1) or Intel XeSS (any card). Off: the game's own upscaler, by the render scale.",
         "setting.upscaler.label": "Upscaler",
         "setting.upscaler_mode.about": "Render size while DLSS, FSR or DittoSR upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
         "setting.upscaler_mode.label": "DLSS/FSR4",
