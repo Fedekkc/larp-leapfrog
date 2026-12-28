@@ -3,6 +3,9 @@
 //! ([`crate::system::absent`] answers in its place, and goes on doing so), so it is loaded for its own sake: once the program is there, before anything of
 //! ours is in it, and only if it is found. It knows the game by the size the program shows ([`crate::system::program::shows_the_original`]).
 //!
+//! It can be a plug-in in a `mods` folder as well (`truekeys.asi`), which the mods' loader or a plug-in host has loaded by now: then it is not loaded
+//! again, and is left the controls the same way.
+//!
 //! Whether it started is seen in the program: it turns the call that looks up the interface's files to itself, and begins with its controls at the
 //! first one. Only then the keyboard and the mouse are left to it. Its log, `truekeys.log`, is in the game's folder.
 //!
@@ -17,6 +20,9 @@ const LOADER: &str = "amd_fidelityfx_loader_xbox.dll";
 const ORIGINAL: &str = "amd_fidelityfx_loader_xbox_original.dll";
 /// Larger than any loader: such a file is not read.
 const TOO_LARGE: u64 = 64 << 20;
+
+/// What its library calls the function it begins with, in all its forms.
+const ITS_BEGINNING: &std::ffi::CStr = c"truekeys_dll_main";
 
 /// The call that looks up a file of the interface, and the function it is of.
 const LOOKUP_CALL: usize = 0x1A3_00B0;
@@ -59,17 +65,53 @@ fn after_a_lookup(_: usize, _: usize) {
     }
 }
 
+/// Whether one of the libraries in this process is its.
+fn is_loaded() -> bool {
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    use windows_sys::Win32::System::ProcessStatus::EnumProcessModules;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut modules: Vec<HMODULE> = vec![std::ptr::null_mut(); 1024];
+    let mut needed = 0u32;
+    // SAFETY: room for as many as are said, in this process.
+    if unsafe { EnumProcessModules(GetCurrentProcess(), modules.as_mut_ptr(), size_of_val(&modules[..]) as u32, &mut needed) } == 0 {
+        return false;
+    }
+    modules.truncate(needed as usize / size_of::<HMODULE>());
+    // SAFETY: libraries of this process, before the game runs: none goes meanwhile. A name that ends in a zero.
+    modules.into_iter().any(|module| unsafe { GetProcAddress(module, ITS_BEGINNING.as_ptr().cast()) }.is_some())
+}
+
+/// Leaves it the keyboard and the mouse, and sees to it that it gets the pads. `code`: the call of the program at `base` that it has turned.
+fn leave_controls(base: usize, code: &[u8; 5]) {
+    clancy_native_input::leave_controls_to_truekeys();
+    // SAFETY: a call by its bytes, just read; nothing of the game runs yet.
+    if let Err(why) = unsafe { clancy_native_loader::call_after(base + LOOKUP_CALL, code, after_a_lookup, 0) } {
+        tracing::warn!("TrueKeys: it will not see the pads: {why}");
+    }
+}
+
 /// Looks for it in the `game`'s folder, loads it and leaves the keyboard and the mouse to it. After the other mods.
 pub(crate) fn begin(game: &Path) {
+    // SAFETY: the handle of this process's program; no reference is taken.
+    let base = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) } as usize;
+    let before = lookup(base);
+    let unwanted = std::env::var("CLANCY_TRUEKEYS").is_ok_and(|v| matches!(v.trim(), "0" | "off"));
+    if turned(before) && is_loaded() {
+        if unwanted {
+            tracing::warn!("TrueKeys: started from the mods folder, and Clancy's own mouse and keyboard stay on as well (CLANCY_TRUEKEYS=0): take it out of there to be rid of it");
+            return;
+        }
+        tracing::info!("TrueKeys: started from the mods folder");
+        return leave_controls(base, &before);
+    }
     let Some(path) = stand_in(game) else { return };
-    if std::env::var("CLANCY_TRUEKEYS").is_ok_and(|v| matches!(v.trim(), "0" | "off")) {
+    if unwanted {
         tracing::info!("TrueKeys: in the game's folder, and not loaded (CLANCY_TRUEKEYS=0)");
         return;
     }
-    // SAFETY: the handle of this process's program; no reference is taken.
-    let base = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) } as usize;
-    if turned(lookup(base)) {
-        tracing::warn!("TrueKeys: not loaded: another mod has changed what it starts from, or it runs from the mods folder already");
+    if turned(before) {
+        tracing::warn!("TrueKeys: not loaded: another mod has changed what it starts from");
         return;
     }
     // (Windows finds what lies beside it only with the whole path.)
@@ -83,11 +125,7 @@ pub(crate) fn begin(game: &Path) {
         return;
     }
     tracing::info!("TrueKeys: started from the game's folder (its own log is truekeys.log there)");
-    clancy_native_input::leave_controls_to_truekeys();
-    // SAFETY: a call by its bytes, just read; nothing of the game runs yet.
-    if let Err(why) = unsafe { clancy_native_loader::call_after(base + LOOKUP_CALL, &code, after_a_lookup, 0) } {
-        tracing::warn!("TrueKeys: it will not see the pads: {why}");
-    }
+    leave_controls(base, &code);
 }
 
 #[cfg(test)]
@@ -112,6 +150,11 @@ mod tests {
         assert!(!found(Some(b"MZ truekeys"), Some(b"MZ truekeys")));
         assert!(!found(Some(b""), Some(b"MZ stock")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_process_without_it_says_so() {
+        assert!(!is_loaded());
     }
 
     #[test]

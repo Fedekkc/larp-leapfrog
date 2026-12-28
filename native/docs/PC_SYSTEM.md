@@ -422,7 +422,7 @@ one that is not: a mod that comes later, or a program beside the game. It wins o
 one. TrueKeys lies in the game's folder instead, in the name of its FidelityFX loader: it is found and loaded there (`src/mods/truekeys.rs`), and gets the
 pad before the game; `CLANCY_TRUEKEYS=0` leaves it out. Clancy's own controls, the keys as a pad, raw mouse input, the mouse's camera and the key pictures stay off then, and Frame Warp has no
 turning of the camera to go by. The engine's keyboard, F1 and the other panels, and controllers stay as they are; if F1 keeps controllers off, choose
-Auto there first.
+Auto there first. As `truekeys.asi` in a `mods` folder it is loaded with the other mods, and gets them just so.
 
 It loads nothing. If nobody has the keyboard and the mouse then, take the variable away and start again. The log says `input: external keyboard and
 mouse`.
