@@ -721,3 +721,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/engine/tree_quality.rs` and `tree_keys.rs`, `hair.rs` and `child_guard.rs`:
 - From recompdev/tequila (GPL-3.0-or-later; `827e1129`), after larp-more-better v0.6.3 and v0.8.1 by cuddlyblanket (GPL-3.0-or-later).
+
+`pack/shaders/replace/559d9f0184e15fe3.compute.hlsl` (the group's barrier before the tile is read):
+- From larp by Sophia (GPL-3.0-or-later; `5c252054e`, #313).

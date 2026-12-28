@@ -124,6 +124,18 @@ const REFUSED: [u64; 32] = [
     0xdafa_edf3_b3cf_3c09, 0xe510_f34f_4e2a_badb, 0xe71c_92f2_a86c_8760, 0xfb25_1bdc_3c45_0bd3,
 ];
 
+/// The same for AMD's: the program that chooses the rays of the indirect light. A driver of an RX 9070 (32.0.31041.1004) crashes on it, and without it
+/// that light is what its buffers held before: trees and grass are red and magenta.
+const REFUSED_BY_AMD: [u64; 1] = [0x39f0_e9ae_b156_a61c];
+
+fn refused_by(card: Card) -> &'static [u64] {
+    match card {
+        Card { nvidia: true, .. } => &REFUSED,
+        Card { amd: true, .. } => &REFUSED_BY_AMD,
+        _ => &[],
+    }
+}
+
 /// One that could not be made. `stage` is not known of what is no program at all.
 #[derive(Clone, Debug)]
 pub struct Missing {
@@ -802,7 +814,7 @@ pub fn make<C: AsRef<[u8]> + Sync>(
         HashSet::new()
     };
     let taken = |hash| before.as_ref().and_then(|before| before.has(hash));
-    let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
+    let refused = refused_by(card);
     make_of(containers, card, &taken, refused, work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
 }
 
@@ -817,7 +829,7 @@ pub fn make_others<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
+    let refused = refused_by(card);
     let pixel = |container: &[u8]| guarded(|| native(container)).is_ok_and(|native| native.stage == HwStage::Ps);
     make_of(containers, card, &|_| None, refused, work, out, threads, check, tell, &|hash, container| {
         program(hash, container, card.nvidia && pixel(container))
