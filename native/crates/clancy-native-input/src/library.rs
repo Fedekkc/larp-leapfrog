@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::Ordering::{AcqRel, Relaxed};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -299,6 +299,21 @@ pub(crate) unsafe fn look_for_controls(base: usize) {
         CONTROLS.store(true, Relaxed);
         tracing::info!("input: a mod brings its own keyboard and mouse: Clancy's own controls stay off, and the button pictures are the mod's");
     }
+}
+
+/// That mod is TrueKeys, started from the game's folder.
+static TRUEKEYS: AtomicBool = AtomicBool::new(false);
+
+/// The keyboard and the mouse are TrueKeys' from now on. Before anything of ours is in the program.
+pub(crate) fn leave_controls_to_truekeys() {
+    CONTROLS.store(true, Relaxed);
+    if !TRUEKEYS.swap(true, Release) {
+        tracing::info!("input: TrueKeys has the keyboard and the mouse, and Clancy's own controls stay off (CLANCY_TRUEKEYS=0: the other way round)");
+    }
+}
+
+pub(crate) fn truekeys() -> bool {
+    TRUEKEYS.load(Acquire)
 }
 
 /// Whether the keyboard, the mouse and the button pictures are a mod's.

@@ -204,6 +204,7 @@ fn set_up() -> Result<Option<usize>, String> {
     }
     // (Others' changes go into the program as it is, before ours.)
     mods::load_mods();
+    mods::truekeys::begin(&at.game);
     let image = clancy_native_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
     let base = image.base();
     // SAFETY: the program of this build, and nothing of it has run.

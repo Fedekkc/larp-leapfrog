@@ -490,3 +490,61 @@ fn the_players_strength_is_read_once_there_are_settings() {
     assert_eq!(strength(), Some(7));
     program.put(SETTINGS, &[0; 8]);
 }
+
+/// What TrueKeys puts in the place of the engine's functions gets the pad once it is there; until then, and without a call there, the engine's own do.
+#[test]
+fn truekeys_gets_the_pad_the_engine_would_have_got() {
+    if !crate::alone(concat!(module_path!(), "::truekeys_gets_the_pad_the_engine_would_have_got"), &[]) {
+        return;
+    }
+    let call_to = |site: usize, function: usize| {
+        let mut code = [0xE8; 5];
+        code[1..].copy_from_slice(&(function as i32 - (site as i32 + 5)).to_le_bytes());
+        code
+    };
+    assert_eq!(called(0x5000, call_to(0x5000, 0x1000)), Some(0x1000));
+    assert_eq!(called(0x1000, [0x90, 0, 0, 0, 0]), None);
+
+    let program = program();
+    program.give_pad();
+    for (rva, part) in [(0x270, 0.0f32), (0x480, -1.0), (0x398, 1.0), (0x488, -1.0), (0x304, 0.0), (0x484, -1.0), (0x42C, 1.0), (0x48C, -1.0)] {
+        program.put(PAD + rva, &part.to_le_bytes());
+    }
+    frame::show(PadState { buttons: pad::A, left_trigger: 0.25, right_trigger: 1.0, left_x: 0.5, left_y: 0.75, right_x: -0.25, right_y: -1.0 });
+    let own = program.update();
+
+    // Its functions: the button it presses itself, and nothing of the rest.
+    const ITS: usize = 0x110_0000;
+    extern "system" fn button(pad: Object, number: u32, _: u32) {
+        // SAFETY: the engine's function, as it is called.
+        unsafe { PAD_SET_BUTTON.get()(pad, number, u32::from(number == 2)) }
+    }
+    extern "system" fn trigger(_: Object, number: u32, _: f32, _: f32, end: f32) {
+        note(Trigger(number, -1.0, 0.0, end));
+    }
+    extern "system" fn left(_: Object, _: f32, _: f32) {
+        note(Left(0.0, 0.0));
+    }
+    extern "system" fn right(_: Object, _: f32, _: f32) {
+        note(Right(0.0, 0.0));
+    }
+    let its = [button as *const () as usize, trigger as *const () as usize, trigger as *const () as usize, left as *const () as usize, right as *const () as usize];
+    for (i, ((site, _), its)) in PAD_CALLS.into_iter().zip(its).enumerate() {
+        program.function(ITS + i * 0x20, its);
+        program.put(site, &call_to(site, ITS + i * 0x20));
+    }
+    // Without the word that it is there nobody looks at those calls.
+    assert!(!look_for_truekeys_pads());
+    assert_eq!(program.update(), own);
+    crate::leave_controls_to_truekeys();
+    assert!(crate::library::controls_are_a_mods() && look_for_truekeys_pads());
+    let told = program.update();
+    assert_eq!(told[1..15].to_vec(), BUTTONS.map(|(number, _)| Button(number, number == 2)));
+    assert_eq!(told[15..], [Trigger(0, -1.0, 0.0, 1.0), Trigger(1, -1.0, 0.0, 1.0), Left(0.0, 0.0), Right(0.0, 0.0)]);
+    // It could not change them.
+    for (site, function) in PAD_CALLS {
+        program.put(site, &call_to(site, function));
+    }
+    assert!(!look_for_truekeys_pads());
+    assert_eq!(program.update(), own);
+}

@@ -292,6 +292,13 @@ pub unsafe fn mods_are_in(base: usize) {
     unsafe { library::look_for_controls(base) };
 }
 
+/// To call once TrueKeys has started, before [`install`]: it has the keyboard and the mouse, and ours stay off.
+pub fn leave_controls_to_truekeys() {
+    library::leave_controls_to_truekeys();
+}
+
+pub use engine::look_for_truekeys_pads;
+
 /// The console's controller library, by the name the program has for it.
 const LIBRARY: &str = "gameinput.dll";
 

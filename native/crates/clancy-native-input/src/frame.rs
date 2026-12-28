@@ -11,7 +11,7 @@ use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host
 use crate::keys::{self, Kept, Keys};
 use crate::chord_gate::Gate;
 use crate::hotkeys::{Hotkeys, OURS};
-use crate::pad::{A, LastInput, MENU, PADS, PadState, fallback, note_input, note_mouse, with_keys};
+use crate::pad::{A, LastInput, MENU, PADS, PadState, fallback, note_input, note_mouse, stand_in, with_keys};
 use crate::pad_bindings::Router;
 use crate::script::Scripted;
 use crate::{Asked, Look, flight, menumouse, mnk, pads, playstation, pointer, rumble, strength};
@@ -314,6 +314,8 @@ pub(crate) fn next() -> Keys {
     let mut keyboard = held.without(keys::MOUSE);
     let mut typed = match typed {
         Some(typed) => typed.pad,
+        // (TrueKeys' own pad inputs need a pad, which the first button gives the player.)
+        None if crate::library::truekeys() && !world && !reader.pad_used => stand_in(keyboard),
         None if reader.pad_used || crate::library::controls_are_a_mods() => PadState::REST,
         None => fallback(keyboard),
     };

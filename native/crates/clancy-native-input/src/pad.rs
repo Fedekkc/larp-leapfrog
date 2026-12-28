@@ -109,6 +109,12 @@ pub(crate) fn fallback(keys: Keys) -> PadState {
     }
 }
 
+/// The pad the keys make at the start of the game when TrueKeys has the keyboard: only the buttons it expects of whoever runs the game there, and
+/// takes over itself afterwards.
+pub(crate) fn stand_in(keys: Keys) -> PadState {
+    PadState { buttons: fallback(keys).buttons & (A | B | Y | UP | RIGHT | DOWN | LEFT), ..PadState::default() }
+}
+
 /// Several pads as one: every button held on any of them, each trigger
 /// its furthest press, each stick the one pushed furthest. It is how the
 /// game itself joins the devices of one player, so a second pad in the
@@ -267,5 +273,18 @@ mod tests {
             assert_eq!(LastInput::from_code(input.code()), Some(input));
         }
         assert_eq!(LastInput::from_code(0), None);
+    }
+}
+
+#[cfg(test)]
+mod stand_in_tests {
+    use super::*;
+
+    #[test]
+    fn a_stand_in_pad_has_only_what_truekeys_expects() {
+        for (vk, bit) in [(0x0D, A), (0x08, B), (b'Y', Y), (0x26, UP), (0x27, RIGHT), (0x28, DOWN), (0x25, LEFT)] {
+            assert_eq!(stand_in(Keys::from_iter([vk])), PadState { buttons: bit, ..PadState::default() });
+        }
+        assert_eq!(stand_in(Keys::from_iter([0x1B, 0x09, b'X', b'Q', b'W', b'A', b'Z', b'I'])), PadState::default());
     }
 }

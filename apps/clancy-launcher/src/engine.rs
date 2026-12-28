@@ -179,7 +179,8 @@ fn last_error(log: &str) -> Option<String> {
 pub fn command(s: &Settings, layer: &Layer, mut env: Vec<(String, String)>, budget: Option<u32>) -> (PathBuf, Vec<(String, String)>) {
     const TRANSLATION_ONLY: [&str; 4] = ["CLANCY_SHADER_REPLACE", "CLANCY_PIPELINES_ALL", "CLANCY_PIPELINE_WAIT_MS", "CLANCY_WEATHER_FIX"];
     env.retain(|(name, _)| !TRANSLATION_ONLY.iter().any(|only| name.eq_ignore_ascii_case(only)));
-    // (The keyboard mod sits in the game's folder, which this engine opens nothing of: here Clancy's own keys count, not a pad alone.)
+    // (This engine sees by itself whether the keyboard mod in the game's folder has started, and leaves it the keys then. If it has not, Clancy's own count,
+    // not a pad alone.)
     if crate::play::native_keys_active(s) && s.get("input") != "pad" {
         env.retain(|(name, value)| !(name.eq_ignore_ascii_case("CLANCY_CONTROLS") && value == "pad"));
         if s.get("input") != "auto" {

@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub(crate) mod file_reads;
 pub(crate) mod host_name;
+pub(crate) mod truekeys;
 mod vise;
 
 /// Plugin hosts that load the `.asi` files beside them themselves.

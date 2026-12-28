@@ -418,7 +418,8 @@ disk. "All as it was in the beginning" keeps what was there as `bindings.ini.old
 
 A mod that brings its own keyboard and mouse is found by itself while the mods are loaded. `CLANCY_NATIVE_CONTROLS=external`, set before the start, is for
 one that is not: a mod that comes later, or a program beside the game. It wins over `CLANCY_MNK` and over the choice in F1, which still shows the kept
-one. Clancy's own controls, the keys as a pad, raw mouse input, the mouse's camera and the key pictures stay off then, and Frame Warp has no
+one. TrueKeys lies in the game's folder instead, in the name of its FidelityFX loader: it is found and loaded there (`src/mods/truekeys.rs`), and gets the
+pad before the game; `CLANCY_TRUEKEYS=0` leaves it out. Clancy's own controls, the keys as a pad, raw mouse input, the mouse's camera and the key pictures stay off then, and Frame Warp has no
 turning of the camera to go by. The engine's keyboard, F1 and the other panels, and controllers stay as they are; if F1 keeps controllers off, choose
 Auto there first.
 

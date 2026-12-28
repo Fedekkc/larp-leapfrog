@@ -1537,11 +1537,6 @@ pub fn native_keys_active(s: &Settings) -> bool {
     s.on("native_keys") && !game.is_empty() && crate::nativekeys::installed(Path::new(game))
 }
 
-/// Whether they answer the keys in the next game: the native engine opens nothing of the game's folder, and Clancy's own keys count there.
-pub fn native_keys_count(s: &Settings, layer: Option<&Layer>) -> bool {
-    native_keys_active(s) && !crate::engine::wanted(s, layer)
-}
-
 #[cfg_attr(test, allow(dead_code))]
 fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -> anyhow::Result<(Vec<String>, std::process::Child)> {
     use std::os::windows::process::CommandExt;

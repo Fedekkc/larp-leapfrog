@@ -3075,6 +3075,9 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
     if message == wm::WM_KILLFOCUS {
         crate::menumouse::cancel();
     }
+    if crate::library::truekeys() {
+        crate::mouselook::raw_mouse_for_a_mod(hwnd);
+    }
     if !enabled() {
         return None;
     }

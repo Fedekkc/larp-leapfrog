@@ -14,7 +14,7 @@ impl App {
     /// Controls' General: what the game takes, the mouse, and the game's own control options (F10).
     fn controls_general(&mut self, ui: &mut egui::Ui) {
         head(ui, self.t("grp_input"), true);
-        let native = play::native_keys_count(&self.s, self.root.layer.as_ref());
+        let native = play::native_keys_active(&self.s);
         // Off while the native controls (Mods) are on, saying so.
         let off: Off = native.then_some(("input_native", None));
         self.picker_card_off(ui, "input", "input", if native { "" } else { "input_note" }, off);
@@ -27,7 +27,7 @@ impl App {
 
     /// Controls' Keys: the native controls' keys, while that mod (Mods) is on, and Clancy's.
     fn controls_keys(&mut self, ui: &mut egui::Ui) {
-        if play::native_keys_count(&self.s, self.root.layer.as_ref()) {
+        if play::native_keys_active(&self.s) {
             head(ui, self.t("grp_keys"), true);
             self.foot(ui, "keys_note");
             self.key_editor(ui);
@@ -173,7 +173,7 @@ impl App {
             self.foot(ui, "ck_update");
             return;
         }
-        let native = play::native_keys_count(&self.s, self.root.layer.as_ref());
+        let native = play::native_keys_active(&self.s);
         if native {
             self.foot(ui, "ck_native");
         }
@@ -381,7 +381,7 @@ impl App {
             self.keys.note = Some((self.t("ck_game_open").to_owned(), true));
             return;
         }
-        if play::native_keys_count(&self.s, self.root.layer.as_ref()) {
+        if play::native_keys_active(&self.s) {
             self.keys.note = Some((self.t("ck_native").to_owned(), true));
             return;
         }

@@ -554,3 +554,43 @@ fn the_programs_own_book_gives_our_pad_to_a_player() {
     call(base + 0x43A_1C30, 0);
     assert_eq!(word(base + 0x9AB_1AE8), holds ^ 1);
 }
+
+/// Where TrueKeys changes the program, bytes each: it compares them first, and leaves out what somebody else has changed.
+const TRUEKEYS: [(usize, usize); 34] = [
+    // The pad.
+    (0x7A_4339, 5), (0x7A_4350, 5), (0x7A_4364, 5), (0x7A_4378, 5), (0x7A_438C, 5), (0x7A_43A0, 5), (0x7A_43B4, 5), (0x7A_43CB, 5), (0x7A_43E2, 5),
+    (0x7A_43F6, 5), (0x7A_440A, 5), (0x7A_4421, 5), (0x7A_4438, 5), (0x7A_444E, 5), (0x7A_4494, 5), (0x7A_44DD, 5), (0x7A_4671, 5), (0x7A_4689, 5),
+    // Its step in every frame, the look, the turn back to the middle.
+    (0x223_303A, 5), (0xE4_E3D0, 8), (0x7C_5EE1, 5),
+    // The map.
+    (0x232_2EC3, 5), (0x232_3392, 5),
+    // The pictures.
+    (0x1A3_00B0, 5), (0x1BE_3FC7, 5), (0x1BE_3E06, 5), (0x1BE_4755, 5), (0x58C_95A6, 5), (0x1B4_E61F, 5), (0x1B4_E791, 5), (0x572_7186, 5),
+    (0x572_71AA, 5), (0x227_2103, 5), (0x227_220E, 5),
+];
+
+/// With TrueKeys all that it wants to change is as the program has it.
+#[test]
+#[ignore = "needs the game's program"]
+fn truekeys_finds_its_places_as_the_program_has_them() {
+    if !alone(concat!(module_path!(), "::truekeys_finds_its_places_as_the_program_has_them"), &[]) {
+        return;
+    }
+    let program = Program::read();
+    let (base, size) = map(&program);
+    leave_controls_to_truekeys();
+    // SAFETY: the program is mapped at `base`, and none of it runs.
+    unsafe {
+        engine::install(base).unwrap();
+        playstation::install_hook(base, size);
+        haptics::install(base, size);
+        mouselook::install_asked(base);
+        vehicle::install(base);
+        native_actions::install(base);
+    }
+    let changed = changed(&program, base);
+    assert!(changed.len() >= engine::replaced().len());
+    for (rva, length) in TRUEKEYS {
+        assert!(!changed.iter().any(|&(begin, end)| begin < rva + length && rva < end), "+{rva:x} was changed: {changed:x?}");
+    }
+}

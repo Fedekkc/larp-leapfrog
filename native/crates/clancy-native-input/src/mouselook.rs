@@ -925,6 +925,20 @@ pub fn window_message(hwnd: *mut std::ffi::c_void, message: u32, lparam: isize) 
     }
 }
 
+/// TrueKeys takes the mouse's movement from the game's window, and has whoever runs the game send it there.
+pub(crate) fn raw_mouse_for_a_mod(hwnd: *mut std::ffi::c_void) {
+    // SAFETY: a plain query.
+    let foreground = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    if hwnd.is_null() || foreground != hwnd || RAW_WINDOW.swap(hwnd as usize, Ordering::Relaxed) == hwnd as usize {
+        return;
+    }
+    // (Its later versions take it on a thread of their own.)
+    let has_it = registered_raw_devices().is_some_and(|all| all.iter().any(|d| d.usUsagePage == 0x01 && d.usUsage == 0x02));
+    if !has_it {
+        register_raw(hwnd);
+    }
+}
+
 fn register_raw(hwnd: *mut std::ffi::c_void) {
     use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
     // The mouse (generic desktop page, usage 2), its messages to `hwnd`.
