@@ -935,6 +935,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "An: Die Eintragslisten des Spiels laufen nicht über, was Speicher beschädigt und später abstürzt (eine Korrektur am Spielcode). Standard an. Gilt ab dem nächsten Start.",
         "look.start.record_guard.label": "Schutz der Eintragslisten",
+        "look.start.lighting_parts.about": "Zeichnet die Beleuchtung, die längste Aufgabe eines Bildes, auf 2 bis 4 Threads zugleich auf. Kann die FPS erhöhen, wenn der Prozessor bremst; kostet Prozessorzeit. Experimentell: ausschalten, wenn Licht oder Schatten falsch aussehen. Braucht mindestens 6 Aufzeichnungs-Threads. Gilt ab dem nächsten Start.",
+        "look.start.lighting_parts.label": "Beleuchtung in Teilen",
         "look.start.recording_threads.about": "Threads, auf denen das Spiel sein Zeichnen aufzeichnet. Auto: halb so viele, wie der Prozessor hat, mindestens 6 und höchstens 8. Oder 6, 7 oder 8, oder die 5 des Spiels. Gilt ab dem nächsten Start.",
         "look.start.recording_threads.label": "Aufzeichnungs-Threads",
         "look.start.reflection_estimate.about": "An: Spiegelungen erhalten einen Ersatz für das, was sie zeigen würden, statt des Himmels, solange Raytracing aus ist. Er kann seltsame Farben annehmen: aus, wenn Spiegelungen falsch aussehen.",

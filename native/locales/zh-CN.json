@@ -935,6 +935,8 @@
         "look.start.rrb.label": "反向 ReBAR",
         "look.start.record_guard.about": "开：防止游戏的记录集溢出，溢出会破坏内存并在之后导致崩溃（游戏代码修复）。默认开启。下次启动时生效。",
         "look.start.record_guard.label": "记录集保护",
+        "look.start.lighting_parts.about": "将一帧中最耗时的光照录制任务同时分给 2 到 4 个线程。处理器成为瓶颈时可提高帧率，但会占用更多处理器。实验性功能：如果光照或阴影显示异常，请关闭。需要至少 6 个录制线程。下次启动时生效。",
+        "look.start.lighting_parts.label": "分段光照",
         "look.start.recording_threads.about": "游戏录制绘制所用的线程。自动：处理器线程数的一半，最少 6 个，最多 8 个。也可选 6、7 或 8，或游戏自身的 5 个。下次启动时生效。",
         "look.start.recording_threads.label": "录制线程",
         "look.start.reflection_estimate.about": "开：光线追踪关闭时，反射获得其应显示内容的替代，而不是天空。可能出现奇怪的颜色：反射看起来不对时请关闭。",

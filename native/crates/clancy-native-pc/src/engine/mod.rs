@@ -31,6 +31,7 @@ mod near_detail;
 pub(crate) mod object_room;
 pub(crate) mod order;
 mod phase_room;
+mod split;
 mod picture_fixes;
 mod pool_empty;
 mod queue_put;
@@ -154,7 +155,10 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         // (It compares the places the next one changes.)
         joinwake::install(crate::title::BUILD, base);
         jobs::install(base)?;
-        order::install(base, hooks)?;
+        // (The lighting in parts comes with an order of its own.)
+        if !split::active() {
+            order::install(base, hooks)?;
+        }
         effects::install(base)?;
         first_person::install(base, hooks)?;
         view_angle::install(base)?;

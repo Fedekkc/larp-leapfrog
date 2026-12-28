@@ -176,6 +176,7 @@ extern "system" fn room(lock: usize) -> u32 {
         count,
         || {
             (r.unlock)(lock);
+            super::split::wake_all();
         },
         || {
             (r.lock)(lock);

@@ -935,6 +935,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "Activé : les ensembles d'enregistrements du jeu ne débordent plus, ce qui corrompt la mémoire et plante plus tard (une correction du code du jeu). Activé par défaut. Pris en compte au prochain démarrage.",
         "look.start.record_guard.label": "Garde des ensembles d'enregistrements",
+        "look.start.lighting_parts.about": "Enregistre l'éclairage, la tâche la plus longue d'une image, sur 2 à 4 threads à la fois. Peut augmenter les FPS quand le processeur limite ; utilise plus de processeur. Expérimental : désactivez-la si la lumière ou les ombres sont fausses. Demande au moins 6 threads d'enregistrement. Prend effet au prochain démarrage.",
+        "look.start.lighting_parts.label": "Éclairage en parties",
         "look.start.recording_threads.about": "Threads sur lesquels le jeu enregistre son dessin. Auto : la moitié des threads du processeur, au moins 6 et au plus 8. Ou bien 6, 7 ou 8, ou les 5 du jeu. Pris en compte au prochain démarrage.",
         "look.start.recording_threads.label": "Threads d'enregistrement",
         "look.start.reflection_estimate.about": "Activé : les reflets reçoivent un substitut de ce qu’ils montreraient, au lieu du ciel, tant que le lancer de rayons est désactivé. Les couleurs peuvent être étranges : désactivez si les reflets semblent faux.",

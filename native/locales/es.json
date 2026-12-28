@@ -933,6 +933,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "Sí: los conjuntos de registros del juego no se desbordan, lo que daña la memoria y cuelga el juego más tarde (un arreglo del código del juego). Por defecto sí. Se aplica en el próximo inicio.",
         "look.start.record_guard.label": "Protección de conjuntos de registros",
+        "look.start.lighting_parts.about": "Graba la iluminación, la tarea más larga del fotograma, en 2 a 4 hilos a la vez. Puede subir los FPS cuando el procesador es el límite; usa más procesador. Experimental: desactívala si la luz o las sombras se ven mal. Necesita 6 o más hilos de grabación. Se aplica en el próximo inicio.",
+        "look.start.lighting_parts.label": "Iluminación en partes",
         "look.start.recording_threads.about": "Hilos en los que el juego graba su dibujo. Automático: la mitad de los hilos del procesador, 6 como mínimo y 8 como máximo. O bien 6, 7 u 8, o los 5 del propio juego. Se aplica en el próximo inicio.",
         "look.start.recording_threads.label": "Hilos de grabación",
         "look.start.reflection_estimate.about": "Activado: los reflejos reciben un sustituto de lo que mostrarían, en lugar del cielo, mientras el trazado de rayos está desactivado. Puede tomar colores raros: desactívalo si los reflejos se ven mal.",

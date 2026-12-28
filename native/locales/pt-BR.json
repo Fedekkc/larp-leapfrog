@@ -931,6 +931,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "Ligado: evita transbordamento nos registros internos do jogo, prevenindo corrupção de memória e travamentos. Padrão: Ligado. Requer reiniciar.",
         "look.start.record_guard.label": "Proteção de registros (anti-crash)",
+        "look.start.lighting_parts.about": "Grava a iluminação, a tarefa mais longa do quadro, em 2 a 4 threads ao mesmo tempo. Pode aumentar o FPS quando o processador é o limite; usa mais processador. Experimental: desligue se luz ou sombras ficarem erradas. Precisa de 6 ou mais threads de gravação. Requer reiniciar.",
+        "look.start.lighting_parts.label": "Iluminação em partes",
         "look.start.recording_threads.about": "Número de threads usadas para gravar comandos gráficos. Automático: metade das threads do processador, no mínimo 6 e no máximo 8. Ou 6, 7, 8 ou as 5 originais do jogo. Requer reiniciar.",
         "look.start.recording_threads.label": "Threads de gravação",
         "look.start.reflection_estimate.about": "Ligado: cria reflexos substitutos (em vez de refletir só o céu) quando o Ray Tracing está desligado. Desligue se os reflexos ficarem com cores estranhas.",

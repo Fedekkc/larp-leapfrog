@@ -16,6 +16,7 @@ const ROWS: &[(&str, &str, &[(&str, &str)])] = &[
     ("dlc_owned", "CLANCY_DLC_OWNED", &[]),
     ("record_guard", "CLANCY_RECORD_GUARD", &[]),
     ("recording_threads", "CLANCY_SUBRENDER_WORKERS", &[("title", "5")]),
+    ("lighting_parts", "CLANCY_LIGHTING_PARTS", &[]),
     ("stream_budget", "CLANCY_STREAM_BUDGET_MB", &[]),
     ("prompts", "CLANCY_PROMPTS", &[]),
     ("dualsense", "CLANCY_DUALSENSE", &[]),

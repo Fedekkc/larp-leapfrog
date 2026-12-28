@@ -931,6 +931,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "Zapnuto: brání přeplnění sad záznamů hry, které může poškodit paměť a způsobit pozdější pád. Jde o opravu kódu hry. Výchozí stav je zapnuto. Projeví se při příštím spuštění.",
         "look.start.record_guard.label": "Ochrana sad záznamů",
+        "look.start.lighting_parts.about": "Zaznamenává osvětlení, nejdelší úlohu snímku, na 2 až 4 vláknech najednou. Může zvýšit FPS, když brzdí procesor; více ho zatěžuje. Experimentální: vypněte, pokud světlo nebo stíny vypadají špatně. Vyžaduje alespoň 6 záznamových vláken. Platí od příštího spuštění.",
+        "look.start.lighting_parts.label": "Osvětlení po částech",
         "look.start.recording_threads.about": "Počet vláken, na kterých hra zaznamenává vykreslovací příkazy. Automaticky: polovina vláken procesoru, nejméně 6 a nejvýše 8. Nebo 6, 7, 8 či původních 5 vláken hry. Projeví se při příštím spuštění.",
         "look.start.recording_threads.label": "Vlákna pro záznam příkazů",
         "look.start.reflection_estimate.about": "Zapnuto: při vypnutém ray tracingu se v odrazech namísto oblohy zobrazí přibližný obraz scény. Barvy mohou být nepřesné. Pokud odrazy vypadají nesprávně, volbu vypněte.",

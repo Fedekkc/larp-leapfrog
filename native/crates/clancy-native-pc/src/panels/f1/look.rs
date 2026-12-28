@@ -463,6 +463,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                     "+join_parts",
                     "+async_submit",
                     "+recording_threads",
+                    "+lighting_parts",
                     "+bake_flush_narrow",
                 ],
             ),

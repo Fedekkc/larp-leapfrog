@@ -619,6 +619,7 @@ and for the RTX 20 and 30 `mods.rs`, which loads the other maker's file only whe
 | Join parts | menu `join_parts` | nothing to change: lists are not cut into parts |
 | ASYNC SUBMIT (FRAME GEN WITHOUT THIN) | menu `async_submit` | always so, nothing to change: the engine's own thread hands the lists over |
 | Recording threads | menu `recording_threads` | works from the next start: handed over as `CLANCY_SUBRENDER_WORKERS` (`panels/f1/base/begin.rs`); Auto is half of the processor's threads, 6 to 8 |
+| Lighting in parts | menu `lighting_parts` | works from the next start, with 6 or more recording threads: `CLANCY_LIGHTING_PARTS`, 2 to 4 (`engine/split.rs`); off by default |
 | Narrow bake waits | menu `bake_flush_narrow` | always so, nothing to change: such work waits for its own textures only |
 
 ### Fixes of the game's code

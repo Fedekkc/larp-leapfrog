@@ -932,6 +932,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "Açık: oyunun kayıt kümeleri taşmaz; taşma belleği bozar ve sonra çökmeye yol açar (oyun kodu düzeltmesi). Varsayılan açık. Bir sonraki başlatmada uygulanır.",
         "look.start.record_guard.label": "Kayıt kümesi koruması",
+        "look.start.lighting_parts.about": "Karenin en uzun işi olan aydınlatmayı aynı anda 2 ila 4 iş parçacığında kaydeder. Sınır işlemciyse FPS artabilir; daha çok işlemci kullanır. Deneysel: ışık veya gölgeler yanlış görünürse kapatın. En az 6 kayıt iş parçacığı gerekir. Sonraki başlatmada geçerli olur.",
+        "look.start.lighting_parts.label": "Parçalı aydınlatma",
         "look.start.recording_threads.about": "Oyunun çizimini kaydettiği iş parçacıkları. Otomatik: işlemcinin iş parçacıklarının yarısı, en az 6 ve en fazla 8. Ya da 6, 7 veya 8 ya da oyunun kendi 5'i. Bir sonraki başlatmada uygulanır.",
         "look.start.recording_threads.label": "Kayıt iş parçacıkları",
         "look.start.reflection_estimate.about": "Açık: ışın izleme kapalıyken yansımalar, gökyüzü yerine göstereceklerinin bir benzerini alır. Tuhaf renkler alabilir: yansımalar yanlış görünürse kapatın.",

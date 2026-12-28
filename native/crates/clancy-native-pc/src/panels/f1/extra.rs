@@ -841,6 +841,13 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("", "menu.choice.auto"), ("title", "look.advanced.threads_title"), ("6", "6"), ("7", "7"), ("8", "8")],
         first: Some("CLANCY_RECORDING_THREADS"),
     },
+    // The longest of the recording jobs on several threads; as the title has it unless asked for.
+    Start {
+        key: "lighting_parts",
+        store: Store::Menu,
+        values: &[("", "menu.choice.off"), ("2", "2"), ("3", "3"), ("4", "4")],
+        first: Some("CLANCY_LIGHTING_PARTS"),
+    },
     Start { key: "bake_flush_narrow", store: Store::Menu, values: ON_OFF, first: Some("CLANCY_BAKE_FLUSH_NARROW") },
     Start { key: "rain_range", store: Store::Menu, values: ON_OFF, first: Some("CLANCY_RAIN_RANGE") },
     Start { key: "record_guard", store: Store::Menu, values: ON_OFF, first: Some("CLANCY_RECORD_GUARD") },

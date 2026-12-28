@@ -932,6 +932,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "Attivo: gli insiemi di record del gioco non traboccano, cosa che corrompe la memoria e fa crashare più tardi (una correzione del codice del gioco). Predefinito attivo. Ha effetto al prossimo avvio.",
         "look.start.record_guard.label": "Protezione insiemi di record",
+        "look.start.lighting_parts.about": "Registra l'illuminazione, il lavoro più lungo di un fotogramma, su 2-4 thread insieme. Può alzare gli FPS quando il limite è il processore; usa più processore. Sperimentale: disattivala se luci o ombre sono sbagliate. Richiede almeno 6 thread di registrazione. Ha effetto dal prossimo avvio.",
+        "look.start.lighting_parts.label": "Illuminazione in parti",
         "look.start.recording_threads.about": "Thread su cui il gioco registra il disegno. Automatico: la metà dei thread del processore, almeno 6 e al massimo 8. Oppure 6, 7 o 8, o i 5 del gioco. Ha effetto al prossimo avvio.",
         "look.start.recording_threads.label": "Thread di registrazione",
         "look.start.reflection_estimate.about": "On: i riflessi ricevono un sostituto di ciò che mostrerebbero, al posto del cielo, mentre il ray tracing è spento. Può avere colori strani: spegnilo se i riflessi sembrano sbagliati.",

@@ -968,6 +968,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "On: the game's record sets are kept from overflowing, which corrupts memory and crashes later (a fix of the game's code). Default on. Takes effect at the next start.",
         "look.start.record_guard.label": "Record set guard",
+        "look.start.lighting_parts.about": "Records the lighting, the longest job of a frame, on 2 to 4 threads at once. Can raise the frame rate where the processor holds it back; costs processor time. Experimental: turn it off if light or shadows look wrong. Needs 6 or more recording threads. Takes effect at the next start.",
+        "look.start.lighting_parts.label": "Lighting in parts",
         "look.start.recording_threads.about": "Threads the game records its drawing on. Auto: half of the processor's threads, at least 6 and at most 8. Or 6, 7 or 8, or the game's own 5. Takes effect at the next start.",
         "look.start.recording_threads.label": "Recording threads",
         "look.start.reflection_estimate.about": "On: reflections get a stand-in for what they would show, in place of the sky, while ray tracing is off. It can take odd colours: off if reflections look wrong.",

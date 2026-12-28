@@ -934,6 +934,8 @@
         "look.start.rrb.label": "Reverse ReBAR",
         "look.start.record_guard.about": "開：防止遊戲的記錄集溢位，溢位會破壞記憶體並在之後導致當機（遊戲程式碼修正）。預設開啟。下次啟動時生效。",
         "look.start.record_guard.label": "記錄集保護",
+        "look.start.lighting_parts.about": "將一幀中最耗時的光照錄製工作同時分給 2 到 4 個執行緒。處理器成為瓶頸時可提高幀率，但會占用更多處理器。實驗性功能：如果光照或陰影顯示異常，請關閉。需要至少 6 個錄製執行緒。下次啟動時生效。",
+        "look.start.lighting_parts.label": "分段光照",
         "look.start.recording_threads.about": "遊戲錄製繪製所用的執行緒。自動：處理器執行緒數的一半，最少 6 個，最多 8 個。也可選 6、7 或 8，或遊戲本身的 5 個。下次啟動時生效。",
         "look.start.recording_threads.label": "錄製執行緒",
         "look.start.reflection_estimate.about": "開：光線追蹤關閉時，反射獲得其應顯示內容的替代，而不是天空。可能出現奇怪的顏色：反射看起來不對時請關閉。",

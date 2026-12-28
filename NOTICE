@@ -1630,6 +1630,11 @@ halves_meet.rs), the reflections' caches and panes of glass, the water's texels 
 ray wrote, the bound of the shadow tiles' balance (by_hash.rs, by_hash/code.rs,
 lower.rs) and the noise of the material masks (f0c91b4d2578f5bf): mandy, by MandyFR,
 GPL-3.0-or-later.
+The lighting recorded in up to four parts (engine/split.rs): tequila, by recompdev,
+commit 5969801c, after larp-more-better, cuddlyblanket's larp-frontier and VODKA
+0.8.0 and 0.9.0, all GPL-3.0-or-later. What a part is given of the whole job's
+state, the order of the two tables and the first part's wait for the second's
+writes: coroq, by the Coroq contributors, commit f0fef15e, GPL-3.0-or-later.
 That copies of a character's decorations have to be cut to the level they go into
 (render/transfer.rs; written here): found by edsuuu, VI-BR-PORT 7377418, by way
 of hanpa111's leonida-meshcompute.
