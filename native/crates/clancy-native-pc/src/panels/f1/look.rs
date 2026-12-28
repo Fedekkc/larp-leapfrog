@@ -257,7 +257,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "look.section.output",
                 &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "antilag2", "frame_warp", "frame_warp_reach", "+adapter"],
             ),
-            ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
+            ("look.section.upscaler", &["+dlss_preset", "fsr4_model", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
             ("look.section.world", &["crowd_density", "traffic_density"]),
             ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "+water_filter", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
@@ -3923,7 +3923,7 @@ fn another_makers(s: &State, item: Item) -> bool {
     let Item::Opt(o) = item else { return false };
     match s.opts[o].def.key {
         "reflex" => !crate::render::figures::may_be(0x10de),
-        "antilag2" => !crate::render::figures::may_be(0x1002),
+        "antilag2" | "fsr4_model" => !crate::render::figures::may_be(0x1002),
         _ => false,
     }
 }

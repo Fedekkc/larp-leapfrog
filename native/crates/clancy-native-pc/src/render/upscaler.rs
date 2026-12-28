@@ -170,6 +170,12 @@ pub(crate) fn who() -> Who {
     taken().who
 }
 
+/// Who does it, or would before the engine asks.
+pub(super) fn who_asked() -> Who {
+    let taken = *held(&TAKEN);
+    taken.unwrap_or_else(asked).who
+}
+
 /// Whether that is DLSS; before the engine asks: whether it would be.
 pub(super) fn is_dlss() -> bool {
     let taken = *held(&TAKEN);

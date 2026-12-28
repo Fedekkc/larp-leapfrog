@@ -28,6 +28,8 @@ pub(crate) fn fetch() -> Result<(), String> {
     super::xess::fetched_by(&super::xess::fetcher().ok_or("clancy.exe was not found")?, "get-fsr", super::xess::PATIENCE)?;
     files::first(&files::places(files::home().as_deref())).map(|_| ()).map_err(|looked| format!("they are not there: {looked}"))
 }
+#[path = "fsr_model.rs"]
+pub(crate) mod model;
 #[path = "fsr_generated.rs"]
 pub(super) mod generated;
 
@@ -253,6 +255,9 @@ impl Runs {
     pub(super) fn is(&self, version: Option<String>) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = version.filter(|v| !v.is_empty());
     }
+    pub(super) fn version(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
     /// `name` with the version behind it, where that is known.
     pub(super) fn named(&self, name: &str) -> String {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or_else(|| name.to_owned(), |v| format!("{name} {v}"))
@@ -311,7 +316,11 @@ pub(super) fn install(device: &ID3D12Device) {
         }
     }
     match prepare(device, &folder) {
-        Ok(what) => tracing::info!("FSR: ready ({what})"),
+        Ok(what) => {
+            tracing::info!("FSR: ready ({what})");
+            // (Its versions were listed, so the upscaler's own library is loaded.)
+            model::install();
+        }
         Err(why) => tracing::warn!("FSR: not to be had: {why}"),
     }
 }
@@ -381,8 +390,22 @@ impl Context {
         }
         let mut create = Create { header: Header { kind: CREATE, next: &mut backend.header }, message: Some(message), ..engine };
         let mut made = std::ptr::null_mut();
+        let (before, model) = (model::asked_so_far(), model::chosen());
         // SAFETY: a chain of our descriptions, there for the call.
-        let said = unsafe { (library.create)(&mut made, &mut create.header, std::ptr::null()) };
+        let mut said = unsafe { (library.create)(&mut made, &mut create.header, std::ptr::null()) };
+        // (The model was the player's choice, not the library's: without it there is still FSR.)
+        if model::retry_with_own_pick(said == 0 && !made.is_null(), model.is_some()) {
+            tracing::warn!("FSR 4 model: no context with it ({said}); AMD's own pick for the rest of the run. Checks: {}", model::checks(before));
+            model::disarm();
+            // SAFETY: as above; what may have been made is the library's to take back, and used by nothing.
+            said = unsafe {
+                if !made.is_null() {
+                    (library.destroy)(&mut made, std::ptr::null());
+                    made = std::ptr::null_mut();
+                }
+                (library.create)(&mut made, &mut create.header, std::ptr::null())
+            };
+        }
         if said != 0 || made.is_null() {
             return Err(format!("{:?} to {:?} is refused ({said})", engine.most, engine.output));
         }
@@ -392,7 +415,11 @@ impl Context {
         let named = unsafe { (library.query)(&mut context.made, &mut provider.header) } == 0;
         let name = text(if named { provider.name } else { std::ptr::null() });
         tracing::info!("FSR: made for at most {:?} to {:?}, marks {:#x}: {name}", engine.most, engine.output, engine.flags);
-        RUNS.is(named.then_some(name));
+        if let Some(asked) = model {
+            tracing::info!("FSR 4 model: {}", model::report(asked, before, context.made));
+        }
+        model::set_shown(model::shown(model.and(model::runs(before, context.made)), model::amd_pick(before)));
+        RUNS.is(named.then(|| model::shown_version(name)));
         Ok(context)
     }
 

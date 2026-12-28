@@ -35,6 +35,8 @@ pub enum Target {
     Reflex,
     /// The low latency mode of AMD's driver ([`crate::render::antilag`]).
     AntiLag,
+    /// Which of FSR 4's models runs.
+    Fsr4Model,
     /// What answers the title's upscaler (`crate::panels::f1::base::gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -108,6 +110,7 @@ impl Target {
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::Reflex | Target::AntiLag => Some("on"),
+            Target::Fsr4Model => Some("AMD's own pick"),
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
@@ -131,6 +134,7 @@ impl Target {
             Target::UpscalerScale
             | Target::Reflex
             | Target::AntiLag
+            | Target::Fsr4Model
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -604,6 +608,16 @@ const CLANCYS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
         env: Some("CLANCY_REFLEX"),
+    },
+    Setting {
+        key: "fsr4_model",
+        page: Page::Picture,
+        label: "FSR 4 model (experimental)",
+        about: "Experimental: which of the FSR 4 models in AMD's library upscales the picture. The default leaves AMD's own pick for the card. Lite takes the least card time. AMD RX 6000, RX 7000 and RX 9000 cards, while FSR 4 runs.",
+        target: Target::Fsr4Model,
+        choices: &[c("int8", 1.0), c("int8-rdna2", 2.0), c("lite", 3.0)],
+        when: When::Start("AMD's library is given the model once, when FSR is made ready at start"),
+        env: Some("CLANCY_FSR4_MODEL"),
     },
     Setting {
         key: "antilag2",

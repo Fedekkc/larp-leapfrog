@@ -69,6 +69,8 @@ pub enum Target {
     RrRaw,
     /// The player's own build of FSR 4's upscaler in the place of AMD's: 0 off, 1 on.
     Fsr4Int8,
+    /// Which of FSR 4's models runs: 1 INT8, 2 INT8 for RX 6000, 3 Lite; AMD's own pick else.
+    Fsr4Model,
     /// DLSS 5 neural rendering on the finished picture
     /// (`clancy_gpu::dlss::nr`, experimental): 0 off, 1 on.
     NeuralRendering,
@@ -183,6 +185,7 @@ impl Target {
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
+            Target::Fsr4Model => Some("AMD's own pick"),
             Target::DlssPreset => Some("m, k at native"),
             Target::RrPreset => Some("auto"),
             Target::RrRaw => Some("off"),
@@ -238,6 +241,7 @@ impl Target {
             | Target::RrPreset
             | Target::RrRaw
             | Target::Fsr4Int8
+            | Target::Fsr4Model
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
@@ -682,8 +686,7 @@ pub fn anothers_key(key: &str) -> bool {
         || key.starts_with("macro_")
 }
 
-/// Values of options that only such a program has something for: here it is as if the option were at its default. (`xess` was a choice of the
-/// version before this one. Who still had it saw frame generation switched on, and none was made.)
+/// Values of options that only such a program has something for: here it is as if the option were at its default.
 pub fn anothers_value(key: &str, value: &str) -> bool {
     let of: &[&str] = match key {
         "upscaler" => &["dittosr"],
@@ -899,6 +902,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Start("AMD's library is loaded once, before the game begins"),
         env: Some("CLANCY_FSR4_INT8"),
+    },
+    Setting {
+        key: "fsr4_model",
+        page: Page::Picture,
+        label: "FSR 4 model (experimental)",
+        about: "Experimental: which of the FSR 4 models in AMD's library upscales the picture. The default leaves AMD's own pick for the card. Lite takes the least card time. AMD RX 6000, RX 7000 and RX 9000 cards, while FSR 4 runs.",
+        target: Target::Fsr4Model,
+        choices: &[c("int8", 1.0), c("int8-rdna2", 2.0), c("lite", 3.0)],
+        when: When::Start("AMD's library is given the model once, when FSR is made ready at start"),
+        env: Some("CLANCY_FSR4_MODEL"),
     },
     Setting {
         key: "neural_rendering",

@@ -207,3 +207,26 @@ fn the_library_makes_a_picture_larger() {
     let complaints = gpu.complaints();
     assert!(complaints.is_empty(), "{}", complaints.join(" | "));
 }
+
+/// AMD's own library again, on a card of AMD's that has FSR 4: the model asked for is the one that runs. (A program of its own: it changes the library.)
+#[test]
+#[ignore = "changes the library that the other tests use"]
+fn the_model_asked_for_runs() {
+    use super::model::{Model, arm, asked_so_far, disarm, patch, runs};
+    let folder = std::env::var_os("CLANCY_FSR_PATH").map(PathBuf::from).expect("CLANCY_FSR_PATH names the folder");
+    let gpu = Gpu::get().expect("a card");
+    let library: &'static Library = Box::leak(Box::new(load(&folder).unwrap().0));
+    println!("{:?}", versions(library, &gpu.device, CREATE));
+    println!("{}", patch(Model::Lite).unwrap());
+    let mut version = Version { header: alone(VERSION), version: 4 << 22 | 2 };
+    let desc = Create { header: Header { kind: CREATE, next: &mut version.header }, flags: 1 | 1 << 3, most: [1704, 960], output: [2560, 1440], message: None };
+    for model in [Model::Int8, Model::Int8Rdna2, Model::Lite] {
+        arm(model, false);
+        let before = asked_so_far();
+        // SAFETY: a description as the engine's.
+        let context = unsafe { Context::of(library, &gpu.device, (&raw const desc).cast()) }.unwrap();
+        println!("{}", super::model::report(model, before, context.made));
+        assert_eq!(runs(before, context.made), Some(model));
+    }
+    disarm();
+}
