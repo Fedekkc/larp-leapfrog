@@ -301,16 +301,31 @@ const RADEONS: [u64; 8] = [
     0xf22a_76fc_b967_ee59, 0xf607_780a_a8e5_02d0,
 ];
 
+/// The forms of the pass that gathers the light in fog and clouds, one for each kind of tile. They count exactly (`emit::with_exact_floats`): with
+/// the quick sums one of them (90f66a7ce8cd6085, which only rain asks for) gave the first four points of a tile a blue hundreds of times too bright
+/// on AMD's cards, and the glow around bright points made rows of purple and blue lights of them on the horizon. Which of the sums it is nobody has
+/// found out; the others are made of the same parts.
+const EXACT: [u64; 32] = [
+    0x0184_869d_6e47_e5fa, 0x037b_a4fa_5aec_bf89, 0x0a4e_ca09_cad1_51c0, 0x26cf_79a8_14c4_a7c8,
+    0x2862_e80a_e0bf_bd1f, 0x481d_8caa_494c_661c, 0x5d31_643f_fcd8_4085, 0x756f_a3f4_e4b4_e935,
+    0x776d_835d_a5ff_a646, 0x7c14_19b5_888b_6d38, 0x84ea_fa50_504b_c9ef, 0x85f8_e9ab_a7fd_e2a6,
+    0x87df_9971_1607_dd60, 0x8a7b_6807_6089_f7a8, 0x8bbc_bda6_008e_aa37, 0x90f6_6a7c_e8cd_6085,
+    0x915e_d81e_a580_a276, 0x919b_afe0_17d5_9512, 0x9c66_37ef_8c1f_1d96, 0xa764_02b7_1586_13cf,
+    0xb307_7d23_eaff_71b8, 0xb493_9788_e50c_1ed7, 0xbba9_0b2f_0ff2_eada, 0xbc6c_a78d_5425_c179,
+    0xc331_4946_6b53_52ed, 0xc7fe_ccae_4e01_e454, 0xce30_cb33_0ef3_4306, 0xdb18_772f_ff8e_2c62,
+    0xdd1a_1a81_67ae_636e, 0xdf3a_ef23_e6df_0b24, 0xe500_8781_a83e_9e6d, 0xede5_9e0c_382b_d4d9,
+];
+
 /// Whether the converter makes program `hash` otherwise than for the pack of a version before.
 fn anew(hash: u64) -> bool {
-    hash == LIGHTS || emit::host_amd() && (HALVES.contains(&hash) || RADEONS.contains(&hash)) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || hash == GRID
+    hash == LIGHTS || emit::host_amd() && (HALVES.contains(&hash) || RADEONS.contains(&hash)) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || EXACT.contains(&hash) || hash == GRID
 }
 
 /// Runs `f` with the rules for program `hash` alone.
 fn by_program<R>(hash: u64, f: impl FnOnce() -> R) -> R {
     emit::with_idle_lds_reads(IDLE_READS.contains(&hash), || {
         emit::with_typed_counts(COUNTS.contains(&hash), || {
-            emit::with_agreed_branches(AGREED.contains(&hash), || emit::with_first_bits_of_nothing(ROUNDS.contains(&hash), f))
+            emit::with_agreed_branches(AGREED.contains(&hash), || emit::with_first_bits_of_nothing(ROUNDS.contains(&hash), || emit::with_exact_floats(EXACT.contains(&hash), f)))
         })
     })
 }
@@ -459,7 +474,7 @@ impl Half<'_> {
 /// Which programs the game puts together stands in its pipelines, and at a first start nobody has seen those. But the game compiles the two
 /// of a pair together: the pixel program declares the very values the mesh program hands on. That finds all 85 pairs a list of 99,168 of its
 /// pipelines has, and some that never come.
-fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a HashMap<u64, Whole<'a>>, missing: &mut Vec<Missing>) -> Vec<Half<'a>> {
+fn pairs<'a>(large: &'a BTreeMap<u64, Whole<'a>>, pixels: &'a BTreeMap<u64, Whole<'a>>, missing: &mut Vec<Missing>) -> Vec<Half<'a>> {
     let mut by_values: BTreeMap<&[Value], Vec<u64>> = BTreeMap::new();
     pixels.iter().for_each(|(&hash, p)| by_values.entry(&p.declares).or_default().push(hash));
     let (mut out, mut behind) = (Vec::new(), BTreeSet::new());
@@ -691,7 +706,7 @@ struct State<'c> {
     /// How many joined forms each mesh program has so far.
     forms: HashMap<u64, u32>,
     /// The pixel programs, and the mesh programs that hand on too much: for the pairs.
-    pixels: HashMap<u64, Whole<'c>>,
+    pixels: BTreeMap<u64, Whole<'c>>,
     large: BTreeMap<u64, Whole<'c>>,
 }
 
@@ -809,6 +824,17 @@ pub fn make_others<C: AsRef<[u8]> + Sync>(
     })
 }
 
+/// Adds what `one` makes of every number below `count`, as [`each`] runs it, in the order of the numbers and not of the threads: a mesh program's
+/// joined forms are numbered as they are added, and what has a number is to be the same in every pack of the same game.
+fn add_in_order(state: &Mutex<State<'_>>, count: usize, threads: usize, one: &(dyn Fn(usize) -> Result<Made, Missing> + Sync), tell: &dyn Fn(usize)) -> std::io::Result<()> {
+    let made: Vec<_> = (0..count).map(|_| Mutex::new(None)).collect();
+    let keep = |n: usize| *made[n].lock().unwrap_or_else(|e| e.into_inner()) = Some(one(n));
+    each(count, threads, &keep, tell)?;
+    let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+    made.into_iter().filter_map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner())).for_each(|m| state.add(m, false));
+    Ok(())
+}
+
 /// [`make`] of the raw forms ([`raw_program`]), each under the program's own hash: a pack to stand beside the other.
 pub fn make_raw<C: AsRef<[u8]> + Sync>(
     containers: &[(u64, C)],
@@ -842,7 +868,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
     // (The pairs, which take as long as a few hundred programs.)
     let total = (containers.len() + containers.len() / 50) as u64;
     let pack = Pack::open(work, card).map_err(of)?;
-    let state = Mutex::new(State { pack, went: Went::default(), failed: None, forms: HashMap::new(), pixels: HashMap::new(), large: BTreeMap::new() });
+    let state = Mutex::new(State { pack, went: Went::default(), failed: None, forms: HashMap::new(), pixels: BTreeMap::new(), large: BTreeMap::new() });
     let hold = || state.lock().unwrap_or_else(|e| e.into_inner());
 
     let program = |n: usize| {
@@ -892,13 +918,9 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         let mut missing = Vec::new();
         let halves = pairs(&large, &pixels, &mut missing);
         hold().went.missing.extend(missing);
-        let half = |n: usize| {
-            let half: &Half<'_> = &halves[n];
-            let made = checked(half.made(), check);
-            hold().add(made, false);
-        };
+        let half = |n: usize| checked(halves[n].made(), check);
         let from = containers.len() as u64;
-        all = each(halves.len(), threads, &half, &|done| tell(from + (total - from) * done as u64 / halves.len().max(1) as u64, total));
+        all = add_in_order(&state, halves.len(), threads, &half, &|done| tell(from + (total - from) * done as u64 / halves.len().max(1) as u64, total));
     }
 
     let State { pack, mut went, failed, .. } = state.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -999,6 +1021,31 @@ mod tests {
         assert_eq!(Pack::open(&at.0, CARD).unwrap().list.len(), 1);
         // Another kind of card begins anew.
         assert!(Pack::open(&at.0, AMDS).unwrap().list.is_empty());
+    }
+
+    /// Three joined forms of one mesh program, on threads that are done in one order and in the other.
+    #[test]
+    fn joined_forms_have_the_same_numbers_whichever_is_made_first() {
+        let packed = |name: &str, last: usize| {
+            let at = Folder::new(name);
+            let pack = Pack::open(&at.0, CARD).unwrap();
+            let state = Mutex::new(State { pack, went: Went::default(), failed: None, forms: HashMap::new(), pixels: BTreeMap::new(), large: BTreeMap::new() });
+            let all = [&b"first"[..], b"second", b"third"];
+            let form = |n: usize| {
+                std::thread::sleep(Duration::from_millis(20 * n.abs_diff(last) as u64));
+                Ok(Made { form: JOINED, ..one(6, Stage::Mesh, all[n]) })
+            };
+            add_in_order(&state, all.len(), all.len(), &form, &|_| ()).unwrap();
+            let state = state.into_inner().unwrap();
+            for (n, code) in all.iter().enumerate() {
+                let entry = state.pack.list[&(numbered(6, n as u32), Stage::Mesh, JOINED)];
+                assert_eq!(entry.mark, mark(&[7; 5], code), "form {n}, {name}");
+            }
+            let out = at.0.join("render.pack");
+            state.pack.finish(&out).unwrap();
+            std::fs::read(&out).unwrap()
+        };
+        assert!(packed("forward", 0) == packed("backward", 2));
     }
 
     #[test]

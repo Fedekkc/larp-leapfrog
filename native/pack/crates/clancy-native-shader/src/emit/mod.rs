@@ -304,12 +304,28 @@ thread_local! {
 /// every translation is as it was before the switch. Part of the translation: the shader
 /// cache keys on it ([`crate::SWITCHES`]).
 pub(crate) fn fast_fp() -> bool {
+    if EXACT.get() {
+        return false;
+    }
     #[cfg(test)]
     if let Some(on) = TEST_FAST_FP.get() {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| on_by_default(std::env::var("CLANCY_FAST_FP").ok().as_deref()))
+}
+
+thread_local! {
+    /// See [`with_exact_floats`].
+    static EXACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` without the fast float lowering ([`fast_fp`]) if `on`, on this thread: for a program whose picture it spoils.
+pub fn with_exact_floats<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let before = EXACT.replace(on || EXACT.get());
+    let out = f();
+    EXACT.set(before);
+    out
 }
 
 /// `CLANCY_CLASS_CONE=1` (off), with [`fast_fp`]: in a program that
