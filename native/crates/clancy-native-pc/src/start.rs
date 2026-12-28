@@ -100,6 +100,13 @@ fn variable(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|text| !text.trim().is_empty())
 }
 
+/// How many bytes of unpacked textures are kept where `free` are left on the disk and `there` are kept already: 20 GB, or a quarter of what the disk
+/// would have without them; what is there stays.
+fn room_for_textures(free: u64, there: u64) -> u64 {
+    const MOST: u64 = 20 << 30;
+    (free.saturating_add(there) / 4).clamp(there.min(MOST), MOST)
+}
+
 /// The game as the system is told of it.
 fn game(at: &Folders) -> Result<Game, String> {
     // The engine has its settings for two consoles, and asks which of them it is on: the larger one's are the usual, `CLANCY_CONSOLE=series-s` asks for
@@ -115,12 +122,15 @@ fn game(at: &Folders) -> Result<Game, String> {
         _ => console,
     };
     // Textures are kept as they are once unpacked, up to so many bytes.
-    let gigabytes = variable("CLANCY_DSTORAGE_CACHE_GB").and_then(|text| text.trim().parse::<u64>().ok()).unwrap_or(20);
+    let textures = at.made("dstorage")?;
+    let gigabytes = variable("CLANCY_DSTORAGE_CACHE_GB").and_then(|text| text.trim().parse::<u64>().ok());
+    let room = gigabytes.map_or_else(|| room_for_textures(system::free_on(&textures), std::fs::metadata(textures.join("data.bin")).map_or(0, |m| m.len())), |n| n.saturating_mul(1 << 30));
+    tracing::info!("textures are kept unpacked in {} up to {} MiB", textures.display(), room >> 20);
     Ok(Game {
         id: title::ID,
         folder: at.game.clone(),
         temporary: at.kept("temp")?,
-        unpacked: if gigabytes == 0 { None } else { Some((at.made("dstorage")?, gigabytes.saturating_mul(1 << 30))) },
+        unpacked: (room > 0).then_some((textures, room)),
         saves: at.kept("saves")?,
         storage: at.kept("storage")?,
         storage_bytes: title::STORAGE_BYTES,
@@ -292,6 +302,14 @@ fn crashes(at: &Folders, base: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disk_that_is_almost_full_keeps_fewer_textures() {
+        const GB: u64 = 1 << 30;
+        assert_eq!([room_for_textures(500 * GB, 0), room_for_textures(u64::MAX, 1), room_for_textures(40 * GB, 0)], [20 * GB, 20 * GB, 10 * GB]);
+        assert_eq!(room_for_textures(4 * GB, 0), GB);
+        assert_eq!(room_for_textures(2 * GB, 18 * GB), 18 * GB, "nothing that is there is thrown away for it");
+    }
 
     #[test]
     fn an_error_is_said_with_its_causes() {

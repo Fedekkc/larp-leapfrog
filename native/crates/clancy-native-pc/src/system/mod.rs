@@ -46,6 +46,7 @@ pub use alone::alone;
 pub use ending::{after_the_one_before, end};
 pub(crate) use ending::{again, gone, log_beside, lost};
 pub(crate) use imports::Ours;
+pub(crate) use saves::free_on_disk as free_on;
 pub(crate) use memory::{Allocate, Free, allocator};
 pub use movies::libraries;
 pub(crate) use clancy_native_core::patience::Patience;
