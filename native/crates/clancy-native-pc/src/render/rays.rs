@@ -11,6 +11,8 @@
 //! * A structure that comes finished in one of the game's files is the console's own. The geometry it was made of comes with it, and it is
 //!   built from that.
 //! * A program that hit something reads the triangle's corners out of the console's structure. They are kept in a pool beside ours.
+pub(super) mod room;
+
 use std::collections::HashMap;
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -318,6 +320,8 @@ pub(crate) struct Counts {
     allowed: AtomicU64,
     /// Programs that were given one that has memory, but was never built: they get the one with nothing in it.
     pub(super) early: AtomicU64,
+    /// The engine's room for the corners of moving objects.
+    pub(super) corners: room::Fill,
 }
 
 /// Batches that wait behind the one being freed, at the most.
@@ -878,7 +882,7 @@ impl Rays {
              {} triangles kept; {alive} there ({built} built), {} MiB in pieces of the engine's {} MiB, {} MiB in all with {} MiB of memory, triangles beside them {} of {} MiB; \
              {} sizes asked, {} taken, {} given back, {} without memory; {} times one was named before it was built; at most in a frame since the last line: \
              {} materials (16384 fit), {} new of files; {} frames with as many new ones as may be; {} of the engine's {} MiB counted; \
-             the builds work in {} buffers of {} MiB",
+             the builds work in {} buffers of {} MiB{}",
             n(&c.built),
             n(&c.of_files),
             n(&c.anew),
@@ -905,7 +909,8 @@ impl Rays {
             c.counted.swap(0, Relaxed) >> 20,
             n(&c.allowed) >> 20,
             n(&c.benches),
-            n(&c.bench_bytes) >> 20
+            n(&c.bench_bytes) >> 20,
+            c.corners.line(),
         )
     }
 }

@@ -243,6 +243,7 @@ unsafe fn builds(r: &mut Recorder, records: *const usize, to: *const u64, again:
             let half = !get::<u32>(s.base + place::TRANSIENT_HALF) & 1;
             put(s.base + place::TRANSIENT_HALF, half);
             put(s.base + place::TRANSIENT + 8 * half as usize, 0u64);
+            s.r.rays.counts.corners.look(s.base);
         }
         r.build(row(records, count), row(to, count), if bottoms == 0 { &[] } else { row(again, count) });
     }
@@ -283,6 +284,9 @@ pub(super) fn hooks() -> Vec<Hook> {
 pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     // SAFETY: the caller's: the image's table of imports, and a call in its code.
     unsafe {
+        if let Err(why) = super::super::rays::room::install(base) {
+            tracing::warn!("PC renderer: structures for rays keep the engine's room: {why}");
+        }
         let was: [u8; 8] = get(base + place::SIZES);
         clancy_native_loader::patch(base + place::SIZES, &was, &(sizes as *const () as usize).to_le_bytes()).map_err(|e| format!("the import of a structure's sizes: {e}"))?;
         clancy_native_loader::call_site(base + place::INSISTED, &place::INSISTED_CALL, insisted as *const () as usize)
