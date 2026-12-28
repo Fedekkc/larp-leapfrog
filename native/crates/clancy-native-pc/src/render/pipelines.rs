@@ -374,8 +374,8 @@ struct Shared {
     finished: OnceLock<Finished>,
     /// What the driver's compiler crashes on: never given to it ([`Pipelines::without`]).
     broken: OnceLock<Broken>,
-    /// The most threads that make things ahead at a time, while somebody plays and else ([`most_ahead`]): a draw that waits finds another.
-    most_ahead: [usize; 2],
+    /// The most threads that make things ahead at a time: a draw that waits finds another.
+    most_ahead: usize,
     /// Those that do.
     makers: Mutex<Vec<Maker>>,
     /// How many of them a draw came to wait for.
@@ -415,25 +415,6 @@ struct Maker {
     raised: bool,
 }
 
-/// So many threads make things ahead while somebody plays: the driver makes pipelines slower the more of them ask it, and the game's own threads want the
-/// processor. `0`: as many as else.
-const IN_PLAY: &str = "CLANCY_NATIVE_PIPELINES_IN_PLAY";
-const BESIDE: usize = 2;
-/// How often threads that leave what is made ahead to others look whether somebody still plays.
-const LOOK: Duration = Duration::from_millis(100);
-
-/// How many of so many threads make things ahead, while somebody plays and else.
-fn most_ahead(threads: usize, said: Option<&str>) -> [usize; 2] {
-    if threads <= 2 {
-        return [usize::MAX; 2];
-    }
-    let most = threads - 2;
-    match said.and_then(|n| n.trim().parse().ok()).unwrap_or(BESIDE) {
-        0 => [most; 2],
-        n => [n.min(most), most],
-    }
-}
-
 #[derive(Default)]
 struct Queues {
     now: VecDeque<Arc<Made>>,
@@ -462,7 +443,7 @@ impl Pipelines {
             compiled,
             finished: OnceLock::new(),
             broken: OnceLock::new(),
-            most_ahead: most_ahead(threads, std::env::var(IN_PLAY).ok().as_deref()),
+            most_ahead: if threads > 2 { threads - 2 } else { usize::MAX },
             makers: Mutex::default(),
             raised: AtomicU64::new(0),
             formats: Formats::of(device),
@@ -893,16 +874,11 @@ impl Shared {
             if let Some(made) = q.now.pop_front() {
                 return Some((made, false));
             }
-            let [in_play, else_] = self.most_ahead;
-            if q.at_ahead < in_play || q.at_ahead < else_ && !super::frames::somebody_plays() {
-                if let Some(made) = q.ahead.pop_front() {
-                    q.at_ahead += 1;
-                    return Some((made, true));
-                }
-            } else if q.at_ahead < else_ && !q.ahead.is_empty() {
-                // (Nobody says when the player pauses.)
-                q = self.work.wait_timeout(q, LOOK).unwrap_or_else(PoisonError::into_inner).0;
-                continue;
+            if q.at_ahead < self.most_ahead
+                && let Some(made) = q.ahead.pop_front()
+            {
+                q.at_ahead += 1;
+                return Some((made, true));
             }
             q = self.work.wait(q).unwrap_or_else(PoisonError::into_inner);
         }
@@ -1838,8 +1814,7 @@ pub(crate) mod tests {
         let (Some(device), Some(pack)) = (device(), small_pack("ahead")) else { return };
         let pipelines = Pipelines::new(&device, pack, 3).unwrap();
         let with_mask = |sample_mask| described(V_TRIANGLE, None, Graphics { sample_mask, ..depth_alone() });
-        assert_eq!(pipelines.shared.most_ahead, [1, 1]);
-        assert_eq!([(2, None), (8, None), (8, Some("0")), (8, Some("4")), (8, Some("30"))].map(|(n, said)| most_ahead(n, said)), [[usize::MAX; 2], [2, 6], [6, 6], [4, 6], [6, 6]]);
+        assert_eq!(pipelines.shared.most_ahead, 1);
         let all: Vec<_> = (0..200).map(|n| pipelines.prepare(&with_mask(n), false)).collect();
         assert!(pipelines.get(&with_mask(1000), false).wait(Duration::from_secs(20)).is_some());
         assert!(all.iter().all(|m| m.wait(Duration::from_secs(20)).is_some()));
