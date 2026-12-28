@@ -707,7 +707,7 @@ fn with_weather_record_locked_for(data: &Path, tries: u32, change: impl FnOnce(&
         return Ok(());
     }
     let tmp = data.join(WEATHER_NEW);
-    let written = std::fs::write(&tmp, new.as_bytes()).and_then(|()| std::fs::rename(&tmp, &path));
+    let written = crate::options::write_through(&tmp, &new).and_then(|()| std::fs::rename(&tmp, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -1120,7 +1120,7 @@ pub fn set_ini_values(path: &Path, values: &Values) -> std::io::Result<()> {
         return Ok(());
     }
     let old = std::fs::read_to_string(path).ok();
-    let mut lines: Vec<String> = old.as_deref().map(|t| t.lines().map(str::to_owned).collect()).unwrap_or_default();
+    let mut lines: Vec<String> = old.as_deref().map(|t| t.replace('\0', "").lines().map(str::to_owned).collect()).unwrap_or_default();
     for (k, v) in values {
         let line = format!("{k} = {v}");
         let at = lines.iter().rposition(|l| {
@@ -1140,7 +1140,7 @@ pub fn set_ini_values(path: &Path, values: &Values) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, text)
+    crate::options::write_whole(path, &text)
 }
 
 /// The environment `clancy.exe` starts with, in order (a later name replaces an earlier one, the

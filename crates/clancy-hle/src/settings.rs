@@ -1259,7 +1259,11 @@ pub fn console_from_command_line(given: bool) {
 /// Writes the file's text, through a new file put in its place.
 fn save(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("ini.new");
-    std::fs::write(&new, text)?;
+    let mut file = std::fs::File::create(&new)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    // (On the disk before it takes the other one's place: a blue screen left a player's file with nothing but noughts.)
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&new, path)
 }
 

@@ -97,7 +97,8 @@ impl Root {
             .iter()
             .find_map(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| t.lines().next().map(|l| l.trim().to_owned()))
-            .filter(|v| !v.is_empty())
+            // (Noughts, as a blue screen leaves a file, name no version, and no program can be started with them.)
+            .filter(|v| !v.is_empty() && !v.contains('\0'))
             .unwrap_or_else(|| "0.0.0".to_owned());
         Root { dir: dir.to_path_buf(), layer, packaged, version }
     }

@@ -128,6 +128,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // When PLAY last prepared because the driver had lost its shaders (seconds since 1970).
     ("driver_prepared", ""),
     ("rebar_seen", ""),
+    // The microcode of an Intel processor that may grow unstable, said once ("0x11d").
+    ("cpu_seen", ""),
     // The notes shown once in a box (the first visit of their page), then as a page's note:
     // their names, comma separated.
     ("notes_seen", ""),
@@ -278,7 +280,7 @@ impl Settings {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        std::fs::write(path, self.text())
+        crate::options::write_whole(path, &self.text())
     }
 
     /// The choices back to their defaults, but the game folder (`game_dir`) and what

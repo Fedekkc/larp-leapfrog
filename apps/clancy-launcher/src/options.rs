@@ -469,7 +469,28 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
         let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         return String::from_utf16_lossy(&units);
     }
-    String::from_utf8_lossy(bytes).trim_start_matches('\u{FEFF}').to_owned()
+    // (Noughts are what a blue screen leaves of what was being written: they are no text, and what else is there counts.)
+    String::from_utf8_lossy(bytes).trim_start_matches('\u{FEFF}').replace('\0', "")
+}
+
+/// `text` in a new file at `path`, on the disk when this returns.
+pub fn write_through(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    file.sync_all()
+}
+
+/// `text` in the place of the file at `path`: all of it or, where the PC stops in the middle of it, what was there before. (Written in place, a blue
+/// screen left a player's settings with nothing but noughts.)
+pub fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    let new = PathBuf::from(new);
+    let done = write_through(&new, text).and_then(|()| std::fs::rename(&new, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    done
 }
 
 /// A file's text as [`decode`] reads it; empty where there is none.
@@ -542,7 +563,7 @@ pub fn set_values(path: &Path, values: &[(&str, String)]) -> std::io::Result<()>
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, text)
+    write_whole(path, &text)
 }
 
 /// `key`'s value in an ini text: its last `key = value` line, the value without its comment
@@ -615,7 +636,7 @@ pub fn write(files: &Files, values: &mut Values, opt: &Opt, value: &str) -> std:
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, with_both(&text, &opt.key, value))?;
+    write_whole(path, &with_both(&text, &opt.key, value))?;
     values.set(opt, value);
     Ok(())
 }
@@ -967,6 +988,22 @@ mod tests {
     }
 
     /// An option of `settings.ini` named twice: the one with costs is the one a row's cost is read from.
+    #[test]
+    fn a_file_of_noughts_is_made_anew_and_one_is_put_there_whole() {
+        let dir = std::env::temp_dir().join(format!("clancy-whole-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("settings.ini");
+        std::fs::write(&ini, [0u8; 4096]).unwrap();
+        assert_eq!(read_text(&ini), "");
+        set_values(&ini, &[("vsync", "on".to_owned())]).unwrap();
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(text.contains("vsync = on") && !text.contains('\0'), "{text:?}");
+        write_whole(&ini, "a = 1\r\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "a = 1\r\n");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing is left beside it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn of_an_option_named_twice_the_one_with_costs_is_taken() {
         let twice = COSTED.replace(

@@ -37,6 +37,8 @@ enum Need {
     Sdl,
     /// The card's Resizable BAR said (or that it has none): the status draws its row only then.
     Rebar,
+    /// An Intel processor without the fix for growing unstable.
+    Cpu,
     /// The card's driver read: the status draws its row only then.
     Driver,
     /// A version installed before this one, to go back to.
@@ -146,6 +148,7 @@ const ROWS: &[Row] = &[
     row_if(HOME, "grp_status", "st_streamline", "", Need::Nvidia),
     row_if(HOME, "grp_status", "st_sdl", "", Need::Sdl),
     row_if(HOME, "grp_status", "st_rebar", "", Need::Rebar),
+    row_if(HOME, "grp_status", "st_cpu", "", Need::Cpu),
     row_if(HOME, "grp_status", "st_driver", "", Need::Driver),
     row(HOME, "grp_status", "st_game", ""),
     row(HOME, "grp_status", "st_cache", ""),
@@ -570,6 +573,7 @@ impl App {
             // As `status_rows` pushes them: a row for the BAR where it was said (on or off) or the card
             // has none, and for the driver where the registry gave one.
             Need::Rebar => self.hw.as_ref().is_some_and(|h| h.bar_none || h.rebar.is_some()),
+            Need::Cpu => self.hw.as_ref().is_some_and(|h| h.cpu_old.is_some()),
             Need::Driver => self.hw.as_ref().is_some_and(|h| h.driver.is_some()),
             Need::Prev => self.prev_version().is_some(),
             // As the Controls page draws Clancy's keys, and Advanced the cores' row.
@@ -1529,6 +1533,7 @@ mod tests {
             rebar: None,
             bar: None,
             bar_none: false,
+            cpu_old: None,
             unsupported: false,
             gtx: false,
             refusal: system::Refusal::default(),
@@ -1648,6 +1653,11 @@ mod tests {
             assert_eq!(both(&app, "st_rebar"), (true, true));
             assert_eq!(both(&app, "st_driver"), (false, false));
         }
+        // A processor without its fix.
+        app.hw = Some(pc());
+        assert_eq!(both(&app, "st_cpu"), (false, false));
+        app.hw = Some(Hardware { cpu_old: Some(0x11d), ..pc() });
+        assert_eq!(both(&app, "st_cpu"), (true, true));
         // A driver, and nothing of the BAR.
         app.hw = Some(Hardware { driver: Some(system::Driver { version: "560.94".to_owned(), date: (2026, 11, 1), page: "https://example.test/driver" }), ..pc() });
         assert_eq!(both(&app, "st_driver"), (true, true));

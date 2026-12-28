@@ -20,6 +20,8 @@ pub struct Hardware {
     /// (0: unknown).
     pub cpu: String,
     pub threads: u32,
+    /// The processor's microcode, where it is an Intel one that may grow unstable and has not Intel's fix ([`unstable_intel`]).
+    pub cpu_old: Option<u32>,
     pub vram_gb: f64,
     pub screen_w: u32,
     pub screen_h: u32,
@@ -538,9 +540,25 @@ pub fn hardware(layer: Option<&Layer>) -> Hardware {
     let (ram, _) = memory();
     let driver = driver_of(&gpu);
     let cpu = reg_text(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").map(|n| n.trim().to_owned()).unwrap_or_default();
+    let cpu_old = reg_u64(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "Update Revision").and_then(|raw| unstable_intel(&cpu, raw));
     let threads = std::thread::available_parallelism().map_or(0, |n| n.get() as u32);
     let hdr = displays().into_iter().find(|d| d.primary).and_then(|d| windows_hdr(&d.device));
-    Hardware { gpu, cpu, threads, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, gtx, refusal, omm, spoofed, hdr }
+    Hardware { gpu, cpu, threads, cpu_old, vram_gb, screen_w: w, screen_h: h, hz, ram_gb: ram as f64 / f64::from(1u32 << 30), driver, rebar, bar, bar_none, unsupported, gtx, refusal, omm, spoofed, hdr }
+}
+
+/// The microcode of a 13th or 14th generation Intel processor of those that Intel names as growing unstable (the Vmin shift), where it is older than
+/// the one with the fix (0x12B): compiling shaders on all its threads is what makes such a PC crash or stop with a blue screen. `cpu`: its name as the
+/// registry has it; `raw`: `Update Revision`, whose upper half is the microcode.
+fn unstable_intel(cpu: &str, raw: u64) -> Option<u32> {
+    const FIXED: u32 = 0x12b;
+    const NAMED: [&str; 24] = [
+        "I9-13900", "I9-13900F", "I9-13900K", "I9-13900KF", "I9-13900KS", "I9-14900", "I9-14900F", "I9-14900K", "I9-14900KF", "I9-14900KS",
+        "I7-13700", "I7-13700F", "I7-13700K", "I7-13700KF", "I7-13790F", "I7-14700", "I7-14700F", "I7-14700K", "I7-14700KF", "I7-14790F",
+        "I5-13600K", "I5-13600KF", "I5-14600K", "I5-14600KF",
+    ];
+    let name = cpu.to_ascii_uppercase();
+    let microcode = (raw >> 32) as u32;
+    (name.contains("INTEL") && microcode != 0 && microcode < FIXED && name.split_whitespace().any(|w| NAMED.contains(&w))).then_some(microcode)
 }
 
 /// Whether `gpu` (the card's real name) is an NVIDIA GeForce GTX: no DLSS, and Clancy supports
@@ -1666,7 +1684,7 @@ mod tests {
     }
 
     fn hw(gpu: &str, vram: f64, w: u32, h: u32, hz: u32) -> Hardware {
-        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, gtx: false, refusal: Refusal::default(), omm: None, spoofed: None, hdr: None }
+        Hardware { gpu: gpu.into(), cpu: String::new(), threads: 0, cpu_old: None, vram_gb: vram, screen_w: w, screen_h: h, hz, ram_gb: 32.0, driver: None, rebar: None, bar: None, bar_none: false, unsupported: false, gtx: false, refusal: Refusal::default(), omm: None, spoofed: None, hdr: None }
     }
 
     #[test]
@@ -2200,6 +2218,18 @@ mod tests {
         assert_eq!(fg_warning(&rtx, "off", "dlss performance"), None);
         assert_eq!(fg_warning(&hw("NVIDIA GeForce RTX 3080", 10.0, 1920, 1080, 60), "dlss 2x", "dlss quality"), None);
         assert_eq!(fg_warning(&hw("?", 0.0, 1920, 1080, 60), "fsr 2x", "fsr quality"), None);
+    }
+
+    #[test]
+    fn an_intel_that_may_grow_unstable_is_told_until_it_has_the_fix() {
+        let of = |cpu: &str, microcode: u64| unstable_intel(cpu, microcode << 32);
+        assert_eq!(of("13th Gen Intel(R) Core(TM) i5-13600K", 0x11d), Some(0x11d));
+        assert_eq!(of("Intel(R) Core(TM) i9-14900KS", 0x129), Some(0x129));
+        assert_eq!(of("Intel(R) Core(TM) i7-14700K", 0x12b), None, "it has the fix");
+        assert_eq!(of("Intel(R) Core(TM) i7-14700K", 0), None, "not said");
+        assert_eq!(of("13th Gen Intel(R) Core(TM) i5-13400F", 0x11d), None);
+        assert_eq!(of("13th Gen Intel(R) Core(TM) i9-13900HX", 0x11d), None);
+        assert_eq!(of("AMD Ryzen 7 7800X3D 8-Core Processor", 0x11d), None);
     }
 
     #[test]

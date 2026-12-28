@@ -194,6 +194,9 @@ impl App {
             Some((Some(false), _)) => push("st_rebar", Dot::Warn, self.t("rebar_unused").to_owned(), self.t("rebar_unused_tip").to_owned(), None),
             _ => {}
         }
+        if let Some(old) = self.hw.as_ref().and_then(|h| h.cpu_old) {
+            push("st_cpu", Dot::Warn, fmt(self.t("cpu_old"), &[&format!("{old:#x}")]), self.t("cpu_old_tip").to_owned(), None);
+        }
         if let Some(d) = self.hw.as_ref().and_then(|h| h.driver.clone()) {
             let old = d.age_days() > system::DRIVER_OLD_DAYS;
             let text = fmt(self.t(if old { "drv_state_old" } else { "drv_state" }), &[&d.month_year(), &d.version]);

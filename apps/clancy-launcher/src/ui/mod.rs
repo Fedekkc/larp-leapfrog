@@ -2852,6 +2852,15 @@ impl App {
                 }
             }
         }
+        // An Intel processor that may grow unstable, without Intel's fix: said once for each microcode (the Status panel keeps it).
+        if from <= 6
+            && let Some(old) = self.hw.as_ref().and_then(|h| h.cpu_old).map(|m| format!("{m:#x}"))
+            && self.s.get("cpu_seen") != old
+        {
+            self.s.set("cpu_seen", &old);
+            self.say_then(fmt(self.t("m_cpu_old"), &[self.t("cpu_old_tip")]), Kind::Warning, Then::Play(6));
+            return;
+        }
         // Resizable BAR off: said once (the Status panel keeps it); the game starts all the same.
         // Only when the card's own BAR is off: on with no way to map it is no BIOS matter.
         if from <= 6
@@ -5934,6 +5943,7 @@ mod tests {
             rebar: None,
             bar: None,
             bar_none: false,
+            cpu_old: None,
             unsupported: false,
             gtx: false,
             refusal: system::Refusal::default(),
