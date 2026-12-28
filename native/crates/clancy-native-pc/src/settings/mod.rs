@@ -189,7 +189,7 @@ fn of_the_other_engine(key: &str, value: &str) -> Option<(&'static str, &'static
 /// Options of the translating engine's that this one has nothing for: known, and no reason for a warning.
 fn only_the_other_engines(key: &str) -> bool {
     const THEIRS: &[&str] = &[
-        "antilag2", "dlss_rr", "dlss_stabilise", "fsr4_model", "fsr_ray_regen", "gi_after_ultra", "hdr_peak_nits", "language", "rain_fix", "reflex_warp",
+        "dlss_rr", "dlss_stabilise", "fsr4_model", "fsr_ray_regen", "gi_after_ultra", "hdr_peak_nits", "language", "rain_fix", "reflex_warp",
         "title_denoisers", "ultrawide_menus", "vsync", "weather_fix",
     ];
     THEIRS.contains(&key)
@@ -488,6 +488,7 @@ fn tell(o: &Opt) {
         Target::CarDetailDistance => engine::car_detail::set(value.map(|v| v as f32)),
         Target::Hdr => crate::render::hdr::set(value == Some(1.0)),
         Target::Reflex => crate::render::reflex::set(value),
+        Target::AntiLag => crate::render::antilag::set(value),
         Target::FrameWarp => crate::render::warp::ask(value == Some(1.0)),
         Target::FrameWarpReach => crate::render::warp::ask_reach(value),
         Target::NvapiCvv => crate::render::cvv::ask(value == Some(1.0)),

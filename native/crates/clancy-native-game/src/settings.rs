@@ -33,6 +33,8 @@ pub enum Target {
     /// The driver's low latency mode (`clancy_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
+    /// The low latency mode of AMD's driver, "Anti-Lag 2".
+    AntiLag,
     /// Native experimental Frame Warp & Async Reprojection (`clancy_gpu::framewarp`):
     /// 0 off (default), 1 auto (NVIDIA Reflex 2 / Native), 2 nvidia, 3 native, 4 async.
     FrameWarp,
@@ -187,7 +189,7 @@ impl Target {
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
             Target::Sharpener => Some("rcas"),
-            Target::Reflex => Some("on"),
+            Target::Reflex | Target::AntiLag => Some("on"),
             Target::FrameWarp => Some("off"),
             Target::FrameWarpReach => Some("1.9°"),
             Target::NvapiCvv => Some("off"),
@@ -220,6 +222,7 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => true,
             Target::UpscalerScale
             | Target::Reflex
+            | Target::AntiLag
             | Target::FrameWarp
             | Target::FrameWarpReach
             | Target::Upscaler
@@ -1028,6 +1031,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
         env: Some("CLANCY_REFLEX"),
+    },
+    Setting {
+        key: "antilag2",
+        page: Page::Picture,
+        label: "AMD Anti-Lag 2",
+        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
+        target: Target::AntiLag,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("CLANCY_ANTILAG2"),
     },
     Setting {
         key: "frame_warp",

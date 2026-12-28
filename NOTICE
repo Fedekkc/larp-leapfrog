@@ -1597,7 +1597,13 @@ the sixteenth of a tile (render/streamline.rs, files_card.rs, rays.rs, views.rs,
 pool.rs, the converter's by_hash.rs and lower.rs), and the weight of the indirect
 light's history where nothing is compared (34fb51b8a0312e82): mandy, by MandyFR,
 commits 8da46d50a, 0aef2d30b, 344bcfe4a, 605964494, a465e649e, f087d4606 and
-873a2e5d9 by OreoFR, 1ff47566e and e044191e8 by MoonEyes, GPL-3.0-or-later. The
+873a2e5d9 by OreoFR, 1ff47566e and e044191e8 by MoonEyes, GPL-3.0-or-later. So
+are an animated object in one thread's hands (engine/bones.rs), a script's row
+and an object's part that are not there (the loader's script_guard.rs), memory
+that stays in reach of AMD's cards (system/pieces.rs) and less work for the
+processor (render/files.rs, kept.rs, layouts.rs, space.rs, system/streamed.rs):
+commits 07b54005d, c88b932f8, e6c184443, 90ff77ced, 08594a97d and 21d76145b by
+OreoFR. The
 wait before the exposure's sums (render/recorder.rs) and views of released
 textures: tequila, commits f8be5fa3 and ad8ec87a by recompdev, GPL-3.0-or-later.
 

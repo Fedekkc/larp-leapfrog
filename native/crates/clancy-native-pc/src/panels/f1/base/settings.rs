@@ -33,6 +33,8 @@ pub enum Target {
     /// The driver's low latency mode (`crate::panels::f1::base::gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
+    /// The low latency mode of AMD's driver ([`crate::render::antilag`]).
+    AntiLag,
     /// What answers the title's upscaler (`crate::panels::f1::base::gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -105,7 +107,7 @@ impl Target {
             Target::Warmth => Some("0%"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
-            Target::Reflex => Some("on"),
+            Target::Reflex | Target::AntiLag => Some("on"),
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
@@ -128,6 +130,7 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } | Target::DrawDistance => true,
             Target::UpscalerScale
             | Target::Reflex
+            | Target::AntiLag
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -601,6 +604,16 @@ const CLANCYS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
         env: Some("CLANCY_REFLEX"),
+    },
+    Setting {
+        key: "antilag2",
+        page: Page::Picture,
+        label: "AMD Anti-Lag 2",
+        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
+        target: Target::AntiLag,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("CLANCY_ANTILAG2"),
     },
     Setting {
         key: "frame_warp",

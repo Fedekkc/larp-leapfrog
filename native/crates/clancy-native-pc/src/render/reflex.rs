@@ -164,6 +164,11 @@ pub(super) fn generates(ours: bool) {
     GENERATES.store(ours, Relaxed);
 }
 
+/// Whether pictures are made between the engine's, by us or by Intel's library.
+pub(super) fn generated() -> bool {
+    GENERATES.load(Relaxed) || RESTS.load(Relaxed)
+}
+
 /// Whether ticks wait by our own reckoning.
 pub(super) fn ours() -> bool {
     ACTIVE.load(Relaxed) && !BY_STREAMLINE.load(Relaxed) && GIVEN.load(Relaxed) & OURS != 0
@@ -519,6 +524,7 @@ static POSTING: AtomicUsize = AtomicUsize::new(0);
 extern "system" fn ticking(state: usize) -> usize {
     // SAFETY: what the detour left there: the engine's function, with this signature.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(TICKING.load(Acquire)) };
+    super::antilag::before_a_tick(generated());
     tick_begins();
     let done = super::tick::timed(|| original(state));
     tick_ends();

@@ -252,6 +252,7 @@ fn ours_status(target: Target) -> String {
         Target::UnderScreen => crate::render::frames::screen_status(),
         Target::Upscaler => crate::render::upscaler::status(),
         Target::FrameGeneration | Target::FrameGenerator => crate::render::generate::status(),
+        Target::AntiLag => crate::render::antilag::status(),
         _ => String::new(),
     }
 }

@@ -12,11 +12,7 @@ pub(super) fn rows() -> impl Iterator<Item = &'static str> {
 }
 /// Only NVIDIA's cards have it: on another its rows would do nothing. (Not known yet: they are there.)
 pub(super) fn for_this_card() -> bool {
-    static NVIDIAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    match NVIDIAS.get() {
-        Some(&is) => is,
-        None => crate::render::figures::card_ids().is_none_or(|(maker, ..)| *NVIDIAS.get_or_init(|| maker == 0x10de)),
-    }
+    crate::render::figures::may_be(0x10de)
 }
 pub(super) fn label(k: &str) -> String {
     text(&format!("neural.{k}.label")).to_owned()

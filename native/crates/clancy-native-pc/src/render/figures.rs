@@ -123,6 +123,15 @@ pub(crate) fn card_ids() -> Option<(u32, u32, u32)> {
     Some((said.VendorId, said.DeviceId, said.SubSysId))
 }
 
+/// Whether the card may be of this maker's: it is, or nobody knows yet.
+pub(crate) fn may_be(maker: u32) -> bool {
+    static MAKER: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    match MAKER.get() {
+        Some(&is) => is == maker,
+        None => card_ids().is_none_or(|(is, ..)| *MAKER.get_or_init(|| is) == maker),
+    }
+}
+
 /// [`hooks::kept`] and [`hooks::drawn`] of a renderer.
 impl super::recorder::Renderer {
     pub(super) fn drawn(&self) -> [u64; 3] {

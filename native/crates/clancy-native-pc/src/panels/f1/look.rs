@@ -241,7 +241,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     // the rows changed this session (`tabs`).
     (
         QUICK,
-        &[("look.section.quick", &["+picture_preset", "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation", "+ray_tracing", "reflex"])],
+        &[("look.section.quick", &["+picture_preset", "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation", "+ray_tracing", "reflex", "antilag2"])],
     ),
     // Clancy's F1 order: picture, screen effects, lighting, memory, frame
     // generation, display and info, stats panel, controls, tools.
@@ -255,7 +255,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.presets", &["+picture_preset"]),
             (
                 "look.section.output",
-                &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "frame_warp", "frame_warp_reach", "+adapter"],
+                &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "reflex", "antilag2", "frame_warp", "frame_warp_reach", "+adapter"],
             ),
             ("look.section.upscaler", &["+dlss_preset", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
@@ -1136,7 +1136,7 @@ fn tabs(s: &State) -> Vec<Tab> {
         // (Rows that can never do anything in this program are only found by looking for them.)
         for tab in &mut tabs {
             for sec in &mut tab.sections {
-                sec.items.retain(|&item| !super::base::ready::left_out(item));
+                sec.items.retain(|&item| !super::base::ready::left_out(item) && !another_makers(s, item));
             }
             tab.sections.retain(|sec| !sec.items.is_empty() || sec.title == SHARE_CONTROLS);
         }
@@ -3918,11 +3918,21 @@ fn upscaler_on(s: &State) -> bool {
     opt_of(s, "upscaler").and_then(value_of).is_none_or(|v| v != 0.0)
 }
 
+/// Whether the option is of another maker's cards than the one there is.
+fn another_makers(s: &State, item: Item) -> bool {
+    let Item::Opt(o) = item else { return false };
+    match s.opts[o].def.key {
+        "reflex" => !crate::render::figures::may_be(0x10de),
+        "antilag2" => !crate::render::figures::may_be(0x1002),
+        _ => false,
+    }
+}
+
 /// Whether the simple view has the option.
 pub(super) fn simple(key: &str) -> bool {
     matches!(
         key,
-        "resolution" | "frame_rate" | "frame_generation" | "frame_generator" | "reflex"
+        "resolution" | "frame_rate" | "frame_generation" | "frame_generator" | "reflex" | "antilag2"
             | "upscaler" | "upscaler_mode" | "upscaler_sharpening" | "texture_detail" | "motion_blur" | "exposure" | "color_temperature" | "gamma" | "reflection_quality" | "scaling_mode"
     )
 }
