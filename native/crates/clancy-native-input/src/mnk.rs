@@ -1388,7 +1388,7 @@ fn begin(path: &mut PathBuf, exists: bool) -> std::io::Result<String> {
         }
     };
     if exists {
-        return read(path);
+        return read(path).map(|now| crate::controls_ini::changed_since(path, now, DEFAULT_BINDINGS_INI));
     }
     let elsewhere = fallback_base().map(|base| base.join("clancy").join("bindings.ini"));
     let first = crate::controls_ini::first_bindings(DEFAULT_BINDINGS_INI);
@@ -1397,6 +1397,7 @@ fn begin(path: &mut PathBuf, exists: bool) -> std::io::Result<String> {
         match save_first(&place, &first) {
             Ok(()) => {
                 tracing::info!(file = %place.display(), "mouse and keyboard: created bindings.ini");
+                crate::controls_ini::seen(&place);
                 *path = place;
                 return Ok(first);
             }

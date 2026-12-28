@@ -1,8 +1,9 @@
-//! The keys a player set in Clancy (`controls.ini`), taken over the first time there is no `bindings.ini` here: each of its lines that says something
+//! The keys a player set in Clancy (`controls.ini`), taken over the first time there is no `bindings.ini` here, and later whatever the launcher changed
+//! in it since ([`changed_since`]): each of its lines that says something
 //! this side has too, in its words. Its key for a screenshot has no line here and is asked for as it stands, and what has no line in `bindings.ini` at all
 //! (vibration, how hard keys press the triggers, a pad's own buttons) is kept in Clancy's file ([`keep`]).
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clancy_native_core::text::read as text_of;
 
@@ -113,6 +114,62 @@ pub fn take_over(clancy: &str) -> Result<PathBuf, String> {
     rewrite(|now| taken_over(clancy, &with_lines(now, crate::layouts::Layout::Usual.lines())).0)
 }
 
+/// Where what Clancy's file said the last time is kept, beside the `bindings.ini` at `path`.
+fn seen_at(path: &Path) -> PathBuf {
+    path.with_extension("seen")
+}
+
+/// Clancy's file has been taken over as it stands into the new `bindings.ini` at `path`.
+pub(crate) fn seen(path: &Path) {
+    if let Some((_, text)) = file()
+        && let Err(e) = super::mnk::save_atomic(&seen_at(path), &text)
+    {
+        tracing::warn!(file = %path.display(), "mouse and keyboard: what controls.ini says cannot be kept: {e}");
+    }
+}
+
+/// The lines of a whole `bindings.ini` made of Clancy's file that are others than in one made of it `before`.
+fn others<'a>(new: &'a str, before: &str) -> Vec<(&'a str, String)> {
+    let line = |line: &'a str| line.split_once(" = ").filter(|(name, _)| !name.starts_with('#'));
+    let old: HashMap<&str, &str> = before.lines().filter_map(|l| l.split_once(" = ")).collect();
+    new.lines().filter_map(line).filter(|(name, value)| old.get(name) != Some(value)).map(|(name, value)| (name, value.to_owned())).collect()
+}
+
+/// `now` (the player's `bindings.ini`) with what the launcher changed in Clancy's file, which says `clancy`: `seen` is what that said the last time.
+/// Keys changed in the game's own menu stay, but where the launcher changed the same one later. Without `seen` (3.0.0 kept nothing) all of Clancy's
+/// file that is not as usual counts if it was written `later` than the player's, else nothing.
+fn brought_up(now: &str, clancy: &str, seen: Option<&str>, later: bool, usual: &str) -> String {
+    let new = taken_over(clancy, usual).0;
+    let before = match seen {
+        Some(seen) => taken_over(seen, usual).0,
+        None if later => usual.to_owned(),
+        None => return now.to_owned(),
+    };
+    with_lines(now, others(&new, &before))
+}
+
+/// What the launcher changed since the last start, put into the `bindings.ini` at `path`, which says `now`; what that says then.
+pub(crate) fn changed_since(path: &Path, now: String, usual: &str) -> String {
+    let Some((from, clancy)) = file() else { return now };
+    let last = text_of(&seen_at(path)).ok();
+    if last.as_deref() == Some(clancy.as_str()) {
+        return now;
+    }
+    let written = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let text = brought_up(&now, &clancy, last.as_deref(), written(&from) > written(path), usual);
+    if text != now {
+        // (What stood there under 3.0.0 stays beside it, once.)
+        let kept = if last.is_none() { super::mnk::keep_old(path, usual) } else { Ok(()) };
+        if let Err(e) = kept.and_then(|()| super::mnk::save_atomic(path, &text)) {
+            tracing::warn!(file = %path.display(), "mouse and keyboard: the launcher's keys count, but bindings.ini cannot be written: {e}");
+            return text;
+        }
+        tracing::info!(file = %path.display(), from = %from.display(), "mouse and keyboard: the keys changed in the launcher are taken over");
+    }
+    seen(path);
+    text
+}
+
 /// The first `bindings.ini` of a player: `usual`, with the keys they have in Clancy.
 pub(crate) fn first_bindings(usual: &str) -> String {
     let Some((path, clancy)) = file() else { return usual.to_owned() };
@@ -166,6 +223,21 @@ mod tests {
         assert_eq!(["Horn", "MoveUp", "B"].map(|n| line(&text, n)), ["N", "W", "R, Backspace"], "what it does not say, or not so that it is known");
         assert_eq!(["AimSensitivity", "InvertY", "KeyboardDriving", "VehicleAutoCenter", "AutoPadLayout", "WalkScale"].map(|n| line(&text, n)), ["0.00300", "1", "0", "off", "0", "0.3"]);
         assert_eq!(text.lines().count(), USUAL.lines().count() + 1, "WalkScale has no line in the usual file");
+    }
+
+    #[test]
+    fn what_the_launcher_changes_later_counts_and_the_games_own_changes_stay() {
+        let was = "profile = clancy\nhorn = N\n";
+        let mine = with_lines(USUAL, [("Headlights", "J".to_owned())]);
+        let now = brought_up(&mine, "profile = clancy\nhorn = K\n", Some(was), false, USUAL);
+        assert_eq!((line(&now, "Horn"), line(&now, "Headlights")), ("K", "J"));
+        // Back to the usual key is a change too, and the same file none.
+        let back = brought_up(&now, was, Some("profile = clancy\nhorn = K\n"), false, USUAL);
+        assert_eq!((line(&back, "Horn"), line(&back, "Headlights")), ("N", "J"));
+        assert_eq!(brought_up(&now, was, Some(was), true, USUAL), now);
+        // Nothing was kept (3.0.0): the launcher's file counts if it is the later one.
+        assert_eq!(line(&brought_up(&mine, "profile = clancy\nhorn = K\n", None, true, USUAL), "Horn"), "K");
+        assert_eq!(brought_up(&mine, "profile = clancy\nhorn = K\n", None, false, USUAL), mine);
     }
 
     #[test]

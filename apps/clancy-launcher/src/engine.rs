@@ -174,6 +174,13 @@ pub fn command(s: &Settings, layer: &Layer, mut env: Vec<(String, String)>, budg
     const TRANSLATION_ONLY: [&str; 5] =
         ["CLANCY_SHADER_REPLACE", "CLANCY_PIPELINES_ALL", "CLANCY_PIPELINE_WAIT_MS", "CLANCY_SHADER_THREADS", "CLANCY_WEATHER_FIX"];
     env.retain(|(name, _)| !TRANSLATION_ONLY.iter().any(|only| name.eq_ignore_ascii_case(only)));
+    // (The keyboard mod sits in the game's folder, which this engine opens nothing of: here Clancy's own keys count, not a pad alone.)
+    if crate::play::native_keys_active(s) && s.get("input") != "pad" {
+        env.retain(|(name, value)| !(name.eq_ignore_ascii_case("CLANCY_CONTROLS") && value == "pad"));
+        if s.get("input") != "auto" {
+            env.push(("CLANCY_CONTROLS".to_owned(), s.get("input").to_owned()));
+        }
+    }
     let mut set = |name: &str, value: String| {
         // (One the player typed among the extra variables stays.)
         if !env.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
@@ -183,6 +190,8 @@ pub fn command(s: &Settings, layer: &Layer, mut env: Vec<(String, String)>, budg
     set("CLANCY_CONSOLE", s.get("console").to_owned());
     set("CLANCY_HOME", layer.home.display().to_string());
     set("CLANCY_LOG_FILE", layer.home.join("logs").join(LOG).display().to_string());
+    // (The one the Controls page writes: looked for by itself, it can be another.)
+    set("CLANCY_CONTROLS_INI", crate::options::controls_path(layer).display().to_string());
     if let Some(mb) = budget {
         set("CLANCY_STREAM_BUDGET_MB", mb.to_string());
     }
@@ -229,6 +238,7 @@ mod tests {
         let get = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
         assert_eq!((get("CLANCY_CONSOLE"), get("CLANCY_STREAM_BUDGET_MB"), get("CLANCY_SHADER_REPLACE")), (Some("series-s"), Some("2500"), None));
         assert_eq!((get("CLANCY_LOG_FILE"), get("CLANCY_NO_TEARING")), (Some("mine.log"), Some("1")));
+        assert_eq!(get("CLANCY_CONTROLS_INI"), Some(r"C:\Clancy\bin\controls.ini"), "the file the Controls page writes");
         assert_eq!(get("CLANCY_DISPLAY_SIZE"), Some("host"), "without it the picture is 3840x2160 on every screen");
     }
 }

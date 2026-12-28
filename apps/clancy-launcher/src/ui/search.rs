@@ -565,7 +565,7 @@ impl App {
             Need::Nvidia => self.has_nvidia,
             Need::Dlss => play::has_dlss(self.root.layer.as_ref()),
             Need::AmdTexture => system::offers_amd_texture_distance(self.hw.as_ref()),
-            Need::Native => play::native_keys_active(&self.s),
+            Need::Native => play::native_keys_count(&self.s, self.root.layer.as_ref()),
             Need::Sdl => self.s.on("sdl_pads"),
             // As `status_rows` pushes them: a row for the BAR where it was said (on or off) or the card
             // has none, and for the driver where the registry gave one.
