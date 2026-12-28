@@ -1444,6 +1444,8 @@
         "setting.people_texture_limit.label": "Textures personnages",
         "setting.pom_quality.about": "Qualité du Parallax Occlusion Mapping.",
         "setting.pom_quality.label": "Qualité POM",
+        "setting.reflection_sparkles.about": "Avec le DLSS, enlève la plupart des points blancs qui clignotent dans les reflets des sols brillants. Coûte un peu d'images par seconde et de mémoire vidéo.",
+        "setting.reflection_sparkles.label": "Reflets plus calmes",
         "setting.full_reflections.about": "Des reflets plus fins sur l'eau, les vitres et le sol mouillé, quelle que soit la qualité. Coûte des FPS. Désactivé correspond au rendu d'origine du jeu.",
         "setting.full_reflections.label": "Reflets en plein détail",
         "setting.reflection_quality.about": "Qualité des reflets. Avec Ray Reconstruction, la part des pixels qui tracent un rayon de reflet à chaque image : bas un quart, moyen la moitié (par défaut), haut trois quarts, ultra tous. Plus haut est plus propre, plus bas est plus rapide.",

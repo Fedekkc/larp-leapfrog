@@ -104,6 +104,8 @@ pub enum Target {
     Fsr4Model,
     /// A filter of the finished picture.
     Filter(Filter),
+    /// Fewer points that flash in reflections: 0 off, 1 on.
+    ReflectionSparkles,
     /// Reflections for every pixel: 0 off, 1 on.
     FullReflections,
     /// DLSS 5 neural rendering on the finished picture
@@ -221,7 +223,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
             Target::Fsr4Model => Some("AMD's own pick"),
-            Target::FullReflections => Some("off"),
+            Target::FullReflections | Target::ReflectionSparkles => Some("off"),
             Target::Filter(of) => Some(of.usual()),
             Target::DlssPreset => Some("m, k at native"),
             Target::RrPreset => Some("auto"),
@@ -280,6 +282,7 @@ impl Target {
             | Target::Fsr4Int8
             | Target::Fsr4Model
             | Target::FullReflections
+            | Target::ReflectionSparkles
             | Target::Filter(_)
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
@@ -951,6 +954,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Reset,
         env: Some("CLANCY_FULL_REFLECTIONS"),
+    },
+    Setting {
+        key: "reflection_sparkles",
+        page: Page::Picture,
+        label: "Calmer reflections",
+        about: "With DLSS, takes away most of the white points that flash in reflections on shiny floors. Costs a little frame rate and 15 to 50 MB of the card's memory.",
+        target: Target::ReflectionSparkles,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("CLANCY_CALM_REFLECTIONS"),
     },
     Setting {
         key: "fsr4_model",

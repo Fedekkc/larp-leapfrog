@@ -742,6 +742,23 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             let said = unsafe { (ngx.evaluate)(list.as_raw(), f.handle as *const c_void, map.0, std::ptr::null()) };
             if well(said) { Ok(()) } else { Err(format!("the library refuses a picture ({said:#x})")) }
         };
+        // (Points that flash go first, if the player wants that: the library gets a picture of ours then.)
+        let calm = super::sparkles::record(
+            &renderer.device,
+            list,
+            &super::sparkles::Picture {
+                colour: (&color.resource, plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(color.view_format(0, false, 0).unwrap_or(color.format) as i32))),
+                depth: &depth.resource,
+                vectors: &vectors.resource,
+                render,
+                vectors_scale: [number(0x170), number(0x174)],
+                vectors_at_output,
+                inverted: said.inverted,
+                reset,
+                pre_exposure: number(0x194),
+            },
+        );
+        let picture = calm.as_ref().unwrap_or(&color.resource);
         done = (|| {
             if let Some(found) = &found {
                 let made = (|| {
@@ -769,7 +786,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     map.pointer(c"ViewToClipMatrix", projection.as_ptr().cast());
                     let clean = if hdr && rr::raw() { rr::light(&renderer.device, list, &color, masks[0].as_deref(), render) } else { None };
                     map.resource(c"DLSS.Input.Bias.Current.Color.Mask", clean.as_ref().map_or(std::ptr::null_mut(), |c| c[1].as_raw()));
-                    make(f, asked.last != Some(true), clean.as_ref().map_or(&color.resource, |c| &c[0]))
+                    make(f, asked.last != Some(true), clean.as_ref().map_or(picture, |c| &c[0]))
                 })();
                 match made {
                     Ok(()) => {
@@ -812,7 +829,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     }
                 }
             }
-            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource);
+            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), picture);
             asked.last = done.is_ok().then_some(false);
             done
         })();

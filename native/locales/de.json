@@ -1444,6 +1444,8 @@
         "setting.people_texture_limit.label": "Personen-Texturen",
         "setting.pom_quality.about": "Qualität des Parallax Occlusion Mapping.",
         "setting.pom_quality.label": "POM-Qualität",
+        "setting.reflection_sparkles.about": "Entfernt mit DLSS die meisten weißen Punkte, die in Spiegelungen auf glänzenden Böden aufblitzen. Kostet etwas Bildrate und Grafikspeicher.",
+        "setting.reflection_sparkles.label": "Ruhigere Spiegelungen",
         "setting.full_reflections.about": "Feinere Reflexionen auf Wasser, Glas und nassem Boden, bei jeder Qualität. Kostet FPS. Aus entspricht dem Original des Spiels.",
         "setting.full_reflections.label": "Reflexionen in vollem Detail",
         "setting.reflection_quality.about": "Qualität von Reflexionen. Mit Ray Reconstruction der Anteil der Pixel, die pro Bild einen Reflexionsstrahl verfolgen: niedrig ein Viertel, mittel die Hälfte (Standard), hoch drei Viertel, ultra alle. Höher ist sauberer, niedriger schneller.",

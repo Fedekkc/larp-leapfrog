@@ -39,6 +39,8 @@ pub enum Target {
     Fsr4Model,
     /// A filter of the finished picture.
     Filter(clancy_native_game::settings::Filter),
+    /// Fewer points that flash in reflections: 0 off, 1 on.
+    ReflectionSparkles,
     /// Reflections for every pixel: 0 off, 1 on.
     FullReflections,
     /// What answers the title's upscaler (`crate::panels::f1::base::gpu::dlss`): 0 the
@@ -115,7 +117,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::Reflex | Target::AntiLag => Some("on"),
             Target::Fsr4Model => Some("AMD's own pick"),
-            Target::FullReflections => Some("off"),
+            Target::FullReflections | Target::ReflectionSparkles => Some("off"),
             Target::Filter(of) => Some(of.usual()),
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
@@ -142,6 +144,7 @@ impl Target {
             | Target::AntiLag
             | Target::Fsr4Model
             | Target::FullReflections
+            | Target::ReflectionSparkles
             | Target::Filter(_)
             | Target::Upscaler
             | Target::Sharpening
@@ -766,6 +769,16 @@ const CLANCYS: &[Setting] = &[
         choices: SWITCH,
         when: When::Reset,
         env: Some("CLANCY_FULL_REFLECTIONS"),
+    },
+    Setting {
+        key: "reflection_sparkles",
+        page: Page::Picture,
+        label: "Calmer reflections",
+        about: "With DLSS, takes away most of the white points that flash in reflections on shiny floors. Costs a little frame rate and 15 to 50 MB of the card's memory.",
+        target: Target::ReflectionSparkles,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("CLANCY_CALM_REFLECTIONS"),
     },
     Setting {
         key: "fsr4_model",

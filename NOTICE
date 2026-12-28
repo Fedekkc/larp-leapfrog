@@ -1616,7 +1616,8 @@ Frame Warp by programs of our own (render/warp/own.rs, shaders/warp_own.hlsl)
 and the rows of the phone's photos (player/photos.rs, after VODKA 0.8.1): tequila,
 commit 207a096c, GPL-3.0-or-later. Reflections for every pixel
 (engine/full_reflections.rs) and the filters of the finished picture
-(render/filters/, shaders/filters.hlsl, finished.hlsl) with their texts: mandy, by
+(render/filters/, shaders/filters.hlsl, finished.hlsl) and calmer reflections with
+DLSS (render/sparkles.rs, shaders/sparkles.hlsl), with their texts: mandy, by
 MandyFR, GPL-3.0-or-later.
 That copies of a character's decorations have to be cut to the level they go into
 (render/transfer.rs; written here): found by edsuuu, VI-BR-PORT 7377418, by way

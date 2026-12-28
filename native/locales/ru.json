@@ -1438,6 +1438,8 @@
     "setting.people_texture_limit.label": "Текстуры персонажей",
     "setting.pom_quality.about": "Качество рельефных поверхностей (Parallax Occlusion Mapping).",
     "setting.pom_quality.label": "Качество POM-рельефа",
+    "setting.reflection_sparkles.about": "С DLSS убирает большинство белых точек, мигающих в отражениях на блестящем полу. Немного снижает частоту кадров и занимает видеопамять.",
+    "setting.reflection_sparkles.label": "Более спокойные отражения",
     "setting.full_reflections.about": "Более чёткие отражения на воде, стекле и мокрой земле при любом качестве. Снижает FPS. Выключено — исходный вид игры.",
     "setting.full_reflections.label": "Отражения в полной детализации",
     "setting.reflection_quality.about": "Качество отражений. С Ray Reconstruction — доля пикселей, которые трассируют луч отражения в каждом кадре: низкое четверть, среднее половина (по умолчанию), высокое три четверти, ультра все. Выше — чище, ниже — быстрее.",
