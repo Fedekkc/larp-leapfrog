@@ -91,6 +91,8 @@ pub(crate) mod limit;
 pub(crate) mod mapper;
 mod meanwhile;
 mod met;
+mod mirror;
+mod filled;
 mod objects;
 mod on256;
 pub(crate) mod idle;

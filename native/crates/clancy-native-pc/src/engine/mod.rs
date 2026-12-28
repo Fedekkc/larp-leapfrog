@@ -16,6 +16,7 @@ mod hotspots;
 mod detail_points;
 mod node_lock;
 mod spare_jobs;
+mod job_share;
 pub mod budget;
 pub mod car_detail;
 mod child_guard;
@@ -161,6 +162,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         // (It compares the places the next one changes.)
         joinwake::install(crate::title::BUILD, base);
         jobs::install(base)?;
+        job_share::install(base);
         // (The lighting in parts comes with an order of its own.)
         if !split::active() {
             order::install(base, hooks)?;

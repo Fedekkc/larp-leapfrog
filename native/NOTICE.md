@@ -730,3 +730,7 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/views.rs` (`nothing`: views of nothing by their kind):
 - From Mandy by OreoFR (GPL-3.0-or-later; `042848940`), after vodka-continued 1.1.3 (`8ff2471`, GPL-3.0-or-later).
+
+`crates/clancy-native-pc/src/engine/job_share.rs`, and in `src/render` `mirror.rs`, `filled.rs` and their parts of `carry.rs`, `cached.rs`, `mapper.rs`, `space.rs`,
+`submit.rs` and `hooks.rs` (the frames' data on a card without Resizable BAR):
+- From Mandy by OreoFR and others (GPL-3.0-or-later; `c7dd21f3c`, `15a5bd8af`, `793839d1a`).
