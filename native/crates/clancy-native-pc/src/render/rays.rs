@@ -735,7 +735,9 @@ impl Rays {
         }
         t.built = Some(built);
         let place = t.beside.map(|(place, _)| place as u32);
-        self.places.put((at / ALIGN) as u32, place.unwrap_or(UNKEPT));
+        // (That list says what an instance may name. A structure of instances is none of that, and only those vary: where one lies in the place of a
+        // structure given back that some instance still names, the card's builder must not get it.)
+        self.places.put((at / ALIGN) as u32, if varies { NOWHERE } else { place.unwrap_or(UNKEPT) });
         place.unwrap_or(NOWHERE)
     }
 

@@ -7,13 +7,19 @@
 //! keeps the section for good, whatever is closed and even when the process is gone: each start of the game cost the PC 2 GB until its next.
 //!
 //! So a piece is opened by its address when it is new. Before anybody has it, there is nothing in it to lose.
+//!
+//! Then it is put away until the renderer shows it to the card. On AMD's cards the first of them stay in the card's reach instead ([`stay`]):
+//! a card was lost reading one that had been put away and never shown.
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{OnceLock, PoisonError, RwLock};
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Device13, ID3D12Heap, ID3D12Pageable};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
 use windows::core::Interface;
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 use super::memory::{PAGE, commit, range};
 use crate::d3d::err;
@@ -31,11 +37,50 @@ pub(crate) struct Piece {
 static PIECES: RwLock<BTreeMap<usize, Piece>> = RwLock::new(BTreeMap::new());
 /// Who opens them.
 static CARD: OnceLock<ID3D12Device13> = OnceLock::new();
+/// How many bytes of new pieces may still stay in the card's reach.
+static STAY: AtomicU64 = AtomicU64::new(0);
+
+/// How many bytes of the pieces stay in the card's reach from when they are new (`CLANCY_PIECES_STAY`, in MiB; 0: none). Unless asked for,
+/// 3 GiB on AMD's cards and none on others. Windows keeps them in the PC's memory for good, so no more than an eighth of that.
+fn stay(amd: bool, memory: u64, asked: Option<&str>) -> u64 {
+    match asked.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(mib) => mib.saturating_mul(1 << 20),
+        None if amd => (3 << 30).min(memory / 8),
+        None => 0,
+    }
+}
+
+/// Whether a card of AMD's has this device.
+fn amd(card: &ID3D12Device13) -> bool {
+    // SAFETY: plain questions.
+    let maker = unsafe {
+        let of = |f: IDXGIFactory4| f.EnumAdapterByLuid::<IDXGIAdapter1>(card.GetAdapterLuid())?.GetDesc1();
+        CreateDXGIFactory1().and_then(of).map_or(0, |d| d.VendorId)
+    };
+    maker == 0x1002
+}
+
+/// The PC's memory in bytes (0: it does not say).
+fn memory() -> u64 {
+    let mut all = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: a structure of ours that says its size.
+    if unsafe { GlobalMemoryStatusEx(&mut all) } == 0 { 0 } else { all.ullTotalPhys }
+}
+
+/// Whether a new piece of so many bytes is one of those that stay; it is counted then.
+fn stays(left: &AtomicU64, bytes: usize) -> bool {
+    left.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(bytes as u64)).is_ok()
+}
 
 /// What is new from here on is opened with this device.
 pub(crate) fn open_with(device: &ID3D12Device) -> Result<(), String> {
     let device = device.cast().map_err(err("a device that opens memory in place"))?;
-    CARD.get_or_init(|| device);
+    CARD.get_or_init(|| {
+        let bytes = stay(amd(&device), memory(), std::env::var("CLANCY_PIECES_STAY").ok().as_deref());
+        STAY.store(bytes, Relaxed);
+        tracing::info!("memory: up to {} MiB of the game's stay in the card's reach (CLANCY_PIECES_STAY)", bytes >> 20);
+        device
+    });
     Ok(())
 }
 
@@ -74,7 +119,9 @@ fn opened(card: &ID3D12Device13, at: usize, bytes: usize) -> windows::core::Resu
     unsafe {
         let heap: ID3D12Heap = card.OpenExistingHeapFromAddress1(at as *const c_void, bytes)?;
         // (Much of it the card is never shown: until it is, Windows may do with the pages as with any other. See `render::space`.)
-        card.Evict(&[Some(heap.cast::<ID3D12Pageable>()?)])?;
+        if !stays(&STAY, bytes) {
+            card.Evict(&[Some(heap.cast::<ID3D12Pageable>()?)])?;
+        }
         Ok(heap)
     }
 }
@@ -82,6 +129,16 @@ fn opened(card: &ID3D12Device13, at: usize, bytes: usize) -> windows::core::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_pieces_stay_in_reach_of_amds_cards() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!((stay(true, 32 * GIB, None), stay(true, 16 * GIB, None), stay(false, 32 * GIB, None)), (3 * GIB, 2 * GIB, 0));
+        assert_eq!((stay(true, 32 * GIB, Some("0")), stay(false, 0, Some(" 512 ")), stay(true, 32 * GIB, Some("x"))), (0, GIB / 2, 3 * GIB));
+        let left = AtomicU64::new(100);
+        assert_eq!([60, 50, 40, 1].map(|bytes| stays(&left, bytes)), [true, false, true, false]);
+        assert!(memory() > GIB);
+    }
 
     #[test]
     fn an_address_leads_to_its_piece() {

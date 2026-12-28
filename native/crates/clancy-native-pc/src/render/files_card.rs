@@ -31,7 +31,7 @@ use crate::d3d::err;
 /// Steps in which memory is dealt out: to textures whose finest level is small, and to all others.
 const STEP: [u64; 2] = [4 << 10, 64 << 10];
 /// Bytes of a heap for either. (A larger texture gets one of its own size.)
-const HEAP: [u64; 2] = [4 << 20, 32 << 20];
+const HEAP: [u64; 2] = [4 << 20, 16 << 20];
 /// A heap with nothing in it stays so long.
 const KEPT: Duration = Duration::from_secs(5);
 /// Textures that move at a time, and their bytes; the same when the card is short of memory. (The next go as soon as the card is through with those.
@@ -242,6 +242,8 @@ pub(super) struct Tex {
     pub(super) held: u32,
     pub(super) levels: u32,
     made: Mutex<Stand>,
+    /// The card has been told what to fill it with.
+    filled: AtomicBool,
     /// An upload into it failed: it must not be shown, copied into, or kept as a snapshot source.
     failed: AtomicBool,
     /// Handles that have shown it. (Some do not any more.)
@@ -282,6 +284,7 @@ impl Tex {
             held,
             levels: l.mips - base,
             made: Mutex::new(Stand::New),
+            filled: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             by: Mutex::default(),
         })
@@ -426,6 +429,40 @@ struct Room {
     /// The one rows are laid out in just now, and how much of it is taken.
     now: Option<(Arc<Chunk>, u64)>,
     used: Option<Instant>,
+    /// Since when it is looked at how many are free, and the fewest there were since then: nobody needed those.
+    since: Option<Instant>,
+    spare: usize,
+}
+
+impl Room {
+    fn free(&self) -> usize {
+        self.all.iter().filter(|c| Arc::strong_count(c) == 1).count()
+    }
+
+    /// Those nobody needed for a while, but for a few. (By how many were free all the time, not by when the last was used: while one plays there are
+    /// always some rows to lay out, and what one busy moment took would never go back.)
+    fn too_many(&mut self, now: Instant) -> Vec<Arc<Chunk>> {
+        let since = *self.since.get_or_insert(now);
+        if now.saturating_duration_since(since) < KEPT {
+            return Vec::new();
+        }
+        self.since = Some(now);
+        if self.used.is_some_and(|u| now.saturating_duration_since(u) >= KEPT) {
+            self.now = None;
+        }
+        let free = self.free();
+        let mut go = std::mem::replace(&mut self.spare, free).min(free).saturating_sub(CHUNKS_KEPT);
+        let mut gone = Vec::new();
+        self.all.retain(|c| {
+            let goes = go > 0 && Arc::strong_count(c) == 1;
+            if goes {
+                go -= 1;
+                gone.push(c.clone());
+            }
+            !goes
+        });
+        gone
+    }
 }
 
 /// Rows for some levels and slices of a texture, kept until the card has copied them.
@@ -989,6 +1026,7 @@ impl Card {
                 };
                 if let Some(c) = next {
                     room.now = Some((c.clone(), bytes));
+                    room.spare = room.spare.min(room.free());
                     return Ok((c, 0));
                 }
             }
@@ -1418,7 +1456,7 @@ pub(super) enum Done {
 struct Flight {
     value: u64,
     jobs: Vec<Job>,
-    moves: Vec<(Arc<Tex>, Arc<Made>)>,
+    moves: Vec<Move>,
     captures: Vec<Captured>,
     recorded: Recorded,
     _held: Vec<Arc<Made>>,
@@ -1453,6 +1491,13 @@ impl Failure {
             Failure::Submitted(why, recorded) => (why, Some(recorded)),
         }
     }
+}
+
+/// A texture on its way to another place. `copied`: with what is in it; else it has been there since the list was made.
+struct Move {
+    tex: Arc<Tex>,
+    to: Arc<Made>,
+    copied: bool,
 }
 
 /// Records the copies of some jobs; `held`: what lists that name it need to live.
@@ -1502,6 +1547,9 @@ fn fill(card: &Card, list: &ID3D12GraphicsCommandList7, jobs: &[Job], held: &mut
                 c.parts.fetch_add(u.parts.len() as u64, Relaxed);
                 c.uploaded.fetch_add(u.bytes, Relaxed);
             }
+        }
+        if job.kept.is_some() || !job.uploads.is_empty() {
+            job.into.filled.store(true, Relaxed);
         }
         held.push(into);
     }
@@ -1673,17 +1721,25 @@ impl Worker {
         let (mut moves, mut held) = (Vec::with_capacity(some.len()), Vec::with_capacity(some.len()));
         for t in some {
             if let Some((old, new)) = t.there().zip(t.make(since)) {
+                let copied = t.filled.load(Relaxed);
+                if !copied {
+                    // There is nothing to copy yet. What fills it may come before the card is through with this, and would go to the old place, behind
+                    // the copy: lost. So it goes to the new one from now on.
+                    *lock(&t.made) = Stand::There(new.clone());
+                }
                 held.push(old);
-                moves.push((t, new));
+                moves.push(Move { tex: t, to: new, copied });
             }
         }
         // SAFETY: two textures of one description each; both are held until the list has run.
-        let copies = |list: &ID3D12GraphicsCommandList7| held.iter().zip(&moves).for_each(|(old, (_, new))| unsafe { list.CopyResource(&new.resource, &old.resource) });
+        let copies = |list: &ID3D12GraphicsCommandList7| held.iter().zip(&moves).filter(|(_, m)| m.copied).for_each(|(old, m)| unsafe { list.CopyResource(&m.to.resource, &old.resource) });
         match self.record(card, copies) {
             Ok((value, recorded)) => self.flights.push_back(Flight { value, jobs: Vec::new(), moves, captures: Vec::new(), recorded, _held: held }),
             Err(failure) => {
                 let (why, recorded) = failure.into_parts();
                 card.failed(&why);
+                // (Nobody hears of the new places.)
+                moves.iter().zip(&held).filter(|(m, _)| !m.copied).for_each(|(m, old)| *lock(&m.tex.made) = Stand::There(old.clone()));
                 if let Some(recorded) = recorded {
                     card.retain_if_live(vec![recorded]);
                     card.retain_if_live(held);
@@ -1743,11 +1799,13 @@ impl Worker {
             for c in captures {
                 done(Done::Captured(c));
             }
-            for (t, new) in moves {
+            for Move { tex, to, copied } in moves {
                 card.counts.moved.fetch_add(1, Relaxed);
-                card.counts.moved_bytes.fetch_add(new.place.bytes, Relaxed);
-                *lock(&t.made) = Stand::There(new);
-                done(Done::Moved(t));
+                card.counts.moved_bytes.fetch_add(to.place.bytes, Relaxed);
+                if copied {
+                    *lock(&tex.made) = Stand::There(to);
+                }
+                done(Done::Moved(tex));
             }
             self.idle.push(recorded);
         }
@@ -1787,19 +1845,7 @@ impl Worker {
             }
             card.choose();
         }
-        let chunks = {
-            let mut room = lock(&card.room);
-            if room.used.is_some_and(|u| u.elapsed() >= KEPT) && room.all.len() > CHUNKS_KEPT {
-                room.now = None;
-                let (free, held): (Vec<_>, Vec<_>) = room.all.drain(..).partition(|c| Arc::strong_count(c) == 1);
-                let mut free = free.into_iter();
-                room.all = held;
-                room.all.extend(free.by_ref().take(CHUNKS_KEPT));
-                free.collect()
-            } else {
-                Vec::new()
-            }
-        };
+        let chunks = lock(&card.room).too_many(Instant::now());
         card.snapshot_trim();
         // (Outside the locks: it takes a while.)
         drop((gone, chunks));
@@ -2387,6 +2433,57 @@ mod tests {
             assert!(view(not).is_none(), "{format} as {not}");
         }
         assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    /// Buffers for rows that were free for a while go although rows are laid out all the time, and never one somebody holds.
+    #[test]
+    fn buffers_nobody_needs_go_back_while_others_are_used() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("a card");
+        let mut room = Room::default();
+        room.all = (0..6).map(|_| card.chunk(1 << 16).expect("a buffer")).collect();
+        let began = Instant::now();
+        let at = |s: u64| began + Duration::from_secs(s);
+        assert!(room.too_many(at(0)).is_empty() && room.too_many(at(5)).is_empty(), "how many are free is only known from here on");
+        let held = room.all[0].clone();
+        (room.used, room.spare) = (Some(at(9)), room.spare.min(room.free()));
+        assert!(room.too_many(at(9)).is_empty());
+        assert_eq!(room.too_many(at(10)).len(), 5 - CHUNKS_KEPT);
+        assert!(room.all.iter().any(|c| Arc::ptr_eq(c, &held)) && room.all.len() == 1 + CHUNKS_KEPT);
+        assert!(room.too_many(at(16)).is_empty(), "a few stay");
+    }
+
+    /// A texture has its place before the card fills it, and may have to leave that in between: what fills it then goes to where it lies next.
+    #[test]
+    fn one_that_moves_before_it_is_filled_is_filled_where_it_lies_then() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("a card");
+        let mut worker = Worker::default();
+        let k = described(3, 256, 256, 1, 9, 98);
+        let l = tiles::layout(&k).expect("a layout");
+        let (tiled, pieces) = painted(&l, 11);
+        let read = Read { bytes: &tiled, offset: 0, image: &l, shift: 0 };
+        for (filled_before, times) in [(false, 1), (true, 1), (false, 2)] {
+            let t = Tex::new(&card, &k, &l, 0);
+            let upload = card.lay(&t, &read, &read.pieces((0, l.desc.mips)).0).expect("room").0;
+            let was = t.there().expect("a texture").place;
+            let mut job = Some(Job { handle: 1, into: t.clone(), uploads: vec![upload], kept: None, since: Instant::now() });
+            if filled_before {
+                card.send(job.take().expect("a job"));
+                settle(&card, &mut worker);
+            }
+            for _ in 0..times {
+                lock(&card.heaps).iter_mut().flatten().flatten().for_each(|h| h.closing = Some(Instant::now()));
+                lock(&card.moves).push_back(Arc::downgrade(&t));
+                worker.moves(&card);
+            }
+            job.into_iter().for_each(|j| card.send(j));
+            settle(&card, &mut worker);
+            assert!(t.there().expect("a texture").place != was, "it lies elsewhere");
+            let same = (0..l.desc.mips).all(|level| card.read(&t, &l, level).expect("read") == pieces[&(level, 0)]);
+            assert!(same, "filled before it moved: {filled_before}, moved {times} times");
+        }
+        assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
     }
 
     /// With `keep_heaps` enabled (Wine/vkd3d-proton), `tidy` neither queues compaction moves nor drops empty heaps,

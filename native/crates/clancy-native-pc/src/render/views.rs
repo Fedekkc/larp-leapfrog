@@ -242,7 +242,7 @@ struct Copies {
 }
 
 /// Bytes for all of them.
-const COPIES: u64 = 32 << 20;
+const COPIES: u64 = 8 << 20;
 /// Copies of a frame that are looked at again.
 const LOOKS: usize = 64;
 
@@ -359,6 +359,8 @@ pub(crate) struct Counts {
     /// Places of ready tables the engine wrote, and those of them that hold a copy of another place's record.
     entries: AtomicU64,
     same: AtomicU64,
+    /// Slots with a texture that were emptied because their place borrows another's.
+    vacated: AtomicU64,
     /// Places that borrowed a view and got their own because the other place was written anew.
     given: AtomicU64,
     /// Textures of ours nobody held any more but a place that was given back, and their bytes.
@@ -415,6 +417,8 @@ pub(crate) struct Views {
     keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
+    /// Places that borrow another's slot while their own still shows a texture, which lists may read yet: since which frame, and the slot's turn then.
+    vacant: Mutex<HashMap<u32, (u64, u32)>>,
     frame: AtomicU64,
     /// [`Views::let_go_of`].
     went: AtomicU64,
@@ -472,6 +476,7 @@ impl Views {
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             old: Mutex::new(VecDeque::new()),
+            vacant: Mutex::default(),
             frame: AtomicU64::new(0),
             went: AtomicU64::new(0),
             blocks: Blocks::new(u64::from((SLOTS - 1 - RING) / BLOCK)),
@@ -920,7 +925,7 @@ impl Views {
                     self.tell(place);
                     // (As long as nobody else makes the place a view: that one's texture would be let go here. Its own slot stays as it is until
                     // then, for lists that read it still: what it showed is kept for them.)
-                    self.turn(place, None);
+                    self.lets_go(place);
                     drop(making);
                     // (It shows nothing new any more: neither to those that borrowed that.)
                     // SAFETY: the caller's.
@@ -931,6 +936,44 @@ impl Views {
         }
         // SAFETY: the caller's.
         unsafe { self.record(place, record) };
+    }
+
+    /// `place` borrows another's slot from now on. Programs may find its own by the number all the same: so it is emptied when no list reads it
+    /// ([`Self::vacate`]), or it would show a texture whose memory is somebody else's by then. (Whoever calls this has [`Places::making`] of it.)
+    fn lets_go(&self, place: u32) {
+        let shown = self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).contains_key(&place);
+        let turn = self.turn(place, None);
+        let mut vacant = self.vacant.lock().unwrap_or_else(|e| e.into_inner());
+        if shown {
+            vacant.insert(place, (self.frame.load(Relaxed), turn));
+        } else if let Some((_, was)) = vacant.get_mut(&place) {
+            if *was == turn.wrapping_sub(1) {
+                // (From one lender to the next: no list was given its own since the first of them.)
+                *was = turn;
+            } else {
+                vacant.remove(&place);
+            }
+        }
+    }
+
+    /// The own slots of places that have borrowed another's for [`FRAMES`] show nothing from now on, before what they showed goes.
+    fn vacate(&self, now: u64) {
+        let mut done = Vec::new();
+        self.vacant.lock().unwrap_or_else(|e| e.into_inner()).retain(|&place, &mut (since, turn)| {
+            let is = since + FRAMES <= now;
+            if is {
+                done.push((place, turn));
+            }
+            !is
+        });
+        for (place, turn) in done {
+            let _making = self.places.making(place);
+            // (Written in between: it shows something else.)
+            if self.turns.get(place as usize).is_some_and(|t| t.load(Relaxed) == turn) {
+                self.null(place, 4);
+                self.counts.vacated.fetch_add(1, Relaxed);
+            }
+        }
     }
 
     /// The engine wrote its persistent record `place`, at `record`.
@@ -1630,6 +1673,7 @@ impl Views {
             let changed = c.look.drain(..).filter(|&(address, size, was)| unsafe { sum(address, size) } != was).count();
             self.counts.changed.fetch_add(changed as u64, Relaxed);
         }
+        self.vacate(now);
         let mut done = Vec::new();
         {
             let mut old = self.old.lock().unwrap_or_else(|e| e.into_inner());
@@ -2533,6 +2577,43 @@ mod tests {
             assert_eq!((v.of(5020), v.va(5020), v.va(102)), (5020, space.va(address + 80), 0));
             (0..FRAMES).for_each(|_| v.frame());
             assert_eq!((holders(), v.counts.ended.load(Relaxed)), (before, 0));
+            // A place with a texture of its own begins to borrow: its slot shows the texture, which is kept, until no list reads it, and nothing after that.
+            let vacated = || v.counts.vacated.load(Relaxed);
+            buffer(103, 21);
+            v.record(103, at(103));
+            let own = || {
+                buffer(5030, 30);
+                v.record(5030, at(5030));
+                v.own(5030, object, &shape, None, false);
+            };
+            let borrows = |lender: u32| {
+                copy(lender, 5030);
+                v.entry(5030, at(5030));
+                assert_eq!(v.of(5030), lender);
+            };
+            own();
+            borrows(103);
+            (0..FRAMES - 1).for_each(|_| v.frame());
+            assert_eq!((holders(), vacated()), (before + 1, 0));
+            v.frame();
+            assert_eq!((holders(), vacated()), (before, 1));
+            // With a view of its own again in between, only the last borrowing counts.
+            own();
+            borrows(103);
+            (0..2).for_each(|_| v.frame());
+            own();
+            (0..2).for_each(|_| v.frame());
+            borrows(103);
+            (0..FRAMES - 1).for_each(|_| v.frame());
+            assert_eq!(vacated(), 1);
+            v.frame();
+            assert_eq!((holders(), vacated()), (before, 2));
+            // And one that is written before its time comes keeps what it shows then.
+            own();
+            borrows(103);
+            own();
+            (0..=2 * FRAMES).for_each(|_| v.frame());
+            assert_eq!((v.of(5030), holders(), vacated()), (5030, before + 1, 2));
             // (One that shows a buffer is left as it is.)
             v.given_back(100, at(100));
             assert_eq!(v.va(100), space.va(address + 24));
@@ -2544,7 +2625,7 @@ mod tests {
             assert_eq!((v.of(5002), v.va(5002)), (5002, space.va(address + 512)));
         }
         let c = &v.counts;
-        assert_eq!((c.entries.load(Relaxed), c.same.load(Relaxed), c.no_room.load(Relaxed)), (11, 4, 0));
+        assert_eq!((c.entries.load(Relaxed), c.same.load(Relaxed), c.no_room.load(Relaxed)), (15, 8, 0));
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));
     }

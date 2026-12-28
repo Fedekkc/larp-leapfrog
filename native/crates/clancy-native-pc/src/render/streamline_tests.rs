@@ -294,3 +294,11 @@ fn without_it_nothing_is_wanted_of_it_and_nothing_changes() {
     retire("a test");
     assert!(!is_over());
 }
+
+/// A card whose memory is full answers with a warning, and what it says of itself is right.
+#[test]
+fn a_full_card_makes_as_many_as_it_says() {
+    assert_eq!([abi::RESULT_OK, abi::RESULT_WARN_OUT_OF_VRAM].map(|code| most_of(code, 3)), [3, 3]);
+    assert_eq!([0, 1, 99].map(|said| most_of(abi::RESULT_WARN_OUT_OF_VRAM, said)), [1, 1, generate::MOST]);
+    assert_eq!(most_of(-1, 3), 1, "no answer");
+}

@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicUsize;
 
 use clancy_native_game::hooks::{Function, Hooks};
 
+pub(crate) mod bones;
 pub mod budget;
 pub mod car_detail;
 pub mod crowds;
@@ -123,6 +124,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     unsafe {
         ranges::install(base, hooks)?;
         tables::install(base, hooks)?;
+        bones::install(base)?;
         textures::install(base)?;
         small::install(base, hooks)?;
         jobs::install(base)?;

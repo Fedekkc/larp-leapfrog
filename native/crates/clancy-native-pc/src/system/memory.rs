@@ -112,6 +112,22 @@ fn repeats(recent: &mut VecDeque<(usize, usize)>, at: usize, bytes: usize) -> us
     count
 }
 
+/// Takes a range in halves after it did not go back as a whole: one piece the card holds is enough for Windows to refuse all of it. How many bytes stay.
+fn in_pieces(at: usize, bytes: usize, gives: &mut dyn FnMut(usize, usize) -> bool) -> usize {
+    const PIECE: usize = 64 << 10;
+    if bytes <= PIECE {
+        return bytes;
+    }
+    let first = (bytes / 2).next_multiple_of(PIECE).min(bytes - 1);
+    let mut stays = 0;
+    for (at, bytes) in [(at, first), (at + first, bytes - first)] {
+        if !gives(at, bytes) {
+            stays += in_pieces(at, bytes, gives);
+        }
+    }
+    stays
+}
+
 /// Gives it back, and what was in it is gone.
 pub(super) fn empty(at: usize, bytes: usize) {
     let began = Instant::now();
@@ -123,8 +139,10 @@ pub(super) fn empty(at: usize, bytes: usize) {
             repeats(&mut recent, at, bytes)
         };
         let held = crate::render::space::retained(at, bytes, began);
+        // SAFETY: parts of the same range.
+        let stays = in_pieces(at, bytes, &mut |at, bytes| unsafe { VirtualFree(at as *mut c_void, bytes, MEM_DECOMMIT) }.is_ok());
         tracing::error!(
-            "memory: {bytes:#x} bytes at {at:#x} did not go back: {e}, \
+            "memory: {bytes:#x} bytes at {at:#x} did not go back at once: {e}, {stays:#x} of them stay, \
              same range in previous {HISTORY} failures: {prior}, retained address heaps: {held}"
         );
     }
@@ -471,6 +489,22 @@ mod tests {
     use windows::Win32::System::Memory::{MEM_RELEASE, MEMORY_BASIC_INFORMATION, VirtualQuery};
 
     use super::*;
+
+    #[test]
+    fn a_range_with_a_held_piece_goes_back_but_for_that_piece() {
+        const PIECE: usize = 64 << 10;
+        for (pieces, held) in [(1, 0), (2, 1), (7, 3), (64, 0), (33, 32)] {
+            let mut given = 0;
+            let held = held * PIECE;
+            let stays = in_pieces(0, pieces * PIECE, &mut |at, bytes| {
+                assert!(at % PIECE == 0 && bytes % PIECE == 0);
+                let goes = !(at..at + bytes).contains(&held);
+                given += if goes { bytes } else { 0 };
+                goes
+            });
+            assert_eq!((stays, given), (PIECE, (pieces - 1) * PIECE));
+        }
+    }
 
     fn is_there(at: usize) -> bool {
         let mut what = MEMORY_BASIC_INFORMATION::default();

@@ -1589,6 +1589,18 @@ its tree. Left out here: TrueKeys (GPL-3.0-only), its online part and its
 question for a newer release. Changed since: the names, and what the commits
 of native/ say.
 
+In the native engine (native/), after 3.0.0: more than one made frame on a card
+whose memory is full, textures filled where they lie after a move, structures of
+instances that no instance may name, less memory held with nothing in it, places
+of the view heap emptied when what they show is given back, and the lights past
+the sixteenth of a tile (render/streamline.rs, files_card.rs, rays.rs, views.rs,
+pool.rs, the converter's by_hash.rs and lower.rs), and the weight of the indirect
+light's history where nothing is compared (34fb51b8a0312e82): mandy, by MandyFR,
+commits 8da46d50a, 0aef2d30b, 344bcfe4a, 605964494, a465e649e, f087d4606 and
+873a2e5d9 by OreoFR, 1ff47566e and e044191e8 by MoonEyes, GPL-3.0-or-later. The
+wait before the exposure's sums (render/recorder.rs) and views of released
+textures: tequila, commits f8be5fa3 and ad8ec87a by recompdev, GPL-3.0-or-later.
+
 Changes in this tree were made with Claude Code (https://claude.com/claude-code).
 
 This repository contains no game files, code or assets, and it is not

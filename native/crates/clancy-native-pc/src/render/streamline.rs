@@ -357,6 +357,12 @@ fn has(code: i32, name: &str) -> Result<(), String> {
     if code == abi::RESULT_OS_DISABLED_HWS { Err(SWITCHED_OFF.into()) } else { well(code, &format!("{name} is not to be had through it")) }
 }
 
+/// The most pictures to a frame, where it answers `code` and that it makes up to `said`. (With the card's memory full the answer is a warning, and right all
+/// the same: taken for no answer it holds an 8 GB card at 2x for the whole run.)
+fn most_of(code: i32, said: u32) -> u32 {
+    if fine(code) { said.clamp(1, generate::MOST) } else { 1 }
+}
+
 /// It did what it was asked for. (That the card's memory is full is a warning, which comes with any answer that is right: Windows gives this program no
 /// more than it has. The pictures are made all the same.)
 fn fine(code: i32) -> bool {
@@ -1114,9 +1120,9 @@ impl State {
             let mut said = abi::DlssgState::default();
             // SAFETY: a structure to fill.
             let code = unsafe { (f.get_state)(&abi::ViewportHandle::new(0), &mut said, std::ptr::null()) };
-            self.most.number = if code == abi::RESULT_OK { said.num_frames_to_generate_max.clamp(1, generate::MOST) } else { 1 };
+            self.most.number = most_of(code, said.num_frames_to_generate_max);
             MOST.store(self.most.number, Relaxed);
-            self.can_wait = code == abi::RESULT_OK && said.is_vsync_support_available == abi::TRUE;
+            self.can_wait = fine(code) && said.is_vsync_support_available == abi::TRUE;
             tracing::info!("Streamline: it makes up to {} pictures to a frame here, which {} wait for the screen's refresh ({})", self.most.number, if self.can_wait { "can" } else { "cannot" }, abi::result_name(code));
             if first {
                 tries(|t| t.pictures += 1);

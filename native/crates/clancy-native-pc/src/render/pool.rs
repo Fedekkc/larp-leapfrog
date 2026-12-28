@@ -19,7 +19,8 @@ use crate::title::get;
 const UNIT: u64 = 16;
 const STEP: u32 = 16;
 /// What the pool is larger by than the engine's (18 MiB, of which the console's version of the game used 3 to 13).
-pub(super) const MORE: u64 = 46 << 20;
+/// (At the most 12.4 MiB were seen in use with blocks on 256 bytes.)
+pub(super) const MORE: u64 = 14 << 20;
 /// Units at the pool's beginning that no search finds: the most constants there can be, from a multiple of 256 on. (Of a small pool less.)
 const SPARE: u32 = (64 << 10) / 16 + STEP;
 

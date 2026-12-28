@@ -356,6 +356,9 @@ extern "system" fn create(
     let at = if whole { begins_on().0 } else { ordinary_place(std::ptr::null_mut()) };
     let [w, h] = size(&at);
     let style = if whole { BARE } else { ORDINARY };
+    // (A load or a shader of five seconds is enough for Windows to lay a window of its own over the game's, "not responding", whose cross ends it at once.)
+    // SAFETY: a plain call.
+    unsafe { DisableProcessWindowsGhosting() };
     let none = std::ptr::null_mut();
     // SAFETY: the engine's class and name; a window of the thread that asks for it.
     let window = unsafe { CreateWindowExA(more, class, name, style, at.left, at.top, w, h, none, none, instance, std::ptr::null()) };

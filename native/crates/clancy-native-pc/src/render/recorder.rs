@@ -499,6 +499,15 @@ fn waits_for_windows(pixel: Option<u64>, work: Work) -> bool {
     pixel == Some(FAR_WINDOWS) && matches!(work, Work::Indirect { .. })
 }
 
+/// Adds up how many pixels are how bright, for the exposure.
+const EXPOSURE_SUMS: u64 = 0x214c_ae4f_6e1e_f745;
+
+/// Whether that is this program. The dispatch in front of it empties the histogram it fills, and the engine says no wait between the two: a card that runs
+/// both at once empties it behind the sums, and the picture turns white.
+fn sums_exposure(program: Option<u64>) -> bool {
+    program == Some(EXPOSURE_SUMS)
+}
+
 /// Where a table's entry leads.
 #[derive(Clone, Copy, Debug)]
 struct Cell {
@@ -1261,6 +1270,9 @@ impl Recorder {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(pipe, "LEFT OUT (arguments)", None, None, None);
                 return;
+            }
+            if sums_exposure(self.hashes()[0]) {
+                self.tracker.memory();
             }
             self.tracker.emit(&list);
             let role = self.role();
