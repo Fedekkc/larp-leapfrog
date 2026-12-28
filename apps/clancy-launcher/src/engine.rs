@@ -171,8 +171,8 @@ fn last_error(log: &str) -> Option<String> {
 /// The program and the environment of a game in it, from the one `clancy.exe` would get (`env`): what `clancy.exe` takes as
 /// arguments is given as variables, and what is only for the translation left out.
 pub fn command(s: &Settings, layer: &Layer, mut env: Vec<(String, String)>, budget: Option<u32>) -> (PathBuf, Vec<(String, String)>) {
-    const TRANSLATION_ONLY: [&str; 6] =
-        ["CLANCY_SHADER_REPLACE", "CLANCY_PIPELINES_ALL", "CLANCY_PIPELINE_WAIT_MS", "CLANCY_SHADER_THREADS", "CLANCY_WEATHER_FIX", "CLANCY_DISPLAY_SIZE"];
+    const TRANSLATION_ONLY: [&str; 5] =
+        ["CLANCY_SHADER_REPLACE", "CLANCY_PIPELINES_ALL", "CLANCY_PIPELINE_WAIT_MS", "CLANCY_SHADER_THREADS", "CLANCY_WEATHER_FIX"];
     env.retain(|(name, _)| !TRANSLATION_ONLY.iter().any(|only| name.eq_ignore_ascii_case(only)));
     let mut set = |name: &str, value: String| {
         // (One the player typed among the extra variables stays.)
@@ -223,11 +223,12 @@ mod tests {
         let mut s = Settings::default();
         s.set("console", "series-s");
         s.set("vsync", "on");
-        let env = vec![("CLANCY_SHADER_REPLACE".to_owned(), "x".to_owned()), ("CLANCY_LOG_FILE".to_owned(), "mine.log".to_owned())];
+        let env = vec![("CLANCY_SHADER_REPLACE".to_owned(), "x".to_owned()), ("CLANCY_LOG_FILE".to_owned(), "mine.log".to_owned()), ("CLANCY_DISPLAY_SIZE".to_owned(), "host".to_owned())];
         let (program, env) = command(&s, &layer, env, Some(2500));
         assert_eq!(program, home.join(r"bin\native\clancy-game.exe"));
         let get = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
         assert_eq!((get("CLANCY_CONSOLE"), get("CLANCY_STREAM_BUDGET_MB"), get("CLANCY_SHADER_REPLACE")), (Some("series-s"), Some("2500"), None));
         assert_eq!((get("CLANCY_LOG_FILE"), get("CLANCY_NO_TEARING")), (Some("mine.log"), Some("1")));
+        assert_eq!(get("CLANCY_DISPLAY_SIZE"), Some("host"), "without it the picture is 3840x2160 on every screen");
     }
 }
