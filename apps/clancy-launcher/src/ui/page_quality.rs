@@ -91,7 +91,7 @@ impl App {
     /// before a game asked for it.
     fn xess_said(&mut self) -> Option<(String, bool)> {
         let layer = self.root.layer.clone()?;
-        let log = layer.home.join("logs").join("play.log");
+        let log = crate::services::last_log(&layer);
         let changed = std::fs::metadata(&log).and_then(|m| m.modified()).ok();
         let stale = self.xess_seen.as_ref().is_none_or(|(read, at, _)| *at != changed && read.elapsed() >= std::time::Duration::from_secs(10));
         if stale {

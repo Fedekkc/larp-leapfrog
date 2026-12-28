@@ -269,10 +269,52 @@ fn xess_not_run(line: &str) -> Option<String> {
     (then.contains("upscaler") && !why.starts_with("a call failed") && !why.starts_with("a context made") && !why.is_empty()).then(|| why.to_owned())
 }
 
-/// [`LogVersions`] from a `play.log`'s text.
+/// `[1704, 960]` in a line of the native engine's as `1704x960`, and what is behind it.
+fn size_of(text: &str) -> Option<(String, &str)> {
+    let (size, rest) = text.trim_start().strip_prefix('[')?.split_once(']')?;
+    let (w, h) = size.split_once(", ")?;
+    Some((format!("{}x{}", w.parse::<u32>().ok()?, h.parse::<u32>().ok()?), rest))
+}
+
+/// What a line of the native engine's log (`logs\native.log`) says of the same; whether it was one of those.
+fn native_versions(line: &str, found: &mut LogVersions) -> bool {
+    // (`marks 0x29: 4.1.2`, with more behind a comma.)
+    let version = |rest: &str| {
+        let v = rest.split_once("marks 0x")?.1.split_once(": ")?.1.split(',').next()?.trim();
+        v.starts_with(|c: char| c.is_ascii_digit()).then(|| v.to_owned())
+    };
+    if let Some((_, rest)) = line.split_once(" FSR: made for at most ") {
+        found.fsr = version(rest).or(found.fsr.take());
+    } else if let Some((_, rest)) = line.split_once(" frame generation: FSR's is made for ") {
+        found.fsr_frame_generation = version(rest).or(found.fsr_frame_generation.take());
+    } else if let Some((_, rest)) = line.split_once(" frame generation: XeSS ")
+        && let Some((v, _)) = rest.split_once(", with XeLL ")
+    {
+        found.xess_frame_generation = Some(v.to_owned());
+    } else if let Some((_, rest)) = line.split_once(" frame generation: the first pictures by XeSS: ") {
+        let made = rest.split_whitespace().next().and_then(|n| n.parse::<u32>().ok());
+        found.xess_multiplier = made.map(|n| (n + 1).to_string()).or(found.xess_multiplier.take());
+    } else if let Some((_, rest)) = line.split_once(" XeSS: made for ")
+        && let Some((render, rest)) = size_of(rest)
+        && let Some((output, rest)) = rest.strip_prefix(" to ").and_then(size_of)
+    {
+        let version = rest.rsplit_once(": XeSS ").map(|(_, v)| v.trim().to_owned());
+        found.xess = Some(XessSeen::Ran { version, render, output });
+    } else if let Some((_, why)) = line.split_once(" XeSS: not to be had: ") {
+        found.xess = Some(XessSeen::Not(why.trim().to_owned()));
+    } else {
+        return false;
+    }
+    true
+}
+
+/// [`LogVersions`] from the text of a `play.log`, or of the native engine's log.
 pub fn log_versions(log: &str) -> LogVersions {
     let mut found = LogVersions::default();
     for line in log.lines() {
+        if (line.contains("clancy_native") || line.contains("FSR: made for")) && native_versions(&plain(line), &mut found) {
+            continue;
+        }
         if !(line.contains("upscaler context made") || line.contains("frame generation") || line.contains("XeSS: ")) {
             continue;
         }
@@ -297,12 +339,20 @@ pub fn log_versions(log: &str) -> LogVersions {
     found
 }
 
-/// The start of the last game's `play.log` (a log of tens of MB is not read whole: the lines of
+/// The last game's log: the native engine's, or `play.log`, whichever was written last.
+pub fn last_log(layer: &Layer) -> std::path::PathBuf {
+    let logs = layer.home.join("logs");
+    let [play, native] = ["play.log", crate::engine::LOG].map(|name| logs.join(name));
+    let when = |log: &Path| std::fs::metadata(log).and_then(|m| m.modified()).ok();
+    if when(&native) > when(&play) { native } else { play }
+}
+
+/// The start of the last game's log, [`last_log`] (a log of tens of MB is not read whole: the lines of
 /// versions come when the upscaler and the frame generation are made).
 pub fn play_log(layer: &Layer) -> String {
     use std::io::Read;
     const MOST: u64 = 24 << 20;
-    let Ok(file) = std::fs::File::open(layer.home.join("logs").join("play.log")) else { return String::new() };
+    let Ok(file) = std::fs::File::open(last_log(layer)) else { return String::new() };
     let mut bytes = Vec::new();
     let _ = file.take(MOST).read_to_end(&mut bytes);
     String::from_utf8_lossy(&bytes).into_owned()
@@ -608,6 +658,41 @@ clancy: host GPU failure: a host command list did not close (0x8007000E)\n";
         let unknown = "FSR: the title's upscaler context made flags=0x29 headers=\"none\" runs=\"?\"\n";
         assert_eq!(log_versions(unknown), LogVersions::default());
         assert_eq!(log_versions(""), LogVersions::default());
+    }
+
+    #[test]
+    fn the_versions_the_native_engines_log_says() {
+        let log = "2026-12-28T02:53:15.778098Z  INFO clancy_native_pc::render::fsr: FSR: ready (C:\\x\\loader.dll; versions: 4.1.2, 3.1.6, 2.3.4; of frame generation: 3.1.6)\n\
+            2026-12-28T02:53:16.126740Z  INFO clancy_native_pc::render::xess: frame generation: XeSS 1.3.1, with XeLL 1.3.0, from C:\\x\n\
+            2026-12-28T02:53:18.126740Z  INFO clancy_native_pc::render::fsr: FSR: made for at most [1704, 960] to [2560, 1440], marks 0x29: 4.1.2\n\
+            2026-12-28T02:53:19.126740Z  INFO clancy_native_pc::render::fsr_generated: frame generation: FSR's is made for For { a: 1 }, marks 0x8: 3.1.6, 95 MB of the card's memory\n\
+            2026-12-28T02:53:20.126740Z  INFO clancy_native_pc::render::xess: frame generation: the first pictures by XeSS: 1 to a frame\n";
+        assert_eq!(
+            log_versions(log),
+            LogVersions { fsr: Some("4.1.2".into()), fsr_frame_generation: Some("3.1.6".into()), xess_frame_generation: Some("1.3.1".into()), xess_multiplier: Some("2".into()), xess: None }
+        );
+        let ran = "2026-12-28T02:53:18.1Z  INFO clancy_native_pc::render::xess::upscale: XeSS: made for [1704, 960] to [2560, 1440] (quality), marks 0x2: XeSS 2.0.2\n";
+        assert_eq!(log_versions(ran).xess, Some(XessSeen::Ran { version: Some("2.0.2".into()), render: "1704x960".into(), output: "2560x1440".into() }));
+        let not = "2026-12-28T02:53:18.1Z  WARN clancy_native_pc::render::xess::upscale: XeSS: not to be had: libxess.dll is not there. Looked in C:\\x\n";
+        assert_eq!(log_versions(not).xess, Some(XessSeen::Not("libxess.dll is not there. Looked in C:\\x".into())));
+    }
+
+    #[test]
+    fn the_last_log_is_the_one_written_last() {
+        let home = std::env::temp_dir().join(format!("clancy-last-log-{}", std::process::id()));
+        let logs = home.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let layer = Layer { exe: home.join("clancy.exe"), bin: home.join("bin"), replace: None, home: home.clone(), data: home.join("data") };
+        assert_eq!(last_log(&layer), logs.join("play.log"));
+        let write = |name: &str, age: u64| {
+            let file = std::fs::File::create(logs.join(name)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+        };
+        write(crate::engine::LOG, 100);
+        assert_eq!(last_log(&layer), logs.join(crate::engine::LOG));
+        write("play.log", 10);
+        assert_eq!(last_log(&layer), logs.join("play.log"));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
