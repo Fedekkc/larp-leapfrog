@@ -120,6 +120,7 @@ pub(crate) mod reflex;
 pub(crate) mod records;
 pub(crate) mod renewed;
 pub(crate) mod resources;
+pub(crate) mod rest;
 mod runaway;
 mod sampler_places;
 pub(crate) mod samplers;

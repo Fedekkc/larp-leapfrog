@@ -37,6 +37,7 @@ use super::pipelines::{Made, Rectangles};
 use super::plan::{Plan, Run, Source, StagePlan, WordsAt};
 use super::programs::{Program, Programs};
 use super::rays::Rays;
+use super::rest::{self, Rest};
 use super::rr;
 use super::runaway;
 use super::records::{Says, Words};
@@ -656,6 +657,7 @@ pub(crate) struct Recorder {
     fixed: Fixed,
     vertices: Vec<D3D12_VERTEX_BUFFER_VIEW>,
     state: usize,
+    rest: Rest,
     targets: Targets,
     /// The targets bound in the list are the context's (views and depth's sampled byte).
     targets_of: Option<([usize; 9], u32)>,
@@ -743,6 +745,7 @@ impl Recorder {
             fixed: Fixed::default(),
             vertices: Vec::new(),
             state: 0,
+            rest: Rest::default(),
             targets_of: None,
             bound: Vec::new(),
             object: 0,
@@ -832,6 +835,26 @@ impl Recorder {
     /// This and every other `unsafe` function here: the recorder's context is one of the engine's, and this is the thread that records
     /// into it.
     pub(crate) unsafe fn begin(&mut self) -> bool {
+        // SAFETY: the caller's.
+        let open = unsafe { self.begin_draw() };
+        if open {
+            self.no_draw_next();
+        }
+        open
+    }
+
+    /// What is recorded next is no draw ([`super::rest`]).
+    pub(super) fn no_draw_next(&mut self) {
+        if let Some(open) = &self.open {
+            self.rest.off(&open.list, rest::plain(&self.r.device));
+        }
+    }
+
+    /// [`Self::begin`] for a draw.
+    ///
+    /// # Safety
+    /// See [`Self::begin`].
+    unsafe fn begin_draw(&mut self) -> bool {
         let r = self.shared();
         let list = self.block + block::LIST;
         let take = if self.compute_queue { r.engine.take_async } else { r.engine.take };
@@ -878,6 +901,7 @@ impl Recorder {
         self.fixed = Fixed::default();
         self.vertices.clear();
         self.state = 0;
+        self.rest.has(None);
         self.targets_of = None;
         self.beside.clear();
         self.longer.clear();
@@ -905,6 +929,7 @@ impl Recorder {
     /// Our list ends here, if one is open: it runs in front of the engine's list it was begun for.
     pub(crate) fn end(&mut self) {
         self.loose = false;
+        self.no_draw_next();
         let Some(mut open) = self.open.take() else { return };
         let r = self.shared();
         self.end_queries(&open.list);
@@ -1084,7 +1109,7 @@ impl Recorder {
     pub(crate) unsafe fn draw(&mut self, work: Work) {
         // SAFETY: the caller's, all the way down.
         unsafe {
-            if !self.begin() {
+            if !self.begin_draw() {
                 return;
             }
             let (bits, before) = self.raised(Pipe::Graphics);
@@ -1125,6 +1150,9 @@ impl Recorder {
             self.mark_draw();
             let role = self.role();
             let mut fixed = self.fixed_state(&list, made, work);
+            if role == Some(Role::MirrorSky) {
+                self.no_draw_next();
+            }
             if role == Some(Role::MirrorSky) && fixed.is_some() && self.light_mirror(&list) {
                 fixed = self.bind_targets(&list).ok().and_then(|()| self.fixed_state(&list, made, work));
             }
@@ -1141,9 +1169,18 @@ impl Recorder {
             if waits_for_windows(self.hashes()[2], work) {
                 self.tracker.memory();
             }
+            if self.tracker.waits() || crash::on() && matches!(work, Work::Indirect { .. }) {
+                // (The record of a lost card copies an indirect draw's numbers in front of it.)
+                self.no_draw_next();
+            }
             self.tracker.emit(&list);
             let counted = if listing::on() { listing::count(&list) } else { None };
             let mut drawn = true;
+            if let Work::Indirect { .. } = work {
+                // ([`Self::indirect`] has the pipeline back, behind what it copies.)
+            } else {
+                self.rest.on(&list);
+            }
             let began = slow::begins();
             match work {
                 Work::Vertices { count, instances, first } => list.DrawInstanced(count, instances, first, 0),
@@ -1378,6 +1415,7 @@ impl Recorder {
             // SAFETY: the list being recorded and a live buffer.
             unsafe { crash::sized(open, kind, &buffer, at) };
         }
+        self.rest.on(list);
         // SAFETY: a live buffer, a signature of ours; the caller's list.
         unsafe { list.ExecuteIndirect(&r.signatures[kind], 1, buffer, at, None, 0) };
         self.tally.indirect += 1;
@@ -1817,6 +1855,8 @@ impl Recorder {
             if self.state != state.as_raw() as usize {
                 self.state = state.as_raw() as usize;
                 made.set(&list);
+                let mesh = pipe == Pipe::Graphics && rest::plain(&self.r.device).is_some() && self.program.as_ref().is_some_and(|(_, p)| p.has_mesh());
+                self.rest.has(mesh.then_some(state));
             }
             if self.sets[n].signature != signature.as_raw() as usize {
                 self.sets[n].anew(signature.as_raw() as usize);

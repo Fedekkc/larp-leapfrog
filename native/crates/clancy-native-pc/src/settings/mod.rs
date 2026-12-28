@@ -376,7 +376,15 @@ pub fn load(path: PathBuf) {
     let _ = WEATHER_PUT_RIGHT.set(weather_put_right_by(&path, std::env::var("CLANCY_WEATHER_FIX").ok().as_deref()));
     crate::render::crawl::beside(&path);
     // (Under Wine the record has nothing in it, and each draw takes four times as long.)
-    if watched_start(&path) && !crate::panels::on_wine() {
+    let watched = watched_start(&path);
+    if watched && !lost(&path).exists() {
+        // (The version that lost it did not say when.)
+        let _ = std::fs::write(lost(&path), seconds().to_string());
+    }
+    if lost_lately(&path, seconds()) {
+        crate::render::rest::lost_lately();
+    }
+    if watched && !crate::panels::on_wine() {
         crate::render::watch_the_card();
         tracing::info!("the card was lost lately: this start alone writes down what it is at, and the card needs about a fifth longer for a frame; the next one is as fast as ever (CLANCY_D3D12_DRED=0: not)");
     }
@@ -438,6 +446,22 @@ pub(crate) fn watch_next_start() {
     if let Err(e) = std::fs::write(&path, "1") {
         tracing::warn!("settings: the next start does not know that the card was lost: {e}");
     }
+    let _ = std::fs::write(lost(&path.with_file_name("settings.ini")), seconds().to_string());
+}
+
+/// Beside the settings: when the card was lost last, in seconds since 1970.
+fn lost(path: &Path) -> PathBuf {
+    path.with_file_name("card-lost.txt")
+}
+
+fn seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Whether the card was lost within the days that count, `now`.
+fn lost_lately(path: &Path, now: u64) -> bool {
+    let when = std::fs::read_to_string(lost(path)).ok().and_then(|text| text.trim().parse::<u64>().ok());
+    when.is_some_and(|when| when <= now && now - when < crate::render::rest::DAYS * 24 * 60 * 60)
 }
 
 /// Whether this start is that one. (Versions before wrote how many were to come: that counts as one, too.)
@@ -1668,6 +1692,10 @@ mod tests {
         }
         std::fs::write(watch(&path), "what").unwrap();
         assert!(!watched_start(&path));
+        const DAY: u64 = 24 * 60 * 60;
+        assert!(!lost_lately(&path, 100 * DAY));
+        std::fs::write(lost(&path), (100 * DAY).to_string()).unwrap();
+        assert_eq!([99, 100, 106, 107].map(|day| lost_lately(&path, day * DAY)), [false, true, true, false]);
         std::fs::remove_dir_all(&at).unwrap();
     }
 

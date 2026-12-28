@@ -716,6 +716,9 @@ switches are those of today).
 `rr/energy.rs` and `shaders/rr_energy.hlsl` (samples without end), and the numbers of joined programs in `pack/crates/clancy-native-pack`:
 - From Mandy by OreoFR and others (GPL-3.0-or-later; `23575cb98`, `7398b545b`, `742a4ea76`, `4090bfd21`, `dbd2f9065`, `878361788`, `bcdc0a5af`).
 
+`crates/clancy-native-pc/src/render/rest.rs` and `shaders/rest.hlsl` (a mesh pipeline gives its place to a plain one):
+- From Mandy by OreoFR and others (GPL-3.0-or-later; `b502a50ff`, `f6393d46a`).
+
 `crates/clancy-native-pc/src/render/rays/room.rs`:
 - From recompdev/tequila by Ememas07 (GPL-3.0-or-later; `ff6eb5b0`, `f98d88b1`).
 

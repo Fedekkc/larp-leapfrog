@@ -1065,6 +1065,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `CLANCY_NATIVE_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `CLANCY_NATIVE_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
 | `CLANCY_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
+| `CLANCY_MESH_REST=1` | no mesh pipeline stays bound in front of work that is no draw; by itself on an RTX 50 for a week after its card was lost (`card-lost.txt` beside the settings); `0`: never |
 | `CLANCY_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name, and of what size an indirect draw or dispatch was; every instance of a ray list is looked at (slow) |
 | `CLANCY_NATIVE_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `CLANCY_NATIVE_RENDER_EVERY=<frames>` | how often the counts are logged |

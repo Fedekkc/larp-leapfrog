@@ -2282,6 +2282,8 @@ pub(crate) mod tests {
         heaps: [Option<ID3D12DescriptorHeap>; 2],
         back: ID3D12Resource,
         place: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+        /// What a mesh pipeline gives its place to ([`super::super::rest`]).
+        plain: Option<ID3D12PipelineState>,
     }
 
     impl Card {
@@ -2316,7 +2318,7 @@ pub(crate) mod tests {
                 device.GetCopyableFootprints(&desc, 0, 1, 0, Some(&mut place), None, None, Some(&mut total));
                 let back = buffer(&device, D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST).unwrap();
                 let fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
-                Self { device, queue, allocator, list, fence, depth, view, heaps, back, place }
+                Self { device, queue, allocator, list, fence, depth, view, heaps, back, place, plain: None }
             }
         }
 
@@ -2338,13 +2340,18 @@ pub(crate) mod tests {
                     words.from.iter().for_each(|&(at, from)| values[at as usize] = word(from));
                     self.list.SetGraphicsRoot32BitConstants(param, words.count, values.as_ptr().cast(), 0);
                 }
+                let mut rest = super::super::rest::Rest::default();
+                rest.has(made.state().filter(|_| mesh));
+                rest.off(&self.list, self.plain.as_ref());
                 let view = self.view.GetCPUDescriptorHandleForHeapStart();
                 self.list.ClearDepthStencilView(view, D3D12_CLEAR_FLAG_DEPTH, 1.0, 0, None);
                 self.list.OMSetRenderTargets(0, None, false, Some(&view));
                 self.list.RSSetViewports(&[D3D12_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: SIZE as f32, Height: SIZE as f32, MinDepth: 0.0, MaxDepth: 1.0 }]);
                 self.list.RSSetScissorRects(&[windows::Win32::Foundation::RECT { left: 0, top: 0, right: SIZE as i32, bottom: SIZE as i32 }]);
                 if mesh {
+                    rest.on(&self.list);
                     self.list.DispatchMesh(1, 1, 1);
+                    rest.off(&self.list, self.plain.as_ref());
                 } else {
                     self.list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                     self.list.DrawInstanced(3, 1, 0, 0);
@@ -2384,7 +2391,7 @@ pub(crate) mod tests {
         let (Some(device), Some(pack)) = (device(), small_pack("drawn")) else { return };
         complaints(&device);
         let pipelines = Pipelines::new(&device, pack, 2).unwrap();
-        let card = Card::new(device.clone());
+        let mut card = Card::new(device.clone());
         let word = |mask: u32| move |from| match from {
             Source::Constant { slot: 1, dword: 3 } => 0.25f32.to_bits(),
             Source::QuadMask => mask,
@@ -2404,6 +2411,9 @@ pub(crate) mod tests {
                 assert_eq!(card.draw(&pipelines.get(p, true), *is_mesh, word(mask)), want, "mask {mask:04b}");
             }
         }
+        // The same picture where the mesh pipeline gives its place to a plain one before and behind the draw.
+        card.plain = Some(super::super::rest::make(&device).unwrap());
+        assert_eq!(card.draw(&pipelines.get(&kinds[2].0, false), true, word(0)), [[0.25; 4]; 4]);
         assert_eq!(complaints(&device), Vec::<String>::new());
     }
 

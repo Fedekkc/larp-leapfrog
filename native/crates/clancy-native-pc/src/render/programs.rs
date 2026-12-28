@@ -82,6 +82,11 @@ impl Program {
         [self.of.compute, self.of.vertex, self.of.pixel]
     }
 
+    /// Whether its first stage is a mesh program.
+    pub(super) fn has_mesh(&self) -> bool {
+        self.of.mesh.is_some()
+    }
+
     /// Its programs' hashes, for people.
     pub(crate) fn names(&self) -> String {
         let of = &self.of;

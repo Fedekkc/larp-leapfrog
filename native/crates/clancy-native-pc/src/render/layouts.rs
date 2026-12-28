@@ -508,6 +508,11 @@ impl Tracker {
         self.states.get(&tex.id).map_or(Layout::Home, |s| s.now[subresource])
     }
 
+    /// Whether there are barriers that wait.
+    pub(crate) fn waits(&self) -> bool {
+        self.memory || !self.pending.changes.is_empty()
+    }
+
     /// Puts the barriers that wait into the list.
     pub(crate) fn emit(&mut self, list: &ID3D12GraphicsCommandList7) {
         if self.pending.changes.is_empty() {
