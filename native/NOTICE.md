@@ -559,7 +559,7 @@ switches are those of today).
 `pack/shaders/replace/0e64f14fae060d04.compute.hlsl`:
 - From Vodka.
 
-`pack/shaders/replace/191ecaed66eea3b1.compute.hlsl`:
+`pack/shaders/replace/191ecaed66eea3b1.compute.hlsl`, and what `-Od` makes of it (`crates/clancy-native-pc/shaders/programs/191ecaed66eea3b1.plain.dxil`):
 - (larpcity/larp #5603, 9e7b1c3c48)
 - (VODKA #939)
 - - Interface: user data b0 space0 (8 dwords), t252/t253 space1, immediate samplers s0..s4 space0, [numthreads(256, 1, 1)], no [WaveSize]. jstBRA  and ly05010419.

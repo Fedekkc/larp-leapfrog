@@ -18,6 +18,10 @@
 //! vkd3d-proton RADV can read old values between two rounds, which deforms faces; ours keeps the first 4096 words in group memory. Nobody
 //! has seen the fault on another PC, and the pack's stays there. Its source is beside it in `shaders/programs`.
 //!
+//! And one more on a single kind of PC ([`TILED_SHADOWS`]): the sun's shadows by tiles, as the compiler leaves them without its own shortenings
+//! (`-Od`, `.plain`). NVIDIA's drivers 616 to 620 run out of memory over the pack's on RTX 50 cards, and there are no shadows then; Clancy's other
+//! engine has the same rule.
+//!
 //! They are made with `dxc -T cs_6_6 -E main -HV 2021 -O3 -Qstrip_reflect -Qstrip_debug -DCLANCY_VIEW_HEAP_SIZE=1000000u -I shaders/replace`
 //! from `shaders/replace/<hash>.compute.hlsl`, those with `.tabled` with `-DCLANCY_PACK_TABLES` too, those of [`LAMPS`] with
 //! `-DCLANCY_NATIVE_PLAIN_LAMPS`, and `.no-rays` with `#include "no_rays.hlsli"` before all else, as `crates/clancy-native-pack/build.rs` makes them.
@@ -25,6 +29,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use super::desc::Stage;
+use super::driver_profile::NVIDIA;
 
 const AMD: u32 = 0x1002;
 
@@ -36,6 +41,9 @@ static RENEWED: [(u64, &[&[u8]]); 2] = [
 
 /// For AMD cards under Wine alone. (Of the size of a wave it asks nothing: it goes by the group's own numbers, and has no operation on waves.)
 static ROUNDS_ON_RADV: (u64, &[&[u8]]) = (0x0aa7_9340_9479_4dbf, &[include_bytes!("../../shaders/programs/0aa7934094794dbf.dxil")]);
+
+/// For RTX 50 cards with NVIDIA's drivers 616 to 620 alone: the pack's, compiled with `-Od`.
+static TILED_SHADOWS: Program = (0x191e_caed_66ee_a3b1, &[include_bytes!("../../shaders/programs/191ecaed66eea3b1.plain.dxil")]);
 
 macro_rules! lamps {
     ($($hash:literal $name:literal: $one:literal, $other:literal);* $(;)?) => {
@@ -75,13 +83,27 @@ fn is_off(value: Option<&str>) -> bool {
 
 /// The renderer's card is AMD's, and this is Wine.
 static RADV: AtomicBool = AtomicBool::new(false);
+/// It is an RTX 50 with one of the drivers [`TILED_SHADOWS`] is for.
+static SHORT_OF_MEMORY: AtomicBool = AtomicBool::new(false);
 
-/// Says what the renderer draws with: the maker of its card, and whether this is Wine. Before the first program is asked for.
-pub(super) fn drawn_with(vendor: u32, wine: bool) {
+/// Says what the renderer draws with: the maker of its card, its name and driver (as Windows counts them), and whether this is Wine. Before the first
+/// program is asked for.
+pub(super) fn drawn_with(vendor: u32, name: &str, driver: u64, wine: bool) {
+    let short = vendor == NVIDIA && !wine && super::mfg::classify_adapter_description(name) == super::mfg::Arch::Blackwell && runs_out(driver);
+    SHORT_OF_MEMORY.store(short, Relaxed);
+    if short {
+        tracing::info!("PC renderer: an RTX 50 with one of the drivers 616 to 620: the sun's shadows run in the form these can compile");
+    }
     RADV.store(is_radv(vendor, wine), Relaxed);
     if is_radv(vendor, wine) {
         tracing::info!("PC renderer: an AMD card under Wine: the animation graphs' program is our own");
     }
+}
+
+/// Whether an NVIDIA driver is one of 616.00 to 620.99 (32.0.16.1692 is 616.92).
+fn runs_out(driver: u64) -> bool {
+    let (build, revision) = ((driver >> 16 & 0xffff) as u32, (driver & 0xffff) as u32);
+    revision < 10_000 && (61_600..62_100).contains(&(build % 10 * 10_000 + revision))
 }
 
 fn is_radv(vendor: u32, wine: bool) -> bool {
@@ -125,16 +147,21 @@ fn declared(code: &[u8]) -> Option<Vec<[u32; 4]>> {
 
 /// The newer code for program `hash`, of which a pack has `code`.
 pub(super) fn of(hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
-    on(all(RADV.load(Relaxed), plain_lamps()), hash, stage, code)
+    on(here(), hash, stage, code)
 }
 
 /// Another name when other programs of ours run in the place of the pack's: what was compiled of those before is of no use, and the pack's file says
 /// nothing of it.
 pub(super) fn named() -> super::compiled::Name {
-    named_by(all(RADV.load(Relaxed), plain_lamps()))
+    named_by(here())
 }
 
 type Program = (u64, &'static [&'static [u8]]);
+
+/// Those for this PC.
+fn here() -> impl Iterator<Item = &'static Program> {
+    all(RADV.load(Relaxed), plain_lamps()).chain(SHORT_OF_MEMORY.load(Relaxed).then_some(&TILED_SHADOWS))
+}
 
 /// Those that run in the place of the pack's.
 fn all(radv: bool, lamps: bool) -> impl Iterator<Item = &'static Program> {
@@ -198,6 +225,19 @@ mod tests {
             // (With no ray it binds other things, which has the form for that kind of pack taken.)
             assert!(of(*hash, Stage::Compute, &without).is_none() && of(*hash, Stage::Compute, forms[0]).is_some(), "{hash:016x}");
         }
+    }
+
+    #[test]
+    fn the_drivers_that_run_out_of_memory_are_known_by_their_number() {
+        let version = |build: u64, revision: u64| 32 << 48 | build << 16 | revision;
+        for (build, revision, is) in [(16, 1599, false), (16, 1600, true), (16, 1692, true), (16, 2099, true), (16, 2100, false), (16, 2147, false), (15, 9144, false), (0, 0, false)] {
+            assert_eq!(runs_out(version(build, revision)), is, "{build} {revision}");
+        }
+        // One form, which binds something, and nobody gets it unless the card was said.
+        let (hash, forms) = TILED_SHADOWS;
+        assert!(!declared(forms[0]).unwrap().is_empty() && of(hash, Stage::Compute, forms[0]).is_none());
+        assert!(on([&TILED_SHADOWS].into_iter(), hash, Stage::Compute, forms[0]).is_some());
+        assert_ne!(named_by(all(false, true).chain([&TILED_SHADOWS])), named_by(all(false, true)));
     }
 
     #[test]

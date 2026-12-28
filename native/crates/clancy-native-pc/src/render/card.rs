@@ -525,7 +525,7 @@ pub(super) fn make() -> Result<(), String> {
             }
         };
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {version}; {can:x?}", said.DedicatedVideoMemory >> 20);
-        renewed::drawn_with(said.VendorId, crate::panels::on_wine());
+        renewed::drawn_with(said.VendorId, &name, driver, crate::panels::on_wine());
         if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
             tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
         }
