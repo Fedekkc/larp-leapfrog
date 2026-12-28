@@ -160,10 +160,10 @@ impl Stretches {
 
 /// Whether a heap of `heap` bytes is to become empty for want of room: one on the card (`Some(false)`), or one beside it, for there is room again
 /// (`Some(true)`). `left`: see [`Card::left`].
-fn turns(wanted: bool, left: i64, heap: u64) -> Option<bool> {
+fn turns(wanted: bool, left: i64, comfort: i64, heap: u64) -> Option<bool> {
     if left == i64::MAX {
         None
-    } else if left >= COMFORT + heap as i64 {
+    } else if left >= comfort + heap as i64 {
         Some(true)
     } else {
         (wanted && left < 0).then_some(false)
@@ -909,7 +909,7 @@ impl Card {
                 continue;
             }
             if closing == 0
-                && let Some(from) = turns(limit::beside(), self.left.load(Relaxed), HEAP[kind])
+                && let Some(from) = turns(limit::beside(), self.left.load(Relaxed), limit::comfort(COMFORT), HEAP[kind])
                 && (from || limit::ordinary_has(HEAP[kind]))
                 && let Some(h) = heaps.iter_mut().flatten().filter(|h| h.beside == from && rested(h) && h.bytes == HEAP[kind]).min_by_key(|h| h.used)
             {

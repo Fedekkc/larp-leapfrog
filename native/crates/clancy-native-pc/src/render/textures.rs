@@ -893,6 +893,7 @@ impl Textures {
         let over = stale::over_with(&lies(&all), now);
         let these: Vec<&Arc<Tex>> = all.iter().zip(&over).filter(|((_, t), over)| **over && t.used.goes_first()).map(|((_, t), _)| t).collect();
         stale::count(&these.iter().flat_map(|t| t.memory()).collect::<Vec<_>>(), true);
+        super::limit::set_behind(all.iter().filter(|(_, t)| t.used.is_least()).map(|(_, t)| t.bytes).sum());
         // (Something may have been done with one just now, before it counted least.)
         these.iter().filter(|t| now.saturating_sub(t.used.last()) < stale::OLD_PICTURE).for_each(|t| t.touch());
     }

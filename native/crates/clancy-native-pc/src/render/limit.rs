@@ -49,6 +49,27 @@ const ROOMY: u64 = 1 << 30;
 const ROOMY_LASTS: Duration = Duration::from_secs(20);
 /// So much is left free under the limit meanwhile: less than with [`set_beside`], for every texture out there costs time too.
 const CLOSE: u64 = 256 << 20;
+/// What counts least on the card ([`super::stale`]) goes before anything of the picture does, so it is as good as free: that much less than [`CLOSE`] has to be.
+/// So much stays free all the same, for what comes between two looks.
+const CLOSEST: u64 = 64 << 20;
+static BEHIND: AtomicU64 = AtomicU64::new(0);
+/// Unasked, textures come back as soon as there is room for them and so much more. (A card of 8 GB never has the gigabyte free that those wait for who
+/// asked to have them there. A player's had 276 MiB of them beside it with 500 free, for the rest of the session, 672 later, and drew 11 to 20 fps.)
+const COMFORT_CLOSE: i64 = 128 << 20;
+
+/// So many bytes on the card count least.
+pub(super) fn set_behind(bytes: u64) {
+    BEHIND.store(bytes, Relaxed);
+}
+
+/// How much room there has to be besides for textures to come back to the card, if `asked` is what those want who chose it.
+pub(super) fn comfort(asked: i64) -> i64 {
+    comfort_by(asked, BESIDE.load(Relaxed), OVER.load(Relaxed))
+}
+
+fn comfort_by(most: i64, asked: bool, over: bool) -> i64 {
+    if over && !asked { COMFORT_CLOSE } else { most }
+}
 
 /// Since when the card has been too full, or roomy again.
 #[derive(Clone, Copy, Default)]
@@ -99,11 +120,11 @@ pub(super) fn left([used, room]: [u64; 2]) -> i64 {
 
 /// The same for the files' textures, which go by a nearer line where nobody asked for that ([`OVER`]).
 pub(super) fn left_for_files(memory: [u64; 2]) -> i64 {
-    left_by(memory, BESIDE.load(Relaxed), OVER.load(Relaxed))
+    left_by(memory, BEHIND.load(Relaxed), BESIDE.load(Relaxed), OVER.load(Relaxed))
 }
 
-fn left_by([used, room]: [u64; 2], asked: bool, over: bool) -> i64 {
-    if over && !asked { room.saturating_sub(CLOSE) as i64 - used as i64 } else { left([used, room]) }
+fn left_by([used, room]: [u64; 2], behind: u64, asked: bool, over: bool) -> i64 {
+    if over && !asked { room.saturating_sub(CLOSE.saturating_sub(behind).max(CLOSEST)) as i64 - used as i64 } else { left([used, room]) }
 }
 
 /// Memory of the PC's own that only the card uses.
@@ -149,9 +170,21 @@ mod tests {
     fn unasked_no_more_goes_than_has_to() {
         const MIB: i64 = 1 << 20;
         let memory = [7394 << 20, 7219 << 20];
-        assert_eq!(left_by(memory, false, true) / MIB, -431);
-        assert!(left_by(memory, true, true) < left_by(memory, false, true), "who asks for it gets more room");
-        assert_eq!(left_by(memory, false, false), left(memory));
+        assert_eq!(left_by(memory, 0, false, true) / MIB, -431);
+        assert!(left_by(memory, 0, true, true) < left_by(memory, 0, false, true), "who asks for it gets more room");
+        assert_eq!(left_by(memory, 0, false, false), left(memory));
+    }
+
+    #[test]
+    fn what_counts_least_makes_room_and_never_all_of_it() {
+        const MIB: u64 = 1 << 20;
+        // A player's RX 7600 while it drew 13 fps.
+        let memory = [6170 * MIB, 6426 * MIB];
+        let left = |behind: u64| left_by(memory, behind * MIB, false, true) / MIB as i64;
+        assert_eq!([0, 100, 192, 278, 5000].map(left), [0, 100, 192, 192, 192]);
+        assert_eq!(left_by(memory, 278 * MIB, true, true), left_by(memory, 0, true, true), "who asks for more room gets it");
+        // They come back unasked sooner than for those who asked.
+        assert_eq!([(false, true), (true, true), (true, false), (false, false)].map(|(asked, over)| comfort_by(7, asked, over)), [COMFORT_CLOSE, 7, 7, 7]);
     }
 
     #[test]
