@@ -594,7 +594,7 @@ impl Textures {
             Ok(r)
         };
         let mut used = format;
-        let mut made = create(format, flags, &casts);
+        let mut made = super::card::again(|| create(format, flags, &casts), super::files_card::empties);
         if !matches!(made, Ok(Some(_))) && !casts.is_empty() {
             // Typeless shows as all of its family; only what other families read is lost.
             casts.clear();

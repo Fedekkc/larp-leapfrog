@@ -191,7 +191,7 @@ pub(super) fn heap(device: &ID3D12Device, desc: &D3D12_HEAP_DESC) -> Result<ID3D
     if by_windows(device) {
         let mut heap = None;
         // SAFETY: a plain creation.
-        unsafe { device.CreateHeap(desc, &mut heap) }.map_err(crate::d3d::err("a heap"))?;
+        super::card::again(|| unsafe { device.CreateHeap(desc, &mut heap) }, super::files_card::empties).map_err(crate::d3d::err("a heap"))?;
         return heap.ok_or_else(|| "no heap".into());
     }
     let Some(makes) = MAKES.get() else {

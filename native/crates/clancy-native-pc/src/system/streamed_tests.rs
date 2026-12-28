@@ -342,3 +342,12 @@ fn all_kinds_of_lists_in_any_order() {
     live.iter_mut().for_each(|(asks, _)| p.give_back(asks.list()));
     assert!(is_empty(&p) && WRONG.get() == 0);
 }
+
+#[test]
+fn the_engine_aims_for_more_once_the_world_has_stood_for_a_while() {
+    let begins = Instant::now();
+    assert!(!world_stands(false, begins + STANDS * 9), "no world yet");
+    assert!(!world_stands(true, begins + STANDS * 10));
+    assert!(!world_stands(true, begins + STANDS * 11 - Duration::from_secs(1)));
+    assert!(world_stands(false, begins + STANDS * 11), "a menu over it changes nothing");
+}

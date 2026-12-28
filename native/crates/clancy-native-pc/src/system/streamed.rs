@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::aim::{Aim, KINDS, TEXTURES};
+use super::aim::{self, Aim, KINDS, TEXTURES};
 use super::memory::{self, PAGE};
 
 const SLOT: usize = 4 << 10;
@@ -654,14 +654,27 @@ extern "system" fn begin(bytes: usize, _memory: usize) -> bool {
     }
 }
 
+/// The world has to have been drawn for so long before the engine aims for more. While the game loads the card looks empty, and what is brought on
+/// the strength of that is there when the world comes on top.
+const STANDS: Duration = Duration::from_secs(12);
+
+fn world_stands(drawn: bool, now: Instant) -> bool {
+    static SINCE: OnceLock<Instant> = OnceLock::new();
+    if drawn {
+        SINCE.get_or_init(|| now);
+    }
+    SINCE.get().is_some_and(|&since| now.saturating_duration_since(since) >= STANDS)
+}
+
 /// Once a second the budgets follow the room on the card.
 pub(super) fn follow() {
     let mut aim = AIM.lock().unwrap_or_else(PoisonError::into_inner);
     let Some((aim, last)) = aim.as_mut().filter(|(_, last)| last.elapsed() >= Duration::from_secs(1)) else { return };
     *last = Instant::now();
-    let (left, spare) = crate::render::card_memory_left().map_or((None, false), |(left, spare)| (Some(left), spare));
+    let stands = world_stands(crate::render::frames::world_drawn(), Instant::now());
+    let (left, more) = crate::render::card_memory_left().map_or((None, false), |([left, beside_kept], spare)| (Some(left), stands && spare && beside_kept >= aim::ROOM));
     let before = aim.end();
-    if aim.step(of_kinds(place::OF_KINDS).map(|used| used.load(Relaxed)), left, spare) {
+    if aim.step(of_kinds(place::OF_KINDS).map(|used| used.load(Relaxed)), left, more) {
         of_kinds(place::SHARES).iter().zip(aim.now).for_each(|(share, now)| share.store(now, Relaxed));
         if let Some(most) = aim.end().filter(|_| before != aim.end()) {
             let what = if most { "the card has room: the engine aims for as much as on the console" } else { "the card is full: the engine aims for less again" };

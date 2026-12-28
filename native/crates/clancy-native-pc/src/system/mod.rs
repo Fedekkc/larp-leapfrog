@@ -14,6 +14,7 @@ mod imports;
 mod layouts;
 pub(crate) mod memory;
 mod movies;
+mod neighbours;
 mod network;
 pub(crate) mod pieces;
 pub mod program;
@@ -181,7 +182,7 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
     let own = program::own().ok_or("this is not the game's own PC program")?;
     BASE.store(base, Relaxed);
     let asked = streamed::Asked {
-        target: game.stream_budget.or_else(|| small_card(crate::render::limit::of(crate::render::card_memory()))),
+        target: game.stream_budget.or_else(|| small_card_beside_others(crate::render::limit::of(crate::render::card_memory()))),
         // (What the player says, counts.)
         follows: game.stream_budget.is_none(),
         awaited: reads::into,
@@ -223,6 +224,15 @@ fn reading_threads() -> usize {
 /// How much of the world the game should aim for at first with a card of so many bytes: for one with less than 10 GiB, a third of them.
 fn small_card(bytes: u64) -> Option<u64> {
     (bytes != 0 && bytes < 10 << 30).then_some(bytes / 3)
+}
+
+/// The same, less where other programs have much of the card already.
+fn small_card_beside_others(bytes: u64) -> Option<u64> {
+    let start = small_card(bytes)?;
+    let Some(all) = crate::render::card_number().and_then(neighbours::whole_card) else { return Some(start) };
+    let others = all.saturating_sub(crate::render::card_memory_ours());
+    tracing::info!("the card's memory: other programs have {} MiB of it", others >> 20);
+    Some(neighbours::beside(start, others, bytes))
 }
 
 /// The engine begins a frame: once a second what it aims to have follows the room on the card, if that has little memory.

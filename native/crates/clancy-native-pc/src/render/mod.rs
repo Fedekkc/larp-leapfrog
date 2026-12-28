@@ -240,11 +240,43 @@ pub(crate) fn card_memory_used() -> Option<[u64; 2]> {
 }
 
 /// What the game can still put on the card before that is near its limit; below nought: what is over. Textures that only stay for later make room.
-/// And whether the PC has memory to spare besides.
-pub(crate) fn card_memory_left() -> Option<(i64, bool)> {
-    let [used, room] = card::memory_used()?;
+/// Then the same with some of those left where they are ([`KEPT_ROOM`]), and whether the PC has memory to spare besides.
+pub(crate) fn card_memory_left() -> Option<([i64; 2], bool)> {
+    let memory = card::memory_used()?;
     let later = handles::files().map_or(0, |files| files.kept_for_later());
-    Some((limit::left([used.saturating_sub(later), room]), limit::ordinary_has(0)))
+    Some((left_beside(memory, later), limit::ordinary_has(0)))
+}
+
+/// Of the textures that stay for later, what others do not get. With the last of them given away the card went over its limit, all had to give some
+/// back, got it again, and with nothing kept every texture that came back was read and unpacked anew.
+const KEPT_ROOM: u64 = 512 << 20;
+
+#[test]
+fn some_of_the_textures_kept_for_later_stay_theirs() {
+    const MIB: u64 = 1 << 20;
+    let room = 7168 * MIB;
+    let [all, beside] = left_beside([6000 * MIB, room], 900 * MIB);
+    assert_eq!(all - beside, KEPT_ROOM as i64);
+    let [all, beside] = left_beside([6000 * MIB, room], 100 * MIB);
+    assert_eq!(all - beside, 100 << 20, "no more than there are");
+    let [all, beside] = left_beside([6000 * MIB, room], 0);
+    assert_eq!(all, beside);
+}
+
+fn left_beside([used, room]: [u64; 2], later: u64) -> [i64; 2] {
+    let used = used.saturating_sub(later);
+    [limit::left([used, room]), limit::left([used + later.min(KEPT_ROOM), room])]
+}
+
+/// The number Windows has for the card, its upper half first.
+pub(crate) fn card_number() -> Option<[u32; 2]> {
+    // SAFETY: a plain question.
+    card::get().map(|card| unsafe { card.device.GetAdapterLuid() }).map(|n| [n.HighPart as u32, n.LowPart])
+}
+
+/// The bytes of the card's memory this program itself has.
+pub(crate) fn card_memory_ours() -> u64 {
+    card::memory_used().map_or(0, |[used, _]| used)
 }
 
 /// The card's name.

@@ -14,7 +14,7 @@ const FIXED: usize = 2;
 /// So many steps lead from the least to the most.
 const STEPS: u64 = 16;
 /// Bytes the card has to have left for another step: what the last ones asked for is still on its way.
-const ROOM: i64 = 128 << 20;
+pub(super) const ROOM: i64 = 128 << 20;
 
 /// A budget of the engine's for one kind, when it is to aim for `target` instead of the `pool` it has.
 pub(super) fn lowered(share: u64, target: u64, pool: u64) -> u64 {
@@ -37,8 +37,9 @@ impl Aim {
     }
 
     /// A second has passed. `used`: bytes there are of each kind; `left`: what the card has left before it is near its limit (below nought: what is
-    /// over), nothing if nobody knows; `spare`: whether the PC has memory left for more. Whether a budget is another one now.
-    pub(super) fn step(&mut self, used: [u64; KINDS], left: Option<i64>, spare: bool) -> bool {
+    /// over), nothing if nobody knows; `more`: whether there may be more at all now (the PC has memory left for it, the world has been there for a while, and
+    /// it need not come from the last textures kept for later). Whether a budget is another one now.
+    pub(super) fn step(&mut self, used: [u64; KINDS], left: Option<i64>, more: bool) -> bool {
         let before = self.now;
         for (i, now) in self.now.iter_mut().enumerate().filter(|&(i, _)| i != FIXED) {
             let (least, most) = (self.least[i], self.most[i]);
@@ -46,7 +47,7 @@ impl Aim {
             let near = if i == TEXTURES { TEXTURES_LEFT } else { *now / 8 };
             match left {
                 Some(left) if left < 0 => *now = now.saturating_sub(2 * step).max(least),
-                Some(left) if left >= ROOM && spare && used[i] + near >= *now => *now = (*now + step).min(most),
+                Some(left) if left >= ROOM && more && used[i] + near >= *now => *now = (*now + step).min(most),
                 _ => {}
             }
         }

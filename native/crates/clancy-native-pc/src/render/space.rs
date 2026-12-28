@@ -1904,7 +1904,7 @@ impl Space {
                 cvv::heap(&self.device, &desc)?
             } else {
                 let mut heap: Option<ID3D12Heap> = None;
-                self.device.CreateHeap(&desc, &mut heap).map_err(err("a heap"))?;
+                card::again(|| self.device.CreateHeap(&desc, &mut heap), super::files_card::empties).map_err(err("a heap"))?;
                 heap.ok_or("no heap")?
             };
             if properties.MemoryPoolPreference != D3D12_MEMORY_POOL_L0 {

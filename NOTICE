@@ -1635,6 +1635,11 @@ commit 5969801c, after larp-more-better, cuddlyblanket's larp-frontier and VODKA
 0.8.0 and 0.9.0, all GPL-3.0-or-later. What a part is given of the whole job's
 state, the order of the two tables and the first part's wait for the second's
 writes: coroq, by the Coroq contributors, commit f0fef15e, GPL-3.0-or-later.
+A card with little memory: what other programs have of it is asked at the start
+(system/neighbours.rs), the budgets rise once the world stands and leave kept textures
+some room: yotikz, by Kosko4578, commits f6885cf, f1947b2, 206b4a4 and d879c11,
+GPL-3.0-or-later. Memory that is refused is asked for once more (render/card.rs):
+tequila, by recompdev, commit 0e5ba56b, GPL-3.0-or-later.
 That copies of a character's decorations have to be cut to the level they go into
 (render/transfer.rs; written here): found by edsuuu, VI-BR-PORT 7377418, by way
 of hanpa111's leonida-meshcompute.
