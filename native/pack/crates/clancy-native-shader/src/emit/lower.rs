@@ -902,6 +902,8 @@ struct Lower<'a> {
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
     rules: super::by_hash::Rules,
+    /// What the count's compare of `by_hash::UNCOUNTED` was, once emitted.
+    within_count: Option<V>,
     /// IR blocks in which the lowering put a group barrier.
     meets: Vec<usize>,
     /// The branches a stripped form left out ([`crate::ir::left`]): where the console's
@@ -3765,6 +3767,7 @@ impl<'a> Lower<'a> {
             counters: HashMap::new(),
             abort: None,
             rules: super::by_hash::current(),
+            within_count: None,
             meets: Vec::new(),
             every: &fixed.every,
             quad_live: HashMap::new(),
@@ -5605,6 +5608,13 @@ impl<'a> Lower<'a> {
                         return Err("a lane mask exchanged where not every lane runs");
                     }
                     xy = self.exchange_halves(at, xy.0);
+                } else if self.console_halves() {
+                    // this lane's console wave is the host wave's half it is in: lanes 32 to 63
+                    // take the ballot's second dword
+                    let lane = self.s.op(at, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
+                    let k32 = self.s.m.i32(32);
+                    let upper = self.s.m.cmp(at, pred::IUGE, lane, k32);
+                    xy.0 = self.s.m.select(at, upper, xy.1, xy.0);
                 }
                 self.ballots.insert(lo, xy);
                 xy
@@ -7530,6 +7540,21 @@ impl<'a> Lower<'a> {
     /// The console wave size.
     fn wave(&self) -> u32 {
         if self.x.native.wave64 { 64 } else { 32 }
+    }
+
+    /// Whether a host wave of 64 lanes holds two console waves of 32 whose lane masks are
+    /// the host's (`MaskData::Host`: pixel and vertex programs, which cannot declare a wave
+    /// size, run by AMD in waves of 64). Each half is then a console wave of its own: a ballot
+    /// read as a number is the dword of the lane's half, and a lane read at a computed lane
+    /// reads in the lane's half. AMD only ([`host_amd`], waves of up to 64); a host of
+    /// 32-lane waves runs one console wave a host wave.
+    fn console_halves(&self) -> bool {
+        self.mask_data == MaskData::Host
+            && !self.x.native.wave64
+            && self.exchange.is_none()
+            && self.s.mesh.is_none()
+            && host_amd()
+            && !host_uses_wave32()
     }
 
     fn lane_index(&mut self) -> V {
@@ -12835,6 +12860,16 @@ impl<'a> Lower<'a> {
                     self.group_sync(c2);
                     return int(self, r);
                 }
+                let mut lane = lane;
+                if self.console_halves() && !matches!(lane, V::Const(_)) {
+                    // a lane of this lane's console wave of 32 (the hardware takes the number's
+                    // low five bits), in the host wave's half it is in
+                    let me = self.lane_index();
+                    let (k31, k32) = (self.s.m.i32(31), self.s.m.i32(32));
+                    let half = self.s.m.bin(self.cur, Bin::And, me, k32);
+                    let low = self.s.m.bin(self.cur, Bin::And, lane, k31);
+                    lane = self.s.m.bin(self.cur, Bin::Or, low, half);
+                }
                 let r = self.read_lane(a, lane);
                 int(self, r)
             }
@@ -14080,7 +14115,9 @@ impl<'a> Lower<'a> {
                     self.cross_lane(false)?;
                 }
                 let mut lane = self.console_lane();
-                if every_lane && !self.x.native.wave64 {
+                // (the same for a ballot's count below the lane where the host's halves are
+                // console waves, `console_halves`: the ballot's dword is its half's)
+                if (every_lane || self.console_halves()) && !self.x.native.wave64 {
                     // The lane's own number in a wave32 program is 0 to 31, and a
                     // host wave of 64 is two of its waves: lanes 32 to 63 are 0 to
                     // 31 of the second. Left as the host's lane, the count below
@@ -14475,8 +14512,27 @@ impl<'a> Lower<'a> {
             r
         };
         let r = self.raw_kept(inst, r)?;
+        let r = self.uncounted_compare(inst, r)?;
         self.lane_bits_for(inst, r);
         Ok(())
+    }
+
+    /// The result `r` of a compare, as `by_hash::UNCOUNTED` has it.
+    fn uncounted_compare(&mut self, inst: &Inst, r: V) -> Result<V, Why> {
+        let Some(u) = super::by_hash::current_lowering().uncounted else {
+            return Ok(r);
+        };
+        let at = inst.machine.offset;
+        if at == u.count {
+            self.within_count = Some(r);
+            return Ok(self.s.m.bool(true));
+        }
+        let Some(&(_, is)) = u.past.iter().find(|e| e.0 == at) else {
+            return Ok(r);
+        };
+        let within = self.within_count.ok_or("a compare before its count")?;
+        let is = self.s.m.bool(is);
+        Ok(self.s.m.select(self.cur, within, r, is))
     }
 
     fn lane(&mut self, inst: &Inst, value: Option<bool>) {

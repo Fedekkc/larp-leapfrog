@@ -83,9 +83,21 @@ pub(crate) fn of(hash: u64, stage: HwStage) -> Option<&'static Ours> {
     OURS.iter().find(|o| o.hash == hash && o.stage == name(stage) && has(hash))
 }
 
+/// Those of [`TRANSLATED`] that trace rays. An AMD card takes the translation of these as well: cards of the RX 6000, RX 7000 and RX 9000
+/// series alike were lost in passes that ran ours.
+const RAY_WALKS: [u64; 7] = [
+    0x0873_f80d_d84a_3c5c,
+    0x32ed_072b_9f84_5048,
+    0x3592_426e_3e91_42d8,
+    0x36f0_4a4e_d0ad_1d9b,
+    0xb58e_b3ca_6ee4_6427,
+    0xf22a_76fc_b967_ee59,
+    0xf607_780a_a8e5_02d0,
+];
+
 /// Whether one of ours stands for program `hash` in this card's pack.
 pub(crate) fn has(hash: u64) -> bool {
-    OURS.iter().any(|o| o.hash == hash) && !(emit::lean() && TRANSLATED.contains(&hash))
+    OURS.iter().any(|o| o.hash == hash) && !(emit::lean() && TRANSLATED.contains(&hash)) && !(emit::host_amd() && RAY_WALKS.contains(&hash))
 }
 
 /// Whether a compiled program asks for a card that traces rays out of it.

@@ -439,7 +439,31 @@ pub(super) struct Lowering {
     /// Table view of a scalar unsigned SRV read through a typed load: user-data index and table
     /// dword.
     pub uint_srv: Option<(u8, u32)>,
+    /// [`UNCOUNTED`].
+    pub uncounted: Option<Uncounted>,
 }
+
+/// A loop that leaves out what is past a fixed count, made to take it all.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Uncounted {
+    /// The compare `count > n`, by offset: always true, what it was being remembered.
+    pub count: usize,
+    /// Compares behind it, by offset, and what they are where `count` was false.
+    pub past: &'static [(usize, bool)],
+}
+
+/// 2620618869072a85, which sorts the lights of a tile of 16 x 16 pixels: which are traced, and with how many rays. It has room for the weights
+/// of 16 lights with a shadow and leaves out the others (0x255c). Nothing then writes their entries of the shadow mask's table, which stay at
+/// the clear's 0xffff_ffff; the lighting takes that for a block of the atlas outside the texture and reads 0: dark boxes where a night road has
+/// many headlights. The lights past the sixteenth are traced as the dimmest are, one ray in eight pixels: under 0.75 (0x2714), 0.25 (0x2720)
+/// and 0.5 (0x2734) of the tile's light, over the two thresholds for none (0x2754, 0x275c), without the mark of a light that matters (0x2764).
+const UNCOUNTED: &[(u64, Uncounted)] = &[(
+    0x2620_6188_6907_2a85,
+    Uncounted {
+        count: 0x255c,
+        past: &[(0x2714, true), (0x2720, true), (0x2734, true), (0x2754, false), (0x275c, false), (0x2764, false)],
+    },
+)];
 
 /// The lowering details of the program in `c`.
 pub(super) fn lowering(c: &Container) -> Lowering {
@@ -463,7 +487,15 @@ fn lowering_of(h: u64) -> Lowering {
         // The shadow programs access packed tile flags (and the cascades' view) through R32_UINT.
         uint_buffer: (UINT_TILE_LISTS.contains(&h) || UINT_CASCADES.contains(&h)).then_some((4, 480)),
         uint_srv: UINT_CASCADES.contains(&h).then_some((4, 40)),
+        uncounted: UNCOUNTED.iter().find(|e| e.0 == h).map(|e| e.1),
     }
+}
+
+#[test]
+fn one_program_takes_the_lights_past_its_count() {
+    let u = lowering_of(0x2620_6188_6907_2a85).uncounted.expect("the classifier of the tiles");
+    assert!(u.past.iter().all(|&(at, _)| at > u.count), "each compare stands behind the count's");
+    assert_eq!(lowering_of(0x922e_1d0e_e1e1_9a85).uncounted, None);
 }
 
 thread_local! {
@@ -484,6 +516,7 @@ thread_local! {
             rounded_points: false,
             uint_buffer: None,
             uint_srv: None,
+            uncounted: None,
         }) };
 }
 
@@ -751,7 +784,7 @@ fn rules_digest_with_scoped(
     if l != Lowering::default() {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
-            bounded_scalar_reads, cube_array_sample, rounded_points, uint_buffer, uint_srv, own_part,
+            bounded_scalar_reads, cube_array_sample, rounded_points, uint_buffer, uint_srv, own_part, uncounted,
         } = l;
         push_tag!(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -789,6 +822,14 @@ fn rules_digest_with_scoped(
             f.u64(16);
             f.u64(u64::from(user_data));
             f.u32(dword);
+        }
+        if let Some(Uncounted { count, past }) = uncounted {
+            f.u64(48);
+            f.usize(count);
+            f.list(past, |f, &(at, is)| {
+                f.usize(at);
+                f.bool(is);
+            });
         }
         any = true;
     }

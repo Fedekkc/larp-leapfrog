@@ -269,9 +269,41 @@ const TILES: [u64; 34] = [
 /// The program that writes the light grid, by the view's true size now (the converter's own rules: `by_hash/code.rs`, "Light grid").
 const GRID: u64 = 0x5ad3_a82b_1c3c_c63a;
 
-/// Whether the converter makes program `hash` otherwise than for the pack of the version before.
+/// The program that sorts a tile's lights, which takes those past the sixteenth now (the converter's own rules: `by_hash.rs`, `UNCOUNTED`).
+const LIGHTS: u64 = 0x2620_6188_6907_2a85;
+
+/// Pixel programs that come out otherwise on AMD's cards: each half of their wave of 64 is a wave of the console's by itself (`lower.rs`,
+/// `console_halves`).
+const HALVES: [u64; 105] = [
+    0x0315_862f_18c6_3cde, 0x0602_f7dd_686d_2ea5, 0x199e_75ff_2823_5d36, 0x1a89_8cff_1439_a4d3, 0x1ada_7b61_5347_194e, 0x21b1_8a67_0244_3bc8,
+    0x2575_c9e7_9be8_946e, 0x2815_4130_6c6f_fb13, 0x287b_6e8b_e185_4360, 0x2a93_0df5_8f8c_f238, 0x2cab_ecf5_6a3a_cbae, 0x2e94_74b3_937d_9417,
+    0x2f19_669b_3079_6990, 0x2fa9_46df_fa33_2fc9, 0x33ba_bb57_7a89_3ce0, 0x34a7_3152_49aa_0bae, 0x3575_0484_3992_b816, 0x364b_e741_0ace_d513,
+    0x3834_c883_bf69_348a, 0x3c07_5f85_3fc3_189b, 0x3c8a_e22b_2c87_dcf4, 0x44b3_8d7d_930c_949a, 0x469e_1624_1b53_ebae, 0x47d5_4e1c_5bd0_8e8f,
+    0x4a0a_1cd6_5440_f208, 0x4a2b_54a7_5b9a_bb7c, 0x4cbc_cf3e_acf5_0e58, 0x4e13_872c_3f5c_a37c, 0x4f3a_835d_323a_bd2b, 0x5311_8436_5bd2_fc55,
+    0x5759_205d_2f00_8e7e, 0x59bb_02e0_2e41_9dd1, 0x6488_37d2_626c_2191, 0x669b_2530_6c10_4ad2, 0x683c_a242_b867_aa29, 0x6a85_6999_a2b1_652f,
+    0x6ae4_4005_bc93_6404, 0x6b7f_e80f_2f2d_eff5, 0x6c09_765f_5537_ddb4, 0x6de6_ec74_66c3_ad43, 0x6ea0_1a4a_7c37_c36f, 0x6fb6_b6a1_8cf1_7b90,
+    0x7179_c9b9_34e2_9bc2, 0x7264_36ca_4d0a_c4ba, 0x72dc_f1e7_25d8_88ff, 0x739e_e1e6_e716_321c, 0x7632_bd09_75c7_ee70, 0x7637_6a2e_e6c5_3ffe,
+    0x778d_28e2_911d_393e, 0x79b8_290e_c0c7_1163, 0x7a92_1f1f_c49c_cb80, 0x7c40_ac00_efe0_2130, 0x7c86_d1dd_a72a_fa1d, 0x7ebc_3618_1377_dba5,
+    0x7fef_d4d4_8e21_bfeb, 0x8270_a008_02a0_d2df, 0x84d9_c872_bb37_b4f8, 0x8a11_28be_25b9_dd59, 0x8d01_f757_c456_b5fe, 0x8e88_c6b0_85f5_e209,
+    0x9230_e8ad_38c7_7910, 0x9763_863a_d4cd_2579, 0x998b_d600_41b8_f357, 0x9d80_444a_8097_8056, 0x9ff8_d30a_bf3f_4730, 0xa419_1e88_4291_70fe,
+    0xa672_86e8_fda2_1d9e, 0xa79b_53dc_64db_c6b9, 0xa9d7_a405_36fa_2c90, 0xb763_08c9_24bd_48b0, 0xb79b_91d3_b772_6879, 0xb8df_7500_2154_4608,
+    0xbaa2_2974_930c_99c4, 0xbeb1_1819_f612_6834, 0xbf72_78cd_8d6d_6ff3, 0xc008_de68_e24f_3a24, 0xc0aa_0dde_c5e1_1cff, 0xc759_d9e1_3048_91ed,
+    0xc8ca_11c9_9d7b_b861, 0xca93_2828_35cc_f568, 0xcdeb_13e0_fa34_536d, 0xce89_57f4_e35c_ac0d, 0xd261_1f8e_d9dc_581d, 0xd321_8e1f_ab9a_8401,
+    0xd356_00d6_52bd_0a9d, 0xd486_baaa_40ad_5e45, 0xd818_fce9_47d3_ea1d, 0xd85f_296e_a9ad_e00b, 0xd9bf_bded_2dfc_c56f, 0xdb6b_70c6_1137_8c2f,
+    0xdc13_e31f_a63f_40f0, 0xdd98_419e_b738_db95, 0xde38_b6e2_eeac_ddbb, 0xe030_4d9c_ad45_bf75, 0xe47a_e009_449b_3457, 0xe54a_20a0_47d5_beb2,
+    0xe57c_072d_3369_fb39, 0xe800_a867_5c50_2223, 0xef24_7abe_09f3_4890, 0xef3c_2655_9cad_6bc2, 0xf10b_00f7_ff0c_8c7b, 0xf265_3a22_eefb_0819,
+    0xf27a_7c7f_f03a_76a0, 0xf935_4d67_704e_0401, 0xfba3_9a12_a598_b64c,
+];
+
+/// Compute programs that come out otherwise on AMD's cards: the seven that walk structures for rays, which were ours, and the skinning's.
+const RADEONS: [u64; 8] = [
+    0x0873_f80d_d84a_3c5c, 0x32ed_072b_9f84_5048, 0x3592_426e_3e91_42d8, 0x36f0_4a4e_d0ad_1d9b, 0xb58e_b3ca_6ee4_6427, 0xdd24_ff46_af3a_e6ee,
+    0xf22a_76fc_b967_ee59, 0xf607_780a_a8e5_02d0,
+];
+
+/// Whether the converter makes program `hash` otherwise than for the pack of a version before.
 fn anew(hash: u64) -> bool {
-    COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || hash == GRID
+    hash == LIGHTS || emit::host_amd() && (HALVES.contains(&hash) || RADEONS.contains(&hash)) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || hash == GRID
 }
 
 /// Runs `f` with the rules for program `hash` alone.

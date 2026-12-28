@@ -1052,6 +1052,11 @@ impl Shader {
             let wave32 = self.threads.is_some() && self.mesh.is_none() && self.wave_size == Some(32);
             self.m.set_no_helper_lanes(!self.pixel);
             self.m.optimise_for(passes, wave32, super::host_amd());
+            // On AMD's RDNA 3 the skinning program dd24ff46af3ae6ee took the wrong way at a
+            // count test repeated after its record search, and stored nothing.
+            if super::host_amd() && super::by_hash::current_hash() == 0xdd24_ff46_af3a_e6ee && self.m.fold_repeated_count_test() {
+                self.m.optimise_for(passes, wave32, true);
+            }
             if super::lean() {
                 self.m.optimise_lean(u32::MAX, self.threads.is_some() && self.mesh.is_none());
                 self.m.lean_divide();

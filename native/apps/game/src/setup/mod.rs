@@ -18,7 +18,7 @@ const LIBRARY: &str = "clancy_native.dll";
 const PACK: &str = "render.pack";
 const PACK_TAG: &[u8; 8] = b"CLNPACK2";
 /// Another number, and every player's pack is made again; what comes out the same is taken from the one before.
-const PACK_VERSION: u32 = 2;
+const PACK_VERSION: u32 = 3;
 /// What a pack takes on the disk at the most while it is made, and what is left alone.
 const ROOM: u64 = (2 << 30) + (1 << 30);
 const READY: &str = "ready.txt";

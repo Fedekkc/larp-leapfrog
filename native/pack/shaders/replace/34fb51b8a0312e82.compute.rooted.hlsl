@@ -372,7 +372,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
         float4 tapHist = (float4)(gPrevMeta & 15u);
 
         float4 disocc = select(tapClass == surfaceClass, saturate(relDz * depthRejScale), 1.0f);
-        float accNormalConf = 0.0f;
+        float accNormalConf = 1.0f; // (kept where the tolerance is 0 and nothing is compared)
 
         if (normalRejParam > 0.0f)
         {
