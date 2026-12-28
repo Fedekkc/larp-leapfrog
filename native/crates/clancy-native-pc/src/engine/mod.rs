@@ -8,6 +8,10 @@ use std::sync::atomic::AtomicUsize;
 use clancy_native_game::hooks::{Function, Hooks};
 
 pub(crate) mod bones;
+mod joinwake;
+mod futex;
+mod spins;
+mod hotspots;
 mod detail_points;
 mod node_lock;
 mod spare_jobs;
@@ -124,6 +128,15 @@ fn stays_on(name: &str) -> bool {
     !std::env::var(name).is_ok_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)))
 }
 
+/// What has to come last of all, because others compare the places it changes: right before the program runs.
+///
+/// # Safety
+/// As [`install`], and nothing else is put in after it.
+pub unsafe fn finish(base: usize, info: &clancy_native_pe::ImageInfo) {
+    spins::install(base);
+    hotspots::install(base, info);
+}
+
 /// Puts all of them in place.
 ///
 /// # Safety
@@ -137,6 +150,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         bones::install(base)?;
         textures::install(base)?;
         small::install(base, hooks)?;
+        // (It compares the places the next one changes.)
+        joinwake::install(crate::title::BUILD, base);
         jobs::install(base)?;
         order::install(base, hooks)?;
         effects::install(base)?;
