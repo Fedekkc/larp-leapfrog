@@ -6,6 +6,9 @@ use crate::system::pieces;
 
 /// Room for builds to work in, at first. A build that needs more gets it.
 const BENCH: u64 = 32 << 20;
+/// A larger one, made for one large build, goes when none has asked for so much in that time: kept for good, those of all recorders held up to 512 MiB
+/// of the card in players' sessions, where 256 do.
+const LARGE_FOR: Duration = Duration::from_secs(20);
 /// Threads of a group of our programs, and what one thread of the unpacking of triangles does.
 const THREADS: u32 = 64;
 const TRIANGLES_A_THREAD: u32 = 2;
@@ -23,6 +26,15 @@ pub(super) struct Bench {
     va: u64,
     bytes: u64,
     used: u64,
+    /// When a build asked for more than [`BENCH`] last.
+    large: Instant,
+}
+
+impl Bench {
+    /// Whether another one is to take its place for a build of `bytes`: it is too small, or has been larger than needed for long and nothing lies on it.
+    fn is_over(&self, bytes: u64, now: Instant) -> bool {
+        bytes > self.bytes || (self.used == 0 && self.bytes > BENCH && bytes <= BENCH && now.saturating_duration_since(self.large) >= LARGE_FOR)
+    }
 }
 
 /// A structure the engine wants built.
@@ -443,7 +455,8 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.finish(batch) };
         }
-        if self.bench.as_ref().is_none_or(|b| bytes > b.bytes) {
+        let now = Instant::now();
+        if self.bench.as_ref().is_none_or(|b| b.is_over(bytes, now)) {
             let r = self.shared();
             let bytes = bytes.next_power_of_two().max(BENCH);
             let buffer = rays::own_buffer(&r.device, bytes)?;
@@ -451,12 +464,16 @@ impl Recorder {
             let va = unsafe { buffer.GetGPUVirtualAddress() };
             let counts = &r.rays.counts;
             counts.bench_bytes.fetch_add(bytes, Relaxed);
-            if let Some(old) = self.bench.replace(Bench { buffer, va, bytes, used: 0 }) {
+            if let Some(old) = self.bench.replace(Bench { buffer, va, bytes, used: 0, large: now }) {
                 counts.bench_bytes.fetch_sub(old.bytes, Relaxed);
                 r.rays.no_longer(old.buffer);
             } else {
                 counts.benches.fetch_add(1, Relaxed);
             }
+        } else if bytes > BENCH
+            && let Some(b) = &mut self.bench
+        {
+            b.large = now;
         }
         Ok(())
     }
@@ -559,3 +576,26 @@ impl Recorder {
 
 /// (The least a packed buffer is, for a source that says nothing.)
 const _: () = assert!(PACKED_HEAD == 12 && NOWHERE == u32::MAX);
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::testgpu::Gpu;
+    use super::*;
+
+    /// A bench made for a large build stays while such builds come, and while something lies on it; then a small one takes its place.
+    #[test]
+    fn a_large_bench_goes_when_nothing_large_was_built_for_a_while() {
+        let Some(gpu) = Gpu::get() else { return };
+        let buffer = rays::own_buffer(&gpu.device, 256).unwrap();
+        let began = Instant::now();
+        let mut b = Bench { buffer, va: 0, bytes: 4 * BENCH, used: 0, large: began };
+        assert!(b.is_over(4 * BENCH + 1, began) && !b.is_over(1, began));
+        let later = began + LARGE_FOR;
+        assert!(b.is_over(BENCH, later) && !b.is_over(BENCH + 1, later));
+        b.used = 256;
+        assert!(!b.is_over(1, later));
+        (b.used, b.bytes) = (0, BENCH);
+        assert!(!b.is_over(1, later), "the usual one stays");
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+}

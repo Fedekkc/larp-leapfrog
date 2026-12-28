@@ -620,6 +620,13 @@ impl Textures {
             }
             self.counts.twins.fetch_add(1, Relaxed);
         }
+        // (Windows counts textures that are drawn to above others by itself, but not those only programs write: the fog's and the lights' volumes could
+        // go out of a full card as soon as the textures of the files, and a program that reads and writes them there takes many times as long.)
+        if flags & UNORDERED != 0 && flags & (TARGET | DEPTH) == 0 {
+            stale::count(&[&resource], false);
+        }
+        let written: Vec<&ID3D12Resource> = twins.iter().flatten().collect();
+        stale::count(&written, false);
         // (All levels: the title may leave their number to the API.)
         // SAFETY: as above.
         let mips = unsafe { resource.GetDesc() }.MipLevels.into();
