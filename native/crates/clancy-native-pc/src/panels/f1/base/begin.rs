@@ -89,12 +89,31 @@ fn today(kept: &mut BTreeMap<String, String>) -> bool {
     old
 }
 
+/// Rows here that the translating engine keeps in the settings' own file, and what they are called there.
+const IN_THE_SETTINGS: &[(&str, &str)] = &[("hdr_paper_white", "hdr_paper_white"), ("hdr_max_nits", "hdr_peak_nits")];
+
+/// What `text`, the settings' file, has of those: numbers only, the last that is one.
+fn of_the_settings(text: &str) -> Vec<(&'static str, String)> {
+    let number = |key: &str| {
+        let values = text.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim());
+        values.filter(|v| v.parse::<f32>().is_ok_and(f32::is_finite)).last().map(str::to_owned)
+    };
+    IN_THE_SETTINGS.iter().filter_map(|&(row, key)| Some((row, number(key)?))).collect()
+}
+
 /// Before those parts begin: the rows as the menu's file has them.
 pub(crate) fn rows(settings: &Path) {
     let kept = with_todays_names(settings, super::super::menu_values(settings));
     for (i, &(row, variable, _)) in ROWS.iter().enumerate() {
         if let Some(value) = kept.get(row) {
             give(variable, &said(i, value), &format!("{row} is kept"));
+        }
+    }
+    for (row, value) in of_the_settings(&super::super::read_text(settings).unwrap_or_default()) {
+        if !kept.contains_key(row)
+            && let Some(&(_, variable, _)) = ROWS.iter().find(|r| r.0 == row)
+        {
+            give(variable, &value, &format!("{row} is in the settings"));
         }
     }
     let controls = kept.get("controls").and_then(|value| CONTROLS.iter().find(|(of, _)| of == value));
@@ -124,6 +143,17 @@ mod tests {
         assert!(today(&mut kept));
         assert_eq!(kept, of(&[("ds_trigger_strength", "7"), ("ds_aim_trigger", "3"), ("ds_brake_trigger", "3"), ("ds_shoot_trigger", "off"), ("ds_gas_trigger", "4"), ("engine", "native")]));
         assert!(!today(&mut kept) && !today(&mut of(&[("ds_trigger_strength", "off")])) && !today(&mut of(&[])));
+    }
+
+    #[test]
+    fn the_brightness_of_a_bright_screen_is_taken_from_the_settings() {
+        let of = |text| of_the_settings(text);
+        assert_eq!(of("[picture]\nhdr = on\nhdr_paper_white = 200\nhdr_peak_nits = default\n"), [("hdr_paper_white", "200".to_owned())]);
+        assert_eq!(of("hdr_peak_nits = 850\r\n"), [("hdr_max_nits", "850".to_owned())]);
+        assert!(of("hdr_paper_white = default\n").is_empty() && of("").is_empty());
+        for (row, _) in IN_THE_SETTINGS {
+            assert!(ROWS.iter().any(|r| r.0 == *row), "{row}");
+        }
     }
 
     #[test]

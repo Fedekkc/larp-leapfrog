@@ -1406,6 +1406,10 @@ mod tests {
         assert_eq!(file.strays().count(), 0);
         file.set("draw_distance", "50%", "picture");
         assert_eq!(file.text(), theirs.replace("70%", "50%"));
+        // The gamma as the translating engine writes it.
+        let step = |text: &str| opt(&mut opts(text), "gamma").value();
+        assert_eq!([step("gamma = 2.40\n"), step("gamma = 1.60\n"), step("gamma = 2.24\n"), step("gamma = 3.20\n"), step("gamma = 17\n"), step("gamma = default\n")],
+            [Some(15.0), Some(0.0), Some(12.0), Some(30.0), Some(17.0), None]);
         // The names from before.
         let mut all = opts("lod_scale = 2\ndraw_scale = 50%\n");
         assert_eq!((opt(&mut all, "object_detail_distance").value(), opt(&mut all, "draw_distance").value()), (Some(2.0), Some(0.5)));

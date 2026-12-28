@@ -692,7 +692,20 @@ pub fn anothers_value(key: &str, value: &str) -> bool {
 
 /// What a value of an earlier version is called today: Ray Reconstruction was a choice of the upscaler's, and is a row of its own beside DLSS now.
 pub fn value_today<'a>(key: &str, value: &'a str) -> &'a str {
-    if key == "upscaler" && value.eq_ignore_ascii_case("dlss-rr") { "dlss" } else { value }
+    match key {
+        "upscaler" if value.eq_ignore_ascii_case("dlss-rr") => "dlss",
+        // (The translating engine writes the gamma itself, 1.60 to 3.20; here it is the step.)
+        "gamma" if value.contains('.') => gamma_step(value).unwrap_or(value),
+        _ => value,
+    }
+}
+
+/// The name of the step that makes this gamma.
+fn gamma_step(value: &str) -> Option<&'static str> {
+    let gamma = value.trim().parse::<f64>().ok().filter(|g| (1.6..=3.21).contains(g))?;
+    let step = ((gamma - 1.6) / (0.8 / 15.0)).round();
+    let of = SETTINGS.iter().find(|s| s.key == "gamma")?;
+    of.choices.iter().find(|c| c.value == step).map(|c| c.text)
 }
 
 /// Every option, in the order of the file and the menu. Left out of the
@@ -723,6 +736,7 @@ pub const SETTINGS: &[Setting] = &[
             c("3840x2400", size(3840, 2400)),
             c("3840x2160", size(3840, 2160)),
             c("3840x1600", size(3840, 1600)),
+            c("3840x1080", size(3840, 1080)),
             c("3440x1440", size(3440, 1440)),
             c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
@@ -731,6 +745,7 @@ pub const SETTINGS: &[Setting] = &[
             c("1920x1080", size(1920, 1080)),
             c("1680x1050", size(1680, 1050)),
             c("1664x936", size(1664, 936)),
+            c("1600x900", size(1600, 900)),
             c("1280x800", size(1280, 800)),
             c("1280x720", size(1280, 720)),
         ],
@@ -1789,7 +1804,7 @@ mod tests {
             assert_eq!(output_choice(&c.text.to_uppercase()), Some((w, h)));
             // Only offer unlisted sizes covered by the hosted patches.
             if !title_lists(w, h) {
-                assert!(w * 10 == h * 16 || [(2560, 1080), (3440, 1440), (3840, 1600), (5120, 1440), (5120, 2160)].contains(&(w, h)), "{w}x{h}");
+                assert!(w * 10 == h * 16 || [(1600, 900), (2560, 1080), (3440, 1440), (3840, 1080), (3840, 1600), (5120, 1440), (5120, 2160)].contains(&(w, h)), "{w}x{h}");
                 assert!((640..=7680).contains(&w) && (360..=4320).contains(&h));
             }
         }
