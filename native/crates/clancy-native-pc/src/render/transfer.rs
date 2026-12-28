@@ -146,6 +146,51 @@ impl Spot {
     }
 }
 
+impl Spot {
+    /// How large it is in texels, and how many of them a block is wide and high.
+    fn extent(&self) -> ([u32; 3], u32) {
+        let block = |format: DXGI_FORMAT| if compressed(format.0 as u32) { 4 } else { 1 };
+        if let Some(rows) = &self.rows {
+            let f = &rows.Footprint;
+            return ([f.Width, f.Height, f.Depth], block(f.Format));
+        }
+        // SAFETY: a plain question about a live texture.
+        let desc = unsafe { self.resource.GetDesc() };
+        let level = self.part % u32::from(desc.MipLevels).max(1);
+        let depth = if desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D { u32::from(desc.DepthOrArraySize) >> level } else { 1 };
+        ([desc.Width as u32 >> level, desc.Height >> level, depth].map(|n| n.max(1)), block(desc.Format))
+    }
+}
+
+/// Whether copies are cut to what they go into (`CLANCY_COPY_FIT=0`: they are not).
+fn cuts() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CLANCY_COPY_FIT").map_or(true, |v| v.trim() != "0"))
+}
+
+/// The part (`cut`; none: all) of something of the size `from` that has room in something of the size `to` from `at` on. None: nothing of it has.
+/// Sizes and places are in texels, and each side's blocks are so many of its texels wide: a copy between a compressed texture and a plain one takes a
+/// texel for a block.
+///
+/// The engine makes a character's decorations (tattoos, dirt, badges) block by block in one small texture for all levels, and copies all of that into
+/// each level, the smaller ones too. The PC's cards need not do such a copy, and those levels then showed whatever had been in their memory.
+fn room_for(to: ([u32; 3], u32), at: [u32; 2], from: ([u32; 3], u32), cut: Option<D3D12_BOX>) -> Option<Option<D3D12_BOX>> {
+    let ([w, h, d], [x, y]) = (from.0, at);
+    let given = cut.unwrap_or(D3D12_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: d });
+    let end = |axis: usize, at: u32, first: u32, last: u32| {
+        // (Depth has no blocks.)
+        let (into, of) = if axis == 2 { (1, 1) } else { (to.1, from.1) };
+        let room = to.0[axis].div_ceil(into).saturating_sub(at / into);
+        let has = last.saturating_sub(first).div_ceil(of);
+        if has <= room { Some(last) } else { (room > 0).then(|| (first + room * of).min(last)) }
+    };
+    let right = end(0, x, given.left, given.right)?;
+    let bottom = end(1, y, given.top, given.bottom)?;
+    let back = end(2, 0, given.front, given.back)?;
+    let fits = (right, bottom, back) == (given.right, given.bottom, given.back);
+    Some(if fits { cut } else { Some(D3D12_BOX { right, bottom, back, ..given }) })
+}
+
 /// Places in the engine's description of one end of a copy.
 mod end {
     pub(super) const OBJECT: usize = 8;
@@ -663,6 +708,8 @@ impl Recorder {
             };
             let list = self.visit(&sides);
             for (a, b) in &spots {
+                let fits = if whole_only || !cuts() { Some(cut) } else { room_for(a.extent(), [x, y], b.extent(), cut) };
+                let Some(cut) = fits else { continue };
                 list.CopyTextureRegion(&a.api(), x, y, 0, &b.api(), cut.as_ref().map(std::ptr::from_ref));
             }
             self.wrote(&to_side);
@@ -994,5 +1041,89 @@ impl Recorder {
             self.tracker.memory();
             self.worked = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::testgpu::{Gpu, committed};
+
+    fn of(cut: Option<D3D12_BOX>) -> Option<[u32; 6]> {
+        cut.map(|c| [c.left, c.top, c.front, c.right, c.bottom, c.back])
+    }
+
+    #[test]
+    fn a_copy_is_cut_to_what_it_goes_into() {
+        let scratch = ([32, 32, 1], 1);
+        let level = |n: u32| ([n, n, 1], 4);
+        // What fits stays as it was said.
+        assert_eq!(room_for(level(128), [0, 0], scratch, None).map(of), Some(None));
+        let part = D3D12_BOX { left: 4, top: 0, front: 0, right: 8, bottom: 4, back: 1 };
+        assert_eq!(room_for(level(16), [0, 0], scratch, Some(part)).map(of), Some(Some([4, 0, 0, 8, 4, 1])));
+        // A texel goes into a block; the last levels are smaller than one.
+        for (size, blocks) in [(64, 16), (16, 4), (8, 2), (4, 1), (2, 1), (1, 1)] {
+            assert_eq!(room_for(level(size), [0, 0], scratch, None).map(of), Some(Some([0, 0, 0, blocks, blocks, 1])), "{size}");
+        }
+        assert_eq!(room_for(level(16), [8, 4], scratch, None).map(of), Some(Some([0, 0, 0, 2, 3, 1])));
+        assert_eq!(room_for(level(16), [16, 0], scratch, None).map(of), None);
+        // The other way round, and with a depth.
+        assert_eq!(room_for(([4, 2, 1], 1), [0, 0], level(32), None).map(of), Some(Some([0, 0, 0, 16, 8, 1])));
+        assert_eq!(room_for(([8, 8, 2], 1), [0, 0], ([8, 8, 4], 1), None).map(of), Some(Some([0, 0, 0, 8, 8, 2])));
+    }
+
+    /// The levels of a compressed texture get their blocks from one small texture for all of them, and the driver has nothing against it.
+    #[test]
+    fn the_small_levels_of_a_decoration_get_their_blocks() {
+        let Some(gpu) = Gpu::get() else { return };
+        let texture = |format, size: u32, levels: u16| {
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: size.into(),
+                Height: size,
+                DepthOrArraySize: 1,
+                MipLevels: levels,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                ..Default::default()
+            };
+            let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+            let mut made: Option<ID3D12Resource> = None;
+            // SAFETY: a plain creation.
+            unsafe { gpu.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made) }.unwrap();
+            made.unwrap()
+        };
+        const PITCH: u32 = 512;
+        let scratch = texture(DXGI_FORMAT_R32G32B32A32_UINT, 32, 1);
+        let decoration = texture(DXGI_FORMAT_BC7_UNORM, 128, 8);
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, u64::from(PITCH) * 32, D3D12_RESOURCE_FLAG_NONE);
+        // (Each block says where it lay.)
+        let block = |x: u32, y: u32| [0x40 | x, y, 0x5a5a_0000 | x << 8 | y, 7];
+        let bytes: Vec<u8> = (0..32).flat_map(|y| (0..32).flat_map(move |x| block(x, y))).flat_map(u32::to_le_bytes).collect();
+        gpu.write_buffer(&buffer, 0, &bytes);
+        gpu.copy_rows(&scratch, &buffer, DXGI_FORMAT_R32G32B32A32_UINT, [32, 32], PITCH, true);
+        let from = Spot { resource: scratch, rows: None, part: 0 };
+        for level in 0..8u32 {
+            let to = Spot { resource: decoration.clone(), rows: None, part: level };
+            let cut = room_for(to.extent(), [0, 0], from.extent(), None).unwrap();
+            let blocks = (32 >> level).max(1);
+            let texels = blocks * 4;
+            let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                Offset: 0,
+                Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_BC7_UNORM, Width: texels, Height: texels, Depth: 1, RowPitch: PITCH },
+            };
+            let back = Spot { resource: buffer.clone(), rows: Some(rows), part: 0 };
+            // SAFETY: textures at home (each list leaves them so), rows inside the buffer; all of it lives until the list has run.
+            gpu.run(|l| unsafe { l.CopyTextureRegion(&to.api(), 0, 0, 0, &from.api(), cut.as_ref().map(std::ptr::from_ref)) });
+            gpu.run(|l| unsafe { l.CopyTextureRegion(&back.api(), 0, 0, 0, &to.api(), None) });
+            let there = gpu.read_buffer(&buffer, 0, u64::from(PITCH) * 32);
+            for (x, y) in (0..blocks).flat_map(|y| (0..blocks).map(move |x| (x, y))) {
+                let at = (y * PITCH + x * 16) as usize;
+                let is: Vec<u8> = block(x, y).into_iter().flat_map(u32::to_le_bytes).collect();
+                assert_eq!(there[at..at + 16], is, "level {level}, block {x} {y}");
+            }
+        }
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
     }
 }
