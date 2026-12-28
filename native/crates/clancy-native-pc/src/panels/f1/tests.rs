@@ -288,6 +288,12 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     tools::list_clicks();
 
     let pictures = std::env::var_os("CLANCY_TEST_PICTURES").map(PathBuf::from);
+    // (The pictures can be of another language: `CLANCY_TEST_LANGUAGE`, and of the menu with every row: `CLANCY_TEST_EXPERT`.)
+    if let (Some(_), Ok(tag)) = (&pictures, std::env::var("CLANCY_TEST_LANGUAGE")) {
+        i18n::set_language(Some(&tag));
+    }
+    let expert = pictures.is_some() && std::env::var_os("CLANCY_TEST_EXPERT").is_some();
+    state().as_mut().unwrap().menu.look.expert |= expert;
     for page in 0..12 {
         let began = std::time::Instant::now();
         let pane = overlay::painted((output[0], output[1])).expect("the menu can be painted");
@@ -297,6 +303,10 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
             png(&to.join(format!("menu-{page:02}.png")), output, &pane);
         }
         press(NEXT_PAGE);
+    }
+    i18n::set_language(Some("en"));
+    if expert {
+        state().as_mut().unwrap().menu.look.expert = false;
     }
 
     the_logs_zip_is_in_the_simple_footer(output, pictures.as_deref());

@@ -3348,20 +3348,26 @@ fn view(s: &State) -> View {
                             let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_));
                             pending_any |= pending;
                             let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                            let value = if !s.menu.look.expert && opt.wanted.is_none() {
+                            let value = if opt.wanted.is_none() && (!s.menu.look.expert || matches!(opt.def.key, "upscaler" | "upscaler_mode")) {
                                 let name=match opt.def.key {
                                     "upscaler"=>t("menu.auto").to_owned(),
+                                    // (Its size stands behind it, and there is no room for both.)
+                                    "upscaler_mode"=>super::display_choice(opt.def.target, opt.def.target.layer_default().unwrap_or_default()),
                                     _ if opt.def.target.layer_default()==Some("off")=>t("menu.off_default").to_owned(),
                                     _ if opt.def.target.layer_default()==Some("on")=>t("menu.on_default").to_owned(),
                                     _ if opt.def.target.layer_default().is_none()=>t("menu.game_default").to_owned(),
                                     _=>opt.display_text(None),
                                 };
-                                with_size(s,opt,None,name)
-                            } else {with_size(s, opt, opt.wanted, opt.display_text(opt.wanted))};
+                                with_height(s, opt, None, name)
+                            } else {with_height(s, opt, opt.wanted, opt.display_text(opt.wanted))};
                             Line::Row { label, value, values, control, dim: unused(s, opt), pending }
                         }
                     }
                 }
+            };
+            let line = match line {
+                Line::Row { label, value, values, control, dim, pending } => Line::Row { label, value: begun(value), values: values.into_iter().map(begun).collect(), control, dim, pending },
+                line => line,
             };
             let line = match line {
                 Line::Row { label, value, values, control, .. } if not_ready(s, *item).is_some() => Line::Row { label, value, values, control, dim: true, pending: false },
@@ -3946,11 +3952,37 @@ fn unused(s: &State, opt: &super::Opt) -> bool {
     }
 }
 
+/// A value as it stands in its row: it begins with a capital, whatever it is called in the file.
+fn begun(value: String) -> String {
+    let mut letters = value.chars();
+    match letters.next() {
+        Some('i') if clancy_native_core::i18n::language() == "tr" => format!("İ{}", letters.as_str()),
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(letters).collect(),
+        _ => value,
+    }
+}
+
 /// The render size of a value of the render scale or of the upscaler's mode,
 /// after its name: "2/3 · 1280 × 720".
 fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> String {
+    match drawn_size(s, opt, pick) {
+        Some((a, b)) => format!("{text} · {a} × {b}"),
+        None => text,
+    }
+}
+
+/// The same in a row, which has no room for both sides: "2/3 · 720p".
+fn with_height(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> String {
+    match drawn_size(s, opt, pick) {
+        Some((_, lines)) => format!("{text} · {lines}p"),
+        None => text,
+    }
+}
+
+/// The size of the picture that the engine draws with that value; none for an option that has nothing to do with it.
+fn drawn_size(s: &State, opt: &super::Opt, pick: Option<usize>) -> Option<(u32, u32)> {
     let (w, h) = output_size(s);
-    let size = match opt.def.key {
+    match opt.def.key {
         "scaling_mode" => {
             let i = match pick {
                 Some(i) => Some(i),
@@ -3967,14 +3999,10 @@ fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> 
                 Some((_, v)) => *v,
                 None => pick.map_or(crate::render::upscaler::part_unsaid(), |i| opt.def.choices[i].value),
             };
-            let side = |x: u32| (((x as f64 * r) / 16.0).round() as u32 * 16).max(16);
-            Some((side(w), side(h)))
+            let [w, h] = crate::render::upscaler::draws([w, h], r);
+            Some((w, h))
         }
         _ => None,
-    };
-    match size {
-        Some((a, b)) => format!("{text} · {a} × {b}"),
-        None => text,
     }
 }
 

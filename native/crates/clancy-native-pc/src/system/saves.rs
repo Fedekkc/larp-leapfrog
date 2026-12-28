@@ -941,26 +941,40 @@ mod tests {
         let slot = slot_folder(root, "Player");
         write(root, "Player", None, &vec![new("one", b"1"), new("two", b"2")]).unwrap();
         // A scanner has the next version's first file open as soon as it is there, whatever it lets others do. Windows renames no folder then.
-        let scanner = {
-            let file = slot.join("v2.new/0");
-            std::thread::spawn(move || {
-                let began = Instant::now();
-                while !file.exists() && began.elapsed() < Duration::from_secs(5) {
-                    std::hint::spin_loop();
+        // (On a busy computer the scanner can come too late, when the version has its name already: then the next one is tried.)
+        let caught = (2..50).find(|n| {
+            let (file, done) = (slot.join(format!("v{n}.new/0")), slot.join(format!("v{n}")));
+            let ready = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let scanner = std::thread::spawn({
+                let ready = ready.clone();
+                move || {
+                    use std::os::windows::fs::OpenOptionsExt as _;
+                    ready.wait();
+                    let began = Instant::now();
+                    let held = loop {
+                        match std::fs::File::options().read(true).share_mode(ALL).open(&file) {
+                            Ok(held) => break held,
+                            Err(_) if done.exists() || began.elapsed() > Duration::from_secs(5) => return None,
+                            Err(_) => std::hint::spin_loop(),
+                        }
+                    };
+                    std::thread::sleep(Duration::from_millis(400));
+                    let there = file.exists();
+                    drop(held);
+                    Some(there)
                 }
-                let held = held_open(&file, ALL);
-                std::thread::sleep(Duration::from_millis(400));
-                let there = file.exists();
-                drop(held);
-                there
-            })
-        };
-        write(root, "Player", None, &vec![new("one", b"11")]).unwrap();
-        assert!(scanner.join().unwrap(), "it was renamed all the same: the test shows nothing");
+            });
+            ready.wait();
+            write(root, "Player", None, &vec![new("one", b"11")]).unwrap();
+            let there = scanner.join().unwrap();
+            assert_ne!(there, Some(false), "it was renamed all the same: the test shows nothing");
+            there.is_some()
+        });
+        let last = slot.join(format!("v{}", caught.expect("the scanner never came in time")));
         assert_eq!(all(root, "Player"), [("one".into(), b"11".to_vec()), ("two".into(), b"2".to_vec())]);
         // Another one lets nobody read a file for a while: it is not taken for a slot with nothing in it.
         for name in ["manifest", "blobs", "0"] {
-            let held = held_open(&slot.join("v2").join(name), 0);
+            let held = held_open(&last.join(name), 0);
             let ends = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(200));
                 drop(held);

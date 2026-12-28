@@ -130,6 +130,12 @@ fn not_there(which: u32, there: impl Fn(Who) -> bool, file: bool) -> String {
     said.into()
 }
 
+/// The size drawn for a picture so large with a part of its width and height, by whom the player has chosen.
+pub(crate) fn draws(output: [u32; 2], part: f64) -> [u32; 2] {
+    let who = asked().who;
+    output.map(|n| drawn_for(who, n as i32, part as f32) as u32)
+}
+
 /// How much of the output's width is drawn if it goes as the player wishes; none: the engine's own upscaler has the say.
 pub(super) fn part() -> Option<f32> {
     let wish = asked();

@@ -238,8 +238,16 @@ fn display_choice(target: Target, text: &str) -> String {
     if target == Target::Language {
         return i18n::language_name(text).unwrap_or(text).to_owned();
     }
+    match (target, text) {
+        (Target::Fsr4Model, "int8") => return "INT8".into(),
+        (Target::Fsr4Model, "int8-rdna2") => return "INT8 RX 6000".into(),
+        (Target::Fsr4Model, "lite") => return "Lite".into(),
+        (Target::Upscaler | Target::FrameGenerator, "dlss" | "fsr") => return text.to_uppercase(),
+        (Target::Upscaler | Target::FrameGenerator, "xess") => return "XeSS".into(),
+        _ => {}
+    }
     let key = match text {
-        "off" | "on" | "unlimited" | "low" | "medium" | "high" | "ultra" | "native" | "quality" | "balanced" | "performance" | "boost" | "full" | "auto"
+        "off" | "on" | "unlimited" | "low" | "medium" | "high" | "ultra" | "native" | "quality" | "balanced" | "performance" | "boost" | "full" | "auto" | "centered"
         | "ultra quality" | "ultra performance" | "1 level down" | "2 levels down" | "as on foot" => format!("menu.choice.{}", text.replace(' ', "_")),
         _ => return text.to_owned(),
     };
