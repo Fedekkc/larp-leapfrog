@@ -477,6 +477,49 @@ pub fn read_text(path: &Path) -> String {
     std::fs::read(path).map(|b| decode(&b)).unwrap_or_default()
 }
 
+/// Options of `settings.ini` by the name F10 writes in the native engine, where that is another. That engine reads both, its own
+/// first: where the file has a line of its own, a change made here has to reach it too.
+const NATIVE_NAMES: [(&str, &str); 7] = [
+    ("fov_first_on_foot", "first_person_fov"),
+    ("fov_first_vehicle", "first_person_vehicle_fov"),
+    ("fov_third_on_foot", "third_person_fov"),
+    ("fov_third_vehicle", "third_person_vehicle_fov"),
+    ("dlss_rr", "ray_reconstruction"),
+    ("reflex_warp", "frame_warp"),
+    ("vsync", "sync_interval"),
+];
+
+/// The line of the native engine's own that `key = value` goes to as well, where `text` has one.
+pub(crate) fn native_line(text: &str, key: &str, value: &str) -> Option<(&'static str, String)> {
+    let name = NATIVE_NAMES.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))?.1;
+    value_in(text, name)?;
+    let value = match (name, value) {
+        ("sync_interval", "on") => "1",
+        ("sync_interval", _) => "default",
+        _ => value,
+    };
+    Some((name, value.to_owned()))
+}
+
+/// What `text` has for `key`: the native engine's own line first ([`NATIVE_NAMES`]).
+fn value_now(text: &str, key: &str) -> Option<String> {
+    let own = NATIVE_NAMES.iter().find(|(k, _)| *k == key).and_then(|(_, name)| Some((*name, value_in(text, name)?)));
+    match own {
+        Some(("sync_interval", v)) => Some(if v.eq_ignore_ascii_case("default") { "default" } else { "on" }.to_owned()),
+        Some((_, v)) => Some(v),
+        None => value_in(text, key),
+    }
+}
+
+/// `text` with `key = value`, in the native engine's own line too ([`native_line`]).
+fn with_both(text: &str, key: &str, value: &str) -> String {
+    let text = with_value(text, key, value);
+    match native_line(&text, key, value) {
+        Some((name, value)) => with_value(&text, name, &value),
+        None => text,
+    }
+}
+
 /// `values` set in the ini at `path` ([`with_value`]), its other lines kept; read as F10 reads it
 /// (UTF-16 too). A file that is there but cannot be read is left as it is.
 pub fn set_values(path: &Path, values: &[(&str, String)]) -> std::io::Result<()> {
@@ -490,7 +533,7 @@ pub fn set_values(path: &Path, values: &[(&str, String)]) -> std::io::Result<()>
     };
     let mut text = old.clone().unwrap_or_default();
     for (k, v) in values {
-        text = with_value(&text, k, v);
+        text = with_both(&text, k, v);
     }
     // Unchanged: not written (a file made read-only by hand stays as it is).
     if old.as_deref() == Some(text.as_str()) {
@@ -539,7 +582,7 @@ impl Values {
         let mut values = Vec::new();
         for opt in cat.tabs.iter().flat_map(|t| &t.sections).flat_map(|s| &s.opts) {
             let text = &texts.iter().find(|(st, _)| *st == opt.store).expect("every store").1;
-            let kept = value_in(text, &opt.key)
+            let kept = value_now(text, &opt.key)
                 .and_then(|v| opt.values.iter().find(|(k, _)| k.eq_ignore_ascii_case(&v)).map(|(k, _)| k.clone()))
                 .unwrap_or_else(|| opt.default.clone());
             values.push((opt.store, opt.key.clone(), kept));
@@ -572,7 +615,7 @@ pub fn write(files: &Files, values: &mut Values, opt: &Opt, value: &str) -> std:
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, with_value(&text, &opt.key, value))?;
+    std::fs::write(path, with_both(&text, &opt.key, value))?;
     values.set(opt, value);
     Ok(())
 }
@@ -597,6 +640,19 @@ pub(crate) fn with_value(text: &str, key: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_here_reaches_the_native_engines_own_line_where_there_is_one() {
+        assert_eq!(with_both("fov_first_on_foot = 90\r\n", "fov_first_on_foot", "95"), "fov_first_on_foot = 95\r\n");
+        let both = with_both("first_person_fov = 101\r\n", "fov_first_on_foot", "95");
+        assert_eq!((value_in(&both, "first_person_fov").as_deref(), value_in(&both, "fov_first_on_foot").as_deref()), (Some("95"), Some("95")));
+        assert_eq!(native_line("sync_interval = 1", "vsync", "off"), Some(("sync_interval", "default".to_owned())));
+        assert_eq!(native_line("sync_interval = default", "vsync", "on"), Some(("sync_interval", "1".to_owned())));
+        assert_eq!(native_line("hdr = on", "vsync", "on"), None);
+        // Shown as the native engine has it.
+        assert_eq!(value_now("frame_warp = on\nreflex_warp = off", "reflex_warp").as_deref(), Some("on"));
+        assert_eq!(value_now("reflex_warp = off", "reflex_warp").as_deref(), Some("off"));
+    }
 
     const SAMPLE: &str = "D3D12 runtime: asking Windows for SDK version 616\n\
         catalog\t1\n\

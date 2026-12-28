@@ -77,6 +77,12 @@ pub fn ready(s: &Settings, layer: &Layer, version: &str, card: &str) -> bool {
     whole && std::fs::read_to_string(folder.join(READY)).is_ok_and(|kept| good(&kept, &stamp(s, layer, version, card)))
 }
 
+/// As its preparation leaves it, for a test.
+#[cfg(test)]
+pub fn keep_ready(s: &Settings, layer: &Layer, version: &str, card: &str) {
+    std::fs::write(folder_of(&layer.exe).join(READY), stamp(s, layer, version, card)).unwrap();
+}
+
 fn for_driver(card: &str, driver: &str) -> String {
     if card.trim().is_empty() || driver.trim().is_empty() { String::new() } else { format!("{} / {}", card.trim(), driver.trim()) }
 }
@@ -171,14 +177,22 @@ fn last_error(log: &str) -> Option<String> {
 /// The program and the environment of a game in it, from the one `clancy.exe` would get (`env`): what `clancy.exe` takes as
 /// arguments is given as variables, and what is only for the translation left out.
 pub fn command(s: &Settings, layer: &Layer, mut env: Vec<(String, String)>, budget: Option<u32>) -> (PathBuf, Vec<(String, String)>) {
-    const TRANSLATION_ONLY: [&str; 5] =
-        ["CLANCY_SHADER_REPLACE", "CLANCY_PIPELINES_ALL", "CLANCY_PIPELINE_WAIT_MS", "CLANCY_SHADER_THREADS", "CLANCY_WEATHER_FIX"];
+    const TRANSLATION_ONLY: [&str; 4] = ["CLANCY_SHADER_REPLACE", "CLANCY_PIPELINES_ALL", "CLANCY_PIPELINE_WAIT_MS", "CLANCY_WEATHER_FIX"];
     env.retain(|(name, _)| !TRANSLATION_ONLY.iter().any(|only| name.eq_ignore_ascii_case(only)));
     // (The keyboard mod sits in the game's folder, which this engine opens nothing of: here Clancy's own keys count, not a pad alone.)
     if crate::play::native_keys_active(s) && s.get("input") != "pad" {
         env.retain(|(name, value)| !(name.eq_ignore_ascii_case("CLANCY_CONTROLS") && value == "pad"));
         if s.get("input") != "auto" {
             env.push(("CLANCY_CONTROLS".to_owned(), s.get("input").to_owned()));
+        }
+    }
+    // (What it has under a name of its own.)
+    for (name, own) in [("CLANCY_AUDIO_LOCK", "CLANCY_AUDIO_HEAP_LOCK"), ("CLANCY_SHADER_THREADS", "CLANCY_PRELOAD_JOBS")] {
+        if let Some(at) = env.iter().position(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            let value = env.remove(at).1;
+            if !env.iter().any(|(n, _)| n.eq_ignore_ascii_case(own)) {
+                env.push((own.to_owned(), value));
+            }
         }
     }
     let mut set = |name: &str, value: String| {
@@ -200,6 +214,15 @@ pub fn command(s: &Settings, layer: &Layer, mut env: Vec<(String, String)>, budg
         set("CLANCY_NO_TEARING", "1".to_owned());
     }
     (program_of(&layer.exe), env)
+}
+
+/// Options of the normal engine's catalogue that this one has nothing for.
+pub const NOT_THERE: [&str; 8] =
+    ["dlss_stabilise", "flight_mouse", "fsr_ray_regen", "gi_after_ultra", "haptics_gain", "perf_warnings", "title_denoisers", "ultrawide_menus"];
+
+/// What it reads from `settings.ini` and the normal engine from elsewhere: HDR and the window, each with the value it has by itself.
+pub fn choices(s: &Settings) -> [(&'static str, &'static str, &'static str); 2] {
+    [("hdr", if s.on("hdr") { "on" } else { "off" }, "off"), ("display_mode", if s.get("window_mode") == "windowed" { "windowed" } else { "borderless" }, "borderless")]
 }
 
 #[cfg(test)]
@@ -232,11 +255,12 @@ mod tests {
         let mut s = Settings::default();
         s.set("console", "series-s");
         s.set("vsync", "on");
-        let env = vec![("CLANCY_SHADER_REPLACE".to_owned(), "x".to_owned()), ("CLANCY_LOG_FILE".to_owned(), "mine.log".to_owned()), ("CLANCY_DISPLAY_SIZE".to_owned(), "host".to_owned())];
+        let env = vec![("CLANCY_AUDIO_LOCK".to_owned(), "1".to_owned()), ("CLANCY_SHADER_THREADS".to_owned(), "4".to_owned()), ("CLANCY_SHADER_REPLACE".to_owned(), "x".to_owned()), ("CLANCY_LOG_FILE".to_owned(), "mine.log".to_owned()), ("CLANCY_DISPLAY_SIZE".to_owned(), "host".to_owned())];
         let (program, env) = command(&s, &layer, env, Some(2500));
         assert_eq!(program, home.join(r"bin\native\clancy-game.exe"));
         let get = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
         assert_eq!((get("CLANCY_CONSOLE"), get("CLANCY_STREAM_BUDGET_MB"), get("CLANCY_SHADER_REPLACE")), (Some("series-s"), Some("2500"), None));
+        assert_eq!((get("CLANCY_AUDIO_HEAP_LOCK"), get("CLANCY_PRELOAD_JOBS")), (Some("1"), Some("4")), "by its own names");
         assert_eq!((get("CLANCY_LOG_FILE"), get("CLANCY_NO_TEARING")), (Some("mine.log"), Some("1")));
         assert_eq!(get("CLANCY_CONTROLS_INI"), Some(r"C:\Clancy\bin\controls.ini"), "the file the Controls page writes");
         assert_eq!(get("CLANCY_DISPLAY_SIZE"), Some("host"), "without it the picture is 3840x2160 on every screen");

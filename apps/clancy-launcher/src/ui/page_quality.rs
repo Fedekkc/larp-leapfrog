@@ -237,7 +237,9 @@ impl App {
         };
         // FSR's version: not on an NVIDIA card, where FSR is never used.
         if !self.has_nvidia {
-            self.picker_card_off(ui, "fsr_version", "fsr_version", "fsr_version_note", fsr_off);
+            if !self.not_in_native(ui, "fsr_version") {
+                self.picker_card_off(ui, "fsr_version", "fsr_version", "fsr_version_note", fsr_off);
+            }
             self.fsr4_model(ui);
         }
         // The DLSS upscaler's version, where DLSS is here and asked for; an older one is fetched
@@ -318,7 +320,9 @@ impl App {
         self.toggle_card(ui, "anisotropy", "aniso", "aniso_note", true);
         // Only on an AMD card of 11 GB or more, where the layer gives it, or a card not known.
         if system::offers_amd_texture_distance(self.hw.as_ref()) {
-            self.toggle_card(ui, "amd_texture_distance", "tex_distance", "tex_distance_note", true);
+            if !self.not_in_native(ui, "tex_distance") {
+                self.toggle_card(ui, "amd_texture_distance", "tex_distance", "tex_distance_note", true);
+            }
         }
     }
 
@@ -346,7 +350,8 @@ impl App {
         head(ui, self.t("grp_rt"), false);
         // A card the layer uses no micromaps on: the switch grey and off, saying why; what was
         // chosen stays saved. Not told without the Agility SDK, whose runtime reports the tier.
-        if self.hw.as_ref().is_some_and(|h| h.omm == Some(false)) && play::has_agility(self.root.layer.as_ref()) {
+        if self.not_in_native(ui, "rt_omm") {
+        } else if self.hw.as_ref().is_some_and(|h| h.omm == Some(false)) && play::has_agility(self.root.layer.as_ref()) {
             na_row(ui, self.t("rt_omm"), self.t("rt_omm_no"));
         } else {
             self.toggle_card(ui, "rt_omm", "rt_omm", "rt_omm_note", true);

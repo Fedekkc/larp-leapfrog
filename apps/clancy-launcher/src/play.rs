@@ -417,6 +417,24 @@ fn written_text(before: &str, files: [(&Values, bool); 3]) -> String {
     out
 }
 
+/// [`crate::engine::choices`] to write at a Play: for a game in the native engine, and for one in the normal engine where they were
+/// written once (it reads the same file). And those of them only noted as written: the first time, one that was never chosen here
+/// leaves what F10 has in the file (`now`) as it is.
+fn native_choices(s: &Settings, native: bool, before: &str, now: &str) -> (Values, Vec<&'static str>) {
+    let (mut values, mut held) = (Vec::new(), Vec::new());
+    for (key, value, usual) in crate::engine::choices(s) {
+        let written = crate::options::value_in(before, &format!("settings.{key}")).is_some();
+        if !native && !written {
+            continue;
+        }
+        if !written && value == usual && crate::options::value_in(now, key).is_some() {
+            held.push(key);
+        }
+        values.push((key, value.to_owned()));
+    }
+    (values, held)
+}
+
 /// `key`'s value in the file (`now`) where F10 changed it since the launcher wrote it at the last
 /// Play (as [`WRITTEN`]'s text, `before`, has it).
 fn changed_in_f10(name: &str, key: &str, before: &str, now: &str) -> Option<String> {
@@ -454,6 +472,22 @@ pub fn f10_changes(before: &str, settings: &str, menu: &str, controls: &str, dls
     ] {
         if let Some(v) = st(file_key) {
             out.push((key, v));
+        }
+    }
+    // The native engine's F10 has these three in lines of its own.
+    match st("hdr").as_deref() {
+        Some("on" | "1") => out.push(("hdr", "on".into())),
+        Some(_) => out.push(("hdr", "off".into())),
+        None => {}
+    }
+    if let Some(v) = st("display_mode") {
+        out.push(("window_mode", if v == "windowed" { v } else { "borderless".into() }));
+    }
+    if let (Some(was), Some(is)) = (crate::options::value_in(before, "settings.vsync"), now("sync_interval")) {
+        let is = if is.eq_ignore_ascii_case("default") { "off" } else { "on" };
+        if (is == "on") != matches!(was.as_str(), "on" | "1") {
+            out.retain(|(k, _)| *k != "vsync");
+            out.push(("vsync", is.into()));
         }
     }
     // On only where the file says on: off, `default` (the game's own: off, 2.0) or anything else is off.
@@ -1540,13 +1574,21 @@ fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -
         let kept = data.join(WRITTEN);
         let before = std::fs::read_to_string(&kept).unwrap_or_default();
         let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        let (extra, held) = native_choices(s, matches!(run, Run::Native), &before, &read(&ini));
+        file.extend(extra);
         // The mouse as F10 keeps it, in controls.ini (a variable would fix F10's rows).
         let controls_ini = crate::options::controls_path(layer);
         let controls = controls_choices(s);
         // A file that cannot be written (made read-only by hand, #569) does not stop the Play: the
         // game takes it as it is, and its record is left as it was, so the next Play tries again.
         let wrote = [
-            ("settings.ini", set_ini_values(&ini, &to_write("settings", &file, &before, &read(&ini)))),
+            ("settings.ini", {
+                let mut values = to_write("settings", &file, &before, &read(&ini));
+                values.retain(|(k, _)| !held.contains(k));
+                let own: Values = values.iter().filter_map(|(k, v)| crate::options::native_line(&read(&ini), k, v)).collect();
+                values.extend(own);
+                set_ini_values(&ini, &values)
+            }),
             ("menu_style.ini", set_ini_values(&menu_ini, &to_write("menu", &menu, &before, &read(&menu_ini)))),
             (
                 "controls.ini",
@@ -1666,6 +1708,35 @@ mod tests {
             s.set("window_mode", mode);
             assert!(!fullscreen_with_hdr(&s, on), "{mode}");
         }
+    }
+
+    #[test]
+    fn what_the_native_engines_f10_changed_comes_back_too() {
+        let before = "settings.hdr = off\nsettings.display_mode = borderless\nsettings.vsync = off\n";
+        let back = |now: &str| f10_changes(before, now, "", "", false);
+        assert_eq!(back("hdr = off\ndisplay_mode = borderless\nvsync = off\nsync_interval = default"), Vec::new());
+        assert_eq!(
+            back("hdr = on\ndisplay_mode = windowed\nvsync = off\nsync_interval = 1"),
+            [("hdr", "on".to_owned()), ("window_mode", "windowed".to_owned()), ("vsync", "on".to_owned())]
+        );
+    }
+
+    #[test]
+    fn hdr_and_the_window_reach_the_file_the_native_engine_reads() {
+        let mut s = Settings::default();
+        // The first time, F10's own stay; nothing for the normal engine.
+        assert_eq!(native_choices(&s, false, "", "hdr = on"), (Vec::new(), Vec::new()));
+        assert_eq!(native_choices(&s, true, "", "hdr = on").1, ["hdr"]);
+        // Chosen here: written, the first time too.
+        s.set("hdr", "on");
+        s.set("window_mode", "windowed");
+        let (values, held) = native_choices(&s, true, "", "hdr = off\ndisplay_mode = borderless");
+        assert_eq!(values, [("hdr", "on".to_owned()), ("display_mode", "windowed".to_owned())]);
+        assert!(held.is_empty());
+        // Turned off again, before a game in the normal engine too: it reads the same line.
+        s.set("hdr", "off");
+        let (values, held) = native_choices(&s, false, "settings.hdr = on\n", "hdr = on");
+        assert_eq!((values, held.len()), (vec![("hdr", "off".to_owned())], 0));
     }
 
     #[test]

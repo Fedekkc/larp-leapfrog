@@ -1064,7 +1064,7 @@ impl App {
     /// game runs on ([`dlssint8::offer`]); hidden until both are known.
     pub(super) fn int8_offer(&self) -> dlssint8::Offer {
         match &self.hw {
-            Some(hw) if self.has_cap(caps::DLSS_INT8) => dlssint8::offer(&hw.gpu),
+            Some(hw) if self.has_cap(caps::DLSS_INT8) && !self.native_wanted() => dlssint8::offer(&hw.gpu),
             _ => dlssint8::Offer::Hidden,
         }
     }
@@ -2856,7 +2856,7 @@ impl App {
         }
         // Fullscreen with HDR on in an older settings.ini: said before the start, which goes on
         // from a Yes (the game's own files are not touched).
-        if from <= 7 && play::fullscreen_with_hdr_in(&self.s, &layer) {
+        if from <= 7 && !native && play::fullscreen_with_hdr_in(&self.s, &layer) {
             self.ask(self.t("m_fullscreen_hdr"), Kind::Warning, Then::Play(8));
             return;
         }
@@ -2948,6 +2948,27 @@ impl App {
         true
     }
 
+    /// The Prepare button with the native engine: made ready where it is not, then every pipeline compiled that is missing. No game after it.
+    fn prepare_native(&mut self, layer: &paths::Layer) -> bool {
+        let (card, _) = self.card_and_driver();
+        let ready = engine::ready(&self.s, layer, &self.root.version, &card);
+        self.save_choices();
+        let logs = preload::logs_of(layer);
+        preload::clear(&logs);
+        match if ready { self.spawn_compile(layer, false) } else { self.spawn_setup(layer, &card) } {
+            Ok(run) => {
+                let mut p = Preparing::new(run, false, preload::Prepared::default(), true, logs);
+                (p.compiles, p.native) = (ready, !ready);
+                self.preparing = Some(p);
+                true
+            }
+            Err(e) => {
+                self.say(fmt(self.t("eng_no_other"), &[&e.to_string()]), Kind::Error);
+                false
+            }
+        }
+    }
+
     #[cfg(not(test))]
     fn spawn_setup(&mut self, layer: &paths::Layer, card: &str) -> anyhow::Result<Box<dyn Run>> {
         Ok(Box::new(engine::setup(&self.s, layer, &self.root.version, card)?))
@@ -3000,6 +3021,7 @@ impl App {
     /// That has ended: written down where nothing is missing; PLAY goes on whatever came of it (its game's menu makes the likeliest).
     fn compile_ended(&mut self, ctx: &egui::Context, code: Option<i32>, p: (bool, bool)) {
         let (then_play, behind) = p;
+        let alone = !then_play && !behind;
         if code == Some(0)
             && let Some(layer) = &self.root.layer
         {
@@ -3008,6 +3030,11 @@ impl App {
         }
         if then_play {
             self.play(ctx, if behind { 0 } else { 10 });
+        } else if alone && code == Some(0) {
+            self.say(self.t("m_native_prepared"), Kind::Info);
+        } else if alone && code != Some(preload::EXIT_STOPPED) {
+            let code = code.map_or_else(|| "?".to_owned(), |c| format!("{c:#x}"));
+            self.say(fmt(self.t("m_prepare_failed"), &[&code]), Kind::Warning);
         }
     }
 
@@ -3035,6 +3062,24 @@ impl App {
         self.native.instead = true;
         self.native.close = false;
         self.say_then(fmt(self.t("m_engine_instead"), &[&why]), Kind::Warning, Then::Play(9));
+    }
+
+    /// The native engine made ready by the Prepare button: on with the pipelines, and no game.
+    fn setup_alone_ended(&mut self, code: Option<i32>, stop: bool) {
+        let Some(layer) = self.root.layer.clone() else { return };
+        if code == Some(0) {
+            let (card, _) = self.card_and_driver();
+            if !stop
+                && engine::ready(&self.s, &layer, &self.root.version, &card)
+                && self.prepare_native(&layer)
+                && let Some(p) = &mut self.preparing
+            {
+                p.second = true;
+            }
+        } else if !stop && code != Some(preload::EXIT_STOPPED) {
+            let (kind, why) = engine::refusal(&layer);
+            self.say(fmt(self.t(kind), &[&why]), Kind::Error);
+        }
     }
 
     /// The native engine's preparation has ended (`stop`: Skip was pressed).
@@ -3157,6 +3202,9 @@ impl App {
         if !self.running.1.is_empty() || !paths::game_processes_of(&layer.exe).is_empty() {
             self.say(self.t("m_close_game"), Kind::Warning);
             return false;
+        }
+        if self.native_wanted() {
+            return self.prepare_native(&layer);
         }
         if !play::has_pipeline_list(&self.s, &layer) {
             self.say(self.t("m_prepare_none"), Kind::Info);
@@ -3366,9 +3414,13 @@ impl App {
             return;
         }
         if p.native {
-            let stop = p.stop.is_some();
+            let (stop, then_play) = (p.stop.is_some(), p.then_play);
             drop(p);
-            self.setup_ended(ctx, code, stop);
+            if then_play {
+                self.setup_ended(ctx, code, stop);
+            } else {
+                self.setup_alone_ended(code, stop);
+            }
             ctx.request_repaint();
             return;
         }
@@ -6370,6 +6422,37 @@ mod tests {
             app.poll_native(&ctx);
             assert!(app.dialogs.is_empty() && app.native.game.is_none() && app.prep.games == 3);
         }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Prepare button prepares the engine that will run, and opens no game after it.
+    #[test]
+    fn prepare_by_itself_makes_the_native_engine_ready_and_compiles_without_a_game() {
+        let (dir, mut app) = folder("native-prepare");
+        let ctx = egui::Context::default();
+        app.caps_rx = None;
+        app.s.set("prepare_auto", "off");
+        app.hw = Some(card("AMD Radeon RX 9070 XT", 16.0, 2560, 1440));
+        let native = dir.join("bin").join("native");
+        std::fs::create_dir_all(&native).unwrap();
+        for name in ["clancy-native.exe", "clancy_native.dll", "render.pipelines"] {
+            std::fs::write(native.join(name), b"x").unwrap();
+        }
+        app.prepare_shaders();
+        assert!(app.preparing.as_ref().is_some_and(|p| p.native && !p.compiles && !p.then_play));
+        // What its preparation leaves.
+        for name in [engine::PROGRAM, "render.pack"] {
+            std::fs::write(native.join(name), b"x").unwrap();
+        }
+        let layer = app.root.layer.clone().unwrap();
+        engine::keep_ready(&app.s, &layer, &app.root.version, "AMD Radeon RX 9070 XT");
+        app.prep.runs[0].leave(0);
+        app.poll_prepare(&ctx);
+        assert!(app.preparing.as_ref().is_some_and(|p| p.compiles && p.second && !p.then_play && !p.behind));
+        app.prep.runs[1].leave(0);
+        app.poll_prepare(&ctx);
+        assert!(app.preparing.is_none() && app.native.game.is_none() && app.prep.games == 0 && app.dialogs.len() == 1, "said, and no game");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

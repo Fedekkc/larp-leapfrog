@@ -28,6 +28,9 @@ impl App {
             keys.push(RAY_REGEN);
             keys.push(NEURAL);
         }
+        if self.native_wanted() {
+            keys.extend(engine::NOT_THERE);
+        }
         keys
     }
 
@@ -290,6 +293,9 @@ impl App {
     /// The global illumination after ultra, under the ultra quality: F10's row, with the launcher's
     /// title and note; nothing where this clancy.exe's catalogue has no such row.
     pub(super) fn gi_after_ultra(&mut self, ui: &mut egui::Ui) {
+        if self.native_wanted() {
+            return;
+        }
         let Ok((cat, files)) = self.options_ready(ui) else { return };
         let Some(opt) = cat.tabs.iter().flat_map(|t| &t.sections).flat_map(|s| &s.opts).find(|o| o.key == options::GI_AFTER_ULTRA) else { return };
         let note = (self.t("gi_after_ultra_note"), self.more_of("gi_after_ultra_note"));

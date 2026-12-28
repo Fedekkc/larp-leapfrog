@@ -381,12 +381,7 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
         wish == Wish::Wait
     };
     let mut other = Command::new(&program);
-    // (`1` is what the other process calls all but two.)
-    let threads = match THREADS.load(Relaxed) {
-        0 => "1".to_owned(),
-        1 => "one".to_owned(),
-        n => n.to_string(),
-    };
+    let threads = told_threads(Some(&THREADS.load(Relaxed).to_string()));
     other.env(COMPILES, threads).envs(card::chosen().map(|which| (card::CHOSEN_BY, which)));
     let came = by_another(other, BELOW_NORMAL_PRIORITY_CLASS, &mut look);
     let (Far { looked, missing, made, work, done }, minutes) = (last, began.elapsed().as_secs_f64() / 60.0);
@@ -417,12 +412,21 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
     waiting::begins();
 }
 
+/// On how many threads (`CLANCY_PRELOAD_JOBS`), as the other process is told: `1` is what that calls all but two.
+fn told_threads(jobs: Option<&str>) -> String {
+    match jobs.and_then(|jobs| jobs.trim().parse::<u32>().ok()).filter(|&n| n <= 64) {
+        None | Some(0) => "1".to_owned(),
+        Some(1) => "one".to_owned(),
+        Some(n) => n.to_string(),
+    }
+}
+
 /// The same with no game waiting: `program` (the game's, at the path it is played from) compiles all that is missing for this card and driver, in the
 /// environment of this process. `behind`: only with what the PC has to spare. `look` hears how much is made of how much, in pipelines but by what they
 /// cost, so that it goes on evenly (nothing yet while it finds out), and says whether to go on. Whether nothing is missing now.
 pub fn compile_for(program: &Path, behind: bool, look: &mut dyn FnMut(Option<(u64, u64)>) -> bool) -> Result<bool, String> {
     let mut other = Command::new(program);
-    other.env(COMPILES, "1").current_dir(program.parent().unwrap_or(Path::new(".")));
+    other.env(COMPILES, told_threads(std::env::var("CLANCY_PRELOAD_JOBS").ok().as_deref())).current_dir(program.parent().unwrap_or(Path::new(".")));
     let priority = if behind { IDLE_PRIORITY_CLASS } else { BELOW_NORMAL_PRIORITY_CLASS };
     by_another(other, priority, &mut |far| look(even(far))).map(|(whole, _)| whole)
 }

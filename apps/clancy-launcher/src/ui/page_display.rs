@@ -58,7 +58,9 @@ impl App {
             None => {}
         }
         self.toggle_card(ui, "vsync", "vsync", "vsync_note", true);
-        self.toggle_card(ui, "frame_pacing", "pacing", "pacing_note", true);
+        if !self.not_in_native(ui, "pacing") {
+            self.toggle_card(ui, "frame_pacing", "pacing", "pacing_note", true);
+        }
         self.toggle_card(ui, "hdr", "hdr", "hdr_note", true);
         let mut tenths = (self.s.get("exposure").parse::<f64>().unwrap_or(0.0) * 10.0).round() as i32;
         let lang = self.lang;

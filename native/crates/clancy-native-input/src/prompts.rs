@@ -26,8 +26,9 @@ enum Choice {
 /// What the switch `asked` for, or the setting without one it knows.
 fn choice(asked: Option<&str>, setting: impl FnOnce() -> PromptMode) -> Choice {
     match asked.map(|asked| asked.trim().to_ascii_lowercase()).as_deref() {
-        Some("0" | "off" | "xbox" | "none") => Choice::Own,
-        Some("playstation" | "ps" | "dualsense") => Choice::Always(Style::PlayStation),
+        // (The launcher has more sets than there are here: each the nearest.)
+        Some("0" | "off" | "xbox" | "xbox360" | "steamdeck" | "none") => Choice::Own,
+        Some("playstation" | "ps" | "ps4" | "dualsense") => Choice::Always(Style::PlayStation),
         Some("nintendo" | "switch" | "switch-pro") => Choice::Always(Style::Nintendo),
         Some("keys" | "keycaps" | "keyboard" | "kb") => Choice::Always(Style::KeyCaps),
         Some("auto") => Choice::Auto,
@@ -118,6 +119,9 @@ mod tests {
             ("Nintendo", Choice::Always(Style::Nintendo)),
             ("switch-pro", Choice::Always(Style::Nintendo)),
             ("xbox", Choice::Own),
+            ("xbox360", Choice::Own),
+            ("steamdeck", Choice::Own),
+            ("ps4", Choice::Always(Style::PlayStation)),
             ("0", Choice::Own),
         ] {
             assert_eq!(choice(Some(asked), PromptMode::PlayStation), wanted);

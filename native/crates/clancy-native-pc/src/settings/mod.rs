@@ -172,7 +172,17 @@ fn environment(of: &Setting) -> Option<f64> {
 
 /// What an entry of the translating engine's means among the options here. That engine reads the same file, so its entries stay as they are written; one
 /// of the option's own name counts before them.
-fn of_the_other_engine(key: &str, value: &str) -> Option<(&'static str, &'static str)> {
+fn of_the_other_engine<'a>(key: &str, value: &'a str) -> Option<(&'static str, &'a str)> {
+    let angle = match key {
+        "fov_first_on_foot" => Some("first_person_fov"),
+        "fov_first_vehicle" => Some("first_person_vehicle_fov"),
+        "fov_third_on_foot" => Some("third_person_fov"),
+        "fov_third_vehicle" => Some("third_person_vehicle_fov"),
+        _ => None,
+    };
+    if let Some(angle) = angle {
+        return Some((angle, value.trim()));
+    }
     let on = match value.trim().to_ascii_lowercase().as_str() {
         "on" | "1" | "true" | "yes" => true,
         "off" | "0" | "false" | "no" => false,
@@ -191,7 +201,8 @@ fn of_the_other_engine(key: &str, value: &str) -> Option<(&'static str, &'static
 /// Options of the translating engine's that this one has nothing for: known, and no reason for a warning.
 fn only_the_other_engines(key: &str) -> bool {
     const THEIRS: &[&str] = &[
-        "dlss_rr", "dlss_stabilise", "fsr_ray_regen", "gi_after_ultra", "hdr_peak_nits", "language", "rain_fix", "reflex_warp",
+        "dlss_rr", "dlss_stabilise", "fov_first_on_foot", "fov_first_vehicle", "fov_third_on_foot", "fov_third_vehicle", "fsr_ray_regen",
+        "gi_after_ultra", "hdr_paper_white", "hdr_peak_nits", "language", "rain_fix", "reflex_warp",
         "title_denoisers", "ultrawide_menus", "vsync", "weather_fix",
     ];
     THEIRS.contains(&key)
@@ -1325,6 +1336,11 @@ mod tests {
         assert_eq!(picks("rain_fix = off\n", "weather"), Some("game"));
         assert_eq!(picks("", "weather"), None);
         assert!(only_the_other_engines("weather_fix") && !only_the_other_engines("upscaler"));
+        // The angles of view by the names the launcher and the other engine have for them; one's own name counts first.
+        let angle = |text: &str| opts(text).iter().find(|o| o.def.key == "first_person_fov").and_then(Opt::value);
+        assert_eq!(angle("fov_first_on_foot = 95\n"), Some(95.0));
+        assert_eq!(angle("fov_first_on_foot = 95\nfirst_person_fov = 101\n"), Some(101.0));
+        assert_eq!(angle("fov_first_on_foot = default\n"), None);
     }
 
     #[test]

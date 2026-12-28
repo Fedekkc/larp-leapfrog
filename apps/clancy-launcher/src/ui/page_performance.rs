@@ -17,13 +17,16 @@ impl App {
             self.s.set("pipelines_all", "off");
         }
         // Not for this card: one line saying why.
-        if small {
+        if self.not_in_native(ui, "all_pipes") {
+        } else if small {
             let card = self.hw.as_ref().is_some_and(system::under_10_gb);
             na_row(ui, self.t("all_pipes"), self.t(if card { "all_pipes_small" } else { "all_pipes_ram" }));
         } else {
             self.toggle_card(ui, "pipelines_all", "all_pipes", "all_pipes_note", true);
         }
-        self.picker_card(ui, "pipeline_wait", "wait", "wait_note", true);
+        if !self.not_in_native(ui, "wait") {
+            self.picker_card(ui, "pipeline_wait", "wait", "wait_note", true);
+        }
         // The most threads that compile shaders (the game's and Prepare shaders'), where clancy.exe
         // takes it (`CLANCY_SHADER_THREADS`).
         if self.has_cap(caps::SHADER_THREADS) {
@@ -31,10 +34,23 @@ impl App {
         }
         head(ui, self.t("grp_cpu"), false);
         self.toggle_card(ui, "priority", "prio", "prio_note", true);
-        self.toggle_card(ui, "mmcss", "mmcss", "mmcss_note", true);
+        if !self.not_in_native(ui, "mmcss") {
+            self.toggle_card(ui, "mmcss", "mmcss", "mmcss_note", true);
+        }
         head(ui, self.t("grp_debug"), false);
         self.toggle_card(ui, "perf_panel", "perf", "perf_note", true);
-        self.toggle_card(ui, "metrics", "metrics", "metrics_note", true);
+        if !self.not_in_native(ui, "metrics") {
+            self.toggle_card(ui, "metrics", "metrics", "metrics_note", true);
+        }
+    }
+
+    /// A row of the normal engine's alone: with the native one chosen, a line says so in its place, and what was chosen stays saved.
+    pub(super) fn not_in_native(&self, ui: &mut egui::Ui, title: &str) -> bool {
+        let native = self.native_wanted();
+        if native {
+            na_row(ui, self.t(title), self.t("eng_row_na"));
+        }
+        native
     }
 
     /// The shader caches: Clancy's (this version's and the old ones'), the driver's, the preparation

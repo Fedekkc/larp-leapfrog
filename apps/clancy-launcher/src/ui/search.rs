@@ -583,8 +583,8 @@ impl App {
             // As the Performance page draws the benchmark.
             Need::Engine => self.root.layer.as_ref().is_some_and(engine::shipped),
             Need::Bench => self.has_cap(caps::BENCHMARK),
-            Need::BenchScene => self.has_cap_at(caps::BENCHMARK, 2),
-            Need::Autoconfig => self.has_cap(caps::BENCHMARK) && self.has_cap(caps::AUTOCONFIG),
+            Need::BenchScene => self.has_cap_at(caps::BENCHMARK, 2) && !self.native_wanted(),
+            Need::Autoconfig => self.has_cap(caps::BENCHMARK) && self.has_cap(caps::AUTOCONFIG) && !self.native_wanted(),
         }
     }
 

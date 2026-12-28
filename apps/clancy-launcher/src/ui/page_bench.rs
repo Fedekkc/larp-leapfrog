@@ -51,6 +51,10 @@ impl App {
             return;
         }
         head(ui, self.t("grp_bench"), true);
+        // (It runs the normal engine: its figures would be another's.)
+        if self.not_in_native(ui, "t_bench") {
+            return;
+        }
         self.foot(ui, "bench_intro");
         let running = self.bench.run.is_some();
         if self.has_cap_at(caps::BENCHMARK, 2) {
