@@ -303,7 +303,13 @@ impl Bench {
         }
         text.lines().for_each(|line| tracing::info!("benchmark: {line}"));
         std::fs::write(&self.file, &text).map_err(|e| format!("{}: {e}", self.file.display()))?;
-        crate::panels::notice("Benchmark", format!("{} {reached}: {:.0} fps", GOALS[self.goal], checked.fps));
+        crate::panels::notice(
+            "Benchmark",
+            clancy_native_core::i18n::format(
+                if checked.passes(self.goal) { "bench.reached" } else { "bench.missed" },
+                &[&clancy_native_core::i18n::text(crate::panels::bench_goal(self.goal)), &format!("{:.0}", checked.fps)],
+            ),
+        );
         Ok(())
     }
 }

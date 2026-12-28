@@ -1,6 +1,5 @@
 //! The menu as pixels: how it is painted ([`card`]), and what is to be painted now.
 pub(crate) mod card;
-pub(in crate::panels) mod dfont;
 
 use std::sync::atomic::{AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, PoisonError};

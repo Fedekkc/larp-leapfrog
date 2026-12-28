@@ -73,7 +73,7 @@ fn stays(kept: u64, spare: u64, left: u64) -> u64 {
 fn tell(left: u64) {
     static TOLD: AtomicBool = AtomicBool::new(false);
     if (left < LITTLE || REFUSED.load(Relaxed)) && !TOLD.swap(true, Relaxed) {
-        crate::panels::notice("Memory", "Windows has almost none left to give. Close other programs or make the page file larger.");
+        crate::panels::notice(clancy_native_core::i18n::text("notice.memory.title"), clancy_native_core::i18n::text("notice.memory.none"));
     }
 }
 

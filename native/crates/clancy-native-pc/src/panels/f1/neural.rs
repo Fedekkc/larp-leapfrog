@@ -1,84 +1,34 @@
 //! Clancy's settings for the optional native NGX neural pass.
 use crate::panels::f1::base::gpu::dlss::neural::{self as nr, DEFAULTS, Options};
+use clancy_native_core::i18n::text;
 use std::path::Path;
 use std::sync::Mutex;
 
 static CURRENT: Mutex<Options> = Mutex::new(DEFAULTS);
-const ROWS: &[(&str, &str, &str)] = &[
-    (
-        "enabled",
-        "Enable DLSS 5",
-        "Turns on NVIDIA's DLSS 5 neural rendering. After the frame has been upscaled, an AI model works on the finished picture and adjusts its tone and fine detail; the rows below set how much. It costs extra GPU time, so expect fewer frames per second. It needs DLSS as the upscaler, or FSR or DittoSR with frame generation on. If NVIDIA's library refuses (card, driver or model too old), the picture stays as it is without it and the status line says why. Experimental. Default: Off.",
-    ),
-    (
-        "passes",
-        "NR Passes",
-        "How many times DLSS 5 goes over each picture, 1 to 10. Every pass works on the result of the one before, so the effect gets stronger; the settings below count for each pass. Each pass costs about as much of the card's time and memory as the first, so frames per second drop with every step. More than 2 can look overdone: lower NR Intensity then. If the card has no room for all of them, the ones that fit are used. Changing it reloads the model, so expect a short hitch. Default: 1.",
-    ),
-    (
-        "resolution",
-        "NR Resolution",
-        "The size DLSS 5 works at, as a part of your output resolution. Below 100% its model sees a smaller picture, so it needs less of the card's time and you get more frames per second back, most of all at 4K. Your picture keeps its full resolution; only what DLSS 5 changes in it is coarser, so fine detail in faces, hair and fabric gains less. Changing it reloads the model, so expect a short hitch. Default: 100%.",
-    ),
-    (
-        "preset",
-        "NR Preset",
-        "Which of NVIDIA's four neural models (0 to 3) does the work. Clancy passes the number straight through and has no names for them, so try each in the same spot and keep the one you like. Changing it reloads the model, so expect a short hitch. If the picture looks wrong, go back to 0. Default: 0.",
-    ),
-    (
-        "style",
-        "NR Style",
-        "The look variant (0 to 3) NVIDIA's model applies. Preset picks the model, Style picks how its result looks, and Intensity decides how much of it you get. Clancy has no names for the four; compare them standing still in a bright scene and keep the one you like. Default: 1.",
-    ),
-    (
-        "intensity",
-        "NR Intensity",
-        "How strongly the neural result is blended into the picture, 0% to 100%. 100% is the full effect. Lower it if the picture looks over-processed or too different from normal DLSS. At 0% nothing visible changes but the pass still costs performance; to get rid of it, turn Enable DLSS 5 off. Default: 100%.",
-    ),
-    (
-        "tone",
-        "NR Local Tone",
-        "How much the model may lighten or darken parts of the picture area by area to balance contrast, for example a face in shadow next to a bright window. Higher gives more even, punchier lighting; lower keeps the game's own lighting. At 0% no local tone changes are made. Default: 100%.",
-    ),
-    (
-        "color",
-        "NR Color Tone",
-        "How much of DLSS 5's own change to the colors you get. 100% is the model's full color look. Lower it if skin, sky or lights turn too warm, too cold or too strong in color. At 0% the game's own colors stay and DLSS 5 only changes light and fine detail. It does not make DLSS 5 cheaper. Below 100% the picture takes one more small step on the card, and going to or from 100% reloads the model, so expect a short hitch. Default: 100%.",
-    ),
-    (
-        "lights",
-        "NR Keep Lights",
-        "DLSS 5 can turn bright lamps, signs and HDR highlights dimmer and greyer. On: what is bright keeps at least 95% of its own brightness and its color; the rest of the picture stays as DLSS 5 made it. Off: DLSS 5's result is shown as it is. Default: Off.",
-    ),
-    (
-        "structure",
-        "NR Local Structure",
-        "How much the model may restore and sharpen fine detail such as textures, edges, hair and fabric. Higher is crisper; too high can look crunchy or over-sharpened. Lower is softer and closer to plain DLSS. At 0% no detail changes are made. Skin has its own row below. Default: 100%.",
-    ),
-    (
-        "skin",
-        "NR Skin Structure",
-        "The same detail control as Local Structure, but only for skin. Auto lets NVIDIA's model choose its own value, which suits most people. Pick a percentage if skin looks too smooth and waxy (raise it) or too grainy and overdone (lower it). Default: Auto.",
-    ),
-    (
-        "mask",
-        "NR Automatic Mask",
-        "Asks the model to work out for itself where its effect belongs in the picture, instead of treating every pixel the same. Try it if parts of the picture look processed that should not be. If you see odd patches or edges that flicker, turn it off. Default: Off.",
-    ),
-    (
-        "ui",
-        "NR UI Correction",
-        "Tells the model the picture contains interface (HUD, menus, subtitles) so it tries to keep that from being altered. Turn it on if text or icons look warped, smeared or shimmering with DLSS 5 on. Default: Off.",
-    ),
-];
+/// Its rows; what each is called and does is `neural.<row>.label` and `.about` of the texts.
+const ROWS: [&str; 13] = ["enabled", "passes", "resolution", "preset", "style", "intensity", "tone", "color", "lights", "structure", "skin", "mask", "ui"];
 pub(super) fn rows() -> impl Iterator<Item = &'static str> {
-    ROWS.iter().map(|r| r.0)
+    ROWS.into_iter()
 }
-fn idx(k: &str) -> usize {
-    ROWS.iter().position(|r| r.0 == k).expect("known NR row")
+/// Only NVIDIA's cards have it: on another its rows would do nothing. (Not known yet: they are there.)
+pub(super) fn for_this_card() -> bool {
+    static NVIDIAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    match NVIDIAS.get() {
+        Some(&is) => is,
+        None => crate::render::figures::card_ids().is_none_or(|(maker, ..)| *NVIDIAS.get_or_init(|| maker == 0x10de)),
+    }
 }
 pub(super) fn label(k: &str) -> String {
-    ROWS[idx(k)].1.into()
+    text(&format!("neural.{k}.label")).to_owned()
+}
+/// A value as the player reads it; the file keeps the English word.
+fn told(value: String) -> String {
+    match value.as_str() {
+        "Off" => text("menu.choice.off").to_owned(),
+        "On" => text("menu.choice.on").to_owned(),
+        "Auto" => text("menu.choice.auto").to_owned(),
+        _ => value,
+    }
 }
 fn choices(k: &str) -> Vec<String> {
     match k {
@@ -171,9 +121,9 @@ pub(super) fn default_index(key:&str)->usize {get(DEFAULTS,key)}
 pub(super) fn row(key: &str) -> Row {
     let o = *CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     Row {
-        values: choices(key),
+        values: choices(key).into_iter().map(told).collect(),
         at: setting(key).map_or_else(|| get(o, key), chosen),
-        help: ROWS[idx(key)].2.into(),
+        help: text(&format!("neural.{key}.about")).to_owned(),
     }
 }
 fn encode(o: Options) -> String {
@@ -242,4 +192,13 @@ fn the_size_it_works_at_is_a_row_of_its_card() {
     // (It is in `settings.ini`, and has no second row among the others.)
     assert!(!encode(DEFAULTS).contains("resolution"));
     assert!(super::base::ours::has_row(RESOLUTION));
+}
+#[test]
+fn every_row_has_its_texts() {
+    for k in rows() {
+        for what in ["label", "about"] {
+            assert!(clancy_native_core::i18n::lookup(&format!("neural.{k}.{what}")).is_some(), "{k}.{what}");
+        }
+    }
+    assert!(encode(DEFAULTS).contains("mask = Off") && encode(DEFAULTS).contains("skin = Auto"));
 }

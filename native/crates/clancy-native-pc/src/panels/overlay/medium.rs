@@ -344,7 +344,7 @@ fn lines(f: &Told, frame: &Frame) -> Vec<Line> {
         };
         rows.push(row(text("card.ram"), phrase("card.ram_detail", &figures), if full { AMBER } else { WHITE }, Some(bar)));
     }
-    rows.push(row("Commit", vec![num(format!("{:.1}", gb(f.commit))), unit("GB")], WHITE, None));
+    rows.push(row(text("perf.commit"), vec![num(format!("{:.1}", gb(f.commit))), unit("GB")], WHITE, None));
     if let Some(v) = &f.vram {
         let g = v.groups;
         let over = |group: [u64; 2]| if group[1] > group[0] { AMBER } else { WHITE };

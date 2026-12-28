@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf, time::Instant};
 
 type Snapshot = Vec<(Item, usize)>;
 /// The goals: the names of their texts (`tools.goal.*`, and their help).
-const GOALS: [&str; 7] = [
+pub(in crate::panels::f1) const GOALS: [&str; 7] = [
     "tools.goal.quality30",
     "tools.goal.fps",
     "tools.goal.balanced",

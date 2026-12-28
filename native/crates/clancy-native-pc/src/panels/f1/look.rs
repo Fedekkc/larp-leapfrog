@@ -592,7 +592,7 @@ fn hotkey_name(h: Hotkey) -> String {
 }
 
 /// Clancy's own keys: the menus and panels they open, never a trainer key.
-const CLANCYS_KEYS: [u8; 6] = [0x1B, 0x70, 0x72, 0x76, 0x79, 0x7A];
+const CLANCYS_KEYS: [u8; 10] = [0x1B, 0x70, 0x71, 0x72, 0x73, 0x76, 0x78, 0x79, 0x7A, 0x7B];
 
 /// Who has `h` now, but option `i` (a locale-ready name), or why it cannot be had (`Err`).
 fn hotkey_owner(h: Hotkey, i: usize) -> Result<Option<String>, String> {
@@ -1019,10 +1019,8 @@ const UNTESTED_INTO: [&str; 4] = ["look.tab.picture", "look.tab.shadows", "look.
 /// The trainer's tab (`super::trainer`).
 const TRAINER: &str = "look.tab.trainer";
 const ONLINE: &str = "online.tab";
-const TRAINER_CREDIT: &str = "Based on worldsmith by worldsmithh (git.gtahub.st/WorldSmith/WorldSmithTrainerVI). \
-    For a full trainer, we recommend using theirs.";
-/// The same credit line in Chinese, keeping the attribution name and link.
-const TRAINER_CREDIT_ZH: &str = "基于 worldsmith by worldsmithh（git.gtahub.st/WorldSmith/WorldSmithTrainerVI）制作。完整版修改器推荐使用他们的作品。";
+/// Where what the trainer is based on is kept (`trainer.credit` names it: its licence asks for that where the player sees it).
+const TRAINER_BASE: &str = "git.gtahub.st/WorldSmith/WorldSmithTrainerVI";
 
 /// The QUICK tab, first: its first section's rows drawn as cards.
 const QUICK: &str = "look.tab.quick";
@@ -1118,13 +1116,10 @@ fn tabs(s: &State) -> Vec<Tab> {
         })
         .collect();
     let after_picture = tabs.iter().position(|t| t.name == "look.tab.picture").map_or(1, |i| i+1);
-    tabs.insert(after_picture, Tab {
-        name: "DLSS 5",
-        sections: vec![Section {
-            title: "Neural rendering",
-            items: neural::rows().map(Item::Neural).collect(),
-        }],
-    });
+    if neural::for_this_card() {
+        let items = neural::rows().map(Item::Neural).collect();
+        tabs.insert(after_picture, Tab { name: "DLSS 5", sections: vec![Section { title: "neural.section", items }] });
+    }
     // The trainer's tab, after Controls (`super::trainer`).
     let after_controls = tabs.iter().position(|t| t.name == "look.tab.controls").map_or(tabs.len(), |i| i + 1);
     // Don't tempt me: no Trainer tab.
@@ -1138,6 +1133,13 @@ fn tabs(s: &State) -> Vec<Tab> {
     // sections, Keyboard and mouse the controller's; Auto leaves out the keyboard's while a
     // pad is in hand. Search finds them all (anth_iv, 12-17).
     if s.menu.look.search.is_none() {
+        // (Rows that can never do anything in this program are only found by looking for them.)
+        for tab in &mut tabs {
+            for sec in &mut tab.sections {
+                sec.items.retain(|&item| !super::base::ready::left_out(item));
+            }
+            tab.sections.retain(|sec| !sec.items.is_empty() || sec.title == SHARE_CONTROLS);
+        }
         let mode = menu::value(s, "controls").or_else(|| std::env::var("CLANCY_CONTROLS").ok()).unwrap_or_default();
         let (no_keys, no_pad) = match mode.trim() {
             "pad" | "dualsense" => (true, false),
@@ -1145,10 +1147,6 @@ fn tabs(s: &State) -> Vec<Tab> {
             _ => (s.menu.look.pad, false),
         };
         if let Some(controls) = tabs.iter_mut().find(|t| t.name == "look.tab.controls") {
-            for sec in &mut controls.sections {
-                sec.items.retain(|&item| !super::base::ready::left_out(item));
-            }
-            controls.sections.retain(|sec| !sec.items.is_empty() || sec.title == SHARE_CONTROLS);
             controls.sections.retain(|sec| {
                 let keys = matches!(sec.title, BINDINGS | "look.section.mouse" | "look.section.key_strength" | "look.section.binding_options");
                 let pad = matches!(sec.title, PAD_BINDINGS | "look.section.pad" | "look.section.vibration");
@@ -1233,7 +1231,9 @@ fn tabs(s: &State) -> Vec<Tab> {
     // QUICK's second part: the rows changed this session that are not cards already.
     if let Some(quick) = tabs.iter_mut().find(|t| t.name == QUICK) {
         if let Some(first) = quick.sections.first_mut() {
-            first.items.insert(6.min(first.items.len()), Item::Neural("enabled"));
+            if neural::for_this_card() {
+                first.items.insert(6.min(first.items.len()), Item::Neural("enabled"));
+            }
         }
         let cards: Vec<Item> = quick.sections.first().map(|s| s.items.clone()).unwrap_or_default();
         let pinned:Vec<_>=studio::pins(s).iter().copied().filter(|i|!cards.contains(i)).collect();
@@ -1995,7 +1995,7 @@ fn rows(tab: &Tab) -> Vec<Item> {
 }
 
 fn t(key: &str) -> &str {
-    if matches!(key, "DLSS 5" | "Neural rendering") { return key; }
+    if key == "DLSS 5" { return key; }
     crate::panels::f1::base::core::i18n::text(key)
 }
 
@@ -3672,8 +3672,8 @@ fn view(s: &State) -> View {
             let mut options = vec![(with_size(s, opt, None, default_text), opt.wanted.is_none())];
             options.extend((0..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), opt.wanted == Some(i))));
             let mut notes = Vec::new();
-            if opt.def.key == "upscaler" {
-                notes.push("Select DLSS and use the DLSS 5 tab for optional neural rendering.".to_owned());
+            if opt.def.key == "upscaler" && neural::for_this_card() {
+                notes.push(t("neural.see_tab").to_owned());
             }
             if matches!(opt.def.key, "scaling_mode" | "upscaler_mode") {
                 let (w, h) = output_size(s);
@@ -3861,13 +3861,12 @@ fn view(s: &State) -> View {
         view.optimize = false;
         view.bar = None;
     }
-    // The trainer's credit beside every trainer row (its licence asks for visible credit),
-    // and where to go for the whole trainer.
+    // The trainer's credit beside every trainer row (its licence asks for visible credit).
     if tabs[tab].name == TRAINER && super::tools::list_view(s).is_none() && s.menu.look.shortcut.is_none() {
         if !view.help_text.is_empty() {
             view.help_text.push_str("\n\n");
         }
-        view.help_text.push_str(if chinese { TRAINER_CREDIT_ZH } else { TRAINER_CREDIT });
+        view.help_text.push_str(&crate::panels::f1::base::core::i18n::format("trainer.credit", &[&TRAINER_BASE]));
     }
     if let Some(target) = s.menu.look.shortcut {
         let holds: String;

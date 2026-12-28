@@ -592,13 +592,13 @@ pub fn start(data: &Path, game: &Path) -> Option<String> {
         Ok(None) => None,
         Ok(Some(backup)) => {
             tracing::info!(backup = %backup.display(), "save import: put in place; the save it replaced was zipped first");
-            crate::panels::notice("Save import", "The imported save is in place.");
+            crate::panels::notice(clancy_native_core::i18n::text("notice.save.title"), clancy_native_core::i18n::text("notice.save.done"));
             Some(format!("save imported (the save it replaced was zipped to {})", backup.display()))
         }
         Err(e) => {
             tracing::warn!(error = %e, "save import could not be applied");
-            let next = if staged(data) { "The next start tries it again." } else { "The log says why." };
-            crate::panels::lasting_notice("Save import", format!("The save could not be put in place. {next}"));
+            let next = if staged(data) { "notice.save.again" } else { "notice.save.failed" };
+            crate::panels::lasting_notice(clancy_native_core::i18n::text("notice.save.title"), clancy_native_core::i18n::text(next));
             Some(format!("the save import failed ({e})"))
         }
     }

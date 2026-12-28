@@ -10,6 +10,7 @@ use std::sync::mpsc::channel;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use clancy_native_core::i18n;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, ScreenToClient,
@@ -163,8 +164,8 @@ fn page(now: &Now, over: Spot) -> Page {
     page.words([MARGIN, 1.0], [ROOM / 2.0, 1.4], "CLANCY", How::of(ACCENT).em(0.8).bold());
     let mark = How::of(if over == Spot::Close { TEXT } else { QUIET }).em(1.4).at(Side::Middle);
     page.words(CLOSE[0], CLOSE[1], "\u{d7}", mark);
-    page.words([MARGIN, 2.7], [ROOM, 2.4], "Preparing graphics programs", How::of(TEXT).em(1.6).bold());
-    let why = "This happens at the first start and after a new graphics driver. It keeps the game from stuttering while you play.";
+    page.words([MARGIN, 2.7], [ROOM, 2.4], i18n::text("waiting.title"), How::of(TEXT).em(1.6).bold());
+    let why = i18n::text("waiting.why");
     page.words([MARGIN, 5.3], [ROOM, 2.9], why, How::of(QUIET).wrap());
     let part = if now.begins { 1.0 } else { now.part };
     page.fill([MARGIN, 8.8], [ROOM, 0.5], LINE);
@@ -172,7 +173,7 @@ fn page(now: &Now, over: Spot) -> Page {
         page.fill([MARGIN, 8.8], [ROOM * part, 0.5], ACCENT);
     }
     if now.begins {
-        page.words([MARGIN, 9.7], [ROOM, 1.5], "The game is starting\u{2026}", How::of(TEXT).bold());
+        page.words([MARGIN, 9.7], [ROOM, 1.5], i18n::text("waiting.begins"), How::of(TEXT).bold());
         return page;
     }
     page.words([MARGIN, 9.7], [ROOM / 2.0, 1.5], format!("{} %", (part * 100.0) as u32), How::of(TEXT).bold());
@@ -182,20 +183,17 @@ fn page(now: &Now, over: Spot) -> Page {
     if over != Spot::Button {
         page.fill([x + 0.07, y + 0.07], [w - 0.14, h - 0.14], CHOSEN);
     }
-    page.words([x, y], [w, h], "Play now", How::of(TEXT).bold().at(Side::Middle));
-    let then = "The game may stutter where it is new to you. The rest is prepared at the next start.";
+    page.words([x, y], [w, h], i18n::text("waiting.play"), How::of(TEXT).bold().at(Side::Middle));
+    let then = i18n::text("waiting.then");
     page.words([x + w + 1.2, y - 0.1], [ROOM - w - 1.2, h + 0.3], then, How::of(QUIET).em(0.88).wrap());
     page
 }
 
 fn how_long(left: Option<Duration>) -> String {
     match left.map(|l| l.as_secs()) {
-        None => "working out how long it takes".into(),
-        Some(0..60) => "less than a minute left".into(),
-        Some(seconds) => {
-            let minutes = seconds.div_ceil(60);
-            format!("about {minutes} minute{} left", if minutes == 1 { "" } else { "s" })
-        }
+        None => i18n::text("waiting.unknown").to_owned(),
+        Some(0..60) => i18n::text("waiting.soon").to_owned(),
+        Some(seconds) => i18n::format("waiting.minutes", &[&seconds.div_ceil(60)]),
     }
 }
 
@@ -354,13 +352,17 @@ mod tests {
 
     #[test]
     fn it_says_how_far_it_is_and_how_long_it_takes() {
+        i18n::in_english(how_far);
+    }
+
+    fn how_far() {
         let is = Now { part: 0.439, left: Some(Duration::from_secs(341)), begins: false };
         let text = page(&is, Spot::None).text().join("|");
-        for part in ["43 %", "about 6 minutes left", "Play now"] {
+        for part in ["43 %", "about 6 min left", "Play now"] {
             assert!(text.contains(part), "{part}: {text}");
         }
         let long = |s| how_long(Some(Duration::from_secs(s)));
-        assert_eq!([long(0), long(59), long(60), long(61)], ["less than a minute left", "less than a minute left", "about 1 minute left", "about 2 minutes left"]);
+        assert_eq!([long(0), long(59), long(60), long(61)], ["less than a minute left", "less than a minute left", "about 1 min left", "about 2 min left"]);
         // Nothing to press when the game starts, and everything is done.
         let text = page(&Now { begins: true, ..is }, Spot::None).text().join("|");
         assert!(text.contains("is starting") && !text.contains("Play now") && !text.contains('%'), "{text}");

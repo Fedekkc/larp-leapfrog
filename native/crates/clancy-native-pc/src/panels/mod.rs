@@ -52,6 +52,11 @@ pub(crate) struct Pane {
 
 /// The menu is open, or what closed it is still held.
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// What the menu calls the benchmark's goal `i`: a key of the texts.
+pub(crate) fn bench_goal(i: usize) -> &'static str {
+    f1::bench_goal(i)
+}
+
 /// How much there is of the figures: none, how fast the game runs, all.
 static FIGURES: AtomicU8 = AtomicU8::new(0);
 /// The size of the pictures the panels lie over: width, height.

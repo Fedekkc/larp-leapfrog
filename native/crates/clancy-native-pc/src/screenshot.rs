@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use clancy_native_core::i18n;
 use windows::Win32::Foundation::{E_FAIL, S_OK};
 use windows::core::HRESULT;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -67,7 +68,7 @@ fn begin() -> Option<PathBuf> {
     }
     let failed = |why: String| {
         tracing::warn!("screenshot: {why}");
-        panels::notice("Screenshot", format!("not taken: {why}"));
+        panels::notice(i18n::text("notice.shot.title"), i18n::format("notice.shot.failed", &[&why]));
         UNDER_WAY.store(false, Relaxed);
     };
     let path = place().map_err(failed).ok()?;
@@ -77,7 +78,7 @@ fn begin() -> Option<PathBuf> {
         let path = path.clone();
         move || match taken(&path) {
             Ok(()) => {
-                panels::notice("Screenshot", path.file_name().unwrap_or_default().to_string_lossy());
+                panels::notice(i18n::text("notice.shot.title"), path.file_name().unwrap_or_default().to_string_lossy());
                 UNDER_WAY.store(false, Relaxed);
             }
             Err(why) => failed(why),

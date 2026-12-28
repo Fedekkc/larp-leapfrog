@@ -32,7 +32,8 @@ pub(crate) fn is(row: &str) -> bool {
 /// Why such a row cannot be changed.
 pub(crate) fn why(row: &str) -> Option<&'static str> {
     match rows::about(row).map(|r| r.does) {
-        Some(Does::Always(why) | Does::Nothing(why)) => Some(why),
+        Some(Does::Always(_)) => Some("rows.always"),
+        Some(Does::Nothing(_)) => Some("rows.nothing"),
         Some(Does::Now(_)) => rows::not_here(row),
         None => None,
     }

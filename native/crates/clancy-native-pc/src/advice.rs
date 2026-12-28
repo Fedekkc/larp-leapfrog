@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+use clancy_native_core::i18n;
 use windows_sys::Win32::System::SystemInformation::{GetSystemFirmwareTable, RSMB};
 
 /// The driver keeps little room for programs, and did not let us ask for more.
@@ -17,8 +18,10 @@ pub(crate) fn driver_profile(name: String) {
 
 /// The notice names the profile the driver goes by: a player who set the value may have done so in another one. (How much there is stands in the log.)
 fn little_room(profile: Option<&str>) -> String {
-    let named = profile.map(|name| format!(" in its profile \"{}\"", name.chars().take(32).collect::<String>())).unwrap_or_default();
-    format!("Its room for shaders{named} is small. Start the game as administrator once.")
+    match profile {
+        Some(name) => i18n::format("notice.driver.room_in", &[&name.chars().take(32).collect::<String>()]),
+        None => i18n::text("notice.driver.room").to_owned(),
+    }
 }
 
 pub(crate) fn driver_keeps_little_room() {
@@ -45,16 +48,16 @@ pub(crate) fn begins() {
         return;
     }
     if LITTLE_ROOM.load(Relaxed) {
-        crate::panels::notice("Graphics driver", little_room(PROFILE.get().map(String::as_str)));
+        crate::panels::notice(i18n::text("notice.driver.title"), little_room(PROFILE.get().map(String::as_str)));
     }
     if CLOSED.load(Relaxed) {
-        crate::panels::notice("Graphics driver", "Its profiles can only be read as administrator here, so its room for shaders is unknown.");
+        crate::panels::notice(i18n::text("notice.driver.title"), i18n::text("notice.driver.closed"));
     }
     if NO_FILES.load(Relaxed) {
-        crate::panels::notice("Graphics driver", "Its shader cache is off, so every start is slow. Set Shader Cache Size to Driver Default.");
+        crate::panels::notice(i18n::text("notice.driver.title"), i18n::text("notice.driver.no_files"));
     }
     if let Some((runs, made_for)) = slow_memory() {
-        crate::panels::notice("Memory", format!("It runs at {runs} MT/s and is made for {made_for}: XMP or EXPO is off in the BIOS."));
+        crate::panels::notice(i18n::text("notice.memory.title"), i18n::format("notice.memory.slow", &[&runs, &made_for]));
     }
 }
 
@@ -112,7 +115,8 @@ mod tests {
 
     #[test]
     fn little_room_names_the_profile_the_driver_goes_by() {
-        assert_eq!(little_room(Some("Some game")), "Its room for shaders in its profile \"Some game\" is small. Start the game as administrator once.");
+        let little_room = |profile: Option<&str>| i18n::in_english(|| little_room(profile));
+        assert_eq!(little_room(Some("Some game")), "Its room for shaders in the profile \"Some game\" is small. Start the game as administrator once.");
         assert!(little_room(Some(&"x".repeat(2000))).len() < 120);
         assert_eq!(little_room(None), "Its room for shaders is small. Start the game as administrator once.");
     }

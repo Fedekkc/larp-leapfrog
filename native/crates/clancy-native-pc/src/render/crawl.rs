@@ -108,7 +108,7 @@ pub(super) fn took(ms: f64) {
     match note {
         Note::Copies => {
             tracing::warn!("PC renderer: the card crawls ({ms:.0} ms a frame): from the next start on what the processor writes goes to it by copies");
-            crate::panels::lasting_notice("Very slow graphics card", "It reads Clancy's data far too slowly. Restart the game: Clancy then works another way.");
+            crate::panels::lasting_notice(clancy_native_core::i18n::text("notice.crawl.title"), clancy_native_core::i18n::text("notice.crawl.text"));
         }
         Note::NoUse => tracing::warn!("PC renderer: the card crawls ({ms:.0} ms a frame) by copies too: the next start is without them again"),
     }

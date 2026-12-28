@@ -77,7 +77,7 @@ pub(crate) fn set(row: &str, value: &str) -> Option<Result<(), String>> {
     let o = shown(row)?;
     Some(match choice(row, value, o.def) {
         Some(pick) => settings::choose(o.def.key, pick),
-        None => Err(super::ready::NO_VALUE.into()),
+        None => Err(clancy_native_core::i18n::text(super::ready::NO_VALUE).to_owned()),
     })
 }
 

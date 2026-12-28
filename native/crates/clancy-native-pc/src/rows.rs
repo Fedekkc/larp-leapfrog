@@ -107,7 +107,7 @@ pub fn about(key: &str) -> Option<&'static Row> {
 /// Why this computer has nothing the row could change, where another has.
 pub fn not_here(key: &str) -> Option<&'static str> {
     (key == "cores" && !cores::there())
-        .then_some("For processors made of two parts with a cache each, such as a Ryzen 9 with 12 or 16 cores. Here there is nothing to choose.")
+        .then_some("rows.cores")
 }
 
 /// The value it has.

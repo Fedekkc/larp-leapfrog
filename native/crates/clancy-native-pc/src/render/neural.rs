@@ -112,10 +112,10 @@ pub(crate) fn configure(options: Options) {
 /// What it does now, for the menu.
 pub(crate) fn status() -> String {
     if !ASKED.load(Relaxed) {
-        return "DLSS 5 is off".into();
+        return clancy_native_core::i18n::text("neural.status.off").to_owned();
     }
     match held(&SESSION).told.last.as_str() {
-        "" => "DLSS 5: no frame yet".into(),
+        "" => clancy_native_core::i18n::text("neural.status.no_frame").to_owned(),
         state => format!("DLSS 5: {state}"),
     }
 }

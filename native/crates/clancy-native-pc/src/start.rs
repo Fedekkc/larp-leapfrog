@@ -45,7 +45,7 @@ fn tell(why: &str) {
     // SAFETY: plain calls, with texts that have an end.
     unsafe {
         if GetStdHandle(STD_ERROR_HANDLE).is_null() {
-            let (text, name) = (wide(&format!("The game cannot start: {why}.")), wide("Clancy"));
+            let (text, name) = (wide(&clancy_native_core::i18n::format("start.cannot", &[&why])), wide("Clancy"));
             MessageBoxW(std::ptr::null_mut(), text.as_ptr(), name.as_ptr(), MB_OK | MB_ICONERROR);
         }
     }
@@ -272,7 +272,7 @@ fn crashes(at: &Folders, base: usize) {
     // (A mission's script that calls on something already gone.)
     let on = clancy_native_loader::answer_gone_objects(base);
     tracing::info!("a script's call on an object that is gone is {}", if on { "answered (CLANCY_SCRIPT_NULL=0: not)" } else { "left to crash" });
-    // (A mission's script that lets go of what it never had, and a search that finds no model.)
+    // (A mission's script that lets go of what it never had, a search that finds no model, a number no table has.)
     let on = clancy_native_loader::guard_scripts(base);
     tracing::info!("a script's clean-up and a search without their data are {}", if on { "answered (CLANCY_SCRIPT_NULL=0: not)" } else { "left to crash" });
     // (A frame so long that its jobs find the ones before still at work.)

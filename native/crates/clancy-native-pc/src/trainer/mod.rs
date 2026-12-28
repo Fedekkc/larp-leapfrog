@@ -24,6 +24,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use clancy_native_core::i18n;
+
 use crate::scripthook::{self, Native};
 
 mod camera;
@@ -347,7 +349,12 @@ pub const WEATHERS: [u32; 13] = [
 ];
 /// How many of [`WEATHERS`] are stepped through.
 const WEATHER_STEPS: usize = WEATHERS.len();
-/// What the weather rows and the note after a step call each of the [`WEATHERS`].
+/// What the weather rows and the note after a step call one of the [`WEATHERS`].
+fn weather_name(i: usize) -> &'static str {
+    i18n::lookup(&if i == 0 { "trainer.own.game".to_owned() } else { format!("trainer.sky.{i}") }).unwrap_or_default()
+}
+/// The same in English, for the tests.
+#[cfg(test)]
 const WEATHER_NAMES: [&str; WEATHER_STEPS] = [
     "the game's own", "Sunny", "Clouds", "Light overcast", "Overcast", "Misty", "Fog", "Haze", "Rain", "Heavy rain", "Thunderstorm", "Hurricane", "Sandstorm",
 ];
@@ -621,7 +628,7 @@ pub fn last() -> String {
 /// weather it picked, `weather` (an index into [`WEATHERS`]).
 pub fn last_text(last: &str, weather: usize) -> String {
     if last == "trainer.done.weather" {
-        clancy_native_core::i18n::format(last, &[&WEATHER_NAMES[weather % WEATHER_STEPS]])
+        clancy_native_core::i18n::format(last, &[&weather_name(weather % WEATHER_STEPS)])
     } else if last == "trainer.done.rain" {
         clancy_native_core::i18n::format(last, &[&rain_name(RAIN_STRENGTH.load(Ordering::Relaxed))])
     } else if let Some(row) = ROWS.iter().find(|r| r.done == last) {
@@ -854,25 +861,27 @@ struct Row {
 static WIND_PICK: AtomicUsize = AtomicUsize::new(0);
 static CYCLE_PICK: AtomicUsize = AtomicUsize::new(0);
 
-/// The criminal profile rows' picks: 0 the title's own, else 1 + the level ([`PROFILE_NAMES`]).
+/// The criminal profile rows' picks: 0 the title's own, else 1 + the level ([`PROFILES`]).
 static PROFILE_PICKS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
-const PROFILE_NAMES: [&str; 4] = ["Psycho", "Violent", "Hardened", "Professional"];
+/// Psycho, violent, hardened, professional (`trainer.record.1` on).
+const PROFILES: usize = 4;
 
 fn profile_name(s: usize) -> String {
-    s.checked_sub(1).and_then(|i| PROFILE_NAMES.get(i)).map_or_else(|| "the game's own".to_owned(), |n| (*n).to_owned())
+    let key = if (1..=PROFILES).contains(&s) { format!("trainer.record.{s}") } else { "trainer.own.game".to_owned() };
+    i18n::text(&key).to_owned()
 }
 
 /// The profile picked on Jason's (`who` 0) or Lucia's (1) row: 0 the title's own, else 1 + the level.
 pub(crate) fn profile_pick(who: usize) -> usize {
-    PROFILE_PICKS[who].load(Ordering::Relaxed) % (PROFILE_NAMES.len() + 1)
+    PROFILE_PICKS[who].load(Ordering::Relaxed) % (PROFILES + 1)
 }
 
 const ROWS: [Row; 7] = [
-    Row { key: "jason_profile", steps: PROFILE_NAMES.len() + 1, pick: &PROFILE_PICKS[0], name: profile_name, done: "trainer.done.profile" },
-    Row { key: "lucia_profile", steps: PROFILE_NAMES.len() + 1, pick: &PROFILE_PICKS[1], name: profile_name, done: "trainer.done.profile" },
+    Row { key: "jason_profile", steps: PROFILES + 1, pick: &PROFILE_PICKS[0], name: profile_name, done: "trainer.done.profile" },
+    Row { key: "lucia_profile", steps: PROFILES + 1, pick: &PROFILE_PICKS[1], name: profile_name, done: "trainer.done.profile" },
     Row { key: "sea_level", steps: SEA_LEVELS.len(), pick: &SEA_PICK, name: sea_name, done: "trainer.done.sea" },
-    Row { key: "waves", steps: SEAS.len() + 1, pick: &WAVES_PICK, name: waves_name, done: "trainer.done.waves" },
-    Row { key: "time_of_day", steps: TIMES.len() + 1, pick: &TIME_PICK, name: time_name, done: "trainer.done.time" },
+    Row { key: "waves", steps: SEAS + 1, pick: &WAVES_PICK, name: waves_name, done: "trainer.done.waves" },
+    Row { key: "time_of_day", steps: TIMES + 1, pick: &TIME_PICK, name: time_name, done: "trainer.done.time" },
     Row { key: "wind", steps: WINDS.len(), pick: &WIND_PICK, name: wind_name, done: "trainer.done.wind" },
     Row { key: "weather_cycle", steps: CYCLES.len(), pick: &CYCLE_PICK, name: cycle_name, done: "trainer.done.weather_cycle" },
 ];
@@ -904,9 +913,9 @@ const CYCLES: [u64; 6] = [0, 1, 2, 5, 10, 30];
 
 fn cycle_name(s: usize) -> String {
     match CYCLES.get(s).copied().unwrap_or(0) {
-        0 => "off".to_owned(),
-        1 => "every minute".to_owned(),
-        m => format!("every {m} minutes"),
+        0 => i18n::text("menu.choice.off").to_owned(),
+        1 => i18n::text("trainer.cycle.one").to_owned(),
+        m => i18n::format("trainer.cycle.many", &[&m]),
     }
 }
 
@@ -1013,7 +1022,7 @@ const RAIN_STEPS: usize = 11;
 
 /// What the Rain strength row calls pick `s`.
 fn rain_name(s: usize) -> String {
-    if s == 0 { "the weather's own".to_owned() } else { format!("{}%", s * 10) }
+    if s == 0 { i18n::text("trainer.own.weather").to_owned() } else { format!("{}%", s * 10) }
 }
 
 /// The rain the trainer makes fall at once for rain strength `s` and weather `w` (an index
@@ -1061,7 +1070,7 @@ pub fn list_names(i: usize) -> (Vec<String>, usize) {
     let now = weather() % WEATHER_STEPS;
     let g = weather_group(i).unwrap_or(0);
     (
-        WEATHER_GROUPS[g].iter().map(|&w| WEATHER_NAMES[w].to_owned()).collect(),
+        WEATHER_GROUPS[g].iter().map(|&w| weather_name(w).to_owned()).collect(),
         WEATHER_GROUPS[g].iter().position(|&w| w == now).unwrap_or(0),
     )
 }
@@ -1128,15 +1137,13 @@ fn set_weather(t: &mut Thread, to: usize) -> &'static str {
 }
 
 /// The sea states on the Beaufort scale, 0 to 12, the Ocean waves row's after the weather's own.
-const SEAS: [&str; 13] = [
-    "calm", "light air", "light breeze", "gentle breeze", "moderate breeze", "fresh breeze", "strong breeze",
-    "near gale", "gale", "strong gale", "storm", "violent storm", "hurricane",
-];
+/// (`trainer.sea.0` to `.12`.)
+const SEAS: usize = 13;
 
 fn waves_name(s: usize) -> String {
-    match s.checked_sub(1).and_then(|b| SEAS.get(b).map(|n| (b, n))) {
-        Some((b, name)) => format!("{b} {name}"),
-        None => "the weather's own".to_owned(),
+    match s.checked_sub(1).filter(|&b| b < SEAS) {
+        Some(b) => format!("{b} {}", i18n::text(&format!("trainer.sea.{b}"))),
+        None => i18n::text("trainer.own.weather").to_owned(),
     }
 }
 
@@ -1147,7 +1154,7 @@ static WAVES_SET: AtomicUsize = AtomicUsize::new(0);
 
 /// Sets the waves picked, once per change, on the script thread.
 fn hold_waves() {
-    let want = WAVES_PICK.load(Ordering::Relaxed) % (SEAS.len() + 1);
+    let want = WAVES_PICK.load(Ordering::Relaxed) % (SEAS + 1);
     if want != WAVES_SET.load(Ordering::Relaxed) {
         // -1 with the override off gives the weather its own waves back.
         let b = want as i32 - 1;
@@ -1199,12 +1206,13 @@ fn pc_clock() -> (u64, u64, u64) {
 
 /// The Time of day row's steps after the first (the game's own clock), three hours apart from
 /// midnight.
-const TIMES: [&str; 8] = ["Midnight", "Night", "Dawn", "Morning", "Noon", "Afternoon", "Evening", "Late evening"];
+/// (`trainer.clock.0` to `.7`.)
+const TIMES: usize = 8;
 
 fn time_name(s: usize) -> String {
-    match s.checked_sub(1).and_then(|i| TIMES.get(i).map(|n| (i, n))) {
-        Some((i, name)) => format!("{:02}:00 {name}", i * 3),
-        None => "the game's own".to_owned(),
+    match s.checked_sub(1).filter(|&i| i < TIMES) {
+        Some(i) => format!("{:02}:00 {}", i * 3, i18n::text(&format!("trainer.clock.{i}"))),
+        None => i18n::text("trainer.own.game").to_owned(),
     }
 }
 
@@ -1216,7 +1224,7 @@ static TIME_PICKED: AtomicBool = AtomicBool::new(false);
 /// Sets the time picked, once per pick, on the script thread; the clock runs on from there.
 fn hold_time() {
     if TIME_PICKED.swap(false, Ordering::Relaxed) {
-        if let Some(step) = (TIME_PICK.load(Ordering::Relaxed) % (TIMES.len() + 1)).checked_sub(1) {
+        if let Some(step) = (TIME_PICK.load(Ordering::Relaxed) % (TIMES + 1)).checked_sub(1) {
             call(N::SetClockTime, &[(step * 3) as u64, 0, 0, 0]);
         }
     }
@@ -3031,8 +3039,8 @@ mod tests {
         for gone in ["wind_from", "weather_random", "no_trains", "no_boats", "slow_motion"] {
             assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
         }
-        assert_eq!(cycle_name(1), "every minute");
-        assert_eq!(cycle_name(3), "every 5 minutes");
+        assert_eq!(i18n::in_english(|| cycle_name(1)), "every minute");
+        assert_eq!(i18n::in_english(|| cycle_name(3)), "every 5 minutes");
     }
 
     /// A random weather is never the title's own nor the weather it is now.
@@ -3198,6 +3206,7 @@ mod tests {
 
     #[test]
     fn steps_wrap() {
+        let time_name = |s| i18n::in_english(|| time_name(s));
         assert_eq!((time_name(0).as_str(), time_name(1).as_str(), time_name(5).as_str(), time_name(8).as_str()), ("the game's own", "00:00 Midnight", "12:00 Noon", "21:00 Late evening"));
         assert_eq!(TIME_PICK.load(Ordering::Relaxed), 0, "the game's own clock first, by default");
         step_list(idx("time_of_day"), true);
@@ -3223,6 +3232,7 @@ mod tests {
         for gone in ["freeze_time", "no_rain", "lightning", "flood_next", "blackout"] {
             assert!(!ACTIONS.iter().any(|d| d.key == gone), "{gone}");
         }
+        let waves_name = |s| i18n::in_english(|| waves_name(s));
         assert_eq!((waves_name(0).as_str(), waves_name(1).as_str(), waves_name(13).as_str()), ("the weather's own", "0 calm", "12 hurricane"));
         assert_eq!(list_names(idx("waves")).0.len(), 14);
         assert_eq!(WEATHERS[0], 0);

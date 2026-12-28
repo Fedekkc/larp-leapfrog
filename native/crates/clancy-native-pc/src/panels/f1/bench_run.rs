@@ -29,7 +29,7 @@ fn job_file(s: &State) -> PathBuf {
 /// Starts the run: the game begins anew for it. `replace`: the slot the result may take when all six are full.
 pub(super) fn begin(s: &mut State, goal: usize, series_s: bool, c: &Choices, replace: Option<usize>) -> Result<(), String> {
     if !crate::system::saves_settle(Duration::from_secs(5)) {
-        return Err("The game is still saving. Try again in a moment.".into());
+        return Err(tr("bench.still_saving").to_owned());
     }
     let mut job = studio::bench_job(s, goal, series_s, c, super::base::profiles::MAIN);
     job.replace = replace;
