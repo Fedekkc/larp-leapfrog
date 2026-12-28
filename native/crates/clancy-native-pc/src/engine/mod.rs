@@ -11,12 +11,14 @@ pub(crate) mod bones;
 mod joinwake;
 mod futex;
 mod spins;
+mod hair;
 mod hotspots;
 mod detail_points;
 mod node_lock;
 mod spare_jobs;
 pub mod budget;
 pub mod car_detail;
+mod child_guard;
 pub mod crowds;
 pub mod cutscene_bars;
 pub mod finer;
@@ -51,6 +53,8 @@ mod small;
 mod tables;
 mod textures;
 pub mod threads;
+mod tree_keys;
+mod tree_quality;
 mod uploads;
 #[cfg(test)]
 pub(crate) mod title_exe;
@@ -181,6 +185,11 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     // (Ends of the game players met, kept from happening.)
     record_guard::install(crate::title::BUILD, base);
     record_room::install(crate::title::BUILD, base);
+    hair::install(base, 0x0B06_D000);
+    // SAFETY: by contract.
+    unsafe { child_guard::install(crate::title::BUILD, base) };
+    // SAFETY: by contract.
+    unsafe { tree_quality::install(crate::title::BUILD, base) }?;
     instance_list::install(crate::title::BUILD, base);
     // SAFETY: all engine sites are still idle. Abort startup on a partial installation.
     unsafe { fast_sim::install(base)? };

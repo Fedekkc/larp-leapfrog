@@ -1,8 +1,7 @@
 //! The screen's particles ask for no more groups than a card may be given.
 //!
 //! Direct3D promises 65,535 groups along each axis. The engine takes the count of one program, `ptfx_CS_PreRenderViewportSprite`, from what is on
-//! the screen, and in an explosion it can be any number: cards were lost in it. The usual engine holds the program to the same limits (`indirect.rs`
-//! of `clancy-gpu`). (Origin: NOTICE.md.)
+//! the screen, and in an explosion it can be any number: cards were lost in it. (Origin: NOTICE.md.)
 //!
 //! This is for a dispatch whose numbers the processor has. One whose numbers the card reads runs as the engine made it: they would have to be read
 //! and written by a program of ours first, in front of everything the dispatch binds.

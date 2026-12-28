@@ -718,3 +718,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/rays/room.rs`:
 - From recompdev/tequila by Ememas07 (GPL-3.0-or-later; `ff6eb5b0`, `f98d88b1`).
+
+`crates/clancy-native-pc/src/engine/tree_quality.rs` and `tree_keys.rs`, `hair.rs` and `child_guard.rs`:
+- From recompdev/tequila (GPL-3.0-or-later; `827e1129`), after larp-more-better v0.6.3 and v0.8.1 by cuddlyblanket (GPL-3.0-or-later).

@@ -112,7 +112,10 @@ fn bytes_for(width: u32, height: u32, ui: (u32, u32)) -> Option<u32> {
     u32::try_from((2 * (picture((width, height)) + interface)).next_multiple_of(STEP)).ok()
 }
 
-/// Makes the block fit an output of this size.
+/// What [`fit`] has put in the place of the engine's own number; nought: nothing yet.
+static PUT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Makes the block fit an output of this size. The size may be said twice, by the player's settings and then by the engine's own, and the last one counts.
 ///
 /// # Safety
 /// The program of this build is mapped at `base` and has not made its back buffers yet. (That happens once, after its first settings.)
@@ -123,15 +126,18 @@ pub unsafe fn fit(base: usize, width: u32, height: u32) -> Result<(), String> {
     if ui != INTERFACE {
         tracing::info!("Ultrawide: planned interface {}x{} for {width}x{height}", ui.0, ui.1);
     }
+    let before = PUT.load(std::sync::atomic::Ordering::Relaxed);
     for (rva, opcode, stock) in sites {
+        let there = if before == 0 { stock } else { before };
         let code = |n: u32| {
             let mut code = [opcode; 5];
             code[1..].copy_from_slice(&n.to_le_bytes());
             code
         };
         // SAFETY: by contract: only making the back buffers runs this code.
-        unsafe { super::change(base, rva, &code(stock), &code(bytes), "the back buffers' block") }?;
+        unsafe { super::change(base, rva, &code(there), &code(bytes), "the back buffers' block") }?;
     }
+    PUT.store(bytes, std::sync::atomic::Ordering::Relaxed);
     WIDE.store(ui != INTERFACE, std::sync::atomic::Ordering::Relaxed);
     if u64::from(ui.0) * 9 < u64::from(ui.1) * 16 {
         NARROW.store(u64::from(ui.0) << 32 | u64::from(ui.1), std::sync::atomic::Ordering::Relaxed);

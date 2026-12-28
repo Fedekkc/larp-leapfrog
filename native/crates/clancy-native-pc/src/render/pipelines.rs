@@ -1030,8 +1030,8 @@ fn left_out(hash: u64, card: Option<Radeon>) -> bool {
 }
 
 /// Whether `p` is drawn without the conservative rasterization the engine asks for: a pipeline with a mesh program on an RX 7000 under
-/// Windows, as in the classic renderer (`pipeline/plain_raster.rs`), whose switch this is too (`CLANCY_MESH_PLAIN_RASTER`). AMD's driver was
-/// seen to hang with it there: games on an RX 7900 XT ended after minutes. A wire far away is a little thinner without.
+/// Windows (`CLANCY_MESH_PLAIN_RASTER=0`: with it, `1`: without it on any card). AMD's driver was seen to hang with it there: games on an RX 7900 XT
+/// ended after minutes. A wire far away is a little thinner without. (Origin: NOTICE.md.)
 fn plain_raster(p: &Pipeline) -> bool {
     static SWITCH: OnceLock<Option<bool>> = OnceLock::new();
     let asked = *SWITCH.get_or_init(|| match std::env::var("CLANCY_MESH_PLAIN_RASTER").ok()?.trim() {
