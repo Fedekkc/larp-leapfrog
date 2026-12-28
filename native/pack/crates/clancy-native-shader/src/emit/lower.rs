@@ -771,6 +771,11 @@ struct Lower<'a> {
     mesh_counts: Option<(V, V)>,
     /// Mesh: IR blocks whose `s_barrier` is left out.
     no_barrier: HashSet<usize>,
+    /// What the program's rules say of its halves (`by_hash::HALVES_MEET`, `by_hash::GROUP_FENCES`).
+    halves_meet: &'static [usize],
+    group_fence: bool,
+    /// `by_hash::RAY_CHECKED_TAPS`: the radiance reads that keep a texel only where a ray wrote it.
+    ray_checked: Option<super::by_hash::RayChecked>,
     /// A group barrier before every LDS access (a console wave run as two host waves), but where
     /// `lds_left` leaves it out.
     split_lds: bool,
@@ -898,6 +903,10 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
+    /// Loop headers (of [`Self::counters`]) whose loop holds a whole-wave section
+    /// (`super::wave::sections`): a waterfall over the wave's values, which ends once each value
+    /// is served, at most once a value. These get the compute limit in every stage.
+    wave_loops: HashSet<usize>,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
@@ -1052,6 +1061,25 @@ struct Span {
     /// What the loads wrote, with what a wave that did not run them holds instead: the
     /// register's old value for a VGPR (its lanes keep it), zero for a scalar.
     written: Vec<(Value, V)>,
+}
+
+/// The blocks of the natural loop of `header`: the header and every block that reaches one
+/// of its back edges' sources (`back(q)`: `q` is a predecessor of `header` behind it) without
+/// passing the header. Blocks `reachable` does not take are left out.
+fn loop_body(
+    blocks: &[crate::ir::Block],
+    header: usize,
+    back: impl Fn(usize) -> bool,
+    reachable: impl Fn(usize) -> bool,
+) -> HashSet<usize> {
+    let mut body = HashSet::from([header]);
+    let mut work: Vec<usize> = blocks[header].preds.iter().copied().filter(|&q| back(q)).collect();
+    while let Some(b) = work.pop() {
+        if reachable(b) && body.insert(b) {
+            work.extend(blocks[b].preds.iter().copied());
+        }
+    }
+    body
 }
 
 /// Iterations after which a loop is left (per entry into it), unless
@@ -2236,6 +2264,9 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
 /// a wait for the group with a shared-memory fence.
 const MEETING_MODE: u32 = 1 | 8;
 
+/// The mode of a fence of the group's memory alone (`by_hash::GROUP_FENCES`): no thread waits.
+const GROUP_FENCE_MODE: u32 = 8;
+
 /// LDS accesses of a console wave run as two host waves, where some sit in blocks that only
 /// some lanes run (`all` is [`all_lane_blocks`]): per IR block, whether the host waves meet (a
 /// group barrier) at its start and before its exit. `None` if barriers cannot keep the
@@ -2674,6 +2705,40 @@ thread_local! {
     /// For tests on this thread: [`host_uses_wave32`] as if the host's widest wave were 32
     /// lanes (`Some(true)`) or 64 (`Some(false)`), whatever [`set_host_max_wave`] said.
     pub(super) static TEST_HOST_WAVE32: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `CLANCY_CLAMP_HDR`: on by default on NVIDIA hosts ([`host_nvidia`]), off on other GPUs;
+/// `CLANCY_CLAMP_HDR=1|on|true` or `0|off|false` overrides (read once; any other value keeps
+/// the host default). On pixel colour exports and `d16` float `image_store`s, replaces `NaN`
+/// with `0.0` and clamps to `[-60000.0, 60000.0]` so `R11G11B10_FLOAT` never overflows; on
+/// uncompressed float `image_store`s, scrubs arithmetic `NaN` to `0.0` and clamps `±Inf` to
+/// `±FLT_MAX` while preserving `0xFFFF_FFFF` (`-1`) and `0x7FFF_FFFF` (`i32::MAX`) sentinels.
+pub fn clamp_hdr_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_CLAMP_HDR.get() {
+        return on;
+    }
+    static ASKED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| clamp_hdr_asked(std::env::var("CLANCY_CLAMP_HDR").ok().as_deref()));
+    asked.unwrap_or_else(host_nvidia)
+}
+
+/// `CLANCY_CLAMP_HDR` as an override: `None` (the host's default) unset or unread.
+fn clamp_hdr_asked(value: Option<&str>) -> Option<bool> {
+    let value = value?.trim();
+    if ["1", "on", "true"].iter().any(|v| value.eq_ignore_ascii_case(v)) {
+        Some(true)
+    } else if ["0", "off", "false"].iter().any(|v| value.eq_ignore_ascii_case(v)) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`clamp_hdr_enabled`], for its thread only.
+    pub(super) static TEST_CLAMP_HDR: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether the host GPU is NVIDIA's; see [`set_host_nvidia`].
@@ -3764,7 +3829,11 @@ impl<'a> Lower<'a> {
             sections: HashMap::new(),
             section_out: HashSet::new(),
             code_table: None,
+            halves_meet: super::by_hash::current_lowering().halves_meet,
+            group_fence: super::by_hash::current_lowering().group_fence,
+            ray_checked: super::by_hash::current_lowering().ray_checked,
             counters: HashMap::new(),
+            wave_loops: HashSet::new(),
             abort: None,
             rules: super::by_hash::current(),
             within_count: None,
@@ -4426,6 +4495,17 @@ impl<'a> Lower<'a> {
         }
         self.cur = self.s.entry;
         self.find_sections();
+        // loops that hold a whole-wave section (`wave_loops`), by the sections found once above
+        if !self.sections.is_empty() {
+            let headers: Vec<usize> = self.counters.keys().copied().collect();
+            for b in headers {
+                let back = |q: usize| self.block[q].is_some() && self.rpo[b] <= self.rpo[q];
+                let reachable = |q: usize| self.block[q].is_some();
+                if loop_body(&p.blocks, b, back, reachable).iter().any(|q| self.sections.contains_key(q)) {
+                    self.wave_loops.insert(b);
+                }
+            }
+        }
         self.inputs()?;
         if self.s.pixel && QUAD_MASK.get() {
             let position = self.s.inputs.iter().position(|e| e.kind == 3).expect("declared in `Lower::new`");
@@ -6093,6 +6173,58 @@ impl<'a> Lower<'a> {
         let abs = self.s.m.bin(c, Bin::And, bits, mask);
         let inf = self.s.m.i32(0x7F80_0000);
         self.s.m.cmp(c, pred::IUGT, abs, inf)
+    }
+
+    /// Classifies an f32 value for uncompressed float UAV `image_store` scrubbing:
+    /// returns `(is_arith_nan, is_inf, signed_flt_max)` where `0xFFFF_FFFF` (`-1`)
+    /// and `0x7FFF_FFFF` (`i32::MAX`) sentinels return `(false, false, _)`.
+    fn classify_uav_f32(&mut self, f: V) -> (V, V, V) {
+        let c = self.cur;
+        let bits = self.as_int(f);
+        let mask = self.s.m.i32(0x7FFF_FFFF);
+        let abs = self.s.m.bin(c, Bin::And, bits, mask);
+        let inf = self.s.m.i32(0x7F80_0000);
+        let is_nan = self.s.m.cmp(c, pred::IUGT, abs, inf);
+        let not_sentinel = self.s.m.cmp(c, pred::NE, abs, mask);
+        let is_arith_nan = self.s.m.bin(c, Bin::And, is_nan, not_sentinel);
+        let is_inf = self.s.m.cmp(c, pred::EQ, abs, inf);
+        let sign_mask = self.s.m.i32(0x8000_0000);
+        let sign = self.s.m.bin(c, Bin::And, bits, sign_mask);
+        let flt_max_abs = self.s.m.i32(0x7F7F_FFFF);
+        let flt_max_bits = self.s.m.bin(c, Bin::Or, sign, flt_max_abs);
+        let flt_max = self.as_float(flt_max_bits);
+        (is_arith_nan, is_inf, flt_max)
+    }
+
+    /// `CLANCY_CLAMP_HDR` (on by default on NVIDIA hosts, off elsewhere):
+    /// - When `clamp_fp16` is true (pixel colour exports and `d16` float `image_store`s):
+    ///   replaces any `NaN` with `0.0` and clamps to `[-60000.0, 60000.0]` so
+    ///   `R11G11B10_FLOAT` never overflows.
+    /// - When `clamp_fp16` is false (uncompressed float `image_store`s):
+    ///   replaces `±Inf` with `±FLT_MAX` (`0x7F7F_FFFF` keeping sign) and arithmetic
+    ///   `NaN` with `0.0`, while keeping `0xFFFF_FFFF` / `0x7FFF_FFFF` sentinels intact.
+    ///   Note: 32-bit `image_store`s (`*d16 == false`) targeting `R16F`/`R11G11B10F` UAVs
+    ///   still convert `±FLT_MAX` to `Inf` on UAV write (left unclamped to FP16 so
+    ///   `R32_FLOAT` UAV range is preserved).
+    fn sanitize_hdr_f32(&mut self, x: V, clamp_fp16: bool) -> V {
+        if !clamp_hdr_enabled() {
+            return x;
+        }
+        let c = self.cur;
+        let zero = self.s.m.f32(0);
+        if !clamp_fp16 {
+            let (is_arith_nan, is_inf, flt_max) = self.classify_uav_f32(x);
+            let clamped = self.s.m.select(c, is_inf, flt_max, x);
+            return self.s.m.select(c, is_arith_nan, zero, clamped);
+        }
+        let nan = self.is_nan_f32(x);
+        let mut x = self.s.m.select(c, nan, zero, x);
+        let lo = self.s.m.f32((-60000.0f32).to_bits());
+        let hi = self.s.m.f32(60000.0f32.to_bits());
+        let under = self.s.m.cmp(c, pred::OLT, x, lo);
+        x = self.s.m.select(c, under, lo, x);
+        let over = self.s.m.cmp(c, pred::OGT, x, hi);
+        self.s.m.select(c, over, hi, x)
     }
 
     /// The median of three. With a NaN among them the hardware gives the
@@ -8684,6 +8816,22 @@ impl<'a> Lower<'a> {
             // half wrote is visible, and what it still reads is not overwritten
             self.meets.push(b);
             let mode = self.s.m.i32(MEETING_MODE);
+            let void = self.s.t.void;
+            self.s.op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
+        }
+        if self.halves_meet.contains(&inst.machine.offset) {
+            self.close_span();
+            self.lds_meeting();
+        }
+        // (Where the halves of a wave meet before each access, the fence is in the meeting.)
+        if self.group_fence
+            && !self.split_lds
+            && self.s.lds_dwords > 0
+            && matches!(inst.fields, Fields::Ds { .. })
+            && !(name.starts_with("ds_swizzle") || name.contains("permute"))
+        {
+            self.close_span();
+            let mode = self.s.m.i32(GROUP_FENCE_MODE);
             let void = self.s.t.void;
             self.s.op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
         }
@@ -15112,8 +15260,13 @@ impl<'a> Lower<'a> {
                         x = self.s.m.bin(self.cur, Bin::LShr, x, k16);
                     }
                     let f32t = self.s.t.f32;
-                    self.s
-                        .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
+                    let f = self.s.op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
+                    self.sanitize_hdr_f32(f, true)
+                } else if self.floats.contains_key(&v) {
+                    // Pictures the later passes read: a value that is no number goes. (Integers and
+                    // masks stay as they are.)
+                    let f = self.float_of(v)?;
+                    self.sanitize_hdr_f32(f, false)
                 } else {
                     self.float_of(v)?
                 });
@@ -15189,7 +15342,16 @@ impl<'a> Lower<'a> {
         if uav && op != 66 {
             return Err("sampling a UAV");
         }
-        let int_load = !sample && !*d16 && self.image_load_read_as_int(inst);
+        // The ray ID view of `by_hash::RAY_CHECKED_TAPS` is unsigned: its own reads stay integer
+        // loads even where a register merge hides that their values are only masked, so that
+        // the view is not declared both float and integer with the checks below.
+        let int_load = !sample
+            && !*d16
+            && (self.image_load_read_as_int(inst)
+                || (kind == 2
+                    && !uav
+                    && *dmask == 1
+                    && self.ray_checked.is_some_and(|r| self.table_place(src) == Some(r.ray_id))));
         let load_props = if int_load {
             (kind | if uav { 0x1000 } else { 0 }, 0x405)
         } else {
@@ -15203,6 +15365,8 @@ impl<'a> Lower<'a> {
         // The results to take the channels from: one, or one per sampler a branch chooses
         // between, with the number of the chosen one (`chosen_samplers`).
         let mut chosen = None;
+        // A radiance read of `by_hash::RAY_CHECKED_TAPS`: true where a ray wrote the texel.
+        let mut ray_written: Option<V> = None;
         let rs = if sample {
             let ss = self
                 .descriptors
@@ -15606,23 +15770,60 @@ impl<'a> Lower<'a> {
                         // two texels beside the first one's place, so a
                         // meshlet three or four texels wide was tested
                         // against a quarter of what it covers.
-                        // shortcut: the level is rounded to a whole one and
-                        // coordinates past the edge are clamped, whatever
-                        // the sampler says.
+                        // A sampler known here (its words constant) gives the
+                        // level its bias and its least and greatest levels,
+                        // and on an axis of border addressing a texel past the
+                        // edge reads the border colour, as the console's
+                        // gather does: clamped, an occluder at the screen's
+                        // edge was read again past it. The level is then
+                        // rounded to a whole one, within the view's levels;
+                        // on any other axis, and with no sampler known,
+                        // coordinates past the edge are clamped.
+                        let sampler = match ss {
+                            Source::Constant(w) if w.len() >= 4 => {
+                                Some(super::StaticSampler::from_words([w[0], w[1], w[2], w[3]]))
+                            }
+                            _ => None,
+                        };
+                        let ch = dmask.trailing_zeros();
                         let lod = addr_packed(self, coord_base, coords)?;
-                        let lod = to_float(self, lod);
+                        let mut lod = to_float(self, lod);
                         let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
                         let zero = self.s.m.f32(0);
+                        if let Some(s) = sampler {
+                            if s.mip_lod_bias != 0.0 {
+                                let bias = self.s.m.f32(s.mip_lod_bias.to_bits());
+                                lod = self.s.m.bin(c, Bin::Add, lod, bias);
+                            }
+                            let (least, most) = (self.s.m.f32(s.min_lod.to_bits()), self.s.m.f32(s.max_lod.to_bits()));
+                            lod = self.binary(36, lod, most); // minimum
+                            lod = self.binary(35, lod, least); // maximum
+                        }
                         let lod = self.binary(35, lod, zero); // maximum
+                        // Below 2^32 before the conversion, which has no result past it.
+                        let top = self.s.m.f32(31.0f32.to_bits());
+                        let lod = self.binary(36, lod, top); // minimum
                         let lod = self.unary(26, lod); // round to nearest
-                        let mip = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
+                        let named = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
                         let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                        // Within the view's levels: a level past the last reads nothing.
+                        let (zero_i, one_i) = (self.s.m.i32(0), self.s.m.i32(1));
+                        let base = self
+                            .s
+                            .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, zero_i]);
+                        let levels = self.s.m.extract(c, base, 3);
+                        let levels = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 39, &[levels, one_i]); // umax
+                        let last_level = self.s.m.bin(c, Bin::Sub, levels, one_i);
+                        let mip = self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[named, last_level]); // umin
                         let d = self
                             .s
                             .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, mip]);
                         let half = self.s.m.f32(0.5f32.to_bits());
                         let one = self.s.m.f32(1.0f32.to_bits());
+                        // Border addressing (D3D's 4) on u and v.
+                        let border = [0, 1].map(|k| sampler.is_some_and(|s| s.address[k] == 4));
                         let (mut lo, mut hi) = ([iu; 2], [iu; 2]);
+                        let (mut lo_in, mut hi_in) = ([None; 2], [None; 2]);
                         for k in 0..2 {
                             let n = self.s.m.extract(c, d, k as u32);
                             let n = self.s.m.cast(c, Cast::UiToFp, n, f32t);
@@ -15634,16 +15835,31 @@ impl<'a> Lower<'a> {
                             let by = self.s.m.cast(c, Cast::SiToFp, os[k], f32t);
                             let first = self.s.m.bin(c, Bin::Add, first, by);
                             let next = self.s.m.bin(c, Bin::Add, first, one);
-                            for (slot, x) in [(&mut lo[k], first), (&mut hi[k], next)] {
+                            for (slot, inside, x) in [(&mut lo[k], &mut lo_in[k], first), (&mut hi[k], &mut hi_in[k], next)] {
+                                if border[k] {
+                                    let from_start = self.s.m.cmp(c, pred::OGE, x, zero);
+                                    let before_end = self.s.m.cmp(c, pred::OLT, x, n);
+                                    *inside = Some(self.s.m.bin(c, Bin::And, from_start, before_end));
+                                }
                                 let x = self.binary(35, x, zero); // maximum
                                 let x = self.binary(36, x, last); // minimum
                                 *slot = self.s.m.cast(c, Cast::FpToSi, x, i32t);
                             }
                         }
-                        let ch = dmask.trailing_zeros();
+                        // The border colour's channel: transparent black 0, opaque
+                        // black 0 but for alpha, opaque white 1.
+                        let border_colour = match sampler {
+                            Some(s) if s.border == 2 || s.border == 1 && ch == 3 => one,
+                            _ => zero,
+                        };
                         let mut g = [fu; 4];
-                        let texels = [(lo[0], hi[1]), (hi[0], hi[1]), (hi[0], lo[1]), (lo[0], lo[1])];
-                        for (slot, (x, y)) in g.iter_mut().zip(texels) {
+                        let texels = [
+                            (lo[0], hi[1], lo_in[0], hi_in[1]),
+                            (hi[0], hi[1], hi_in[0], hi_in[1]),
+                            (hi[0], lo[1], hi_in[0], lo_in[1]),
+                            (lo[0], lo[1], lo_in[0], lo_in[1]),
+                        ];
+                        for (slot, (x, y, x_in, y_in)) in g.iter_mut().zip(texels) {
                             let r = self.s.op(
                                 c,
                                 "textureLoad.f32",
@@ -15652,7 +15868,15 @@ impl<'a> Lower<'a> {
                                 66,
                                 &[h, mip, x, y, iu, iu, iu, iu],
                             );
-                            *slot = self.s.m.extract(c, r, ch);
+                            let texel = self.s.m.extract(c, r, ch);
+                            let inside = match (x_in, y_in) {
+                                (Some(a), Some(b)) => Some(self.s.m.bin(c, Bin::And, a, b)),
+                                (a, b) => a.or(b),
+                            };
+                            *slot = match inside {
+                                Some(inside) => self.s.m.select(c, inside, texel, border_colour),
+                                None => texel,
+                            };
                         }
                         gathered = Some(g);
                         None
@@ -15699,6 +15923,11 @@ impl<'a> Lower<'a> {
                 let ret = self.s.m.named_struct("dx.types.ResRet.i32", vec![i32t; 5]);
                 vec![self.s.op(c, "textureLoad.i32", Attr::ReadOnly, ret, 66, &args)]
             } else {
+                if kind == 2 && !uav && !*d16
+                    && let Some(r) = self.ray_checked.filter(|r| r.taps.contains(&inst.machine.offset))
+                {
+                    ray_written = self.ray_written(src, &args, r);
+                }
                 vec![self.s.op(
                     c,
                     "textureLoad.f32",
@@ -15736,6 +15965,13 @@ impl<'a> Lower<'a> {
                     x
                 }
             };
+            let x = match ray_written {
+                Some(written) => {
+                    let black = self.s.m.f32(0);
+                    self.s.m.select(c, written, x, black)
+                }
+                None => x,
+            };
             xs.push(if *d16 {
                 // shortcut: d16 results are taken as floats, rounded to nearest even by
                 // the memory unit (not by MODE, untested); integer formats would keep 16 bits.
@@ -15764,6 +16000,54 @@ impl<'a> Lower<'a> {
             self.write(inst, Reg::V(reg + k as u8), x, guard);
         }
         Ok(())
+    }
+
+    /// For a radiance read of [`super::by_hash::RAY_CHECKED_TAPS`] at the texel of `args` (the
+    /// load's operands, its handle first): whether a ray wrote that texel, read from the ray ID
+    /// view `r` names at the same level and coordinates (its `no_ray` bit clear). The ID view is
+    /// the descriptor at `r.ray_id` of the table that holds the radiance view, and is checked
+    /// only when the radiance view is `r.radiance` and the program declares the ID view there
+    /// (an 8-dword view); `None` otherwise, and the read is left as it is.
+    fn ray_written(&mut self, radiance: &Source, args: &[V], r: super::by_hash::RayChecked) -> Option<V> {
+        if self.table_place(radiance) != Some(r.radiance) {
+            return None;
+        }
+        let Source::Loaded { load, .. } = radiance else {
+            return None;
+        };
+        let param = self.scalar.get(load)?.param;
+        let user_data = self.x.native.layout.get(param)?.user_data;
+        let (slot, dword) = r.ray_id;
+        let declared = self.x.native.used.iter().any(|u| {
+            u.root == RootType::Table
+                && u.kind == ResourceType::Srv
+                && u.user_data == user_data
+                && (u.slot, u.table_offset_dwords) == (slot, dword)
+                && u.dwords == 8
+        });
+        if !declared {
+            return None;
+        }
+        let Val::I32(base) = self.user(param, 0) else {
+            return None;
+        };
+        let c = self.cur;
+        // The host follows a table's views by their 32-byte entries (`note_slot`).
+        self.slot_entries.insert((slot, dword / 8));
+        let at = self.s.m.i32(dword * 4);
+        let address = self.s.m.bin(c, Bin::Add, base, at);
+        let index = self.heap_slot(RootType::Table, address, false);
+        let mut id_args = args.to_vec();
+        id_args[0] = self.s.heap_handle(self.cur, index, false, false, (2, 0x405));
+        let i32t = self.s.t.i32;
+        let ret = self.s.m.named_struct("dx.types.ResRet.i32", vec![i32t; 5]);
+        let c = self.cur;
+        let read = self.s.op(c, "textureLoad.i32", Attr::ReadOnly, ret, 66, &id_args);
+        let id = self.s.m.extract(c, read, 0);
+        let bit = self.s.m.i32(r.no_ray);
+        let marked = self.s.m.bin(c, Bin::And, id, bit);
+        let zero = self.s.m.i32(0);
+        Some(self.s.m.cmp(c, pred::EQ, marked, zero))
     }
 
     /// Whether `inst` is an `image_load`/`image_load_mip` (non-d16) whose
@@ -16697,6 +16981,7 @@ impl<'a> Lower<'a> {
             (true, false) => ("storeVertexOutput", 171),
             (true, true) => ("storePrimitiveOutput", 172),
         };
+        let color_export = self.s.pixel && matches!(e.target, Target::Color(_));
         for (id, col, value, half) in stores {
             let mut x = self.i32_of(value)?;
             if let Some(high) = half {
@@ -16722,12 +17007,18 @@ impl<'a> Lower<'a> {
             let el = &mut elements(self, primitive)[id];
             el.usage |= 1 << col;
             let (suffix, x) = match el.comp {
-                9 if half.is_some() => (".f32", self.as_float(x)),
+                9 if half.is_some() => {
+                    let f = self.as_float(x);
+                    (".f32", if color_export { self.sanitize_hdr_f32(f, true) } else { f })
+                }
                 9 => {
-                    let f = match self.floats.get(&value) {
+                    let mut f = match self.floats.get(&value) {
                         Some(&f) => f,
                         None => self.as_float(x),
                     };
+                    if color_export {
+                        f = self.sanitize_hdr_f32(f, true);
+                    }
                     (".f32", f)
                 }
                 _ => (".i32", x),
@@ -17023,7 +17314,14 @@ impl<'a> Lower<'a> {
         // 14-25 frames in, in a minimap or shadow mesh draw; with every
         // loop cut at 64 it ran 90 frames. Raise them again once shaders
         // stop reading data that is not there yet.)
+        // A vertex or mesh lane the limit stops leaves without writing its vertex: the triangles
+        // that use it take a corner from nowhere (long slabs across the screen from distant
+        // burning trees, 63083c777948927a: a waterfall over the fires of the wave's cells, past
+        // 256 rounds where many fires burn); a pixel lane is discarded (4af5fbd951bb410a, past
+        // 128 in a big fire: holes in its map). A loop holding a whole-wave section ends by its
+        // lanes' own values, so it gets the compute limit in every stage.
         let limit = match super::loop_limit() {
+            LOOP_LIMIT if self.wave_loops.contains(&to) => 1 << 12,
             LOOP_LIMIT if self.s.pixel => 1 << 7,
             LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
             LOOP_LIMIT => 1 << 12,
@@ -18362,6 +18660,129 @@ mod int_image_load_tests {
     }
 
     #[test]
+    fn clamp_hdr_clamps_pixel_exports_only_when_on() {
+        let has_float = |dxil: &[u8], bits: u32| {
+            let mut found = false;
+            dxil_records(dxil, |blk, code, ops| {
+                if blk == Some(11) && code == 6 && ops.first() == Some(&u64::from(bits)) {
+                    found = true;
+                }
+            });
+            found
+        };
+        let was = super::TEST_CLAMP_HDR.replace(Some(false));
+        let off = emit_interp_f16_ps(0, false, 0);
+        super::TEST_CLAMP_HDR.set(Some(true));
+        let on = emit_interp_f16_ps(0, false, 0);
+        super::TEST_CLAMP_HDR.set(was);
+        assert!(on.len() > off.len(), "CLANCY_CLAMP_HDR should emit NaN/clamp ops: {} vs {}", on.len(), off.len());
+        assert!(!has_float(&off, 60000.0f32.to_bits()), "off path should not emit +60000 clamp");
+        assert!(has_float(&on, 60000.0f32.to_bits()), "on path should emit +60000 clamp");
+        assert!(has_float(&on, (-60000.0f32).to_bits()), "on path should emit -60000 clamp");
+    }
+
+    fn lower_uav_image_store_cs(prelude: &[u32]) -> Vec<u8> {
+        let mut words = vec![s_mov_b32(5, 0x80)];
+        words.extend_from_slice(&s_load_dwordx8(8, 4));
+        for i in 0..4u8 {
+            words.push(vop1(0x001, i + 1, i as u16));
+        }
+        words.extend_from_slice(prelude);
+        // image_store v[5:8], v[1:2], s[8:15] dmask:0xf dim:2d
+        words.extend_from_slice(&[
+            0x3C << 26 | 8 << 18 | 0xF << 8 | 1 << 3,
+            (8u32 >> 2) << 16 | 5 << 8 | 1,
+            S_ENDPGM,
+        ]);
+        let native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: false,
+            vgprs: 12,
+            layout: vec![
+                RootParam {
+                    root: RootType::Constants,
+                    table_offset_dwords: 0,
+                    sgprs: 4,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                },
+                RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 4,
+                    slot: 1,
+                },
+            ],
+            used: vec![UsedResource {
+                kind: ResourceType::Uav,
+                root: RootType::Table,
+                table_offset_dwords: 0,
+                lower_bound: 0,
+                stride: 0,
+                dwords: 8,
+                user_data: 4,
+                slot: 1,
+            }],
+            io: StageIo::Cs(ComputeIo {
+                rsrc2: 7 << 1,
+                threads: [1, 1, 1],
+            }),
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let st = structure::structure(&p).expect("structure");
+        let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let stage_io = io::raise(&p, &native).expect("io::raise");
+        let l = super::lower(&super::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &stage_io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            prims: Vec::new(),
+            mesh_stride: 0,
+        })
+        .expect("lower");
+        l.dxil
+    }
+
+    #[test]
+    fn clamp_hdr_scrubs_nan_and_clamps_inf_on_uncompressed_float_uav_store() {
+        struct RestoreClampHdr(Option<bool>);
+        impl Drop for RestoreClampHdr {
+            fn drop(&mut self) {
+                super::TEST_CLAMP_HDR.set(self.0);
+            }
+        }
+        // Float-tracked v[5:8]: v_add_f32 v{5..8}, v1, v2
+        let float_prelude: [u32; 4] = std::array::from_fn(|i| vop2(0x03, 5 + i as u8, 2, 256 + 1));
+        let _restore = RestoreClampHdr(super::TEST_CLAMP_HDR.replace(Some(false)));
+        let off = lower_uav_image_store_cs(&float_prelude);
+        super::TEST_CLAMP_HDR.set(Some(true));
+        let on = lower_uav_image_store_cs(&float_prelude);
+        // Integer/bitmask v[5:8]: v_and_b32 v{5..8}, v1, v2 (not in self.floats -> untouched)
+        let int_prelude: [u32; 4] = std::array::from_fn(|i| vop2(0x1b, 5 + i as u8, 2, 256 + 1));
+        let int_on = lower_uav_image_store_cs(&int_prelude);
+        drop(_restore);
+
+        let on_consts = dxil_int_constants(&on);
+        let off_consts = dxil_int_constants(&off);
+        let int_consts = dxil_int_constants(&int_on);
+        for c in [0x7F80_0000u32, 0x7FFF_FFFF, 0x8000_0000, 0x7F7F_FFFF] {
+            assert!(on_consts.contains(&c), "missing {c:#x} in {on_consts:x?}");
+            assert!(!off_consts.contains(&c), "unexpected {c:#x} with clamp_hdr off");
+            assert!(!int_consts.contains(&c), "unexpected {c:#x} on integer store");
+        }
+        assert!(!on_consts.contains(&60000.0f32.to_bits()), "uncompressed UAV must not clamp to +-60000");
+        assert!(on.len() > off.len(), "on should emit NaN/Inf scrub ops: {} vs {}", on.len(), off.len());
+    }
+
+    #[test]
     fn interp_p2_f16_op_sel_writes_the_high_half_and_keeps_the_low() {
         // op_sel[3] of `v_interp_p2_f16` puts the f16 result in the destination's high
         // half and keeps its low half, as every other 16-bit VOP3 result does
@@ -18815,5 +19236,26 @@ mod uav_write_tests {
             assert_eq!(p.blocks[0].insts[0].name(), name);
             assert_eq!(writes_uavs(&p), writes, "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod loop_body_tests {
+    use super::loop_body;
+    use crate::ir::{Block, Exit};
+
+    fn block(preds: &[usize]) -> Block {
+        Block { offset: 0, preds: preds.to_vec(), phis: Vec::new(), insts: Vec::new(), exit: Exit::End }
+    }
+
+    /// 0 -> 1 (header) -> 2 -> {3, 4}; 3 -> 1 (back edge); 4 leaves; 5 is
+    /// unreachable but jumps into the body: the loop is {1, 2, 3}.
+    #[test]
+    fn a_loop_is_its_header_and_what_reaches_its_back_edge() {
+        let blocks = [block(&[]), block(&[0, 3]), block(&[1, 5]), block(&[2]), block(&[2]), block(&[])];
+        let body = loop_body(&blocks, 1, |q| q == 3, |q| q != 5);
+        let mut got: Vec<usize> = body.into_iter().collect();
+        got.sort();
+        assert_eq!(got, [1, 2, 3]);
     }
 }

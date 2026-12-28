@@ -258,6 +258,9 @@ pub(super) enum Rule {
 
 const WHOLE: &[(u64, Rule)] = include!("by_hash/whole.rs");
 
+/// Further entries of [`WHOLE`] read only on an NVIDIA host.
+const WHOLE_NVIDIA: &[(u64, Rule)] = include!("by_hash/whole_nvidia.rs");
+
 /// Programs whose LDS reads stay inside the group's memory in the lanes outside EXEC
 /// (`lower::with_idle_lds_reads`). Each of them runs on a host of 32-lane waves in a form that
 /// leaves skips or early-outs out, so that every lane walks to the group barriers its LDS
@@ -332,6 +335,51 @@ const CHOSEN_SAMPLERS: &[u64] = include!("by_hash/chosen_samplers.rs");
 /// inside the 32 KiB a host group may have. Every form of the program gets its LDS cut to that
 /// number, so the program must not reach past it: say in the entry what bounds its addresses.
 const OWN_BARRIERS: &[(u64, u32)] = include!("by_hash/own_barriers.rs");
+
+/// Programs whose console wave runs as two host waves that must meet at a place where the console's
+/// code has no wait: what one half reads and the other replaces. With the entries: the offsets of the
+/// instructions the group waits ahead of. Only where the host's waves are of 32 lanes.
+const HALVES_MEET: &[(u64, &[usize])] = include!("by_hash/halves_meet.rs");
+
+/// A read of radiance that keeps its texel only where the ray ID read at the same place says a
+/// ray wrote it ([`RAY_CHECKED_TAPS`], `lower::Lower::ray_written`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RayChecked {
+    /// The radiance view: (root table slot, dword in the table), as `Lower::table_place` gives it.
+    pub radiance: (u8, u32),
+    /// The ray ID view, an unsigned 2D texture in the same table: (slot, dword) likewise.
+    pub ray_id: (u8, u32),
+    /// The ID's bit that marks a texel no ray wrote: such a texel reads as black.
+    pub no_ray: u32,
+    /// The machine offsets (bytes into the program) of the radiance `image_load`s checked.
+    pub taps: &'static [usize],
+}
+
+/// The water's temporal resolve (`9a33a94e28209a2f`): its centre and
+/// its depth-guided neighbours mask bit 29 of the ray ID before they take a radiance texel (a
+/// texel with it set, the "no ray" mark among them, is skipped), but the ten taps of its two
+/// five-tap fallback searches (from `0x12244` and `0x1246c`) take radiance unchecked. Where no
+/// ray was traced the radiance texel is left unwritten (memory another pass aliases), and those
+/// taps take what was there: light fringes along the water's edges at night. Here the ten taps
+/// read the ray ID at the same coordinates and level and give black where bit 29 is set, as the
+/// checked taps never take it.
+const RAY_CHECKED_TAPS: &[(u64, RayChecked)] = &[(
+    0x9a33_a94e_2820_9a2f,
+    RayChecked {
+        radiance: (1, 13 * 8),
+        ray_id: (1, 6 * 8),
+        no_ray: 1 << 29,
+        taps: &[
+            0x12244, 0x12294, 0x122d0, 0x12314, 0x1236c, // the first search
+            0x1246c, 0x124bc, 0x124f8, 0x1253c, 0x12594, // the second
+        ],
+    },
+)];
+
+/// Programs that write a value to group memory under a branch and read it where the lanes have come
+/// together again, with nothing between the two: on the console the wave does one after the other, but
+/// a driver may read first. A fence of the group's memory goes ahead of each access; no thread waits.
+const GROUP_FENCES: &[u64] = include!("by_hash/group_fences.rs");
 
 /// Pixel programs whose unordered views are all rasterizer ordered on the console (its
 /// primitive-ordered section, which waits for the earlier overlapping waves before it reads
@@ -424,6 +472,12 @@ pub(super) struct Lowering {
     pub chosen_samplers: bool,
     /// [`OWN_BARRIERS`]: the dwords of LDS the program's own arrays take.
     pub own_barriers: Option<u32>,
+    /// [`HALVES_MEET`].
+    pub halves_meet: &'static [usize],
+    /// [`GROUP_FENCES`].
+    pub group_fence: bool,
+    /// [`RAY_CHECKED_TAPS`].
+    pub ray_checked: Option<RayChecked>,
     /// [`ORDERED_VIEWS`].
     pub ordered_views: bool,
     /// [`EXCHANGED_ADDS`].
@@ -479,6 +533,9 @@ fn lowering_of(h: u64) -> Lowering {
         counted: COUNTED_VIEWS.contains(&h),
         chosen_samplers: CHOSEN_SAMPLERS.contains(&h),
         own_barriers: OWN_BARRIERS.iter().find(|e| e.0 == h).map(|e| e.1),
+        halves_meet: HALVES_MEET.iter().find(|e| e.0 == h && super::host_uses_wave32()).map_or(&[], |e| e.1),
+        group_fence: GROUP_FENCES.contains(&h),
+        ray_checked: RAY_CHECKED_TAPS.iter().find(|e| e.0 == h).map(|e| e.1),
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
@@ -509,6 +566,9 @@ thread_local! {
             counted: false,
             chosen_samplers: false,
             own_barriers: None,
+            halves_meet: &[],
+            group_fence: false,
+            ray_checked: None,
             ordered_views: false,
             exchanged_adds: false,
             bounded_scalar_reads: false,
@@ -597,7 +657,8 @@ pub(super) fn rule(c: &Container) -> Option<Rule> {
 }
 
 fn rule_of(h: u64) -> Option<Rule> {
-    WHOLE.iter().find(|e| e.0 == h).map(|e| e.1)
+    let nvidia = || WHOLE_NVIDIA.iter().find(|e| e.0 == h).filter(|_| super::host_nvidia());
+    WHOLE.iter().find(|e| e.0 == h).or_else(nvidia).map(|e| e.1)
 }
 
 /// [`rules_for`] of a program no table names.
@@ -783,7 +844,7 @@ fn rules_digest_with_scoped(
     let l = lowering_of(h);
     if l != Lowering::default() {
         let Lowering {
-            alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
+            alike, halves, batch, counted, chosen_samplers, own_barriers, halves_meet, group_fence, ray_checked, ordered_views, exchanged_adds,
             bounded_scalar_reads, cube_array_sample, rounded_points, uint_buffer, uint_srv, own_part, uncounted,
         } = l;
         push_tag!(4);
@@ -799,6 +860,22 @@ fn rules_digest_with_scoped(
         }
         f.bool(ordered_views);
         f.bool(exchanged_adds);
+        if !halves_meet.is_empty() {
+            f.u64(27);
+            f.list(halves_meet, |f, &at| f.usize(at));
+        }
+        if group_fence {
+            f.u64(28);
+        }
+        if let Some(RayChecked { radiance, ray_id, no_ray, taps }) = ray_checked {
+            f.u64(24);
+            for (slot, dword) in [radiance, ray_id] {
+                f.u8(slot);
+                f.u32(dword);
+            }
+            f.u32(no_ray);
+            f.list(taps, |f, &at| f.usize(at));
+        }
         if let Some((user_data, dword)) = uint_buffer {
             f.u64(8);
             f.u64(u64::from(user_data));

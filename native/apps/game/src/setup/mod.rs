@@ -18,7 +18,10 @@ const LIBRARY: &str = "clancy_native.dll";
 const PACK: &str = "render.pack";
 const PACK_TAG: &[u8; 8] = b"CLNPACK2";
 /// Another number, and every player's pack is made again; what comes out the same is taken from the one before.
-const PACK_VERSION: u32 = 3;
+const PACK_VERSION: u32 = 4;
+/// The oldest version anything is taken from. (With the fourth most programs for NVIDIA's cards came out otherwise, and two thousand for AMD's:
+/// packs from before it are of no use, whatever `clancy_native_pack` has in its lists.)
+const TAKEN_SINCE: u32 = 4;
 /// What a pack takes on the disk at the most while it is made, and what is left alone.
 const ROOM: u64 = (2 << 30) + (1 << 30);
 const READY: &str = "ready.txt";
@@ -263,7 +266,7 @@ fn pack(folder: &Path, game: &Path, kind: &str, far: &Far) -> Result<(), Refusal
     let all = containers.len() as u64;
     let out = folder.join("render.pack.part");
     let before = folder.join(PACK);
-    let before = (PACK_VERSION > 1 && fits(folder, kind, 1..=PACK_VERSION - 1)).then_some(before.as_path());
+    let before = fits(folder, kind, TAKEN_SINCE..=PACK_VERSION - 1).then_some(before.as_path());
     let tell = |done: u64, of: u64| far.say("compiling", (u128::from(done) * u128::from(all) / u128::from(of.max(1))) as u64, all);
     let went = clancy_native_pack::make(&containers, card, before, &work, &out, threads, &|_| Ok(()), &tell).map_err(other)?;
     let made: usize = went.made.iter().sum();

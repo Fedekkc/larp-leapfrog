@@ -11,4 +11,9 @@
     (8512, 0x425f_4f8e_ab8c_7578, 4608),
     // 34992f2b65a789a5, the transparent reflections' first temporal resolve
     (9728, 0x4a91_3b36_d8c4_f41d, 4608),
+    // 0ffd3b911e35e7d0, 6547aeeef562cc81 and cdaa46da629ca631: the first resolves of the opaque
+    // reflections (with and without their counts) and of the water's
+    (8512, 0x7e3c_ed6b_269c_dc97, 4608),
+    (7168, 0x1b47_fc62_14f0_1eab, 4608),
+    (6272, 0x9182_a516_b505_e2ab, 4608),
 ]
