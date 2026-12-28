@@ -770,7 +770,7 @@ pub(super) const STARTS: &[Start] = &[
         key: "aniso",
         store: Store::Menu,
         // (The first is what this renderer does by itself.)
-        values: &[("16", "16x"), ("8", "8x"), ("4", "4x"), ("2", "2x"), ("0", "menu.choice.off")],
+        values: &[("0", "menu.choice.off"), ("2", "2x"), ("4", "4x"), ("8", "8x"), ("16", "16x")],
         first: Some("CLANCY_ANISO"),
     },
     // Clancy's Screen effects rows (`clancy_native_loader::title_patch`, `clancy_native_loader::weather`,

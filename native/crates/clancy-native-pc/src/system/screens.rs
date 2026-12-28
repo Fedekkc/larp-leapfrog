@@ -71,9 +71,26 @@ fn pick(screens: &[Screen], chosen: usize) -> Option<(usize, bool)> {
     }
 }
 
+/// The place in `screens`, from 1, of the one the launcher names (`CLANCY_MONITOR`: `\\.\DISPLAY2`, or a place); 0: the main one. One that is not
+/// there counts past the last, as an unplugged one does.
+fn named(screens: &[Screen], asked: &str) -> usize {
+    let asked = asked.trim();
+    if asked.is_empty() || asked.eq_ignore_ascii_case("primary") {
+        return 0;
+    }
+    if let Ok(place) = asked.parse() {
+        return place;
+    }
+    let name: Vec<u16> = asked.encode_utf16().collect();
+    screens.iter().position(|s| s.number == number(&name)).unwrap_or(screens.len()) + 1
+}
+
 /// Where the window opens. None: Windows names no screen.
 pub(crate) fn first() -> Option<Screen> {
-    let (screens, chosen) = (all(), CHOSEN.load(Acquire));
+    let (screens, mut chosen) = (all(), CHOSEN.load(Acquire));
+    if chosen == 0 {
+        chosen = std::env::var("CLANCY_MONITOR").map_or(0, |asked| named(&screens, &asked));
+    }
     let (i, asked) = pick(&screens, chosen)?;
     if !asked {
         tracing::warn!("window: screen {chosen} was chosen and is not there ({} are): it opens on the main one", screens.len());
@@ -99,6 +116,14 @@ mod tests {
         assert_eq!(pick(&two, 3), Some((1, false)), "unplugged: the main one");
         assert_eq!(pick(&two[..1], 2), Some((0, false)), "no main one is named: the first");
         assert_eq!(pick(&[], 1), None);
+    }
+
+    #[test]
+    fn the_launcher_names_a_screen_as_windows_does() {
+        let two = [screen(1, true, 0), screen(3, false, 1920)];
+        let of = |asked| named(&two, asked);
+        assert_eq!([of(r"\\.\DISPLAY3"), of(r"\\.\DISPLAY1"), of("2"), of("primary"), of(" ")], [2, 1, 2, 0, 0]);
+        assert_eq!(pick(&two, of(r"\\.\DISPLAY9")), Some((0, false)), "unplugged: the main one");
     }
 
     #[test]

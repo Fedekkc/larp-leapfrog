@@ -135,6 +135,16 @@ fn game(at: &Folders) -> Result<Game, String> {
     })
 }
 
+/// The process before the desktop's other programs, where the launcher asks for it (`CLANCY_PRIORITY=above_normal`).
+fn priority() {
+    use windows_sys::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
+    if variable("CLANCY_PRIORITY").is_some_and(|which| which.trim().eq_ignore_ascii_case("above_normal")) {
+        // SAFETY: a plain question about this process.
+        let done = unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) } != 0;
+        tracing::info!("the process has a priority above normal: {done}");
+    }
+}
+
 /// `nv-profile --mb <MiB>`: the menu's row for the driver's store of programs starts the program so, as administrator.
 fn asks_for_room(mut arguments: impl Iterator<Item = String>) -> Option<u32> {
     let asked = arguments.next()? == "nv-profile" && arguments.next()? == "--mb";
@@ -231,6 +241,7 @@ fn set_up() -> Result<Option<usize>, String> {
     let programs: Vec<_> = std::iter::once((title::PROGRAM, &image)).chain(libraries.iter().map(|(name, library)| (&**name, library))).collect();
     // (Only with `CLANCY_NATIVE_CENSUS`.)
     system::census::install(&programs)?;
+    priority();
     mods::script_host(base, image.info().size_of_image);
     tracing::info!("everything is in place; the game begins");
     clancy_native_core::logging::write_behind();

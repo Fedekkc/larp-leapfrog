@@ -50,15 +50,21 @@ impl Samplers {
     }
 }
 
-/// `CLANCY_ANISO`: 16 texels unless it says otherwise (0: as the engine wants it, which is one). `CLANCY_ANISO_ALL=0`: only for the samplers that ask for
-/// several themselves. (The engine has the writing on trucks and the like read by others: seen from the side it was a smear with 16 texels, too.)
+/// The texels of the menu's row (`CLANCY_ANISO`), else of the launcher's switch (`CLANCY_ANISOTROPY`); without either as the engine wants it. They
+/// count for the samplers that ask for several themselves; with `CLANCY_ANISO_ALL=1` for those that mix two levels as well.
 fn finer() -> (u32, bool) {
     static SAID: OnceLock<(u32, bool)> = OnceLock::new();
     *SAID.get_or_init(|| {
         let var = |name| std::env::var(name).ok();
-        let texels = var("CLANCY_ANISO").and_then(|v| v.trim().parse::<u32>().ok()).map_or(16, |n| n.min(16));
-        (texels, var("CLANCY_ANISO_ALL").is_none_or(|v| v.trim() != "0"))
+        let texels = texels_asked(var("CLANCY_ANISO").as_deref(), var("CLANCY_ANISOTROPY").as_deref());
+        tracing::info!("samplers: surfaces seen at a slant are read with {}", if texels < 2 { "what the engine asks for".to_owned() } else { format!("at least {texels} texels") });
+        (texels, var("CLANCY_ANISO_ALL").is_some_and(|v| v.trim() == "1"))
     })
+}
+
+fn texels_asked(menu: Option<&str>, launcher: Option<&str>) -> u32 {
+    let number = |text: &str| text.trim().trim_end_matches(['x', 'X']).parse::<u32>().ok();
+    menu.and_then(number).or_else(|| launcher.and_then(number)).unwrap_or(0).min(16)
 }
 
 /// What the player wants added to the level of every sampler of surfaces, the bits of it ([`clancy_native_game::settings::Target::MipBias`]).
@@ -189,6 +195,12 @@ mod tests {
         assert_eq!((d.AddressU.0, d.AddressV.0, d.AddressW.0, d.MaxAnisotropy, d.ComparisonFunc.0), (1, 2, 3, 1, 1));
         assert_eq!((d.MipLODBias, d.MinLOD, d.MaxLOD, d.BorderColor), (-0.5, 0.0, 8.0, [1.0, 0.5, 0.25, 1.0]));
         assert_eq!(plain(&described([1, 1, 0], 0, 0)).MaxLOD, 0.0, "only the first level");
+    }
+
+    #[test]
+    fn nothing_is_filtered_finer_unless_somebody_asks() {
+        assert_eq!([texels_asked(None, None), texels_asked(Some("0"), Some("16")), texels_asked(None, Some("off"))], [0, 0, 0]);
+        assert_eq!([texels_asked(None, Some("16")), texels_asked(Some("8"), None), texels_asked(Some("8x"), Some("16"))], [16, 8, 8]);
     }
 
     #[test]
