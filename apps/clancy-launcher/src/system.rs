@@ -748,7 +748,7 @@ pub const BACK_TO_DEFAULT_KEY: &str = "game_options_default";
 pub fn above_default_keys() -> &'static [&'static str] {
     static KEYS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut keys: Vec<&'static str> = PS5_PRO.iter().filter(|(k, v)| at_top(k, v) && !NOT_A_LOOK.contains(k)).map(|(k, _)| *k).collect();
+        let mut keys: Vec<&'static str> = PS5_PRO.iter().filter(|(k, v)| (at_top(k, v) || PS5_PRO_BEFORE.iter().any(|(b, v)| b == k && at_top(b, v))) && !NOT_A_LOOK.contains(k)).map(|(k, _)| *k).collect();
         for &k in crate::play::ULTRA_KEYS {
             if !keys.contains(&k) && !NOT_A_LOOK.contains(&k) {
                 keys.push(k);
@@ -800,7 +800,7 @@ pub fn expand_back_to_default(entries: Vec<(&'static str, String)>) -> Vec<(&'st
         .into_iter()
         .flat_map(|(k, v)| {
             if k == BACK_TO_DEFAULT_KEY {
-                v.split(',').filter_map(|name| above_default_keys().iter().copied().find(|key| *key == name)).map(|key| (key, "default".to_owned())).collect::<Vec<_>>()
+                v.split(',').filter_map(|name| above_default_keys().iter().copied().chain(PS5_PRO.iter().map(|(k, _)| *k)).find(|key| *key == name)).map(|key| (key, "default".to_owned())).collect::<Vec<_>>()
             } else {
                 vec![(k, v)]
             }
@@ -996,7 +996,9 @@ pub enum Profile {
 
 /// The game's own options of the PS5 Pro profile: the PS5 Pro version's look
 /// as a community preset of the title's options gives it (credited in
-/// NOTICE). Only the options it sets; the others stay as they are.
+/// NOTICE). Only the options it sets; the others stay as they are. Since 3.1.1 the shadows of the
+/// sun and of lamps are at high, and what spoiled the picture is left to the game (`default`, which
+/// also puts back what the profile of before wrote: [`PS5_PRO_BEFORE`]).
 pub const PS5_PRO: &[(&str, &str)] = &[
     ("bvh_quality", "ultra"),
     ("rt_directional_shadows", "low"),
@@ -1005,12 +1007,12 @@ pub const PS5_PRO: &[(&str, &str)] = &[
     ("global_illumination_quality", "high"),
     ("reflection_quality", "high"),
     ("mirror_quality", "high"),
-    ("directional_shadow_quality", "medium"),
-    ("local_shadow_quality", "low"),
-    ("shadow_soft_shadows", "low"),
-    ("directional_screen_space_shadow_quality", "2"),
+    ("directional_shadow_quality", "high"),
+    ("local_shadow_quality", "high"),
+    ("shadow_soft_shadows", "high"),
+    ("directional_screen_space_shadow_quality", "default"),
     ("desired_fps", "30"),
-    ("graphics_quality_preset", "3"),
+    ("graphics_quality_preset", "default"),
     ("lighting_quality", "high"),
     ("particle_quality", "high"),
     ("subsurface_scatter_quality", "high"),
@@ -1035,19 +1037,50 @@ pub const PS5_PRO: &[(&str, &str)] = &[
     ("shadow_grass_shadows", "high"),
     ("shadow_long_shadows", "on"),
     ("shadow_particle_shadows", "on"),
-    ("tree_tessellation_enabled", "on"),
+    ("tree_tessellation_enabled", "default"),
     ("vehicle_texture_limit", "ultra"),
     ("vehicle_hd_count", "2"),
     ("volumetrics_lighting_quality", "medium"),
-    ("volumetrics_raymarch_resolution_unclamped", "on"),
+    ("volumetrics_raymarch_resolution_unclamped", "default"),
     ("water_lighting_quality", "high"),
     ("water_simulation_quality", "high"),
     ("water_surface_wave_sim_quality", "high"),
     ("weapon_texture_limit", "medium"),
     ("map_msaa", "on"),
-    ("vrs_enabled", "on"),
+    ("vrs_enabled", "default"),
     ("timecycle_quality", "medium"),
 ];
+
+/// What the PS5 Pro profile wrote until 3.1.0, where that was something else.
+pub const PS5_PRO_BEFORE: &[(&str, &str)] = &[
+    ("directional_shadow_quality", "medium"),
+    ("local_shadow_quality", "low"),
+    ("shadow_soft_shadows", "low"),
+    ("directional_screen_space_shadow_quality", "2"),
+    ("graphics_quality_preset", "3"),
+    ("tree_tessellation_enabled", "on"),
+    ("volumetrics_raymarch_resolution_unclamped", "on"),
+    ("vrs_enabled", "on"),
+];
+
+/// What the PS5 Pro profile wrote until 3.1.0.
+pub fn ps5_pro_before() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PS5_PRO.iter().map(|(k, v)| (*k, PS5_PRO_BEFORE.iter().find(|(b, _)| b == k).map_or(*v, |(_, b)| *b)))
+}
+
+/// The options another profile puts back to `default`: those the PS5 Pro profile wrote, now or
+/// until 3.1.0, and that are still as it did. `now`: what an option is in `settings.ini`. Only where
+/// three in four of them are: else they are the player's own, a few of which are the same by chance.
+pub fn left_by_ps5_pro(now: impl Fn(&str) -> String) -> Vec<&'static str> {
+    let left = |list: &mut dyn Iterator<Item = (&'static str, &'static str)>| {
+        let all: Vec<_> = list.filter(|(_, v)| *v != "default").collect();
+        let still: Vec<_> = all.iter().filter(|(k, v)| now(k).trim().eq_ignore_ascii_case(v)).map(|(k, _)| *k).collect();
+        if still.len() * 4 >= all.len() * 3 { still } else { Vec::new() }
+    };
+    let new = left(&mut PS5_PRO.iter().copied());
+    let before = left(&mut ps5_pro_before());
+    if before.len() > new.len() { before } else { new }
+}
 
 /// The key a profile's change of every [`PS5_PRO`] option goes by, as one
 /// line of its dialog; written as the options themselves.
@@ -1590,6 +1623,26 @@ mod tests {
         assert_eq!(keys.len(), PS5_PRO.len());
     }
 
+    /// Another profile puts back what the PS5 Pro one wrote, the one of now and the one until 3.1.0;
+    /// an option the player has changed since stays, and so does a file of the player's own.
+    #[test]
+    fn what_the_ps5_pro_profile_wrote_is_put_back_by_another() {
+        let of = |list: Vec<(&str, &str)>| {
+            let list: Vec<(String, String)> = list.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+            left_by_ps5_pro(|key| list.iter().find(|(k, _)| k == key).map_or("default".to_owned(), |(_, v)| v.clone()))
+        };
+        let written = PS5_PRO.iter().filter(|(_, v)| *v != "default").count();
+        assert_eq!(of(PS5_PRO.to_vec()).len(), written);
+        assert_eq!(of(ps5_pro_before().collect()).len(), PS5_PRO.len());
+        let mut changed = PS5_PRO.to_vec();
+        changed.iter_mut().filter(|(k, _)| *k == "water_quality").for_each(|o| o.1 = "low");
+        let back = of(changed);
+        assert!(back.len() == written - 1 && !back.contains(&"water_quality"));
+        assert!(of(vec![("water_quality", "high"), ("reflection_quality", "high")]).is_empty() && of(Vec::new()).is_empty());
+        let all = expand_back_to_default(vec![(BACK_TO_DEFAULT_KEY, of(ps5_pro_before().collect()).join(","))]);
+        assert!(all.len() == PS5_PRO.len() && all.iter().all(|(_, v)| v == "default"));
+    }
+
     /// Nothing the launcher picks by itself gives FSR to an NVIDIA card: the suggestion and every
     /// profile on a GTX 1660 and a GTX 1080 take the game's own, on an RTX 3060 DLSS.
     #[test]
@@ -1981,7 +2034,8 @@ mod tests {
         // Every option of the PS5 Pro profile is in it that it writes at the top of its scale, or
         // that ultra quality writes (at ultra): not a `medium`, a `low`, an `off`, a 2.
         for (key, value) in PS5_PRO {
-            let wanted = (at_top(key, value) || crate::play::ULTRA_KEYS.contains(key)) && !NOT_A_LOOK.contains(key);
+            let before = PS5_PRO_BEFORE.iter().any(|(k, v)| k == key && at_top(k, v));
+            let wanted = (at_top(key, value) || before || crate::play::ULTRA_KEYS.contains(key)) && !NOT_A_LOOK.contains(key);
             assert_eq!(keys.contains(key), wanted, "{key} = {value}");
         }
         // The frame's pace and the game's own features are left as they are.

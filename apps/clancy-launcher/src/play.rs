@@ -820,7 +820,7 @@ pub fn effects_back_once(s: &mut Settings, layer: Option<&Layer>, ini: &Path) {
     let is = |k: &str, v: &str| crate::options::value_in(&text, k).is_some_and(|now| now.trim().eq_ignore_ascii_case(v));
     let suggested = s.get("reco_version").trim().parse::<u32>().is_ok_and(|v| v >= 7);
     // The profile's frame rate was 60 before 2.0 (it has no reader in the game).
-    let ps5_pro = crate::system::PS5_PRO.iter().all(|(k, v)| is(k, v) || *k == "desired_fps");
+    let ps5_pro = crate::system::ps5_pro_before().all(|(k, v)| is(k, v) || k == "desired_fps");
     if is("motion_blur", "off") && (suggested || ps5_pro) {
         if crate::options::set_values(&file, &[("motion_blur", "default".to_owned())]).is_err() {
             return;
@@ -2500,7 +2500,7 @@ mod tests {
         let ini = d.join("launcher.ini");
         let file = data.join("settings.ini");
         let at = |k: &str| crate::options::value_in(&crate::options::read_text(&file), k);
-        let ps5: String = crate::system::PS5_PRO.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+        let ps5: String = crate::system::ps5_pro_before().map(|(k, v)| format!("{k} = {v}\n")).collect();
         for (reco, text, back) in [
             // The suggestion seen: its off goes back.
             ("7", "motion_blur = off\nvsync = on\n".to_owned(), true),

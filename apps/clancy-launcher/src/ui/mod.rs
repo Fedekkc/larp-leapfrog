@@ -1654,7 +1654,7 @@ impl App {
             }
             Then::Profile(changes, game) => {
                 // The PS5 Pro profile's one line stands for all its options.
-                let game: Vec<(&'static str, String)> = game
+                let game: Vec<(&'static str, String)> = system::expand_back_to_default(game)
                     .into_iter()
                     .flat_map(|(k, v)| {
                         if k == system::PS5_PRO_KEY {
@@ -2430,6 +2430,14 @@ impl App {
                 let shown = |v: &str| v.replace('.', if self.comma() { "," } else { "." });
                 lines.push(format!("{name}: {}  ->  {}", shown(&now), shown(&want)));
                 options.push((key, want));
+            }
+        }
+        // (What the PS5 Pro profile has written goes back to the game's own with any other.)
+        if which != system::Profile::Ps5Pro {
+            let back = system::left_by_ps5_pro(|key| self.game_option(key, "default"));
+            if !back.is_empty() {
+                lines.push(fmt(self.t("reco_game_default"), &[&back.len().to_string()]));
+                options.push((system::BACK_TO_DEFAULT_KEY, back.join(",")));
             }
         }
         let name = self.t(match which {
@@ -6014,7 +6022,7 @@ mod tests {
     /// stay; a card of 12 GB is given none of it, and its file is not touched.
     #[test]
     fn the_options_the_ps5_pro_wrote_go_back_to_default_on_a_card_under_10_gb_only() {
-        let ps5: String = system::PS5_PRO.iter().map(|(k, v)| format!("{k} = {v}\r\n")).collect();
+        let ps5: String = system::ps5_pro_before().map(|(k, v)| format!("{k} = {v}\r\n")).collect();
         let (dir, mut app, settings) = folder_with_options("reco-ps5-pro", &ps5);
         // What stays: the lowest levels, the `medium`s, the 2 of the vehicles in high detail and of
         // the sun's screen-space shadows (their scales go to 8 and 3), and what is not a picture's
@@ -6058,8 +6066,8 @@ mod tests {
         let Reco { changes, game, .. } = reco;
         app.run(Then::Reco(changes, game), &egui::Context::default());
         let written = std::fs::read_to_string(&settings).unwrap();
-        for (key, value) in system::PS5_PRO {
-            let want = if stay.contains(key) { *value } else { "default" };
+        for (key, value) in system::ps5_pro_before() {
+            let want = if stay.contains(&key) { value } else { "default" };
             assert_eq!(options::value_in(&written, key).as_deref(), Some(want), "{key}");
         }
         // Nothing of them left to suggest.
