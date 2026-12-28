@@ -459,7 +459,7 @@
         "menu.page.picture": "Immagine",
         "menu.page.untested": "Non testate",
         "menu.page_about.picture": "Lette nel codice del gioco.",
-        "menu.page_about.untested": "Lette dal gioco; il loro effetto su questo host non è noto.",
+        "menu.page_about.untested": "Cambiarla può causare problemi grafici (ombre che sfarfallano, riflessi, acqua, chiusure). Consigliato: valore del gioco.",
         "menu.playtime": "Sessione {0}   Totale {1}",
         "menu.status.no_hooks": "Nessun hook per questa versione: le impostazioni del gioco non vengono modificate.",
         "menu.status.this_run": "Questa sessione: {0}.",

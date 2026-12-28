@@ -1010,7 +1010,7 @@ fn view(s: &mut State) -> View {
         None => (String::new(), String::new(), Vec::new(), Vec::new()),
     };
     if tabs[tab].sections.iter().any(|s| s.title == "look.section.untested") {
-        notes.push(format!("\t{}", t("menu.page_about.untested")));
+        notes.insert(0, t("menu.page_about.untested").to_owned());
     }
     notes.extend(cost_note);
     let foot_note = match &s.menu.note {

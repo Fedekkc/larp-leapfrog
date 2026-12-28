@@ -86,3 +86,8 @@ Thumbs.db
 /launcher/launcher.ini
 !crates/clancy-gpu/src/rt_omm_bake/bake.dxil
 __pycache__/
+# The native engine's own shaders, compiled (their sources lie beside them), its list of usual
+# pipelines (hashes only) and the BCPack format's constant tables.
+!/native/crates/clancy-native-pc/shaders/**/*.dxil
+!/native/crates/clancy-native-pc/usual.bin
+!/native/crates/clancy-native-formats/src/bcpack/bcpack-tables.bin

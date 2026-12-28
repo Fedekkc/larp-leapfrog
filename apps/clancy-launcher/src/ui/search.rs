@@ -58,6 +58,8 @@ enum Need {
     Bench,
     /// The benchmark's default scene: clancy.exe takes `--scene`.
     BenchScene,
+    /// The native engine: this release has it.
+    Engine,
     /// The automatic configuration after the benchmark: clancy.exe has it.
     Autoconfig,
 }
@@ -150,6 +152,7 @@ const ROWS: &[Row] = &[
     row(HOME, "grp_game", "game_folder", "browse_desc"),
     row(HOME, "grp_game", "reco", "reco_note"),
     row(HOME, "grp_game", "console", "console_note").sets("console"),
+    row_if(HOME, "grp_game", "engine", "engine_note", Need::Engine).sets("engine"),
     row(HOME, "grp_game", "game_language", "game_language_note").sets("language"),
     row(HOME, "grp_game", "prompts", "prompts_note").sets("prompts"),
     row(HOME, "grp_game", "skip_intro", "skip_intro_note").sets("skip_intro"),
@@ -578,6 +581,7 @@ impl App {
             Need::DlssInt8 => self.int8_offer() != dlssint8::Offer::Hidden,
             Need::DlssInt8On => self.int8_offer() == dlssint8::Offer::Here && self.s.on(dlssint8::KEY),
             // As the Performance page draws the benchmark.
+            Need::Engine => self.root.layer.as_ref().is_some_and(engine::shipped),
             Need::Bench => self.has_cap(caps::BENCHMARK),
             Need::BenchScene => self.has_cap_at(caps::BENCHMARK, 2),
             Need::Autoconfig => self.has_cap(caps::BENCHMARK) && self.has_cap(caps::AUTOCONFIG),

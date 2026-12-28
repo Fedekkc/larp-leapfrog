@@ -459,7 +459,7 @@
         "menu.page.picture": "Picture",
         "menu.page.untested": "Untested",
         "menu.page_about.picture": "Read in the title's code.",
-        "menu.page_about.untested": "Read by the title; their effect on this host is not known.",
+        "menu.page_about.untested": "Changing this can cause graphics problems (flickering shadows, reflections, water, crashes). Recommended: the game's default.",
         "menu.playtime": "Session {0}   Total {1}",
         "menu.status.no_hooks": "No hooks for this build: the title's settings are not changed.",
         "menu.status.this_run": "This run: {0}.",

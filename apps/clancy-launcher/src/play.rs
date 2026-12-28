@@ -1394,7 +1394,7 @@ pub fn arguments(s: &Settings) -> Vec<String> {
 /// dropped before); `default` and anything else leave the automatic budget. Lower budgets are not
 /// passed: they starve the title's scripted prestreams into its own stop (0x80000003 at
 /// +0x2279daa, #95, #17 at 1500).
-fn stream_budget(value: &str) -> Option<u32> {
+pub fn stream_budget(value: &str) -> Option<u32> {
     value.trim().parse::<u32>().ok().filter(|mb| (2000..=16000).contains(mb))
 }
 
@@ -1408,9 +1408,26 @@ pub fn start(s: &Settings, layer: &Layer, int8: &crate::dlssint8::Gate) -> anyho
     launch(s, layer, Run::Play, int8).map(|(unwritten, _)| unwritten)
 }
 
+/// The same game in the native engine ([`crate::engine`]), made ready before: the same files written,
+/// the saves copied first whatever `save_backup` says, its log in `logs\native.log`.
+#[cfg_attr(test, allow(dead_code))]
+pub fn start_native(s: &Settings, layer: &Layer, int8: &crate::dlssint8::Gate) -> anyhow::Result<(Vec<String>, std::process::Child)> {
+    launch(s, layer, Run::Native, int8)
+}
+
+/// Every pipeline of the native engine compiled before a game ([`crate::engine::compile`]), in that game's environment.
+#[cfg_attr(test, allow(dead_code))]
+pub fn compile_native(s: &Settings, layer: &Layer, int8: &crate::dlssint8::Gate, behind: bool) -> anyhow::Result<std::process::Child> {
+    let env = run_environment(s, layer, None, &crate::paths::stamp_now(), int8);
+    let (_, env) = crate::engine::command(s, layer, env, stream_budget(s.get("stream_budget")));
+    crate::engine::compile(layer, &env, behind)
+}
+
 /// What [`launch`] starts.
 enum Run<'a> {
     Play,
+    /// The game in the native engine.
+    Native,
     /// A preparation of the shaders, its window minimised or not.
     Prepare(bool),
     /// `clancy.exe benchmark` with these arguments of its own: it starts the game as PLAY does, on a
@@ -1500,7 +1517,7 @@ fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -
         let (file, menu) = menu_choices(s, Some(layer));
         let data = layer.data.join(id);
         // The saves as they are before this start (a save cut short, a script gone wrong).
-        if s.on("save_backup")
+        if (s.on("save_backup") || matches!(run, Run::Native))
             && let Err(e) = backup_saves(&data, &layer.home.join("backups"), &crate::paths::stamp_now())
         {
             eprintln!("saves not backed up: {e}");
@@ -1545,10 +1562,15 @@ fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -
         }
     }
     let preparing = if let Run::Prepare(minimized) = run { Some(minimized) } else { None };
-    let env = run_environment(s, layer, preparing, &crate::paths::stamp_now(), int8);
+    let mut env = run_environment(s, layer, preparing, &crate::paths::stamp_now(), int8);
+    let mut program = layer.exe.clone();
+    if matches!(run, Run::Native) {
+        (program, env) = crate::engine::command(s, layer, env, stream_budget(s.get("stream_budget")));
+    }
     let logs = layer.home.join("logs");
     let name = match run {
         Run::Play => "play",
+        Run::Native => "native-start",
         Run::Prepare(_) => "prepare",
         Run::Bench(_) => "benchmark",
     };
@@ -1558,8 +1580,16 @@ fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -
         use std::io::Write;
         let _ = writeln!(err, "launcher: DLSS INT8 is on but not used for this run: {why}");
     }
-    let mut cmd = std::process::Command::new(&layer.exe);
+    let mut cmd = std::process::Command::new(&program);
+    let mut home = layer.home.as_path();
     match run {
+        // (It finds its own files beside it.)
+        Run::Native => {
+            home = program.parent().unwrap_or(home);
+            // (Nobody takes the errors of the game before for this one's.)
+            let _ = std::fs::remove_file(logs.join(crate::engine::LOG));
+            cmd.stdout(std::fs::File::create(logs.join(format!("{name}-out.log")))?);
+        }
         // The benchmark's own arguments, then PLAY's after `--` (without its `run`).
         Run::Bench(bench) => {
             cmd.args(bench).arg("--").args(arguments(s).into_iter().skip(1)).stdout(std::process::Stdio::piped());
@@ -1568,7 +1598,7 @@ fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -
             cmd.args(arguments(s)).stdout(std::fs::File::create(logs.join(format!("{name}-out.log")))?);
         }
     }
-    cmd.current_dir(&layer.home).stderr(err).creation_flags(CREATE_NO_WINDOW);
+    cmd.current_dir(home).stderr(err).creation_flags(CREATE_NO_WINDOW);
     // The launcher's own CLANCY_* variables are not passed on: only what it sets.
     with_environment(&mut cmd, &env);
     let child = cmd.spawn()?;

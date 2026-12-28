@@ -1578,6 +1578,17 @@ not in Clancy's zip nor in this repository, and started by clancy from there
 (vise_core_set_game_image, vise_core_bootstrap, vise_core_get_status) as its
 own xinput1_4.dll adapter does; none of its code is in this tree.
 
+The native engine (native/: the game's own drawing functions replaced, the
+program made from the player's own copy of the game, and the tool that makes
+its shader pack): Darner (https://git.gtahub.st/TrustNo1/Darner) by TrustNo1
+and its contributors, v2026.12.27.01, commit 7eff0099, GPL-3.0-or-later, whose
+native part began as Hustler (https://git.gtahub.st/skodar/CoinTosser) by
+CoinTosser, GPL-3.0-or-later. Its own credits, unchanged, are in
+native/NOTICE.md and native/THIRD-PARTY-NOTICES.md; the names in them are of
+its tree. Left out here: TrueKeys (GPL-3.0-only), its online part and its
+question for a newer release. Changed since: the names, and what the commits
+of native/ say.
+
 Changes in this tree were made with Claude Code (https://claude.com/claude-code).
 
 This repository contains no game files, code or assets, and it is not

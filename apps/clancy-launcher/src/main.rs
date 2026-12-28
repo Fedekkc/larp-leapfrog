@@ -21,6 +21,7 @@ mod dlssint8;
 #[cfg(test)]
 mod iconres;
 mod donors;
+mod engine;
 mod json;
 mod keymap;
 mod mods;
@@ -200,9 +201,15 @@ fn dry_run(root: &paths::Root) -> i32 {
         }
     }
     let id = paths::title_id(s.get("game_dir"));
-    for (k, v) in play::environment(&s, layer, id.is_some(), &paths::stamp_now()) {
-        println!("{k}={v}");
+    let env = play::environment(&s, layer, id.is_some(), &paths::stamp_now());
+    if engine::wanted(&s, Some(layer)) {
+        let (program, env) = engine::command(&s, layer, env, play::stream_budget(s.get("stream_budget")));
+        env.iter().for_each(|(k, v)| println!("{k}={v}"));
+        println!("{}", program.display());
+        println!("log: {}", layer.home.join("logs").join(engine::LOG).display());
+        return 0;
     }
+    env.iter().for_each(|(k, v)| println!("{k}={v}"));
     println!("{} {}", layer.exe.display(), play::arguments(&s).join(" "));
     println!("log: {}", layer.home.join("logs").join("play.log").display());
     0

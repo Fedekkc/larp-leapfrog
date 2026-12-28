@@ -462,7 +462,7 @@
         "menu.page.picture": "Image",
         "menu.page.untested": "Non testé",
         "menu.page_about.picture": "Vérifié dans le code du titre.",
-        "menu.page_about.untested": "Lu par le titre ; effet exact sur cet hôte inconnu.",
+        "menu.page_about.untested": "La modifier peut causer des problèmes graphiques (ombres qui scintillent, reflets, eau, plantages). Conseillé : valeur du jeu.",
         "menu.playtime": "Session {0}   Total {1}",
         "menu.status.no_hooks": "Aucun hook pour cette version : les paramètres du titre ne sont pas modifiés.",
         "menu.status.this_run": "Cette session : {0}.",

@@ -87,6 +87,9 @@ impl App {
             self.recommend(false, false);
         }
         self.picker_card(ui, "console", "console", "console_note", true);
+        if self.root.layer.as_ref().is_some_and(engine::shipped) {
+            self.picker_card(ui, "engine", "engine", "engine_note", true);
+        }
         self.picker_card(ui, "language", "game_language", "game_language_note", true);
         self.picker_card(ui, "prompts", "prompts", "prompts_note", true);
         self.toggle_card(ui, "skip_intro", "skip_intro", "skip_intro_note", true);

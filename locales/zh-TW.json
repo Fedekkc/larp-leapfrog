@@ -461,7 +461,7 @@
         "menu.page.picture": "畫面",
         "menu.page.untested": "未測試",
         "menu.page_about.picture": "已在遊戲程式碼中核實效果。",
-        "menu.page_about.untested": "遊戲會讀取，但在本機上的實際效果未知。",
+        "menu.page_about.untested": "變更此項可能導致畫面問題（陰影閃爍、反射、水面、當機）。建議：保留遊戲預設值。",
         "menu.playtime": "本次 {0}   總計 {1}",
         "menu.status.no_hooks": "目前版本無掛鉤：不會變更遊戲設定。",
         "menu.status.this_run": "本次執行：{0}。",

@@ -462,7 +462,7 @@
         "menu.page.picture": "画面",
         "menu.page.untested": "未测试",
         "menu.page_about.picture": "已在游戏代码中核实效果。",
-        "menu.page_about.untested": "游戏会读取，但在本机上的实际效果未知。",
+        "menu.page_about.untested": "更改此项可能导致画面问题（阴影闪烁、反射、水面、崩溃）。建议：保留游戏默认值。",
         "menu.playtime": "本次 {0}   总计 {1}",
         "menu.status.no_hooks": "当前版本无挂钩：不会更改游戏设置。",
         "menu.status.this_run": "本次运行：{0}。",

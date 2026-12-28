@@ -1,0 +1,35 @@
+[package]
+name = "clancy-native"
+description = "The library the game's own PC program begins in, and the tool that makes that program (docs/PC_SYSTEM.md)."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "clancy_native"
+crate-type = ["cdylib"]
+# (The start of a program, called by Windows: nothing a test could call.)
+test = false
+doctest = false
+
+[[bin]]
+name = "clancy-native"
+path = "src/main.rs"
+
+[features]
+# For the bench kit (tools/bench-kit) only.
+bench-remote = ["clancy-native-pc/bench-remote"]
+
+[dependencies]
+blake3.workspace = true
+clancy-native-loader.workspace = true
+clancy-native-pack = { path = "../../pack/crates/clancy-native-pack" }
+clancy-native-pc.workspace = true
+mimalloc.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader"] }
+
+[lints]
+workspace = true

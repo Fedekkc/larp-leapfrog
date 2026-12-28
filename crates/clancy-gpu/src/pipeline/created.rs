@@ -1587,6 +1587,44 @@ mod retry_tests;
 mod tests {
     use super::*;
 
+    /// The listed creations whose keys draws asked for, as lists of their own (`CLANCY_TEST_LISTS`: folders with a list and its keys, `;` between them;
+    /// `CLANCY_TEST_OUT`: a folder): `drawn.bin` and `quads.bin`, for whoever cannot make the keys. The known variants and drawn keys count too.
+    #[test]
+    #[ignore = "reads an install's own lists"]
+    fn the_drawn_as_records() {
+        let (dirs, out) = (std::env::var("CLANCY_TEST_LISTS").unwrap(), std::env::var("CLANCY_TEST_OUT").unwrap());
+        let keys = |file: &str| -> HashSet<String> {
+            let texts = dirs.split(';').filter_map(|dir| std::fs::read_to_string(Path::new(dir).join(file)).ok());
+            texts.flat_map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>()).collect()
+        };
+        let mut drawn = keys(DRAWN_FILE);
+        drawn.extend(KNOWN_DRAWN.lines().map(str::to_owned));
+        drawn.extend(keys(DISPATCHED_FILE));
+        let quads = keys(QUADS_FILE);
+        let (mut done, mut all) = (HashSet::new(), [TAG.to_vec(), TAG.to_vec(), TAG.to_vec()]);
+        let mut lists: Vec<Vec<u8>> = dirs.split(';').map(|dir| list_bytes_in(Path::new(dir)).unwrap()).collect();
+        lists.push(KNOWN_VARIANTS.to_vec());
+        let count = lists.len();
+        for (at, bytes) in lists.iter().enumerate() {
+            let (mut states, mut from) = (GraphicsStates::default(), TAG.len());
+            visit_listed(bytes, |record| {
+                let len = 4 + u32::from_le_bytes(bytes[from..from + 4].try_into().unwrap()) as usize;
+                let (raw, key) = (&bytes[from..from + len], record.key_cached(&mut states));
+                from += len;
+                for (i, wanted) in [drawn.contains(&key), quads.contains(&key), at + 1 == count].into_iter().enumerate() {
+                    if wanted && done.insert((i, key.clone())) {
+                        all[i].extend_from_slice(raw);
+                    }
+                }
+            });
+        }
+        let made = |i: usize| done.iter().filter(|d| d.0 == i).count();
+        println!("drawn: {} of {} keys; quads: {} of {}; variants {}", made(0), drawn.len(), made(1), quads.len(), made(2));
+        for (file, bytes) in ["drawn.bin", "quads.bin", "variants.bin"].iter().zip(&all) {
+            std::fs::write(Path::new(&out).join(file), bytes).unwrap();
+        }
+    }
+
     /// How the known variants stand to an install's files (`CLANCY_TEST_LISTS`: folders with a
     /// list, `;` between them): run by hand when the file is made anew.
     #[test]

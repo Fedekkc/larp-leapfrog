@@ -46,6 +46,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ui_language", ""),
     ("game_dir", ""),
     ("console", "series-x"),
+    // The engine the game runs in: `normal` (clancy.exe) or `native` ([`crate::engine`]).
+    ("engine", "native"),
     ("language", "auto"),
     ("skip_intro", "off"),
     ("window_mode", "borderless"),

@@ -14,7 +14,7 @@ use crate::settings::Settings;
 use crate::system::{self, Hardware, RES_SIZES};
 use crate::texts::{Lang, fmt, text};
 use crate::update::{self, Progress, Release};
-use crate::{bench, cachesize, caps, pagefile, modstore, neural, clean, controls, keymap, nativekeys, deps, dlssint8, donors, mods, optiscaler, options, play, preload, saveimport, services, transfer};
+use crate::{bench, cachesize, caps, pagefile, modstore, neural, clean, controls, keymap, nativekeys, deps, dlssint8, donors, engine, mods, optiscaler, options, play, preload, saveimport, services, transfer};
 
 mod brand;
 mod theme;
@@ -429,6 +429,7 @@ pub struct App {
     donors: (Vec<donors::Donor>, Option<Receiver<Vec<donors::Donor>>>),
     /// The game started to prepare its shaders (Performance, Home, or PLAY), while it runs.
     preparing: Option<Preparing>,
+    native: NativeView,
     /// What PLAY knows of the shaders to prepare ([`preload`]).
     prep: PrepView,
     /// The native keyboard and mouse controls were set up once by themselves this session (or
@@ -743,11 +744,34 @@ struct Preparing {
     /// Skip pressed, and when; and whether the process was ended.
     stop: Option<std::time::Instant>,
     ended: bool,
+    /// The native engine made ready ([`engine::setup`]), not the shaders of the usual one.
+    native: bool,
+    /// Every pipeline of the native engine compiled ([`engine::compile`]).
+    compiles: bool,
+    /// That after a game, with nobody waiting: PLAY ends it and starts.
+    behind: bool,
+}
+
+/// What PLAY knows of the native engine.
+#[derive(Default)]
+struct NativeView {
+    /// Given up for this PLAY: the usual engine instead.
+    instead: bool,
+    /// Its game, watched until it has opened, and since when.
+    game: Option<(Box<dyn Run>, std::time::Instant)>,
+    /// The game was ended from the launcher.
+    ended_here: bool,
+    /// The launcher closes once it has opened (`close_on_play`).
+    close: bool,
+    /// A game of it was started: what is left to compile is compiled once it is closed.
+    after: bool,
+    /// No game of this folder seen since.
+    closed: Option<std::time::Instant>,
 }
 
 impl Preparing {
     fn new(run: Box<dyn Run>, then_play: bool, stamp: preload::Prepared, told: bool, logs: PathBuf) -> Preparing {
-        Preparing { run, began: std::time::Instant::now(), then_play, stamp, told, logs, seen: None, progress: None, rate: preload::Rate::default(), stop: None, ended: false }
+        Preparing { run, began: std::time::Instant::now(), then_play, stamp, told, logs, seen: None, progress: None, rate: preload::Rate::default(), stop: None, ended: false, native: false, compiles: false, behind: false }
     }
 
     /// The progress file read again where it changed (it is small; a file being rewritten that does
@@ -974,6 +998,7 @@ impl App {
             bench: page_bench::BenchView::default(),
             donors: (Vec::new(), None),
             preparing: None,
+            native: NativeView::default(),
             prep: PrepView::default(),
             keys_tried: false,
             cache_sizes: None,
@@ -1666,6 +1691,7 @@ impl App {
                 self.play(ctx, 10);
             }
             Then::EndGame(pids) => {
+                self.native.ended_here = true;
                 let left = paths::end_processes(&pids);
                 // Looked for again: the list of a second ago still names it.
                 self.running = (None, Vec::new());
@@ -1676,6 +1702,7 @@ impl App {
                 }
             }
             Then::EndOnly(pids) => {
+                self.native.ended_here = true;
                 if !paths::end_processes(&pids).is_empty() {
                     self.say(self.t("m_end_stuck").to_owned(), Kind::Error);
                 }
@@ -2413,7 +2440,9 @@ impl App {
             self.say(fmt(self.t("m_profile_same"), &[name]), Kind::Info);
             return;
         }
-        self.ask_picks(fmt(self.t("m_profile"), &[name, PICKS]), lines, Then::Profile(changes, options));
+        // (Above the boxes and not among them: each line is one change.)
+        let warn = if options.iter().any(|(k, _)| *k == system::PS5_PRO_KEY) { format!("{}\n\n", self.t("prof_ps5pro_warn")) } else { String::new() };
+        self.ask_picks(fmt(self.t("m_profile"), &[name, &format!("{warn}{PICKS}")]), lines, Then::Profile(changes, options));
     }
 
     /// The label a picker shows for `value` of `key`.
@@ -2426,6 +2455,7 @@ impl App {
     fn choices(&self, key: &str) -> (Vec<String>, Vec<String>) {
         let t = |k| self.t(k).to_owned();
         let pairs: Vec<(String, String)> = match key {
+            "engine" => vec![("native".into(), t("v_engine_native")), ("normal".into(), t("v_engine_normal"))],
             "console" => vec![("series-x".into(), t("v_series_x")), ("series-s".into(), t("v_series_s"))],
             "language" => [
                 ("auto", t("v_lang_auto")),
@@ -2669,6 +2699,14 @@ impl App {
         if self.keys.write.is_some() {
             return;
         }
+        // What is compiled after a game gives way: PLAY goes on once it has kept what it made.
+        if from == 0 && self.preparing.as_ref().is_some_and(|p| p.behind) {
+            if let Some(p) = &mut self.preparing {
+                p.then_play = true;
+            }
+            self.skip_prepare();
+            return;
+        }
         // The shaders being prepared, or what is left of them being asked: PLAY goes on after.
         if self.preparing.is_some() || self.prep.asking() {
             return;
@@ -2681,6 +2719,7 @@ impl App {
         }
         // A new press: the preparation is offered again, and what the cache lacks asked again.
         if from == 0 {
+            self.native.instead = false;
             self.prep.passed = false;
             self.prep.status = None;
             self.prep.driver_lost.set(None);
@@ -2782,12 +2821,14 @@ impl App {
                 return;
             }
         }
-        if from <= 4 && self.nv_heap(&layer) {
+        let native = self.native_wanted();
+        if from <= 4 && !native && self.nv_heap(&layer) {
             return;
         }
         // The first start of a version that translates many shaders again (`clancy.exe
         // shader-key`, the translator's version the shader cache keys on): said once.
         if from <= 5
+            && !native
             && let Some(key) = play::shader_key(&layer)
         {
             self.prep.key = Some(key.version.clone());
@@ -2820,14 +2861,15 @@ impl App {
         // 8: DLSS INT8 on and offered: its files are read on a thread of their own the first time
         // (some 220 MB, never on the window's), and PLAY goes on from 9 once that is done ([`App::poll`]).
         let int8_dir = dlssint8::folder(&layer);
-        if from <= 8 && self.s.on(dlssint8::KEY) && self.int8_offer() == dlssint8::Offer::Here && dlssint8::installed_cached(&int8_dir).is_none() {
+        if from <= 8 && !native && self.s.on(dlssint8::KEY) && self.int8_offer() == dlssint8::Offer::Here && dlssint8::installed_cached(&int8_dir).is_none() {
             dlssint8::warm(int8_dir);
             self.int8_wait = true;
             return;
         }
         self.int8_wait = false;
-        // 9: after an update, a clean install or another driver, the shaders made before the game.
-        if from <= 9 && self.prepare_first(&layer) {
+        // 9: the native engine made ready where it is asked for; else, after an update, a clean install
+        // or another driver, the shaders made before the game.
+        if from <= 9 && if native { self.native_first(&layer) } else { self.prepare_first(&layer) } {
             return;
         }
         // 10: this folder's game looked for again where minutes may have gone by (a preparation, the
@@ -2853,7 +2895,7 @@ impl App {
         };
         self.save_choices();
         let gate = self.int8_gate(&layer);
-        let started = self.start_game(&layer, &gate);
+        let started = if self.native_wanted() { self.start_native(&layer, &gate) } else { self.start_game(&layer, &gate) };
         play::weather_settled(&self.s, &layer, &self.root.ini());
         let stays = started.is_ok() && without.is_some();
         if let Some(text) = without.filter(|_| stays) {
@@ -2865,7 +2907,10 @@ impl App {
                 self.say(fmt(self.t("m_game_not_written"), &[&unwritten.join(", ")]), Kind::Warning);
             }
             Ok(_) => {
-                if self.s.on("close_on_play") && !stays {
+                if self.s.on("close_on_play") && !stays && self.native.game.is_some() {
+                    // (Once it has opened: until then the launcher may have to open the other.)
+                    self.native.close = true;
+                } else if self.s.on("close_on_play") && !stays {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -2873,6 +2918,191 @@ impl App {
                 self.say(fmt(self.t("m_failed"), &[&e.to_string()]), Kind::Error);
             }
         }
+    }
+
+    /// Whether this PLAY runs the game in the native engine: chosen, here, and not given up for it.
+    fn native_wanted(&self) -> bool {
+        !self.native.instead && engine::wanted(&self.s, self.root.layer.as_ref())
+    }
+
+    /// PLAY's step 9 in the native engine: made ready first where it is not (the first time, after an
+    /// update, another card or game). True: PLAY waits, and goes on once that has ended ([`Self::poll_prepare`]).
+    fn native_first(&mut self, layer: &paths::Layer) -> bool {
+        let card = self.hw.as_ref().map(|h| h.gpu.clone()).unwrap_or_default();
+        if engine::ready(&self.s, layer, &self.root.version, &card) {
+            return self.compile_first(layer, false);
+        }
+        self.save_choices();
+        let logs = preload::logs_of(layer);
+        preload::clear(&logs);
+        match self.spawn_setup(layer, &card) {
+            Ok(run) => {
+                let mut p = Preparing::new(run, true, preload::Prepared::default(), true, logs);
+                p.native = true;
+                self.preparing = Some(p);
+            }
+            Err(e) => self.not_native(fmt(self.t("eng_no_other"), &[&e.to_string()])),
+        }
+        true
+    }
+
+    #[cfg(not(test))]
+    fn spawn_setup(&mut self, layer: &paths::Layer, card: &str) -> anyhow::Result<Box<dyn Run>> {
+        Ok(Box::new(engine::setup(&self.s, layer, &self.root.version, card)?))
+    }
+
+    #[cfg(test)]
+    fn spawn_setup(&mut self, _layer: &paths::Layer, _card: &str) -> anyhow::Result<Box<dyn Run>> {
+        let run = tests::FakeRun::default();
+        self.prep.runs.push(run.clone());
+        Ok(Box::new(run))
+    }
+
+    fn card_and_driver(&self) -> (String, String) {
+        let hw = self.hw.as_ref();
+        (hw.map(|h| h.gpu.clone()).unwrap_or_default(), hw.and_then(|h| h.driver.as_ref()).map(|d| d.version.clone()).unwrap_or_default())
+    }
+
+    /// Every pipeline of the native engine compiled before its game (the first time, after an update or another driver), or `behind` one:
+    /// the engine creates over 90,000 of them and never says which it will draw with, and each one missing holds the picture for as long as
+    /// the driver takes. True where that has begun. A Skip starts the game, whose own menu waits for the likeliest.
+    fn compile_first(&mut self, layer: &paths::Layer, behind: bool) -> bool {
+        let (card, driver) = self.card_and_driver();
+        if !self.s.on("prepare_auto") || engine::compiled(&self.s, layer, &self.root.version, &card, &driver) {
+            return false;
+        }
+        self.save_choices();
+        let logs = preload::logs_of(layer);
+        preload::clear(&logs);
+        // (One that cannot start is no reason not to play.)
+        let Ok(run) = self.spawn_compile(layer, behind) else { return false };
+        let mut p = Preparing::new(run, !behind, preload::Prepared::default(), true, logs);
+        (p.compiles, p.behind) = (true, behind);
+        self.preparing = Some(p);
+        true
+    }
+
+    #[cfg(not(test))]
+    fn spawn_compile(&mut self, layer: &paths::Layer, behind: bool) -> anyhow::Result<Box<dyn Run>> {
+        let gate = self.int8_gate(layer);
+        Ok(Box::new(play::compile_native(&self.s, layer, &gate, behind)?))
+    }
+
+    #[cfg(test)]
+    fn spawn_compile(&mut self, _layer: &paths::Layer, _behind: bool) -> anyhow::Result<Box<dyn Run>> {
+        let run = tests::FakeRun::default();
+        self.prep.runs.push(run.clone());
+        Ok(Box::new(run))
+    }
+
+    /// That has ended: written down where nothing is missing; PLAY goes on whatever came of it (its game's menu makes the likeliest).
+    fn compile_ended(&mut self, ctx: &egui::Context, code: Option<i32>, p: (bool, bool)) {
+        let (then_play, behind) = p;
+        if code == Some(0)
+            && let Some(layer) = &self.root.layer
+        {
+            let (card, driver) = self.card_and_driver();
+            engine::keep_compiled(&self.s, layer, &self.root.version, &card, &driver);
+        }
+        if then_play {
+            self.play(ctx, if behind { 0 } else { 10 });
+        }
+    }
+
+    /// After a game in the native engine: what is left is compiled once it has been closed for a while (it may start itself again).
+    fn poll_after(&mut self) {
+        const CLOSED: std::time::Duration = std::time::Duration::from_secs(10);
+        if !self.native.after || self.native.game.is_some() || self.preparing.is_some() || !self.running.1.is_empty() {
+            self.native.closed = None;
+            return;
+        }
+        if self.native.closed.get_or_insert_with(std::time::Instant::now).elapsed() < CLOSED || self.task.is_some() || self.prep.asking() || self.benchmarking() || !self.dialogs.is_empty() {
+            return;
+        }
+        (self.native.after, self.native.closed) = (false, None);
+        if self.native_wanted()
+            && let Some(layer) = self.root.layer.clone()
+            && paths::game_processes_of(&layer.exe).is_empty()
+        {
+            self.compile_first(&layer, true);
+        }
+    }
+
+    /// The native engine given up for this PLAY, which goes on with the usual one once `why` is read.
+    fn not_native(&mut self, why: String) {
+        self.native.instead = true;
+        self.native.close = false;
+        self.say_then(fmt(self.t("m_engine_instead"), &[&why]), Kind::Warning, Then::Play(9));
+    }
+
+    /// The native engine's preparation has ended (`stop`: Skip was pressed).
+    fn setup_ended(&mut self, ctx: &egui::Context, code: Option<i32>, stop: bool) {
+        match code {
+            Some(0) => {
+                if !self.root.layer.clone().is_some_and(|layer| self.compile_first(&layer, false)) {
+                    self.play(ctx, 10);
+                }
+            }
+            // Skipped: this game in the usual engine; the next PLAY goes on where it was.
+            Some(preload::EXIT_STOPPED) => {
+                self.native.instead = true;
+                self.play(ctx, 9);
+            }
+            _ if stop => {
+                self.native.instead = true;
+                self.play(ctx, 9);
+            }
+            _ => {
+                let Some((kind, why)) = self.root.layer.as_ref().map(engine::refusal) else { return };
+                self.not_native(fmt(self.t(kind), &[&why]));
+            }
+        }
+    }
+
+    /// A game in the native engine that has just started: one that ends with an error before it has
+    /// opened is said, and the usual engine opened in its place.
+    fn poll_native(&mut self, ctx: &egui::Context) {
+        let Some((run, began)) = &mut self.native.game else { return };
+        match run.ended() {
+            None if began.elapsed() < engine::OPENING => return,
+            None | Some(Some(0)) => {
+                self.native.game = None;
+                if std::mem::take(&mut self.native.close) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            Some(code) => {
+                self.native.game = None;
+                self.running = (None, Vec::new());
+                // (Ended from here, that is no failure.)
+                if !std::mem::take(&mut self.native.ended_here)
+                    && let Some(layer) = &self.root.layer
+                {
+                    let why = engine::why_ended(layer, code);
+                    self.not_native(fmt(self.t("eng_ended"), &[&why]));
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    #[cfg(not(test))]
+    fn start_native(&mut self, layer: &paths::Layer, gate: &dlssint8::Gate) -> anyhow::Result<Vec<String>> {
+        let (unwritten, child) = play::start_native(&self.s, layer, gate)?;
+        self.native.game = Some((Box::new(child), std::time::Instant::now()));
+        self.native.after = true;
+        self.native.ended_here = false;
+        Ok(unwritten)
+    }
+
+    #[cfg(test)]
+    fn start_native(&mut self, _layer: &paths::Layer, _gate: &dlssint8::Gate) -> anyhow::Result<Vec<String>> {
+        let run = tests::FakeRun::default();
+        self.prep.runs.push(run.clone());
+        self.native.game = Some((Box::new(run), std::time::Instant::now()));
+        self.native.after = true;
+        self.native.ended_here = false;
+        Ok(Vec::new())
     }
 
     /// The game started, with the choices of the pages (in the tests a count, not clancy.exe).
@@ -3021,7 +3251,7 @@ impl App {
     fn prepare_waits(&self) -> bool {
         // What the last PLAY was told counts: a cache that cannot be told about is not promised.
         let said = self.prep.status.flatten();
-        self.preparing.is_none() && self.root.layer.as_ref().is_some_and(|l| self.prepare_due_here(l, said) == preload::Due::Yes)
+        self.preparing.is_none() && !self.native_wanted() && self.root.layer.as_ref().is_some_and(|l| self.prepare_due_here(l, said) == preload::Due::Yes)
     }
 
     /// PLAY's step 9: the shaders prepared first where they are due. With a `clancy.exe` that says
@@ -3124,6 +3354,20 @@ impl App {
         if p.told {
             p.read_progress();
         }
+        if p.compiles {
+            let how = (p.then_play, p.behind);
+            drop(p);
+            self.compile_ended(ctx, code, how);
+            ctx.request_repaint();
+            return;
+        }
+        if p.native {
+            let stop = p.stop.is_some();
+            drop(p);
+            self.setup_ended(ctx, code, stop);
+            ctx.request_repaint();
+            return;
+        }
         self.prep.driver_lost.set(None);
         let took = clock(p.began.elapsed());
         let (then_play, stop, stamp) = (p.then_play, p.stop.is_some(), p.stamp.text());
@@ -3181,7 +3425,7 @@ impl App {
             // Past its listing: the count (while it lists, its total grows).
             Some(pr) if pr.counted() => {
                 let sep = self.lang.thousands();
-                let mut words = fmt(self.t("prep_progress"), &[&paths::thousands(pr.made, sep), &paths::thousands(pr.total, sep)]);
+                let mut words = fmt(self.t(if p.native { "eng_progress" } else { "prep_progress" }), &[&paths::thousands(pr.made, sep), &paths::thousands(pr.total, sep)]);
                 if pr.counting()
                     && let Some(left) = p.rate.left(pr.total)
                 {
@@ -3189,6 +3433,7 @@ impl App {
                 }
                 (words, Some((pr.made as f32 / pr.total as f32).clamp(0.0, 1.0)))
             }
+            _ if p.native => (fmt(self.t("eng_preparing"), &[&clock(p.began.elapsed())]), None),
             _ => (fmt(self.t("m_preparing"), &[&clock(p.began.elapsed())]), None),
         }
     }
@@ -3483,6 +3728,8 @@ impl App {
         }
         // The shaders' preparation: its progress, and its end (said, or PLAY goes on).
         self.poll_prepare(ctx);
+        self.poll_native(ctx);
+        self.poll_after();
         // The translator's shader key, asked at the start.
         if let Some(rx) = &self.prep.key_rx {
             match rx.try_recv() {
@@ -4175,7 +4422,7 @@ impl App {
                 }
             }
         });
-        play && !searching && !egui::Popup::is_any_open(ctx) && self.task.is_none() && self.preparing.is_none() && !self.prep.asking() && self.dialogs.is_empty() && !self.picking()
+        play && !searching && !egui::Popup::is_any_open(ctx) && self.task.is_none() && self.preparing.as_ref().is_none_or(|p| p.behind) && !self.prep.asking() && self.dialogs.is_empty() && !self.picking()
     }
 
     /// A page's sub-tabs in a strip, over what each holds: the one open, as this frame's click
@@ -5682,6 +5929,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The PS5 Pro profile's dialog says what its game options can cause, beside the boxes: a box stands for one change each.
+    #[test]
+    fn the_ps5_pro_profile_warns_beside_its_boxes() {
+        let (dir, mut app, _) = folder_with_options("ps5-pro-warns", "");
+        app.hw = Some(card("NVIDIA GeForce RTX 4070", 12.0, 2560, 1440));
+        app.profile(system::Profile::Ps5Pro);
+        let warn = app.t("prof_ps5pro_warn").to_owned();
+        let d = app.dialogs.back().unwrap();
+        assert!(d.text.contains(&warn), "{}", d.text);
+        assert!(!d.picks.iter().any(|(line, _)| line.contains(&warn)));
+        let Then::Profile(changes, options) = &d.yes else { panic!() };
+        assert_eq!(d.picks.len(), changes.len() + options.len(), "a line for each box");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 2.0: the PS5 Pro profile's options written in the file go back to `default` on a card under
     /// 10 GB when they are at the top of their scale; a `medium`, a 2 of 0 to 8, the lowest levels,
     /// motion blur (the suggestion sets it itself) and the options that are not a picture's level
@@ -6028,6 +6291,130 @@ mod tests {
         assert_eq!(app.s.get("prepared_for"), "2.0.1|manifest k.2|32.0.15.6094 NVIDIA GeForce RTX 4070", "a failure is not kept");
         app.run(d.yes, &ctx);
         assert_eq!(app.prep.games, 4);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The native engine: offered only where its files are; made ready first, then its game; skipped, or
+    /// where it cannot run or does not open, the usual engine (said why, but for a skip); once ready it
+    /// starts at once, and a game that closed well or was ended from here says nothing.
+    #[test]
+    fn the_native_engine_is_made_ready_and_gives_way_to_the_usual_one() {
+        let (dir, mut app) = folder("native-engine");
+        let ctx = egui::Context::default();
+        let layer = app.root.layer.clone().unwrap();
+        assert_eq!(app.s.get("engine"), "native", "the default");
+        app.s.set("prepare_auto", "off");
+        app.caps_rx = None;
+        assert!(!app.native_wanted(), "a release without it");
+        let native = dir.join("bin").join("native");
+        std::fs::create_dir_all(&native).unwrap();
+        for name in ["clancy-native.exe", "clancy_native.dll", "render.pipelines"] {
+            std::fs::write(native.join(name), b"x").unwrap();
+        }
+        assert!(app.native_wanted());
+        let press = |app: &mut App| {
+            app.native.instead = false;
+            app.play(&ctx, 8);
+        };
+        // Skipped: the usual one, nothing said.
+        press(&mut app);
+        assert!(app.preparing.as_ref().is_some_and(|p| p.native && p.told) && app.prep.games == 0);
+        app.skip_prepare();
+        app.prep.runs[0].leave(preload::EXIT_STOPPED);
+        app.poll_prepare(&ctx);
+        assert!(app.preparing.is_none() && app.dialogs.is_empty() && app.prep.games == 1 && app.native.game.is_none());
+        // A card it does not run on: said, then the usual one.
+        press(&mut app);
+        std::fs::create_dir_all(layer.home.join("logs")).unwrap();
+        std::fs::write(layer.home.join("logs").join(engine::SETUP_LOG), "refused\tcard\tCard 1 lacks mesh shaders\n").unwrap();
+        app.prep.runs[1].leave(3);
+        app.poll_prepare(&ctx);
+        let d = app.dialogs.pop_front().expect("said why");
+        assert!(d.text.contains("Card 1 lacks mesh shaders") && matches!(d.yes, Then::Play(9)) && app.prep.games == 1);
+        app.run(d.yes, &ctx);
+        assert!(app.prep.games == 2 && app.native.game.is_none() && app.dialogs.is_empty());
+        assert_eq!(app.s.get("engine"), "native", "the choice stays");
+        // Ready: its own game, watched while it opens.
+        press(&mut app);
+        app.prep.runs[2].leave(0);
+        app.poll_prepare(&ctx);
+        assert!(app.prep.games == 2 && app.native.game.is_some() && app.dialogs.is_empty());
+        app.poll_native(&ctx);
+        assert!(app.native.game.is_some());
+        // It ends at once with an error: the usual one, with its log's word.
+        std::fs::write(layer.home.join("logs").join(engine::LOG), "1 ERROR a::b: the game cannot start: no room\n").unwrap();
+        app.prep.runs[3].leave(1);
+        app.poll_native(&ctx);
+        let d = app.dialogs.pop_front().expect("said why");
+        assert!(d.text.contains("the game cannot start: no room") && app.native.game.is_none());
+        app.run(d.yes, &ctx);
+        assert!(app.prep.games == 3 && app.native.game.is_none());
+        // Closed by the player, or ended from here: nothing said.
+        for (code, here) in [(0, false), (1, true)] {
+            app.native.instead = false;
+            app.start_native(&layer, &dlssint8::Gate::default()).unwrap();
+            app.native.ended_here = here;
+            app.prep.runs.last().unwrap().leave(code);
+            app.poll_native(&ctx);
+            assert!(app.dialogs.is_empty() && app.native.game.is_none() && app.prep.games == 3);
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every pipeline of the native engine is compiled before its first game, once; a Skip plays without, and the rest is made after the
+    /// game, where PLAY ends that and starts over.
+    #[test]
+    fn every_pipeline_is_compiled_before_the_native_game_or_behind_it() {
+        let (dir, mut app) = folder("native-compile");
+        let ctx = egui::Context::default();
+        let layer = app.root.layer.clone().unwrap();
+        app.caps_rx = None;
+        let mut pc = card("AMD Radeon RX 9070 XT", 16.0, 2560, 1440);
+        pc.driver = Some(system::Driver { version: "32.0.1".into(), date: (2026, 12, 1), page: "" });
+        app.hw = Some(pc);
+        let native = dir.join("bin").join("native");
+        std::fs::create_dir_all(&native).unwrap();
+        for name in ["clancy-native.exe", "clancy_native.dll", "render.pipelines"] {
+            std::fs::write(native.join(name), b"x").unwrap();
+        }
+        let kept = paths::cache_dir(&layer.home, app.s.get("cache_dir")).join("pipelines").join("pc");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("pipelines.list"), b"x").unwrap();
+        // Made ready, and at once on with the compiling.
+        app.play(&ctx, 8);
+        app.prep.runs[0].leave(0);
+        app.poll_prepare(&ctx);
+        assert!(app.preparing.as_ref().is_some_and(|p| p.compiles && p.then_play && !p.behind) && app.native.game.is_none());
+        // Skipped: its game all the same, in the native engine.
+        app.skip_prepare();
+        app.prep.runs[1].leave(preload::EXIT_STOPPED);
+        app.poll_prepare(&ctx);
+        assert!(app.native.game.is_some() && app.native.after && app.dialogs.is_empty() && app.prep.games == 0);
+        // The game open, then closed: the rest.
+        app.poll_after();
+        assert!(app.preparing.is_none());
+        app.prep.runs[2].leave(0);
+        app.poll_native(&ctx);
+        app.poll_after();
+        assert!(app.preparing.is_none(), "it may start itself again");
+        app.native.closed = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(11));
+        app.poll_after();
+        assert!(app.preparing.as_ref().is_some_and(|p| p.behind && !p.then_play) && !app.native.after);
+        // PLAY has it stop.
+        app.play(&ctx, 0);
+        assert!(app.preparing.as_ref().is_some_and(|p| p.stop.is_some() && p.then_play));
+        // Through before it heard that: written down for this driver alone.
+        app.preparing.as_mut().unwrap().then_play = false;
+        app.prep.runs[3].leave(0);
+        app.poll_prepare(&ctx);
+        assert!(app.preparing.is_none() && !app.compile_first(&layer, false));
+        app.hw.as_mut().unwrap().driver.as_mut().unwrap().version = "32.0.2".into();
+        assert!(app.compile_first(&layer, false), "another driver");
+        app.preparing = None;
+        app.s.set("prepare_auto", "off");
+        assert!(!app.compile_first(&layer, false), "not wanted");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

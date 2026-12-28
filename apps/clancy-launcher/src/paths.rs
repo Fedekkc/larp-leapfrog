@@ -286,7 +286,10 @@ pub fn game_processes_of(exe: &Path) -> Vec<u32> {
     // taken out under it when it ends, so none can end (and leave the list) between the snapshot
     // and the filter, and none in the snapshot is missing from the list.
     let helpers = helpers();
-    let found = processes_of(exe, &clancy_processes());
+    let all = clancy_processes();
+    let mut found = processes_of(exe, &all);
+    // The same folder's game in the native engine.
+    found.extend(processes_of(&crate::engine::program_of(exe), &all));
     not_helpers(found, &helpers)
 }
 
@@ -471,7 +474,7 @@ fn program_key(path: &Path) -> String {
     s.strip_prefix(r"\\?\").unwrap_or(&s).replace('/', "\\").to_lowercase()
 }
 
-/// The running processes named `clancy.exe`, each with its program's path (those Windows lets
+/// The running processes named `clancy.exe` or [`crate::engine::PROGRAM`], each with its program's path (those Windows lets
 /// be asked).
 fn clancy_processes() -> Vec<(u32, PathBuf)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -491,7 +494,8 @@ fn clancy_processes() -> Vec<(u32, PathBuf)> {
         let mut more = Process32FirstW(snap, &mut entry) != 0;
         while more {
             let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case("clancy.exe") {
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if name.eq_ignore_ascii_case("clancy.exe") || name.eq_ignore_ascii_case(crate::engine::PROGRAM) {
                 let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
                 if !h.is_null() {
                     let mut buf = [0u16; 1024];

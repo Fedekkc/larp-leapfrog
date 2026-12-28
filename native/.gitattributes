@@ -1,0 +1,4 @@
+# The programs and the data kept by their content hash these files: the same bytes on every checkout.
+* text=auto eol=lf
+*.dxil binary
+*.bin binary

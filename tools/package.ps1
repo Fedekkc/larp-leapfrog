@@ -27,6 +27,8 @@
   (apps\clancy-launcher\src\paths.rs, PIX_CODE), which names the receiver on purpose:
   exactly that text is allowed in the launcher, nothing else.
 
+  -Native <folder>: pack the native engine too (tools\pgo.ps1 -Stage Native; off without it).
+
   -Approved <folder>: a folder of launchers already shipped and found clean by antivirus
   programs, each named <key>.exe. The key is of the launcher's sources (apps\clancy-launcher,
   crates\clancy-net at HEAD) and of the versions of the libraries it is built with (Cargo.lock
@@ -36,7 +38,7 @@
   it is found clean. A build of the same sources is not the same file (the crates' version is
   in its symbols), hence the folder.
 #>
-param([Parameter(Mandatory = $true)][string]$Out, [string]$Approved, [switch]$NoPgo)
+param([Parameter(Mandatory = $true)][string]$Out, [string]$Approved, [switch]$NoPgo, [string]$Native)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -110,6 +112,20 @@ Test-NoUserName $launcher -Allowed $pix
 $bin = Join-Path $Out 'bin'
 New-Item -ItemType Directory -Force $bin, (Join-Path $bin 'D3D12'), (Join-Path $bin 'fsr') | Out-Null
 Copy-Item -LiteralPath $exe, $crashDump -Destination $bin -Force
+# The native engine's own files (-Native: the folder of its release build, with render.pipelines, the
+# created-pipelines.bin of our own long runs: hashes and states only). The rest is made on
+# the player's PC, from the player's own game.
+if ($Native) {
+    $folder = Join-Path $bin 'native'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    foreach ($name in 'clancy_native.dll', 'clancy-native.exe', 'render.pipelines') {
+        $file = Join-Path $Native $name
+        if (-not (Test-Path -LiteralPath $file)) { throw "no ${file}: tools\pgo.ps1 -Stage Native (render.pipelines: copied there by hand)" }
+        Test-NoUserName $file
+        Copy-Item -LiteralPath $file -Destination $folder -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $repo 'native\NOTICE.md'), (Join-Path $repo 'native\THIRD-PARTY-NOTICES.md') -Destination $folder -Force
+}
 $target = Join-Path $bin 'shader-replace'
 if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
 Copy-Item -LiteralPath $replace -Destination $target -Recurse

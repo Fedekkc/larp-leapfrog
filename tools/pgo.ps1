@@ -14,6 +14,8 @@
                 remapped all the same (tools\package.ps1 -NoPgo packs it).
     Launcher    cargo build --release -p clancy-launcher, paths remapped the same way
                 (it does not touch target\release\clancy.exe).
+    Native      the native engine's clancy_native.dll and clancy-native.exe (workspace native\),
+                paths remapped the same way, in target\native\release.
 
   Several stages run in the order above: -Stage Instrument,Collect,Merge,Build.
   Every cargo stage uses the same flags apart from the profile ones, paths remapped
@@ -42,7 +44,7 @@
     powershell -ExecutionPolicy Bypass -File tools\pgo.ps1 -Stage Plain,Launcher
 #>
 param(
-    # Instrument, Collect, Merge, Build (or Plain), Launcher: one or several, in that order.
+    # Instrument, Collect, Merge, Build (or Plain), Launcher, Native: one or several, in that order.
     [Parameter(Mandatory = $true)][string[]]$Stage,
     # The merged profile: written by Merge, read by Build.
     [string]$ProfileData,
@@ -65,7 +67,7 @@ param(
 $ErrorActionPreference = 'Stop'
 # (from -File, "a,b" comes as one string)
 $Stage = @($Stage | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-$known = 'Instrument', 'Collect', 'Merge', 'Build', 'Plain', 'Launcher'
+$known = 'Instrument', 'Collect', 'Merge', 'Build', 'Plain', 'Launcher', 'Native'
 foreach ($s in $Stage) { if ($s -notin $known) { throw "-Stage takes $($known -join ', '), not '$s'" } }
 $Stage = @($known | Where-Object { $_ -in $Stage })
 if ('Build' -in $Stage -and 'Plain' -in $Stage) { throw '-Stage takes Build or Plain, not both' }
@@ -279,6 +281,11 @@ function Invoke-Launcher {
     'launcher: {0}' -f (Join-Path $repo 'target\release\clancy-launcher.exe')
 }
 
+function Invoke-Native {
+    Invoke-Cargo @('build', '--release', '-p', 'clancy-native', '--manifest-path', 'native\Cargo.toml', '--target-dir', 'target\native') @()
+    foreach ($name in 'clancy_native.dll', 'clancy-native.exe') { Test-NoUserName (Join-Path $repo "target\native\release\$name") }
+}
+
 foreach ($s in $Stage) {
     "== $s"
     switch ($s) {
@@ -288,5 +295,6 @@ foreach ($s in $Stage) {
         'Build' { Invoke-Build }
         'Plain' { Invoke-Plain }
         'Launcher' { Invoke-Launcher }
+        'Native' { Invoke-Native }
     }
 }

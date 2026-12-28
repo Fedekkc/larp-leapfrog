@@ -36,7 +36,7 @@ const GAME: &str = "game";
 /// must never do that; `metrics` (it writes a file of its own to `logs`); `game_dir`, `data_dir` and
 /// `cache_dir` (folders),
 /// `extra` (free words, which can hold a path), `store_*` (what the player owns), `ui_language` and
-/// `language` (the launcher's and the game's language), `monitor` (a device of this PC),
+/// `language` (the launcher's and the game's language), `engine` (this card may not run the other), `monitor` (a device of this PC),
 /// `stream_budget` (the memory of this card), `shader_threads` (this PC's processor), `prev_version`, `notes_seen` and every other
 /// version, count or "seen" the launcher keeps for itself, and the launcher's own behaviour
 /// (updates, backups, closing on play).
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(once.len(), LAUNCHER_KEYS.len());
         // Never: folders, languages, the monitor, the budget, what the launcher keeps for itself.
         for never in [
-            "game_dir", "data_dir", "cache_dir", "ui_language", "language", "monitor", "stream_budget", "extra", "store_owned", "store_ultimate", "store_vice_city", "prev_version", "notes_seen",
+            "game_dir", "data_dir", "cache_dir", "ui_language", "language", "monitor", "stream_budget", "engine", "extra", "store_owned", "store_ultimate", "store_vice_city", "prev_version", "notes_seen",
             "crash_seen", "reco_version", "reco_auto", "shaders_seen", "rebar_seen", "driver_dismissed", "native_keys_version", "prompts_version", "priority_version", "stay_version", "weather_version", "distances_version", "effects_version", "store_version", "rate_version", "last_tab", "bench_scene",
             // What installs or downloads, and what turns on code loading: never in a file; nor what writes a file of its own.
             "native_keys", "sdl_pads", "dlss_version", "mods", "metrics",

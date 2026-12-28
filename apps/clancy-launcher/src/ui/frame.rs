@@ -338,8 +338,8 @@ impl App {
         // While this folder's game runs, PLAY ends it instead (after a question); while a
         // download or an install works, it waits (its progress at the left).
         // The shaders being prepared run the game's process: PLAY waits, it is no End game.
-        let preparing = self.preparing.is_some();
-        let ending = !self.running.1.is_empty() && !preparing;
+        let preparing = self.preparing.as_ref().is_some_and(|p| !p.behind);
+        let ending = !self.running.1.is_empty() && self.preparing.is_none();
         let play_label = if ending {
             self.t("end_game")
         } else if self.task.is_some() || preparing {
@@ -441,7 +441,7 @@ impl App {
             ui.scope_builder(egui::UiBuilder::new().max_rect(skip_rect), |ui| {
                 // Pressed once: it waits for the game to leave, off meanwhile.
                 ui.add_enabled_ui(p.stop.is_none(), |ui| {
-                    skip = button(ui, label, false, skip_w, CTL_H_SM).on_hover_text(self.t("prep_skip_tip")).clicked();
+                    skip = button(ui, label, false, skip_w, CTL_H_SM).on_hover_text(self.t(if p.native { "eng_skip_tip" } else { "prep_skip_tip" })).clicked();
                 });
             });
         } else {
