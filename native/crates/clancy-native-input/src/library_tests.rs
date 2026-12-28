@@ -312,7 +312,6 @@ fn only_who_has_both_places_brings_controls() {
     assert_eq!([[false; 2], [true, false], [false, true], [true; 2]].map(&mut found), [false, false, false, true]);
 }
 
-/// (After tikD1337's pull request 1239.)
 #[test]
 fn controls_of_somebody_else_win_over_all_of_ours() {
     if crate::alone(

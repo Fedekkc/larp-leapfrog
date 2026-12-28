@@ -692,3 +692,9 @@ switches are those of today).
 
 `starter/native.rs`:
 - (`native/`, from Hustler by CoinTosser, GPL-3.0-or-later)
+
+`crates/clancy-native-pc/src/render/space.rs`, `crates/clancy-native-input/src/library_tests.rs`:
+- (tikD1337's pull requests 1237 and 1239 to the native engine's origin; GPL-3.0-or-later)
+
+`pack/crates/clancy-native-shader/src/emit/lower.rs`:
+- (pull requests 384, 637 and 4426 of the translator's origin; GPL-3.0-or-later)

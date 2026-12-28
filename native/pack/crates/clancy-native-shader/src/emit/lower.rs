@@ -5635,7 +5635,7 @@ impl<'a> Lower<'a> {
     }
 
     /// An operand read as f16 data: GFX10 puts an inline f16 constant in
-    /// the low half of the operand (upstream PR #637, checked there against
+    /// the low half of the operand (checked there against
     /// the instruction encodings; the half-and-half reading taken from PR
     /// #458 gave the high half the constant too).
     fn f16_operand(&mut self, inst: &Inst, op: &Operand) -> Result<V, Why> {
@@ -13500,7 +13500,7 @@ impl<'a> Lower<'a> {
             // Toward zero, saturating at the 16-bit range (infinities
             // included); NaN gives 0. Clamped in f32 first, where every
             // f16 is exact, so the conversion never leaves i32's range
-            // (upstream PR #384's arithmetic; the source's abs and neg
+            // (the source's abs and neg
             // modifiers are applied by `half_fsrc`, as before).
             let a = self.half_fsrc(inst, 0)?;
             let (lo, hi) = if name == "v_cvt_u16_f16" {
@@ -15312,7 +15312,7 @@ impl<'a> Lower<'a> {
                     }
                 }
             }
-            // PR #4426 (RTX 50 square-shadow fix): A console point sampler with its truncation
+            // (Square shadows on RTX 50.) A console point sampler with its truncation
             // bit clear (word 0, bit 27) rounds scaled coords on a 1/256 texel grid; NVIDIA
             // truncates, reading texel n - 1 on non-POT shadow atlases. For programs listed in
             // `by_hash::ROUNDED_POINT_SAMPLES`, nudge normalized spatial coords by +1/512 of

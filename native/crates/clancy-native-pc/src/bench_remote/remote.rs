@@ -28,7 +28,7 @@ pub const MAGIC: u32 = 0x314D_5256;
 /// 3 since the tag record; 2 had none, 1 no patch table either.
 pub const VERSION: u32 = 3;
 /// 4: version 3 plus the in-game route's two words (route_state, route_go),
-/// said only with `CLANCY_BENCH_ROUTE` set (pull request #665 of Clancy).
+/// said only with `CLANCY_BENCH_ROUTE` set.
 pub const VERSION_WITH_ROUTE: u32 = 4;
 /// Pad slots in the block.
 pub const PADS: usize = 4;

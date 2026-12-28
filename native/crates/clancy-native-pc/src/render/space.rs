@@ -183,8 +183,8 @@ struct Second {
     of: HashMap<(u64, u32), u32>,
     /// All of them that show a granule, each with the granules in a row it was given for.
     at: HashMap<u64, Vec<(u32, (u64, u32))>>,
-    /// What nobody has, in granules: rows of any length that end beside each other are one again. (tikD1337's pull request 1237. By their length
-    /// alone, a long game had only short ones left, and the lasting copies of constants found no room.)
+    /// What nobody has, in granules: rows of any length that end beside each other are one again. (By their length alone, a long
+    /// game had only short ones left, and the lasting copies of constants found no room.)
     free: Stretches,
     /// The same at the end, for memory of ours alone ([`ASIDE`]).
     aside: Stretches,
@@ -3108,7 +3108,6 @@ mod tests {
         assert!(gone, "{} MiB of {} stayed behind", left(), BYTES >> 20);
     }
 
-    /// (These three after tikD1337's pull request 1237.)
     #[test]
     fn second_addresses_that_went_are_one_piece_for_the_lasting_copies() {
         let mut s = Second::new(0, 74, 8);
