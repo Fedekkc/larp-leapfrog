@@ -1048,6 +1048,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `CLANCY_NATIVE_RENDER_PAGES_ON_CARD=0` | by copies, the card reads the pages that contexts fill while they record over the bus, and not in its own memory (`filled.rs`) |
 | `CLANCY_NATIVE_RENDER_SHORTCUTS=0` | a format's family is looked for in a list each time, and materials' constants are marked as taken 16 bytes at a time, not by a table and by whole words (`decode.rs`, `pool.rs`; the results are the same) |
 | `CLANCY_NATIVE_DLSS_MASK=0` | DLSS is not told where the picture of now counts for more (the engine's mask of what is seen through and of particles) |
+| `CLANCY_FSR_FG_HOLD_FRAMES=<n>` | so many of the world's first frames, after the start or a loading screen, go without generated pictures of FSR's or XeSS's (120 on AMD's and Intel's cards under Windows, else none; 0: none) |
+| `CLANCY_RT_FAST_UPDATES=1`, `0` | structures of geometry that are brought up to date later are built to be built fast (usual on Intel's cards but the Arc A series), or as the engine asks |
 | `CLANCY_NATIVE_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`CLANCY_CVV=1`), or copies in their place |
 | `CLANCY_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
 | `CLANCY_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh; pictures of Streamline's frame generation wait for the refresh, where it says that they can |

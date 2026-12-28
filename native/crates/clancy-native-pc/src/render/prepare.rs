@@ -332,7 +332,8 @@ pub(super) fn to_do(device: &ID3D12Device, places: &Places) -> Option<Ready> {
         return None;
     }
     let program = std::env::current_exe().ok()?;
-    let head = [&head[..], &super::renewed::named().to_le_bytes()].concat();
+    // (Programs and lists of this program's own, which the files say nothing of: a new version with others would take the last one's preparation for whole.)
+    let head = [&head[..], &super::renewed::named().to_le_bytes(), &super::rectangles::named().to_le_bytes(), super::pipelines::QUAD_MASK_SHADER, super::usual::NAMES].concat();
     let ready = Ready::new(&folder, &program, &head, &depends(places));
     if ready.is() {
         return None;

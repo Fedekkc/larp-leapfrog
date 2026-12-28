@@ -740,3 +740,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/pool.rs` (`take`) and `decode.rs` (`FAMILY`), and the engine's mask for DLSS in `dlss.rs`:
 - From recompdev/tequila (GPL-3.0-or-later; `d2ef39c6`, `b3739cd6`, `d3048c85`).
+
+`crates/clancy-native-pc/src/render/generate.rs` (`held_back`), `card.rs` (`Intel`, `shares_memory`, `NOT_SHORT`), `strayed.rs` and `rays.rs` (`fast_updates`):
+- From Mandy by OreoFR and others (GPL-3.0-or-later; `b4f2cf177`, `0e341c6cc`, `84c3a531c`, `9546fef0c`).

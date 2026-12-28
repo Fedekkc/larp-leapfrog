@@ -11,7 +11,7 @@ use super::compiled::Name;
 use super::created;
 
 /// The names, sixteen bytes each. A build may have none.
-const NAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/usual.bin"));
+pub(super) const NAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/usual.bin"));
 
 /// The pipelines of `lists` that have these names, but for those of `before`; in the names' order.
 pub(super) fn wanted(lists: &[PathBuf], before: &[Wanted]) -> Vec<Wanted> {

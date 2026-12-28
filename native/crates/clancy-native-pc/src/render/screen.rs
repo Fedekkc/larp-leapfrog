@@ -307,6 +307,8 @@ impl State {
         self.catch_up()?;
         let gathers = through && self.gathers();
         let inputs = if gathers || each > 0 { generate::take() } else { None };
+        // (To the world's first frames it makes none: then all is as while it is switched off.)
+        let (inputs, each) = if each > 0 && generate::held_back(generate::Generator::Xess, inputs.is_some()) { (None, 0) } else { (inputs, each) };
         // (Apart from it, if there is something apart. Intel's wants it in any case.)
         let apart = inputs.is_some() && (intels || over.is_some() || !panes.is_empty());
         // (A frame is not to be lost for it.)
