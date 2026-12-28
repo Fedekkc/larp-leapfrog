@@ -343,8 +343,11 @@ impl Recorder {
             r.counts.clears.fetch_add(1, Relaxed);
             // (Texts for every target of every clear, and as a rule nobody reads them.)
             if listing::on() {
-                let to: Vec<String> = self.bound.iter().map(|b| b.says()).collect();
-                self.note(|| format!("clear targets {targets_of:b} depth {depth} stencil {stencil} TO [{}]", to.join(" ")));
+                // (Texts for every target of every clear, and as a rule nobody reads them.)
+                if listing::on() {
+                    let to: Vec<String> = self.bound.iter().map(|b| b.says()).collect();
+                    self.note(|| format!("clear targets {targets_of:b} depth {depth} stencil {stencil} TO [{}]", to.join(" ")));
+                }
             }
         }
     }

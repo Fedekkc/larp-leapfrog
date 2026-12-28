@@ -259,6 +259,71 @@ fn allowed(count: u32, who: Generator, number: u32, answers: &[Result<u32, Strin
     }
 }
 
+// ---- When the world begins ----------------------------------------------------------------------------------------------------------------
+
+/// So many frames of the world are shown as they are before AMD's or Intel's library makes any, on a card of AMD's or Intel's.
+const HOLDS: u32 = 120;
+/// So many frames in a row that nothing was made as large as the screen for are a loading screen. (Those of the map and the pause menu do not count.)
+const LOADS: u32 = 30;
+
+/// `CLANCY_FSR_FG_HOLD_FRAMES`: so many on any card, 0: none. Not set, [`HOLDS`] where the `maker`'s card asks for it.
+fn holds(asked: Option<&str>, maker: Option<u32>, wine: bool) -> u32 {
+    asked.and_then(|v| v.trim().parse().ok()).unwrap_or(if matches!(maker, Some(0x1002 | 0x8086)) && !wine { HOLDS } else { 0 })
+}
+
+/// How far the wait is.
+struct Hold {
+    /// Frames without inputs since the last one with them.
+    without: u32,
+    /// Frames with inputs that still go without generated pictures.
+    left: u32,
+}
+
+impl Hold {
+    /// A frame, with inputs or not, while the game stands still (`paused`) or not: whether none are made to it.
+    fn step(&mut self, inputs: bool, paused: bool, frames: u32) -> bool {
+        if !inputs {
+            self.without = self.without.saturating_add(u32::from(!paused));
+            if self.without > LOADS {
+                self.left = frames;
+            }
+            return false;
+        }
+        self.without = 0;
+        let held = self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        held
+    }
+}
+
+/// Whether AMD's or Intel's library leaves this frame alone, for it is one of the world's first after the start or a loading screen: while its textures
+/// and structures are still made some cards stopped. Asked once a frame. (The other engine does the same: `fsr_held` in its `dlssfg.rs`.)
+pub(super) fn held_back(who: Generator, inputs: bool) -> bool {
+    if !matches!(who, Generator::Fsr | Generator::Xess) {
+        return false;
+    }
+    static FRAMES: OnceLock<u32> = OnceLock::new();
+    let frames = *FRAMES.get_or_init(|| {
+        let asked = std::env::var("CLANCY_FSR_FG_HOLD_FRAMES").ok();
+        let frames = holds(asked.as_deref(), super::figures::card_ids().map(|(maker, ..)| maker), crate::panels::on_wine());
+        if frames > 0 {
+            tracing::info!("frame generation: {who} makes none to the world's first {frames} frames, nor to those after a loading screen (CLANCY_FSR_FG_HOLD_FRAMES=0: it does)");
+        }
+        frames
+    });
+    static HOLD: Mutex<Option<Hold>> = Mutex::new(None);
+    if frames == 0 {
+        return false;
+    }
+    let mut hold = held(&HOLD);
+    let hold = hold.get_or_insert(Hold { without: 0, left: frames });
+    let back = hold.step(inputs, clancy_native_input::paused(), frames);
+    if back && hold.left == 0 {
+        tracing::info!("frame generation: {who} begins with the next frame, {frames} of the world's have gone without");
+    }
+    back
+}
+
 // ---- The camera ---------------------------------------------------------------------------------------------------------------------------
 
 /// The engine's camera: its matrix (rows right, up, back and place), how near and far it sees, the angle from top to bottom in degrees, and width by

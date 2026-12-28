@@ -39,6 +39,11 @@ fn watch(luid: LUID) {
     let (mut counter, mut usual) = (None, None);
     loop {
         std::thread::sleep(EVERY);
+        // (By now there is a card.)
+        if card::shares_memory() {
+            tracing::info!("PC renderer: the card shares the PC's memory: nothing counts as moved out of it");
+            return;
+        }
         // (There is no counter until the card has given this process something.)
         if counter.is_none() {
             counter = Counter::of(luid);
