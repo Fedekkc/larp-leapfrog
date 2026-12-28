@@ -563,10 +563,24 @@ pub fn output() -> Option<(u32, u32)> {
 
 /// What `resolution` comes to with `aspect_ratio` and `supersampling`, and what of it cannot be.
 fn chosen(opts: &[Opt]) -> Option<(shape::Shape, Option<String>)> {
-    let given = opts.iter().find(|o| o.def.at_launch())?.value()?;
+    let given = opts.iter().find(|o| o.def.at_launch())?.value();
     let ours = |what| opts.iter().find(|o| o.def.target == Target::Ours(what)).and_then(Opt::value).unwrap_or(0.0);
     let small = std::env::var("CLANCY_CONSOLE").is_ok_and(|which| which.trim().eq_ignore_ascii_case("series-s"));
-    Some(shape::shape(size_of(given), ours(Ours::AspectRatio) as usize, ours(Ours::Supersampling), small))
+    let given = given.map(size_of).or_else(|| shape::of_the_screen(told_screen()?, small))?;
+    Some(shape::shape(given, ours(Ours::AspectRatio) as usize, ours(Ours::Supersampling), small))
+}
+
+/// The screen's size where the picture is to have that without a choice (`CLANCY_DISPLAY_SIZE`: `host`, or a size), as the launcher asks for it. A
+/// console asks its screen; the engine would make 3840x2160 for any here.
+fn told_screen() -> Option<(u32, u32)> {
+    static SIZE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *SIZE.get_or_init(|| {
+        let told = std::env::var("CLANCY_DISPLAY_SIZE").ok()?;
+        let told = told.trim().to_ascii_lowercase();
+        let size = if told == "host" { crate::system::window::first_screen() } else { told.split_once('x').and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?))) };
+        tracing::info!("settings: without a choice the picture is as the screen has room for: {size:?} ({told})");
+        size
+    })
 }
 
 /// An environment variable says that the engine's own upscaler stays, so no other can be chosen while the game runs either.

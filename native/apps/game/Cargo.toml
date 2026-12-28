@@ -1,7 +1,7 @@
 [package]
 name = "clancy-native"
 description = "The library the game's own PC program begins in, and the tool that makes that program (docs/PC_SYSTEM.md)."
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

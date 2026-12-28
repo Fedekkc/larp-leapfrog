@@ -47,6 +47,15 @@ pub(super) fn shape(chosen: Size, aspect: usize, factor: f64, small: bool) -> (S
     (plain(size), why)
 }
 
+/// The picture for a screen of this size where the player chose none: as large as the screen if that is one of the sizes a player can choose, else the
+/// largest of the engine's own that fits. The smaller console's settings are for 1440 lines at most.
+pub(super) fn of_the_screen(screen: Size, small: bool) -> Option<Size> {
+    let resolution = clancy_native_game::settings::SETTINGS.iter().find(|s| s.key == "resolution")?;
+    let can = resolution.choices.iter().any(|c| clancy_native_game::settings::size_of(c.value) == screen);
+    let size = if can { screen } else { listed(screen) };
+    Some(if small && size.1 > LARGEST_ON_SMALL.1 { LARGEST_ON_SMALL } else { size })
+}
+
 /// The largest of the engine's own sizes that fits in.
 pub(super) fn listed((w, h): Size) -> Size {
     if title_lists(w, h) {
@@ -59,6 +68,17 @@ pub(super) fn listed((w, h): Size) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_has_a_picture_of_its_size_where_there_is_one() {
+        let of = |screen| of_the_screen(screen, false);
+        for screen in [(3840, 2160), (2560, 1440), (1920, 1080), (1280, 720), (3440, 1440), (5120, 1440), (2560, 1600), (1920, 1200), (1600, 900)] {
+            assert_eq!(of(screen), Some(screen));
+        }
+        // None of those: the largest that fits (a notebook's 1366x768, a 5K, one that stands upright).
+        assert_eq!([(1366, 768), (5120, 2880), (1440, 2560)].map(of), [Some((1280, 720)), Some((3840, 2160)), Some((1280, 720))]);
+        assert_eq!([(3840, 2160), (1920, 1080)].map(|s| of_the_screen(s, true)), [Some((2560, 1440)), Some((1920, 1080))]);
+    }
 
     #[test]
     fn a_size_has_the_shape_and_the_factor_asked_for_if_that_can_be() {

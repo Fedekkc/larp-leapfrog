@@ -225,6 +225,12 @@ fn begins_on() -> (RECT, RECT) {
     super::screens::first().map_or_else(|| { let s = screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY); (s.1, s.2) }, |s| (s.all, s.free))
 }
 
+/// How large that screen is.
+pub(crate) fn first_screen() -> Option<(u32, u32)> {
+    let [w, h] = size(&begins_on().0).map(|n| n.max(0) as u32);
+    (w >= 640 && h >= 360).then_some((w, h))
+}
+
 fn picture() -> [i32; 2] {
     let packed = PICTURE.load(Acquire);
     [(packed >> 32) as i32, packed as u32 as i32]

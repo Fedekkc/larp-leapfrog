@@ -231,6 +231,7 @@ fn set_up() -> Result<Option<usize>, String> {
     let programs: Vec<_> = std::iter::once((title::PROGRAM, &image)).chain(libraries.iter().map(|(name, library)| (&**name, library))).collect();
     // (Only with `CLANCY_NATIVE_CENSUS`.)
     system::census::install(&programs)?;
+    mods::script_host(base, image.info().size_of_image);
     tracing::info!("everything is in place; the game begins");
     clancy_native_core::logging::write_behind();
     // SAFETY: all that the program and its libraries ask for is filled in.

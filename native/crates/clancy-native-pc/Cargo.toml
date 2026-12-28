@@ -1,7 +1,7 @@
 [package]
 name = "clancy-native-pc"
 description = "The game on a PC: what stands in the place of the console's graphics, memory, files and system (docs/PC_RENDER.md, docs/PC_SYSTEM.md)."
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

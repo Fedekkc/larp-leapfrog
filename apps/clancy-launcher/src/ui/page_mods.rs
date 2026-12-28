@@ -40,7 +40,10 @@ impl App {
         }
         let dirs = mods::dirs(layer);
         let list = mods::list(&dirs);
-        let log = std::fs::read(layer.home.join("logs").join("play.log")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        // The last game's, whichever engine it ran in: both say it in the same words.
+        let logs = ["play.log", crate::engine::LOG].map(|name| layer.home.join("logs").join(name));
+        let last = logs.iter().max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        let log = last.and_then(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
         let main = mods::main_dir(layer);
         let installed = modstore::installed(&layer.home)
             .into_iter()

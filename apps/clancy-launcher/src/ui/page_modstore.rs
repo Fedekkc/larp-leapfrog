@@ -160,6 +160,17 @@ impl App {
         ui.add_space(SP_XS);
         let list = self.mcat.list.as_ref().and_then(|l| l.as_ref().ok()).cloned().unwrap_or_default();
         let busy = self.task.is_some() || !self.running.1.is_empty();
+        let due: Vec<(String, modstore::Entry)> = installed.iter().filter_map(|(r, _, _)| Some((r.tag.clone(), newer_of(r, &list)?.clone()))).collect();
+        if due.len() > 1 {
+            let clicked = ui.add_enabled_ui(!busy, |ui| button(ui, &fmt(self.t("b_update_all"), &[&due.len().to_string()]), true, 0.0, 30.0).clicked()).inner;
+            ui.add_space(SP_SM);
+            if clicked {
+                self.ask_update_all(&due, &list, &installed);
+            }
+        } else if due.is_empty() && !list.is_empty() {
+            ui.label(RichText::new(self.t("mcat_all_latest")).font(desc()).color(c::SUB));
+            ui.add_space(SP_XS);
+        }
         for (rec, signers, network) in &installed {
             let entry = list.iter().find(|e| e.id == rec.id);
             let name = entry.map_or(rec.id.as_str(), |e| e.name.as_str());
@@ -172,10 +183,7 @@ impl App {
                 let other = list.iter().find(|e| e.id == other).map_or(other, |e| e.name.as_str());
                 chips.push((fmt(self.t("mcat_chip_clash"), &[key, other]), c::WARN));
             }
-            let newer = entry.filter(|e| {
-                let now = Self::release_of(e);
-                !now.is_empty() && now != rec.tag && (!e.verified || modstore::curated_of(&e.id).is_some())
-            });
+            let newer = newer_of(rec, &list);
             let meta = match newer {
                 Some(e) => fmt(self.t("mcat_update_to"), &[&rec.tag, Self::release_of(e)]),
                 None => rec.tag.clone(),
@@ -376,6 +384,29 @@ impl App {
         }
     }
 
+    /// Update of every mod with a newer release asked once: each with its versions, and the mods the new ones need.
+    fn ask_update_all(&mut self, due: &[(String, modstore::Entry)], list: &[modstore::Entry], installed: &[Looked]) {
+        let all = with_what_they_need(due.iter().map(|(_, e)| e), list, |id| installed.iter().any(|(r, _, _)| r.id == id));
+        let lines: Vec<String> = all
+            .iter()
+            .map(|e| match due.iter().find(|(_, d)| d.id == e.id) {
+                Some((was, _)) => format!("{}: {}", e.name, fmt(self.t("mcat_update_to"), &[was, Self::release_of(e)])),
+                None => format!("{}: {}", e.name, Self::release_of(e)),
+            })
+            .collect();
+        let text = fmt(self.t("mcat_ask_update_all"), &[&lines.join("\n")]);
+        let labels = (self.t("b_update_mod"), self.t("b_cancel"));
+        if all.iter().all(|e| e.verified) {
+            self.ask(text, Kind::Question, Then::ModInstall(all));
+        } else {
+            let text = format!("{text}\n\n{}", self.t("mcat_ask_update_unverified"));
+            self.ask_careful(text, self.t("mcat_ask_unverified_detail"), Kind::Warning, Then::ModInstall(all));
+        }
+        if let Some(d) = self.dialogs.back_mut() {
+            d.labels = Some(labels);
+        }
+    }
+
     /// Remove asked: a mod alone, or VISE with the mods installed on it (said first).
     fn ask_remove(&mut self, id: &str, list: &[modstore::Entry], installed: &[Looked]) {
         let on_it: Vec<String> = installed.iter().map(|(r, _, _)| r.id.clone()).filter(|i| i != id && modstore::curated_of(i).and_then(|c| c.needs.as_deref()) == Some(id)).collect();
@@ -426,6 +457,28 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// The release `rec`'s mod has now, where it is another than the one installed.
+fn newer_of<'a>(rec: &modstore::Record, list: &'a [modstore::Entry]) -> Option<&'a modstore::Entry> {
+    list.iter().find(|e| e.id == rec.id).filter(|e| {
+        let now = App::release_of(e);
+        !now.is_empty() && now != rec.tag && (!e.verified || modstore::curated_of(&e.id).is_some())
+    })
+}
+
+/// `which`, each once and after the mods it needs that are not `here`.
+fn with_what_they_need<'a>(which: impl Iterator<Item = &'a modstore::Entry>, list: &[modstore::Entry], here: impl Fn(&str) -> bool) -> Vec<modstore::Entry> {
+    let mut all: Vec<modstore::Entry> = Vec::new();
+    for e in which {
+        let needed = modstore::needs(e, list).into_iter().filter(|id| !here(id)).filter_map(|id| list.iter().find(|x| x.id == id));
+        for one in needed.chain(std::iter::once(e)) {
+            if !all.iter().any(|x| x.id == one.id) {
+                all.push(one.clone());
+            }
+        }
+    }
+    all
 }
 
 /// The keys `id` takes that another installed mod takes too: `(key, that mod)`.
@@ -547,4 +600,46 @@ fn store_row(ui: &mut egui::Ui, row: &Row, page_words: &str, control: impl FnOnc
             });
         });
     ui.add_space(SP_SM);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, repo: &str, tag: &str, verified: bool) -> modstore::Entry {
+        modstore::Entry {
+            id: id.into(),
+            name: id.into(),
+            repo: repo.into(),
+            category: String::new(),
+            description: String::new(),
+            licence: String::new(),
+            tag: tag.into(),
+            works: (0, 0),
+            network_said: false,
+            verified,
+            redundant: false,
+            incompatible: false,
+        }
+    }
+
+    #[test]
+    fn a_mod_is_due_where_its_release_is_another() {
+        let list = [entry("vise", "letilav0/VISE", "v9", true), entry("other", "x/other", "v2", false), entry("unknown", "x/unknown", "", false)];
+        let rec = |id: &str, tag: &str| modstore::Record { id: id.into(), tag: tag.into(), ..Default::default() };
+        let due = |id, tag| newer_of(&rec(id, tag), &list).map(|e| e.id.as_str());
+        // A mod looked at goes to the release looked at, whatever the catalogue says.
+        let ours = modstore::curated_of("vise").unwrap().tag.as_str();
+        assert_eq!((due("vise", "v0.9.7"), due("vise", ours)), (Some("vise"), None));
+        assert_eq!((due("other", "v1"), due("other", "v2")), (Some("other"), None));
+        assert_eq!((due("unknown", "v1"), due("gone", "v1")), (None, None));
+    }
+
+    #[test]
+    fn mods_updated_together_bring_what_they_need_once() {
+        let list = [entry("no-honor", "noburuboer/gta6-no-honor", "", true), entry("extendedshops", "iMex6K/ExtendedShops", "", false), entry("vise", "letilav0/VISE", "", true)];
+        let ids = |here: bool| with_what_they_need(list[..2].iter(), &list, |id| here && id == "vise").into_iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(ids(false), ["vise", "no-honor", "extendedshops"]);
+        assert_eq!(ids(true), ["no-honor", "extendedshops"]);
+    }
 }

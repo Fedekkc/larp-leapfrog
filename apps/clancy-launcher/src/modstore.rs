@@ -1096,10 +1096,11 @@ mod tests {
             {"name": "Elsewhere.zip", "size": 1, "browser_download_url": "https://example.com/Elsewhere.zip", "digest": "sha256:00"},
             {"name": "K-SHA256SUMS.txt", "size": 1, "browser_download_url": "https://github.com/acdevkit/kerosene/releases/download/v0.14.5-alpha/K-SHA256SUMS.txt"}
         ]}"#;
-        let r = read_release(text, "ACDevkit/Kerosene").unwrap();
+        let pinned = curated_of("kerosene").unwrap();
+        let text = text.replace("499cdbd3e5a0d3d32eba5689a3531c4bdc996dbf641d42320f0de3c4d23463ea", &pinned.sha256.to_ascii_lowercase());
+        let r = read_release(&text, "ACDevkit/Kerosene").unwrap();
         assert_eq!(r.tag, "v0.14.5-alpha");
         assert_eq!(r.assets.len(), 2, "a file elsewhere is left out");
-        let pinned = curated_of("kerosene").unwrap();
         assert_eq!(pick_asset(&r, Some(pinned)).map(|a| a.name.as_str()), Some("K.zip"), "a verified mod's file is the one of its SHA-256");
         assert_eq!(pick_asset(&r, None).map(|a| a.name.as_str()), Some("K.zip"));
         assert_eq!(sums_asset(&r).map(|a| a.name.as_str()), Some("K-SHA256SUMS.txt"));
@@ -1258,10 +1259,10 @@ mod tests {
                 "no-honor"
             ]
         );
-        assert_eq!(list.iter().map(|c| c.files.len()).sum::<usize>(), 322 + 181);
+        assert_eq!(list.iter().map(|c| c.files.len()).sum::<usize>(), 151 + 194);
         let k = curated_of("kerosene").unwrap();
-        assert_eq!((k.repo.as_str(), k.tag.as_str(), k.root.as_str()), ("ACDevkit/Kerosene", "v0.14.5-alpha", "mods/"));
-        assert_eq!(k.sha256, "499CDBD3E5A0D3D32EBA5689A3531C4BDC996DBF641D42320F0DE3C4D23463EA");
+        assert_eq!((k.repo.as_str(), k.tag.as_str(), k.root.as_str()), ("ACDevkit/Kerosene", "v0.15.0-alpha", "mods/"));
+        assert_eq!(k.sha256, "480609EB6048BFA68319C38ED4B0310E8FF0346D68AE27D82520BC67FB3F90BC");
         assert!(k.files.iter().any(|(f, _)| f == "Kerosene/themes/keys.json") && k.files.iter().all(|(f, _)| !f.contains("xinput") && !f.contains("SDL3")));
         assert_eq!(curated_of("leonida-map-tracker").unwrap().needs.as_deref(), Some("kerosene"));
         assert_eq!(curated_of("x3gps").unwrap().root, "");
@@ -1274,11 +1275,15 @@ mod tests {
     #[test]
     fn vise_and_its_mods_are_read_with_their_members_sections_and_trust() {
         let v = curated_of("vise").unwrap();
-        assert_eq!((v.repo.as_str(), v.tag.as_str()), ("letilav0/VISE", "v0.9.7"));
+        assert_eq!((v.repo.as_str(), v.tag.as_str()), ("letilav0/VISE", "v1.2.0"));
         assert!(v.files.iter().all(|(f, _)| f.starts_with("vise/")), "nothing of it at mods' top");
         assert!(v.files.iter().any(|(f, _)| f == "vise/vise_core.dll") && !v.files.iter().any(|(f, _)| f.contains("xinput") || f.contains("vise-mnk")));
-        assert_eq!(v.members.iter().find(|(f, _)| f == "vise/vise_core.dll").map(|(_, m)| m.as_str()), Some("VISE-Runner-Bundle-0.9.7-windows-x64/vise_core.dll"));
+        assert_eq!(v.members.iter().find(|(f, _)| f == "vise/vise_core.dll").map(|(_, m)| m.as_str()), Some("VISE-Runner-Bundle-1.2.0-windows-x64/vise_core.dll"));
         assert!(v.cfg.contains(&("vise/vise.ini".to_owned(), "[vise]".to_owned())) && v.cfg.contains(&("vise/vise.ini".to_owned(), "update_reminder = false".to_owned())));
+        // Two mods never put the same file: a mod on VISE brings no library of VISE's own.
+        let mut paths: Vec<String> = curated().iter().flat_map(|c| c.files.iter().map(|(f, _)| f.to_lowercase())).collect();
+        paths.sort_unstable();
+        assert!(paths.windows(2).all(|w| w[0] != w[1]));
         assert!(v.cfg.contains(&("vise/ViceHook.ini".to_owned(), "reload_key=145".to_owned())));
         for id in ["modmee-character-editor", "leonida-exchange", "no-honor", "gta-6-custom-radio-station", "extendedshops"] {
             assert_eq!(curated_of(id).unwrap().needs.as_deref(), Some("vise"), "{id}");
@@ -1290,7 +1295,7 @@ mod tests {
         assert!(!runs_scripts("vice-patch") && !runs_scripts("not-there"));
         assert!(verified("vise") && verified("no-honor") && !verified("gta-6-custom-radio-station") && !verified("extendedshops"));
         assert!(curated_of("modmee-character-editor").unwrap().cfg.contains(&("vise/plugins/modmee.ini".to_owned(), "editor_key=END".to_owned())));
-        assert_eq!(curated().iter().map(|c| c.files.len()).sum::<usize>(), 503);
+        assert_eq!(curated().iter().map(|c| c.files.len()).sum::<usize>(), 345);
     }
 
     #[test]
@@ -1462,6 +1467,26 @@ mod tests {
 
     /// With `CLANCY_TEST_MOD_FETCH` set: the verified Kerosene fetched from its release, checked,
     /// and only its mod's files copied (nothing run), its keys set, then removed.
+    /// Every mod of the list from its release, each beside the others (downloads some 100 MB: only with `CLANCY_TEST_MOD_FETCH`).
+    #[test]
+    fn every_listed_mod_is_fetched_and_installed_beside_the_others() {
+        if std::env::var_os("CLANCY_TEST_MOD_FETCH").is_none() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("clancy-modfetch-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (home, mods) = (dir.join("home"), dir.join("mods"));
+        std::fs::create_dir_all(&mods).unwrap();
+        let progress: Progress = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        for c in curated() {
+            let entry = Entry { id: c.id.clone(), name: c.id.clone(), repo: c.repo.clone(), verified: !c.unverified, ..Entry::default() };
+            let done = install_all(&home, &mods, &[entry], &progress).unwrap_or_else(|e| panic!("{}: {e:#}", c.id));
+            assert_eq!((done[0].record.tag.as_str(), c.files.iter().all(|(f, _)| mods.join(f).is_file())), (c.tag.as_str(), true), "{}", c.id);
+            eprintln!("{} {}", c.id, c.tag);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_verified_kerosene_is_fetched_and_only_its_files_copied() {
         if std::env::var_os("CLANCY_TEST_MOD_FETCH").is_none() {
@@ -1480,7 +1505,7 @@ mod tests {
         assert!(files.contains(&"ViceHook.dll") && files.contains(&"Kerosene.asi"));
         assert!(files.iter().all(|f| !f.to_ascii_lowercase().contains("xinput") && !f.to_ascii_lowercase().contains("sdl3")));
         assert!(files.iter().all(|f| !f.contains('/') || f.starts_with("Kerosene/")));
-        assert_eq!(rec.tag, "v0.14.5-alpha");
+        assert_eq!(rec.tag, curated_of("kerosene").unwrap().tag);
         assert_eq!(crate::options::value_in(&crate::options::read_text(&mods.join("Kerosene").join("settings.ini")), "menu_key").as_deref(), Some("F4"));
         remove(&home, &mods, "kerosene").unwrap();
         assert_eq!(std::fs::read_dir(&mods).unwrap().count(), 0);

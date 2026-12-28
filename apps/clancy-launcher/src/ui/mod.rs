@@ -750,6 +750,8 @@ struct Preparing {
     compiles: bool,
     /// That after a game, with nobody waiting: PLAY ends it and starts.
     behind: bool,
+    /// Right after the engine was made ready: the bar says it is the second of two, each with a count of its own.
+    second: bool,
 }
 
 /// What PLAY knows of the native engine.
@@ -771,7 +773,7 @@ struct NativeView {
 
 impl Preparing {
     fn new(run: Box<dyn Run>, then_play: bool, stamp: preload::Prepared, told: bool, logs: PathBuf) -> Preparing {
-        Preparing { run, began: std::time::Instant::now(), then_play, stamp, told, logs, seen: None, progress: None, rate: preload::Rate::default(), stop: None, ended: false, native: false, compiles: false, behind: false }
+        Preparing { run, began: std::time::Instant::now(), then_play, stamp, told, logs, seen: None, progress: None, rate: preload::Rate::default(), stop: None, ended: false, native: false, compiles: false, behind: false, second: false }
     }
 
     /// The progress file read again where it changed (it is small; a file being rewritten that does
@@ -3041,6 +3043,8 @@ impl App {
             Some(0) => {
                 if !self.root.layer.clone().is_some_and(|layer| self.compile_first(&layer, false)) {
                     self.play(ctx, 10);
+                } else if let Some(p) = &mut self.preparing {
+                    p.second = true;
                 }
             }
             // Skipped: this game in the usual engine; the next PLAY goes on where it was.
@@ -3430,6 +3434,10 @@ impl App {
                     && let Some(left) = p.rate.left(pr.total)
                 {
                     words = format!("{words} {}", fmt(self.t("prep_eta"), &[&preload::minutes(left).to_string()]));
+                }
+                // (With the shaders not prepared by themselves there is no second.)
+                if p.second || p.native && self.s.on("prepare_auto") {
+                    words = format!("{} · {words}", fmt(self.t("eng_step"), &[if p.second { "2" } else { "1" }]));
                 }
                 (words, Some((pr.made as f32 / pr.total as f32).clamp(0.0, 1.0)))
             }
@@ -6386,7 +6394,7 @@ mod tests {
         app.play(&ctx, 8);
         app.prep.runs[0].leave(0);
         app.poll_prepare(&ctx);
-        assert!(app.preparing.as_ref().is_some_and(|p| p.compiles && p.then_play && !p.behind) && app.native.game.is_none());
+        assert!(app.preparing.as_ref().is_some_and(|p| p.compiles && p.second && p.then_play && !p.behind) && app.native.game.is_none());
         // Skipped: its game all the same, in the native engine.
         app.skip_prepare();
         app.prep.runs[1].leave(preload::EXIT_STOPPED);

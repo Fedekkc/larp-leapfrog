@@ -54,7 +54,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "clancy-native"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "blake3",
  "clancy-native-loader",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "clancy-native-grips"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "tracing",
  "windows-sys",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "clancy-native-input"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "clancy-native-core",
  "clancy-native-game",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "clancy-native-pc"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "blake3",
  "clancy-native-core",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "clancy-native-sound"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "clancy-native-formats",
  "clancy-native-loader",
