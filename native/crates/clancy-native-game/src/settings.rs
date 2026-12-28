@@ -71,6 +71,8 @@ pub enum Target {
     Fsr4Int8,
     /// Which of FSR 4's models runs: 1 INT8, 2 INT8 for RX 6000, 3 Lite; AMD's own pick else.
     Fsr4Model,
+    /// Reflections for every pixel: 0 off, 1 on.
+    FullReflections,
     /// DLSS 5 neural rendering on the finished picture
     /// (`clancy_gpu::dlss::nr`, experimental): 0 off, 1 on.
     NeuralRendering,
@@ -186,6 +188,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
             Target::Fsr4Model => Some("AMD's own pick"),
+            Target::FullReflections => Some("off"),
             Target::DlssPreset => Some("m, k at native"),
             Target::RrPreset => Some("auto"),
             Target::RrRaw => Some("off"),
@@ -242,6 +245,7 @@ impl Target {
             | Target::RrRaw
             | Target::Fsr4Int8
             | Target::Fsr4Model
+            | Target::FullReflections
             | Target::NeuralRendering
             | Target::NeuralRenderingScale
             | Target::FrameGeneration
@@ -904,6 +908,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("CLANCY_FSR4_INT8"),
     },
     Setting {
+        key: "full_reflections",
+        page: Page::Picture,
+        label: "Reflections in full detail",
+        about: "Traces the reflections on water, glass and wet ground for every pixel at every quality, as the title does at its finest alone. Costs frames.",
+        target: Target::FullReflections,
+        choices: SWITCH,
+        when: When::Reset,
+        env: Some("CLANCY_FULL_REFLECTIONS"),
+    },
+    Setting {
         key: "fsr4_model",
         page: Page::Picture,
         label: "FSR 4 model (experimental)",
@@ -1058,8 +1072,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "frame_warp",
         page: Page::Picture,
-        label: "NVIDIA Frame Warp",
-        about: "Right before each picture is shown, it is turned a little to where the mouse or the stick looks by then, so a turn shows sooner. Needs an RTX card and NVIDIA's nvngx_latewarp.dll (your own copy, in dlss\\ beside the program). With DLSS frame generation the generated pictures follow. The edges a turn brings in show a mirror of the picture's edge.",
+        label: "Frame Warp",
+        about: "Right before each picture is shown, it is turned a little to where the mouse or the stick looks by then, so a turn shows sooner. Works on every card. Not with FSR or XeSS frame generation. With DLSS frame generation it needs an RTX card and NVIDIA's nvngx_latewarp.dll (your own copy, in dlss\\ beside the program).",
         target: Target::FrameWarp,
         choices: SWITCH,
         when: When::Now,

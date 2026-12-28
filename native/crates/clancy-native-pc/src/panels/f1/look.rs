@@ -260,7 +260,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.upscaler", &["+dlss_preset", "fsr4_model", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
             ("look.section.world", &["crowd_density", "traffic_density"]),
-            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "+water_filter", "reflection_quality", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
+            ("look.section.ray_tracing", &["+ray_tracing", "+ray_reconstruction", "+rr_preset", "+rr_raw", "+water_filter", "reflection_quality", "full_reflections", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
         ],
     ),
     (
@@ -1102,10 +1102,6 @@ fn tabs(s: &State) -> Vec<Tab> {
                             placed[o] = true;
                             // The native wide plane replaces the two corner-only radar controls.
                             if matches!(k, "hud_placement" | "hud_scale") && crate::engine::budget::wide() {
-                                return None;
-                            }
-                            // Frame Warp only where the card offers it (NGX ready).
-                            if (k == "frame_warp" || k == "frame_warp_reach") && !crate::panels::f1::base::gpu::dlss::framewarp::offered() {
                                 return None;
                             }
                             Some(Item::Opt(o))

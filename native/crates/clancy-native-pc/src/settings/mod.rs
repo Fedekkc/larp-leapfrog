@@ -504,6 +504,7 @@ fn tell(o: &Opt) {
         Target::RrPreset => crate::render::rr::ask_model(value.map_or(0, |v| v as u32)),
         Target::RrRaw => crate::render::rr::ask_raw(value == Some(1.0)),
         Target::Fsr4Int8 => crate::render::fsr::ask_own(value == Some(1.0)),
+        Target::FullReflections => crate::engine::full_reflections::set(value == Some(1.0)),
         Target::Fsr4Model => crate::render::fsr::model::ask(value.map(|v| v as u32)),
         Target::RayReconstruction => crate::render::rr::ask(value == Some(1.0)),
         Target::Sharpening => crate::render::sharpen::ask(value),
@@ -634,8 +635,6 @@ fn in_vain(target: Target, (width, height): (u32, u32)) -> bool {
         Target::HudPlacement => u64::from(width) * 9 <= u64::from(height) * 16,
         // (It has no picture of its own then: [`interface`].)
         Target::HudScale => (width, height) == (3840, 2160),
-        // (On a card that has none of it.)
-        Target::FrameWarp | Target::FrameWarpReach => !crate::render::warp::offered(),
         _ => false,
     }
 }

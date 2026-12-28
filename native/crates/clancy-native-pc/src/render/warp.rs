@@ -1,9 +1,12 @@
-//! NVIDIA's Frame Warp (`docs/PC_RENDER.md`, "Frame Warp"): right before a picture is shown it is turned to where the camera looks by then.
+//! Frame Warp (`docs/PC_RENDER.md`, "Frame Warp"): right before a picture is shown it is turned to where the camera looks by then.
 //!
 //! A picture is made from what the mouse and the right stick said when its frame began, and is shown some milliseconds later. What they said since is
-//! known ([`clancy_native_input::aim`]), and how far that turns the camera is foretold from it ([`foretell`]). The library `nvngx_latewarp.dll` (a player's own
+//! known ([`clancy_native_input::aim`]), and how far that turns the camera is foretold from it ([`foretell`]). On an RTX card the library `nvngx_latewarp.dll` (a player's own
 //! copy, in a folder DLSS's is looked for in) takes the picture, its depth and both cameras, and turns it. A turn brings a strip into view that was not
 //! drawn: it shows the picture's edge mirrored, which `shaders/warp_edges.hlsl` lays around it before.
+//!
+//! Without that library, on every other card and in the first person, programs of our own do it ([`own`]), as long as nobody makes pictures between the
+//! engine's: no other generator than DLSS can be told of a turn.
 //!
 //! The interface is no part of the picture and stays where it is, except where the engine draws it into the picture (3840x2160).
 //!
@@ -24,9 +27,11 @@ use super::generate::{self, Inputs, Lie, View, turn};
 use super::passes::{self, Pass};
 
 mod foretell;
+mod own;
 
 pub(super) use foretell::ConsumedInput;
 use foretell::{CameraTuning, now_ns, orbit_view, pose};
+use own::{Own, Target};
 
 /// NGX's number for it.
 const FEATURE: i32 = 15;
@@ -42,6 +47,10 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 static REACH: AtomicU32 = AtomicU32::new(USUAL_REACH.to_bits());
 /// It failed: not until the next start.
 static GAVE_UP: AtomicBool = AtomicBool::new(false);
+/// NVIDIA's library failed: ours do it until the next start.
+static WITHOUT_NVIDIA: AtomicBool = AtomicBool::new(false);
+/// Whose the last picture that was turned is.
+static BY_NVIDIA: AtomicBool = AtomicBool::new(false);
 
 /// The player wants it, or not any more. Any thread, any time.
 pub(crate) fn ask(on: bool) {
@@ -65,6 +74,8 @@ pub(crate) fn ask_reach(degrees: Option<f64>) {
 
 /// What the environment says beyond the settings (`CLANCY_FRAME_WARP_...`), once.
 struct Tuning {
+    /// Ours turn the pictures even where NVIDIA's library is (`BACKEND=own`).
+    ours: bool,
     camera: CameraTuning,
     /// With generated pictures too (`WITH_FG`), told of the turn (`FG_FIELD`).
     generated: bool,
@@ -96,6 +107,7 @@ fn tuning() -> &'static Tuning {
         let said = |name: &str| std::env::var(format!("CLANCY_FRAME_WARP_{name}")).ok();
         let late = said("INPUT_DELAY_MS").and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
         Tuning {
+            ours: said("BACKEND").is_some_and(|v| v.trim().eq_ignore_ascii_case("own")),
             camera: CameraTuning::parse(said("ORBIT").as_deref(), said("PITCH").as_deref()),
             generated: yes(said("WITH_FG").as_deref(), true),
             field: yes(said("FG_FIELD").as_deref(), true),
@@ -148,14 +160,14 @@ fn library() -> Result<(), String> {
         .clone()
 }
 
-/// Whether this card has it: one that DLSS runs on.
-pub(crate) fn offered() -> bool {
-    dlss::there()
+/// Whether NVIDIA's library is there and may turn pictures.
+fn nvidia() -> bool {
+    !tuning().ours && !WITHOUT_NVIDIA.load(Relaxed) && dlss::there() && library().is_ok()
 }
 
 /// Whether frames are to be gathered for it.
 pub(super) fn wanted() -> bool {
-    ASKED.load(Relaxed) && !GAVE_UP.load(Relaxed) && offered() && library().is_ok()
+    ASKED.load(Relaxed) && !GAVE_UP.load(Relaxed)
 }
 
 // ---- How it stands -----------------------------------------------------------------------------------------------------------------------
@@ -190,14 +202,8 @@ pub(crate) fn status() -> String {
     if !ASKED.load(Relaxed) {
         return String::new();
     }
-    if !offered() {
-        return "It needs an RTX card and a driver with DLSS.".into();
-    }
-    if let Err(why) = library() {
-        return format!("Off: {why}.");
-    }
     if GAVE_UP.load(Relaxed) {
-        return "Off until the next start: the library failed (the log says how).".into();
+        return "Off until the next start: it failed (the log says how).".into();
     }
     const WORDS: [&str; 6] = [
         "On: nothing to turn right now.",
@@ -209,7 +215,8 @@ pub(crate) fn status() -> String {
     ];
     let now = NOW.load(Relaxed);
     if now == Now::Turns as u8 {
-        return format!("On: the last picture was turned by {:.2}°, for {:.1} ms.", f32::from_bits(DEGREES.load(Relaxed)), f32::from_bits(AGE.load(Relaxed)));
+        let by = if BY_NVIDIA.load(Relaxed) { "NVIDIA's library" } else { "Clancy's own" };
+        return format!("On ({by}): the last picture was turned by {:.2}°, for {:.1} ms.", f32::from_bits(DEGREES.load(Relaxed)), f32::from_bits(AGE.load(Relaxed)));
     }
     WORDS.get(usize::from(now)).copied().unwrap_or_default().into()
 }
@@ -295,7 +302,7 @@ pub(super) fn seen(view: Option<View>) -> ConsumedInput {
 }
 
 /// Where the camera of a frame looks by now; none: hardly anywhere else. `about_the_eye`: it does not move.
-fn foretold(view: &View, taken: ConsumedInput, reset: bool, about_the_eye: bool) -> Option<View> {
+fn foretold(view: &View, taken: ConsumedInput, reset: bool, about_the_eye: bool) -> Option<Target> {
     let t = tuning();
     let fresh = reset
         || locked()
@@ -312,7 +319,7 @@ fn foretold(view: &View, taken: ConsumedInput, reset: bool, about_the_eye: bool)
         tracing::info!("Frame Warp: {said:?} (the camera went {:?}, {:?} off), {taken:?}", said.observed, said.error);
     }
     let radius = if about_the_eye { 0.0 } else { said.radius };
-    (degrees >= 0.02).then(|| orbit_view(view, right, up, radius))
+    (degrees >= 0.02).then(|| Target { view: orbit_view(view, right, up, radius), deep: taken.first || radius != 0.0 })
 }
 
 // ---- The library's part -------------------------------------------------------------------------------------------------------------------
@@ -476,6 +483,7 @@ const GIVEN: usize = 3;
 pub(super) struct Warp {
     edges: Option<Pass>,
     fields: Option<Pass>,
+    own: Own,
     made: Option<Arc<Made>>,
     field: Option<Field>,
     /// The fields of the last presents, which Streamline reads in its own time.
@@ -496,6 +504,7 @@ impl Warp {
     /// Somebody else makes pictures between the engine's, who is not told of a turned one.
     pub(super) fn aside(&mut self) {
         (self.made, self.shown) = (None, None);
+        self.own.let_go();
         if wanted() {
             note(Now::Aside);
         }
@@ -506,6 +515,11 @@ impl Warp {
     pub(super) fn shows(&mut self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, picture: Picture, keeps: &mut Keeps) -> Option<ID3D12Resource> {
         if !wanted() {
             (self.made, self.shown) = (None, None);
+            self.own.let_go();
+            return None;
+        }
+        // (Ours are there for when they are needed, whoever does it now.)
+        if !self.own.ready(device) && !nvidia() {
             return None;
         }
         let Some((inputs, view)) = generate::take().and_then(|i| i.view.map(|view| (i, view))) else {
@@ -515,7 +529,7 @@ impl Warp {
         };
         let to = foretold(&view, inputs.consumed, inputs.said.reset, false)?;
         let texture = self.another(device, picture, keeps)?;
-        self.turned(device, list, picture, &inputs, &view, &to, &texture, keeps).then_some(texture)
+        self.turned(device, list, picture, &inputs, &view, &to, inputs.said.reset, &texture, keeps).then_some(texture)
     }
 
     /// Ours that is shown in `picture`'s place.
@@ -547,7 +561,7 @@ impl Warp {
         window: [u32; 2],
         keeps: &mut Keeps,
     ) -> Option<(ID3D12Resource, Field)> {
-        if !wanted() || !tuning().generated || !tuning().field || picture.size != window {
+        if !wanted() || !nvidia() || !tuning().generated || !tuning().field || picture.size != window {
             self.aside();
             return None;
         }
@@ -560,7 +574,7 @@ impl Warp {
         let texture = self.another(device, picture, keeps)?;
         // (Not into one that Streamline may still read.)
         self.field = if self.given.len() >= GIVEN { self.given.pop_front() } else { None };
-        let field = match self.said(device, list, picture.size, view, &to) {
+        let field = match self.said(device, list, picture.size, view, &to.view) {
             Ok(field) => field,
             Err(why) => {
                 give_up(&why);
@@ -569,7 +583,7 @@ impl Warp {
         };
         keeps.push(Box::new(field.clone()));
         self.given.push_back(field.clone());
-        self.turned(device, list, picture, inputs, view, &to, &texture, keeps).then_some((texture, field))
+        self.turned(device, list, picture, inputs, view, &to, inputs.said.reset, &texture, keeps).then_some((texture, field))
     }
 
     /// The picture generated ones are to be made of, ours, turned in its place: what DLSS has to be told of it, if anything.
@@ -588,7 +602,7 @@ impl Warp {
             return None;
         }
         let t = tuning();
-        if !t.generated {
+        if !t.generated || !nvidia() {
             note(Now::Aside);
             return None;
         }
@@ -599,7 +613,7 @@ impl Warp {
         let to = foretold(view, inputs.consumed, reset, t.field);
         if !t.field {
             if let Some(to) = to {
-                self.turned(device, list, picture, inputs, view, &to, picture.texture, keeps);
+                self.turned(device, list, picture, inputs, view, &to, reset, picture.texture, keeps);
             }
             return None;
         }
@@ -608,7 +622,7 @@ impl Warp {
             return None;
         }
         // The field comes first: a picture that was turned without a word of it would be wrong.
-        let field = match self.said(device, list, picture.size, view, to.as_ref().unwrap_or(view)) {
+        let field = match self.said(device, list, picture.size, view, to.as_ref().map_or(view, |to| &to.view)) {
             Ok(field) => field,
             Err(why) => {
                 tracing::warn!("Frame Warp: not with generated pictures of this size: {why}");
@@ -618,7 +632,7 @@ impl Warp {
         };
         keeps.push(Box::new(field.clone()));
         if let Some(to) = to
-            && !self.turned(device, list, picture, inputs, view, &to, picture.texture, keeps)
+            && !self.turned(device, list, picture, inputs, view, &to, reset, picture.texture, keeps)
         {
             return self.said(device, list, picture.size, view, view).ok();
         }
@@ -669,18 +683,33 @@ impl Warp {
         picture: Picture,
         inputs: &Inputs,
         drawn: &View,
-        to: &View,
+        to: &Target,
+        reset: bool,
         into: &ID3D12Resource,
         keeps: &mut Keeps,
     ) -> bool {
-        let edge = if self.plain { 0 } else { tuning().edge };
-        match self.recorded(device, list, picture, edge, inputs, drawn, to, into, keeps) {
+        // (Not in the first person: there the hands have to stay where they are.)
+        let nvidia = !inputs.consumed.first && nvidia();
+        let edge = if self.plain || !nvidia { 0 } else { tuning().edge };
+        let done = if nvidia {
+            self.recorded(device, list, picture, edge, inputs, drawn, &to.view, into, keeps)
+        } else {
+            self.own.record(device, list, picture, inputs, drawn, to, reset, into, keeps)
+        };
+        match done {
             Ok(()) => {
                 note(Now::Turns);
-                if TURNED.fetch_add(1, Relaxed) == 0 {
-                    tracing::info!("Frame Warp: turns the pictures now: the first by {:.2}°, {:?} with {edge} pixels mirrored beside it", f32::from_bits(DEGREES.load(Relaxed)), picture.size);
+                if BY_NVIDIA.swap(nvidia, Relaxed) != nvidia || TURNED.load(Relaxed) == 0 {
+                    let by = if nvidia { "NVIDIA's library turns" } else { "programs of our own turn" };
+                    tracing::info!("Frame Warp: {by} the pictures now: this one of {:?} by {:.2}°", picture.size, f32::from_bits(DEGREES.load(Relaxed)));
                 }
+                TURNED.fetch_add(1, Relaxed);
                 true
+            }
+            Err(why) if !nvidia => {
+                give_up(&why);
+                self.own.let_go();
+                false
             }
             Err(why) if edge > 0 => {
                 tracing::warn!("Frame Warp: without mirrored edges from here on: {why}");
@@ -689,7 +718,8 @@ impl Warp {
                 false
             }
             Err(why) => {
-                give_up(&why);
+                tracing::warn!("Frame Warp: by programs of our own from here on: {why}");
+                WITHOUT_NVIDIA.store(true, Relaxed);
                 self.made = None;
                 false
             }
@@ -761,14 +791,8 @@ impl Warp {
             if !well(said) {
                 return Err(format!("the library refuses a picture ({said:#x})"));
             }
-            let place = |r: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
-                pResource: std::mem::transmute_copy(r),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
-            };
-            let part = D3D12_BOX { left: edge, top: edge, front: 0, right: edge + w, bottom: edge + h, back: 1 };
             turn(list, &[into], Lie::Home, Lie::CopiedInto);
-            list.CopyTextureRegion(&place(into), 0, 0, 0, &place(&made.output), Some(&part));
+            part(list, &made.output, into, layout.size, edge);
             turn(list, &[into], Lie::CopiedInto, Lie::Home);
         }
         Ok(())
@@ -808,6 +832,22 @@ impl Made {
     }
 }
 
+/// Copies the part of `size` that begins `edge` texels in, both ways, to the beginning of another texture.
+///
+/// # Safety
+/// An open list; both textures are large enough, lie where copies read and write them, and live until it has run.
+unsafe fn part(list: &ID3D12GraphicsCommandList7, from: &ID3D12Resource, to: &ID3D12Resource, size: [u32; 2], edge: u32) {
+    let place = |r: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+        // SAFETY: the texture is there for the call; nobody counts it.
+        pResource: unsafe { std::mem::transmute_copy(r) },
+        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+    };
+    let part = D3D12_BOX { left: edge, top: edge, front: 0, right: edge + size[0], bottom: edge + size[1], back: 1 };
+    // SAFETY: the caller's.
+    unsafe { list.CopyTextureRegion(&place(to), 0, 0, 0, &place(from), Some(&part)) };
+}
+
 fn give_up(why: &str) {
     if !GAVE_UP.swap(true, Relaxed) {
         tracing::warn!("Frame Warp: off until the next start: {why}");
@@ -816,4 +856,4 @@ fn give_up(why: &str) {
 
 #[cfg(test)]
 #[path = "warp_tests.rs"]
-mod tests;
+pub(super) mod tests;

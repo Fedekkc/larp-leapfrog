@@ -37,6 +37,8 @@ pub enum Target {
     AntiLag,
     /// Which of FSR 4's models runs.
     Fsr4Model,
+    /// Reflections for every pixel: 0 off, 1 on.
+    FullReflections,
     /// What answers the title's upscaler (`crate::panels::f1::base::gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -111,6 +113,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::Reflex | Target::AntiLag => Some("on"),
             Target::Fsr4Model => Some("AMD's own pick"),
+            Target::FullReflections => Some("off"),
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
             Target::FrameGenerator => Some("dlss"),
@@ -135,6 +138,7 @@ impl Target {
             | Target::Reflex
             | Target::AntiLag
             | Target::Fsr4Model
+            | Target::FullReflections
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -610,6 +614,16 @@ const CLANCYS: &[Setting] = &[
         env: Some("CLANCY_REFLEX"),
     },
     Setting {
+        key: "full_reflections",
+        page: Page::Picture,
+        label: "Reflections in full detail",
+        about: "Traces the reflections on water, glass and wet ground for every pixel at every quality, as the title does at its finest alone. Costs frames.",
+        target: Target::FullReflections,
+        choices: SWITCH,
+        when: When::Reset,
+        env: Some("CLANCY_FULL_REFLECTIONS"),
+    },
+    Setting {
         key: "fsr4_model",
         page: Page::Picture,
         label: "FSR 4 model (experimental)",
@@ -632,8 +646,8 @@ const CLANCYS: &[Setting] = &[
     Setting {
         key: "frame_warp",
         page: Page::Picture,
-        label: "NVIDIA Frame Warp",
-        about: "Just before each frame is shown, it is turned a little to where the mouse or the stick will aim by then, so a turn shows a frame sooner. Needs an RTX card, DLSS available and NVIDIA's nvngx_latewarp.dll (your own copy, in dlss\\ beside clancy.exe or the DLSS model folder). With DLSS frame generation (Clancy's own or Streamline's) the title's frame is turned and the frames between are made to match; not with FSR, MVFG or DittoSR frame generation. The edges a turn brings in show a mirror of the picture's edge.",
+        label: "Frame Warp",
+        about: "Right before each picture is shown, it is turned a little to where the mouse or the stick looks by then, so a turn shows sooner. Works on every card. Not with FSR or XeSS frame generation. With DLSS frame generation it needs an RTX card and NVIDIA's nvngx_latewarp.dll (your own copy, in dlss\\ beside the program).",
         target: Target::FrameWarp,
         choices: SWITCH,
         when: When::Now,

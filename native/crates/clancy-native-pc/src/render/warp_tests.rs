@@ -121,7 +121,7 @@ fn the_library_turns_a_picture() {
     }
     let Some(gpu) = Gpu::get() else { return };
     dlss::install(&gpu.device);
-    assert!(offered(), "no DLSS here");
+    assert!(nvidia(), "no DLSS here");
     library().unwrap();
     const SIZE: [u32; 2] = [1280, 720];
     const PITCH: u32 = 1280 * 4;

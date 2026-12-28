@@ -1612,6 +1612,10 @@ tequila, commit 207a096c, GPL-3.0-or-later, after larp-more-better v0.6.3,
 GPL-3.0-or-later. The
 wait before the exposure's sums (render/recorder.rs) and views of released
 textures: tequila, commits f8be5fa3 and ad8ec87a by recompdev, GPL-3.0-or-later.
+Frame Warp by programs of our own (render/warp/own.rs, shaders/warp_own.hlsl)
+and the rows of the phone's photos (player/photos.rs, after VODKA 0.8.1): tequila,
+commit 207a096c, GPL-3.0-or-later. Reflections for every pixel
+(engine/full_reflections.rs): mandy, by MandyFR, GPL-3.0-or-later.
 
 Changes in this tree were made with Claude Code (https://claude.com/claude-code).
 

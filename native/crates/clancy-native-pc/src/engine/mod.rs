@@ -39,6 +39,7 @@ mod rain_range;
 mod ranges;
 mod record_guard;
 mod record_room;
+pub mod full_reflections;
 mod reflection_tiles;
 mod requests;
 pub mod shapes;
@@ -161,6 +162,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         car_detail::install(base, hooks)?;
         rain_range::install(base, hooks)?;
         reflection_tiles::install(base, hooks)?;
+        full_reflections::install(base);
         weathers::install(base)?;
         requests::install(base)?;
         uploads::install(base)?;

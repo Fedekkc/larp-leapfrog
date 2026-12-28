@@ -222,10 +222,12 @@ static REQUEST: AtomicUsize = AtomicUsize::new(0);
 /// The engine's thread for drawing begins a frame. (Called by [`super::reflex`], which takes the place of the function for that.)
 pub(crate) fn frame_begins() {
     static SINCE: Mutex<Option<(Choice, Instant)>> = Mutex::new(None);
+    crate::engine::full_reflections::frame_begins();
     let request = REQUEST.load(Relaxed);
     let Some(taken) = *held(&TAKEN) else { return };
     let (wish, mut since) = (asked(), held(&SINCE));
-    if wish == taken || request == 0 {
+    // (Something else of the player's that the engine takes up when it makes everything anew.)
+    if (wish == taken && !crate::engine::full_reflections::waits()) || request == 0 {
         *since = None;
         return;
     }
@@ -295,6 +297,7 @@ extern "system" fn size(fsr: usize, width: *mut i32, height: *mut i32, of_width:
 
 /// The engine's reset is about to set its sizes: what is wished counts from here on.
 extern "system" fn resetting() {
+    crate::engine::full_reflections::resetting();
     let wish = asked();
     let was = held(&TAKEN).replace(wish);
     super::rr::made_by(wish.who == Who::Dlss);
