@@ -249,7 +249,7 @@ pub(crate) fn function(name: &str) -> Option<usize> {
         "ffxDispatch" => dispatch as *const () as usize,
         _ => return None,
     };
-    upscaler::any().then_some(ours)
+    upscaler::takes_calls().then_some(ours)
 }
 
 const DONE: u32 = 0;

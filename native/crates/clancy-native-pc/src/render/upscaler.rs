@@ -46,9 +46,12 @@ impl Who {
 /// Those of ours that are taken where nobody chose, the best first. (Intel's is loaded only for who chooses it.)
 const OURS: [Who; 2] = [Who::Dlss, Who::Fsr];
 
-/// Whether there is one of ours at all.
-pub(super) fn any() -> bool {
-    OURS.into_iter().any(Who::there)
+/// Whether the engine's calls to its upscaler's library come to us, by whether there is a card for ours. Not by which of ours are there: Intel's
+/// comes only when it is chosen, which may be in play, and the places of these calls are filled once, at the start. While none of ours is in use
+/// the engine is told its own ([`told`]) and calls none of them; with one in use and nobody behind the calls it divides by the nought it was
+/// left with, and the game ends.
+pub(super) fn takes_calls() -> bool {
+    super::card::get().is_some()
 }
 
 /// An upscaler and how much of the output's width and height is drawn for it (bits of a float).
