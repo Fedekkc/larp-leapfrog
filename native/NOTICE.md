@@ -168,6 +168,7 @@ These are redistributable SDK files that a release package supplies; each stays 
 - the D3D12 Agility SDK
 - NVIDIA DLSS and Streamline
 - AMD FidelityFX (FSR)
+- AMD Anti-Lag 2 SDK (`render/antilag.rs`: the driver's interface, by `ffx_antilag2_dx12.h`), Copyright (c) 2024 Advanced Micro Devices, Inc., MIT
 - SDL3 (zlib licence; the official libsdl-org Windows build, `SDL3.dll` beside `darner.exe` in the release package)
 
 NVIDIA's Frame Warp runtime (`nvngx_latewarp.dll`) is in no package: it is in no public NVIDIA

@@ -1412,7 +1412,7 @@
         "status.fsr4_model_fsr3": "Usado só com o FSR 4; o FSR 3 está em uso.",
         "status.fsr4_model_not_used": "O modelo escolhido não pôde ser usado nesta sessão; roda o que a AMD escolhe.",
         "status.fsr4_model_upscaler": "Usado só quando o FSR é o upscaler.",
-        "setting.antilag2.about": "Inicia a lógica de cada quadro o mais tarde possível para reduzir a latência de entrada. Desliga sozinho enquanto a geração de quadros roda (AMD).",
+        "setting.antilag2.about": "Inicia a lógica de cada quadro o mais tarde possível para reduzir a latência de entrada. Desliga sozinho enquanto a geração de quadros roda (AMD). “Ligado + FSR FG” o mantém ligado junto com a geração de quadros do FSR (experimental). O XeSS já tem a própria redução de latência.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "Reduz o atraso dos comandos (input lag) sincronizando CPU e GPU. O modo Boost mantém o clock máximo da GPU (apenas NVIDIA).",
         "setting.reflex.label": "NVIDIA Reflex",

@@ -416,6 +416,9 @@ impl State {
         if let Some(intel) = &chain.intel {
             intel.present_begins();
         }
+        // (Here the engine's own picture alone is shown.)
+        super::antilag::frame_ends();
+        super::antilag::shows(false);
         let done = chain.present(if through { streamline::on() } else { intels || self.generated.on() });
         reflex::present_end(marked);
         let by_intel = chain.intel.as_ref().map_or(0, xess::Proxy::present_ends);

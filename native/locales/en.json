@@ -1436,7 +1436,7 @@
         "status.fsr4_model_fsr3": "Only used with FSR 4; FSR 3 is running.",
         "status.fsr4_model_not_used": "The model chosen could not be used in this run; AMD's own pick runs.",
         "status.fsr4_model_upscaler": "Only used while FSR is the upscaler.",
-        "setting.antilag2.about": "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
+        "setting.antilag2.about": "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs. “On + FSR FG” keeps it on beside FSR frame generation (experimental). XeSS has its own low latency.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
         "setting.reflex.label": "NVIDIA Reflex",

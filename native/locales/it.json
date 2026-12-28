@@ -1419,7 +1419,7 @@
         "status.fsr4_model_fsr3": "Usato solo con FSR 4; è in uso FSR 3.",
         "status.fsr4_model_not_used": "Il modello scelto non è stato utilizzabile in questa sessione; è in uso quello scelto da AMD.",
         "status.fsr4_model_upscaler": "Usato solo quando l'upscaler è FSR.",
-        "setting.antilag2.about": "Il driver avvia la logica di gioco di ogni fotogramma il più tardi possibile, così i comandi del controller si vedono prima. Schede AMD. Si disattiva da solo durante la generazione di fotogrammi.",
+        "setting.antilag2.about": "Il driver avvia la logica di gioco di ogni fotogramma il più tardi possibile, così i comandi del controller si vedono prima. Schede AMD. Si disattiva da solo durante la generazione di fotogrammi. “+ FSR FG” lo tiene attivo insieme alla generazione di fotogrammi di FSR (sperimentale). XeSS ha la propria bassa latenza.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "Il driver avvia il tick di gioco di ogni frame il più tardi possibile, quando la scheda può accettare il frame, così ciò che fa il pad si vede prima. Boost mantiene inoltre la scheda al clock massimo. Schede NVIDIA.",
         "setting.reflex.label": "NVIDIA Reflex",

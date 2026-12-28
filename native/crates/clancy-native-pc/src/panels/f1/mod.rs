@@ -241,6 +241,7 @@ fn display_choice(target: Target, text: &str) -> String {
     match (target, text) {
         (Target::Fsr4Model, "int8") => return "INT8".into(),
         (Target::Fsr4Model, "int8-rdna2") => return "INT8 RX 6000".into(),
+        (Target::AntiLag, "frame_gen") => return format!("{} + FSR FG", display_choice(target, "on")).into(),
         (Target::Fsr4Model, "lite") => return "Lite".into(),
         (Target::Upscaler | Target::FrameGenerator, "dlss" | "fsr") => return text.to_uppercase(),
         (Target::Upscaler | Target::FrameGenerator, "xess") => return "XeSS".into(),

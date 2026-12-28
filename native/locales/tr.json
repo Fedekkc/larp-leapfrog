@@ -1413,7 +1413,7 @@
         "status.fsr4_model_fsr3": "Yalnızca FSR 4 ile kullanılır; şu an FSR 3 çalışıyor.",
         "status.fsr4_model_not_used": "Seçilen model bu oturumda kullanılamadı; AMD'nin kendi seçimi çalışıyor.",
         "status.fsr4_model_upscaler": "Yalnızca ölçekleyici FSR iken kullanılır.",
-        "setting.antilag2.about": "Daha düşük giriş gecikmesi için oyun adımını en geç başlatır. Kare oluşturma çalışırken kendiliğinden kapanır (AMD).",
+        "setting.antilag2.about": "Daha düşük giriş gecikmesi için oyun adımını en geç başlatır. Kare oluşturma çalışırken kendiliğinden kapanır (AMD). “+ FSR FG”, FSR kare oluşturma ile birlikte açık tutar (deneysel). XeSS kendi düşük gecikmesine sahiptir.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "Daha düşük giriş gecikmesi için oyun adımını en geç başlatır. Boost en yüksek saat hızını korur (NVIDIA).",
         "setting.reflex.label": "NVIDIA Reflex",

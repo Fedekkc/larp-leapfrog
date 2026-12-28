@@ -390,6 +390,7 @@ impl State {
         // (Reflex counts the engine's frames: this is where one is handed over.)
         let marked = reflex::present_begin();
         super::super::lead::whole(marked);
+        super::super::antilag::frame_ends();
         let made = frame.made;
         self.generated.pace.plan(frame, each, made);
         reflex::present_end(marked);
@@ -436,7 +437,9 @@ impl State {
             Some((of, which, until)) if Arc::ptr_eq(&of, frame) && which == one => until,
             _ => self.draw(frame, one)?,
         };
-        self.chain.as_ref().ok_or("there is no window")?.present(true)?;
+        let chain = self.chain.as_ref().ok_or("there is no window")?;
+        super::super::antilag::shows(one != One::Real);
+        chain.present(true)?;
         if let Some(Some(even)) = &mut self.generated.even {
             even.given(until);
         }

@@ -1416,7 +1416,7 @@
         "status.fsr4_model_fsr3": "Wird nur mit FSR 4 verwendet; FSR 3 läuft.",
         "status.fsr4_model_not_used": "Das gewählte Modell konnte in dieser Sitzung nicht verwendet werden; AMDs eigene Wahl läuft.",
         "status.fsr4_model_upscaler": "Wird nur verwendet, wenn FSR der Upscaler ist.",
-        "setting.antilag2.about": "Startet jeden Frame-Tick so spät wie möglich für geringere Eingabelatenz. Aus, solange die Frame-Erzeugung läuft (AMD).",
+        "setting.antilag2.about": "Startet jeden Frame-Tick so spät wie möglich für geringere Eingabelatenz. Aus, solange die Frame-Erzeugung läuft (AMD). „+ FSR FG“ lässt es neben der Frame-Erzeugung von FSR an (experimentell). XeSS hat eine eigene Latenzverringerung.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "Startet jeden Frame-Tick so spät wie möglich für geringere Eingabelatenz. Boost hält den höchsten Takt (NVIDIA).",
         "setting.reflex.label": "NVIDIA Reflex",

@@ -1416,7 +1416,7 @@
         "status.fsr4_model_fsr3": "仅在使用 FSR 4 时有效；当前运行的是 FSR 3。",
         "status.fsr4_model_not_used": "所选模型在本次运行中无法使用；正在运行 AMD 自己选择的模型。",
         "status.fsr4_model_upscaler": "仅在使用 FSR 超分辨率时有效。",
-        "setting.antilag2.about": "驱动尽量延迟每帧游戏逻辑以降低手柄延迟；帧生成运行时自动关闭。仅限 AMD 显卡。",
+        "setting.antilag2.about": "驱动尽量延迟每帧游戏逻辑以降低手柄延迟；帧生成运行时自动关闭。仅限 AMD 显卡。“+ FSR FG”会在 FSR 帧生成时保持开启（实验性）。XeSS 有自己的低延迟功能。",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "驱动尽量延迟每帧游戏逻辑以降低手柄延迟；增强模式还会锁定显卡高频。仅限 NVIDIA 显卡。",
         "setting.reflex.label": "NVIDIA Reflex",

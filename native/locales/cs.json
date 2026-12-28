@@ -1412,7 +1412,7 @@
         "status.fsr4_model_fsr3": "Používá se jen s FSR 4; běží FSR 3.",
         "status.fsr4_model_not_used": "Zvolený model se v tomto běhu nepodařilo použít; běží volba AMD.",
         "status.fsr4_model_upscaler": "Používá se jen tehdy, když obraz škáluje FSR.",
-        "setting.antilag2.about": "Ovladač zahájí aktualizaci hry pro každý snímek těsně předtím, než jej může karta zpracovat. Obraz tak rychleji reaguje na ovládání. Pouze pro karty AMD. Při generování snímků se sama vypne.",
+        "setting.antilag2.about": "Ovladač zahájí aktualizaci hry pro každý snímek těsně předtím, než jej může karta zpracovat. Obraz tak rychleji reaguje na ovládání. Pouze pro karty AMD. Při generování snímků se sama vypne. „+ FSR FG“ ho ponechá zapnuté i při generování snímků FSR (experimentální). XeSS má vlastní snížení latence.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "Ovladač zahájí aktualizaci hry pro každý snímek těsně předtím, než jej může karta zpracovat. Obraz tak rychleji reaguje na ovládání. Režim Boost navíc drží kartu na nejvyšším taktu. Pouze pro karty NVIDIA.",
         "setting.reflex.label": "NVIDIA Reflex",

@@ -1412,7 +1412,7 @@
         "status.fsr4_model_fsr3": "Używane tylko z FSR 4; działa FSR 3.",
         "status.fsr4_model_not_used": "Wybranego modelu nie udało się użyć w tej sesji; działa model wybrany przez AMD.",
         "status.fsr4_model_upscaler": "Używane tylko wtedy, gdy skalerem jest FSR.",
-        "setting.antilag2.about": "Opóźnia logikę klatki dla mniejszego opóźnienia wejścia. Wyłączone podczas generowania klatek (AMD).",
+        "setting.antilag2.about": "Opóźnia logikę klatki dla mniejszego opóźnienia wejścia. Wyłączone podczas generowania klatek (AMD). „+ FSR FG” zostawia je włączone przy generowaniu klatek FSR (eksperymentalne). XeSS ma własne zmniejszanie opóźnień.",
         "setting.antilag2.label": "AMD Anti-Lag 2",
         "setting.reflex.about": "Sterownik rozpoczyna obliczenia gry dla każdej klatki tak późno, jak karta zdąży ją przyjąć, więc efekt sterowania widać szybciej. Boost dodatkowo utrzymuje kartę na najwyższym taktowaniu. Karty NVIDIA.",
         "setting.reflex.label": "NVIDIA Reflex",
