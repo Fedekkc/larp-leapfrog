@@ -64,9 +64,10 @@ pub(crate) const STEP: u64 = 2 << 30;
 pub(crate) const GRANULE: u64 = 64 << 10;
 /// Granules between the beginnings of two windows.
 const PER: u64 = STEP / GRANULE;
-/// One live granule keeps the entire heap. Deal from small heaps to limit unused space.
+/// The size of a heap whose granules are dealt out one by one. One granule in use keeps all of it, so smaller ones leave less of them half empty. But
+/// Windows counts and moves each by itself: with 1 MiB there were 1,700 of them, and one player's card drew 11 fps where it had drawn 25.
 /// Whole allocations such as the lasting copies of constants keep their own sizes.
-const HEAP: u64 = 1 << 20;
+const HEAP: u64 = 4 << 20;
 /// Frames such a heap stays with nothing in it.
 const KEPT: u64 = 300;
 /// With fewer free granules than this, heaps are made ahead of need ...
@@ -2472,29 +2473,29 @@ mod tests {
     }
 
     #[test]
-    fn sparse_buffers_leave_one_mib_per_live_heap_and_48_mib_spare() {
-        // Fill 128 MiB in order, then leave only the first granule of each 4 MiB in use.
+    fn sparse_buffers_leave_one_heap_per_live_granule_and_48_mib_spare() {
+        // Fill 256 MiB in order, then leave only the first granule of each 8 MiB in use.
         let mut runs = Runs::default();
         let tiles = (HEAP / GRANULE) as u32;
-        for g in 0..((128 << 20) / GRANULE) as u32 {
+        for g in 0..((256 << 20) / GRANULE) as u32 {
             runs.add(0, 0, g, (g / tiles, g % tiles));
         }
         let mut empty = 0usize;
         let mut unused = 0;
         for r in runs.0 {
             let start = u64::from(r.to) * GRANULE;
-            if start.is_multiple_of(4 << 20) {
+            if start.is_multiple_of(8 << 20) {
                 unused += (u64::from(r.tiles) - 1) * GRANULE;
             } else {
                 empty += 1;
             }
         }
-        assert_eq!(unused, 30 << 20);
+        assert_eq!(unused, 32 * (HEAP - GRANULE));
         assert_eq!(LOW as u64 * GRANULE, 32 << 20);
         let returned = excess_heaps(empty);
         assert_eq!(excess_heaps(empty - returned), 0);
         assert_eq!(excess_heaps(empty - returned + 1), 1);
-        assert_eq!(returned as u64 * HEAP, 48 << 20);
+        assert_eq!(returned as u64 * HEAP, 80 << 20);
         assert_eq!((empty - returned) as u64 * HEAP, 48 << 20);
     }
 
