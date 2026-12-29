@@ -11,6 +11,7 @@ Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows n
 | `LEAPFROG3-INSTALAR.md` | instalar, volver atrás, dónde van las variables, validación corta |
 | este | hacer lugar y traer de vuelta (`fork_room`), y la tabla de **todos** los interruptores |
 | `LEAPFROG3-PREVENCION.md` | reserva, vuelta de las texturas, streaming por budget, perfil |
+| `LEAPFROG3-CACHE.md` | qué texturas de archivos quedan en la placa (`CLANCY_FORK_COLD`), ciclo de vida, línea `cold:` |
 | `LEAPFROG3-SIM.md` | simulador, probabilidades, prueba de presión |
 | `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
@@ -45,7 +46,8 @@ el room es el de Clancy para *sus* texturas de archivos (`Card::budget()` → `l
 la opción del jugador `card_budget` (`limit::set_most`), que se aplica en caliente. Con el room más bajo:
 1. `Files::trim()` suelta primero las texturas "kept for later" (las que hace más que nadie muestra),
 2. `Fullness` pasa a *too full* antes: las texturas nuevas van "beside" (RAM, a propósito, elegidas por Clancy y no por Windows) y de las que ya están
-   se muda un heap por vez. **No es LRU**: `Card::choose` elige el heap **menos lleno** (`min_by_key(used)`), sin mirar cuándo se usó cada textura,
+   se muda un heap por vez. En upstream **no es LRU**: `Card::choose` elige el heap **menos lleno** (`min_by_key(used)`), sin mirar cuándo se usó cada textura;
+   con `CLANCY_FORK_COLD` (perfil: 1) sale el heap con menos MiB pedidos hace poco por el título (`LEAPFROG3-CACHE.md`),
 3. con margen, `fetch_back`/reclaim traen lo que Windows sacó.
 El reclaim de `hooks.rs` y `Room::step` comparan con el budget **real**, no con el tope; `fetch_back`, con el tope.
 
@@ -97,6 +99,8 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_SPARE` | perfil: 0 | `1`: 16 MiB de heaps vacíos en vez de 48 | medio: crear y soltar heaps en ciclo |
 | `CLANCY_FORK_RESERVE_MB` | perfil: 192 | mínimo libre con ray tracing; `0` = upstream (64); máx 1024 | bajo |
 | `CLANCY_FORK_RETURN` | perfil: 1 | `0`: margen y línea de upstream se suman | bajo |
+| `CLANCY_FORK_COLD` | perfil: 1 | qué texturas de archivos van al lado: `1` sale el heap menos pedido y lo caliente vuelve primero a los huecos; `2` además lo frío de la placa hace lugar; `0` = upstream | medio: la señal es "pedido por el título", no "leído por la GPU"; `2` puede mandar al lado lo que se dibuja siempre |
+| `CLANCY_FORK_COLD_MBPS` | perfil: 8 | tope de MiB por segundo que se mudan por eso (1–64) | bajo |
 | `CLANCY_FORK_STREAM` | perfil: 1 | `0`: streaming como upstream | medio: texturas borrosas si baja de más |
 | `CLANCY_FORK_WATCH` | 1 | línea por minuto en el log | – |
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
@@ -130,6 +134,9 @@ Todas las líneas del fork empiezan con `leapfrog3:`.
 - `leapfrog3: squeeze: textures moved (…), X MiB still outside: room rises 64 MiB every 10 s`
 - `leapfrog3: squeeze: over (A MiB outside before, B MiB now): next one in N s at the earliest` — si B < 128, funcionó.
 - `leapfrog3: squeeze: no room after 45 s …` — no alcanzó con bajar el room de archivos (lo que ocupa es otra cosa).
+- `leapfrog3: cold: the heap the title asked least of leaves the card first, …` — al arrancar (o `off (upstream chooses …)`).
+- `leapfrog3: cold: level=1 s=60 beside_mib=… beside_hot_mib=… went_hot_mib=… cold_back_mib=… fro=…` — por minuto si hay algo al lado, también con
+  `CLANCY_FORK_COLD=0`: cuánto de lo que está al lado pidió el título hace poco (`LEAPFROG3-CACHE.md`, §5).
 - `leapfrog3: release: …`, `leapfrog3: bench: an idle ray-build bench of N MiB goes back …`
 - `leapfrog3: XeSS FG memory: buffers … textures …` — cuánto pesa XeSS FG.
 - `leapfrog3: FSR: version 3.1.x (id …) as CLANCY_FSR_VERSION=3 asks`.

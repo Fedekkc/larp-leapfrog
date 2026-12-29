@@ -222,14 +222,26 @@ impl Heap {
     }
 }
 
-/// Which of some heaps is to become empty: the emptiest; or (larp-leapfrog 3, `cold`: the second it is, [`fork_cold`]) of those on the card the one it
-/// reads least of, and of those `beside` it the one it reads most of.
-fn pick<'a>(heaps: impl Iterator<Item = &'a mut Heap>, beside: bool, cold: Option<u32>) -> Option<&'a mut Heap> {
-    match cold {
-        None => heaps.min_by_key(|h| h.used),
-        Some(now) if beside => heaps.max_by_key(|h| fork_cold::back_key(&h.sum(now), h.used)),
-        Some(now) => heaps.min_by_key(|h| fork_cold::out_key(&h.sum(now), h.used)),
-    }
+/// Which of the heaps that `fit` is to become empty: the emptiest; or (larp-leapfrog 3, `cold`: the second it is and the bytes that may move for it,
+/// [`fork_cold`]) of those on the card the one it reads least of, and of those `beside` it the one it reads most of, if the bytes that one has more
+/// are paid for.
+fn pick<'a>(heaps: &'a mut [Option<Heap>], fit: impl Fn(&Heap) -> bool, beside: bool, cold: Option<(u32, &AtomicU64)>) -> Option<&'a mut Heap> {
+    let these = || heaps.iter().enumerate().filter_map(|(n, h)| h.as_ref().filter(|h| fit(h)).map(|h| (n, h)));
+    let least = these().min_by_key(|(_, h)| h.used).map(|(n, h)| (n, h.used))?;
+    let n = match cold {
+        None => least.0,
+        Some((now, tokens)) => {
+            let chosen = if beside {
+                these().max_by_key(|(_, h)| fork_cold::back_key(&h.sum(now), h.used))
+            } else {
+                these().min_by_key(|(_, h)| fork_cold::out_key(&h.sum(now), h.used))
+            };
+            let (n, spent) = fork_cold::afforded(least, chosen.map_or(least, |(n, h)| (n, h.used)), tokens.load(Relaxed));
+            let _ = tokens.fetch_update(Relaxed, Relaxed, |t| Some(t.saturating_sub(spent)));
+            n
+        }
+    };
+    heaps[n].as_mut()
 }
 
 /// The heaps nobody has anything of any more.
@@ -854,6 +866,8 @@ pub(super) struct Card {
     /// larp-leapfrog 3 ([`fork_cold`]): textures that are to lie on the card, or beside it, and their bytes; what is kept between two looks at them.
     aimed: Mutex<VecDeque<(Weak<Tex>, Aim, u64)>>,
     cold: Mutex<Cold>,
+    /// Bytes that may move because a heap was chosen by what the title asked for, and not the emptiest.
+    cold_tokens: AtomicU64,
     /// Windows lets us have little more than we have.
     short: AtomicBool,
     /// Wine/vkd3d-proton: keep empty texture heaps allocated for stretch reuse and skip heap compaction moves.
@@ -912,6 +926,7 @@ impl Card {
                 moves: Mutex::default(),
                 aimed: Mutex::default(),
                 cold: Mutex::default(),
+                cold_tokens: AtomicU64::new(0),
                 short: AtomicBool::new(false),
                 keep_heaps: AtomicBool::new(crate::panels::on_wine()),
                 back: Mutex::default(),
@@ -1058,7 +1073,7 @@ impl Card {
         let short = self.short.load(Relaxed);
         let since = self.moving();
         // (larp-leapfrog 3, [`fork_cold`]: which heap leaves the card, and which comes back, goes by what the title asked for lately.)
-        let cold = (fork_cold::settings().level > 0).then(fork_cold::now);
+        let cold = (fork_cold::settings().level > 0).then(|| (fork_cold::now(), &self.cold_tokens));
         let (mut moves, mut busy) = (Vec::new(), false);
         for (kind, heaps) in lock(&self.heaps).iter_mut().enumerate() {
             let (mut all, mut free, mut closing) = (0, 0, 0);
@@ -1091,7 +1106,7 @@ impl Card {
             if closing == 0
                 && let Some(from) = turns(limit::beside(), left, comfort, HEAP[kind])
                 && (from || limit::ordinary_has(HEAP[kind]))
-                && let Some(h) = pick(heaps.iter_mut().flatten().filter(|h| h.beside == from && rested(h) && whole(h)), from, cold)
+                && let Some(h) = pick(heaps, |h| h.beside == from && rested(h) && whole(h), from, cold)
             {
                 h.closing = Some(Instant::now());
                 moves.extend(h.leaving(cold.is_some() && !from));
@@ -1217,7 +1232,11 @@ impl Card {
         if now < cold.looked.saturating_add(if s.level > 0 { 2 } else { 5 }) {
             return;
         }
+        let passed = now.saturating_sub(cold.looked);
         cold.looked = now;
+        if s.level > 0 {
+            let _ = self.cold_tokens.fetch_update(Relaxed, Relaxed, |t| Some(fork_cold::refill(t, s.rate, passed)));
+        }
         // (Not while all of them move into new heaps, nor before the last ones are on their way.)
         let acts = s.level > 0 && self.moving().is_none() && lock(&self.moves).is_empty() && lock(&self.aimed).is_empty();
         let mut stand = fork_cold::Stand::default();

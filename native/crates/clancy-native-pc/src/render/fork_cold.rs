@@ -12,7 +12,8 @@
 //! * `=2`: cold textures on the card make room for hot ones beside it as well, one for one.
 //! * `0`: upstream's choice.
 //!
-//! No more than `CLANCY_FORK_COLD_MBPS` (8) MiB a second move so, none again within [`DWELL`] seconds, and none for less than [`BAND`]. Once a minute
+//! No more than `CLANCY_FORK_COLD_MBPS` (8) MiB a second move so, and as much again because a heap was chosen that is not the emptiest ([`afforded`]);
+//! none again within [`DWELL`] seconds, and none for less than [`BAND`]. Once a minute
 //! a line says how hot what lies beside the card is ([`Minute`]), whatever the switch says: that is what two runs are held against each other by.
 //!
 //! All of it is pure; [`super::files_card`] does what it says.
@@ -36,7 +37,7 @@ const FRO: u32 = 600;
 /// Cold textures make room only when so many bytes of hot ones wait for it.
 pub(super) const BAND: u64 = 8 * MIB;
 /// So much of what is free on the card is left to new textures.
-const SLACK: u64 = 16 * MIB;
+const SLACK: u64 = 8 * MIB;
 /// Smaller textures stay where they are: moving one costs more than reading it.
 pub(super) const LEAST: u64 = 64 << 10;
 /// Bytes a second that move, and the most the player may ask for.
@@ -46,6 +47,8 @@ const RATE_MOST: u64 = 64 * MIB;
 const AT_ONCE: usize = 64;
 /// A place on the card is free so long after its texture was sent beside it, at the latest.
 const OWED: u32 = 5;
+/// Seconds' worth of the rate that is saved up for a heap that is not the emptiest ([`refill`]).
+const SAVED: u32 = 8;
 /// How often the line comes (seconds).
 const MINUTE: u32 = 60;
 
@@ -242,6 +245,18 @@ pub(super) fn out_key(sum: &Sum, used: u64) -> (u64, u64) {
 /// Of the heaps that may come back, the one with the most of this does: the one the card reads most of, and of those the emptiest.
 pub(super) fn back_key(sum: &Sum, used: u64) -> (u64, Reverse<u64>) {
     (sum.read(), Reverse(used))
+}
+
+/// Upstream would empty the heap `least` (which, and its bytes in use), this module `chosen`: that one it is, and the bytes it has more are spent, if
+/// there are so many `tokens`; else upstream's.
+pub(super) fn afforded(least: (usize, u64), chosen: (usize, u64), tokens: u64) -> (usize, u64) {
+    let more = chosen.1.saturating_sub(least.1);
+    if more <= tokens { (chosen.0, more) } else { (least.0, 0) }
+}
+
+/// The bytes that may move for that, after so many seconds: no more than eight seconds' worth is saved up (a whole heap or two).
+pub(super) fn refill(tokens: u64, rate: u64, seconds: u32) -> u64 {
+    tokens.saturating_add(rate * u64::from(seconds.min(SAVED))).min(rate * u64::from(SAVED))
 }
 
 /// What is to move at a look: which of the textures on the card go beside it, and which of those beside it come back.
@@ -519,6 +534,11 @@ mod tests {
         let near = [Sum { hot: 300 * KIB, ..sum(0, 0, 8) }, Sum { hot: 900 * KIB, ..sum(0, 0, 5) }];
         assert_eq!((0..2).min_by_key(|&i| out_key(&near[i], used(&near[i]))), Some(1));
         assert_eq!((0..2).max_by_key(|&i| back_key(&near[i], used(&near[i]))), Some(1));
+        // The fuller heap is chosen only if the bytes it has more may move; they are spent, and saved up again at the rate.
+        assert_eq!(afforded((0, 2 * MIB), (1, 15 * MIB), 16 * MIB), (1, 13 * MIB));
+        assert_eq!(afforded((0, 2 * MIB), (1, 15 * MIB), 12 * MIB), (0, 0));
+        assert_eq!(afforded((3, 9 * MIB), (2, 4 * MIB), 0), (2, 0));
+        assert_eq!([refill(0, RATE, 2), refill(60 * MIB, RATE, 2), refill(0, RATE, 900), refill(MIB, MIB, 1)].map(|t| t / MIB), [16, 64, 64, 2]);
         // What nobody has is not read at all.
         let mut kept = Sum::default();
         kept.add(100, &One { kept: true, ..one(8 * MIB, 100) });
