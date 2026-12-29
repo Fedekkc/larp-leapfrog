@@ -132,7 +132,22 @@ struct Heap {
 
 /// Empty heaps above the reserve, regardless of their age.
 fn excess_heaps(empty: usize) -> usize {
-    empty.saturating_sub(SPARE)
+    empty.saturating_sub(spare())
+}
+
+/// larp-leapfrog 3 (`CLANCY_FORK_SPARE=1`, off by default): 16 MiB of empty heaps stay instead of [`SPARE`] while the card's memory is short. (Off,
+/// for heaps are made ahead of need under [`LOW`], 32 MiB: with less spare than that they could be made and let go over and over.)
+fn spare() -> usize {
+    const SMALL: usize = (16 << 20) / HEAP as usize;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| {
+        let on = std::env::var("CLANCY_FORK_SPARE").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true" | "yes"));
+        if on {
+            tracing::info!("leapfrog3: spare: {} MiB of empty buffer heaps stay while memory is short (instead of {})", SMALL as u64 * HEAP >> 20, SPARE as u64 * HEAP >> 20);
+        }
+        on
+    });
+    if on && super::card::short() { SMALL } else { SPARE }
 }
 
 /// A heap by its number.

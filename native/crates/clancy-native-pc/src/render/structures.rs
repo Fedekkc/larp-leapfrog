@@ -448,6 +448,27 @@ impl Recorder {
         (space.room(space.title_address(address)) + u64::from(at)).min(0xffff_fff0) as u32 & !3
     }
 
+    /// larp-leapfrog 3 (`CLANCY_FORK_BENCH`, on with the fork): a bench larger than [`BENCH`] that nothing lies on and no large build asked for
+    /// in [`LARGE_FOR`] goes while the card's memory is short, even if this recorder builds nothing more (upstream lets it go only at its next
+    /// build). It goes the way a replaced one does ([`rays::Rays::no_longer`]): after the frames that may still use it.
+    pub(super) fn bench_tidy(&mut self) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let idle = self.bench.as_ref().is_some_and(|b| b.used == 0 && b.bytes > BENCH && b.large.elapsed() >= LARGE_FOR);
+        if !idle || !super::super::card::short() || !*ON.get_or_init(|| super::super::fork_room::active() && super::super::stays_on("CLANCY_FORK_BENCH")) {
+            return;
+        }
+        let Some(old) = self.bench.take() else { return };
+        let r = self.shared();
+        let counts = &r.rays.counts;
+        counts.bench_bytes.fetch_sub(old.bytes, Relaxed);
+        counts.benches.fetch_sub(1, Relaxed);
+        if SAID.fetch_add(1, Relaxed) < 16 {
+            tracing::info!("leapfrog3: bench: an idle ray-build bench of {} MiB goes back to the card ({} MiB of benches left)", old.bytes >> 20, counts.bench_bytes.load(Relaxed) >> 20);
+        }
+        r.rays.no_longer(old.buffer);
+    }
+
     /// Sees to it that the bench has room for a build. (`to`: what is built there twice is built one after the other.)
     unsafe fn make_room(&mut self, batch: &mut Batch, bytes: u64, to: u64) -> Result<(), String> {
         let full = self.bench.as_ref().is_none_or(|b| b.used + bytes > b.bytes);

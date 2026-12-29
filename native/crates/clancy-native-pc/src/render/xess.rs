@@ -464,6 +464,14 @@ impl Proxy {
             if properties.most == 0 {
                 return Err("it makes no pictures on this card".into());
             }
+            // (larp-leapfrog 3: what XeSS frame generation itself asks of the card's memory, for the log.)
+            tracing::info!(
+                "leapfrog3: XeSS FG memory: buffers {} MiB, textures {} MiB, constants {} KiB, {} descriptors",
+                properties.buffers >> 20,
+                properties.textures >> 20,
+                properties.constants >> 10,
+                properties.descriptors
+            );
             let most = properties.most.min(lifted().unwrap_or(u32::MAX));
             HERE.store(most.min(generate::MOST), Relaxed);
             let paces = paces && pace::in_place();

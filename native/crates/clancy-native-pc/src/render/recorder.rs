@@ -839,6 +839,8 @@ impl Recorder {
         let open = unsafe { self.begin_draw() };
         if open {
             self.no_draw_next();
+            // (larp-leapfrog 3.)
+            self.bench_tidy();
         }
         open
     }
