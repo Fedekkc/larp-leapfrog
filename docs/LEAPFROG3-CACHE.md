@@ -53,7 +53,7 @@ La marca (`fork_cold::Mark`, un `AtomicU32` de segundos por textura) es el **úl
 | Valor | Efecto |
 |---|---|
 | `0` | upstream exacto: el heap menos lleno, orden de offsets, nada dirigido. La línea `cold:` sale igual (con `CLANCY_FORK_WATCH`). |
-| `1` (perfil 8gb) | (a) **Qué heap sale** (`pick`, `files_card.rs:228`): el de menos MiB "leídos" (`out_key`), desempate por menos lleno. (b) Al vaciarlo, **lo más reciente primero** (`Heap::leaving`): eso encuentra los huecos de la placa, el resto va al lado. (c) **Qué heap vuelve**: el de más MiB leídos (`back_key`); también vuelven los heaps propios (> 16 MiB) si hay lugar para todo. (d) **Huecos**: texturas *hot* de al lado (≥ 64 KiB) se mudan a tramos libres de heaps de la placa, la más reciente primero (`Exchange::plan` → `Aim::Card`); no pide memoria nueva a la placa. |
+| `1` (hay que pedirlo; el perfil 8gb tiene `0` desde 3.2) | (a) **Qué heap sale** (`pick`, `files_card.rs:228`): el de menos MiB "leídos" (`out_key`), desempate por menos lleno. (b) Al vaciarlo, **lo más reciente primero** (`Heap::leaving`): eso encuentra los huecos de la placa, el resto va al lado. (c) **Qué heap vuelve**: el de más MiB leídos (`back_key`); también vuelven los heaps propios (> 16 MiB) si hay lugar para todo. (d) **Huecos**: texturas *hot* de al lado (≥ 64 KiB) se mudan a tramos libres de heaps de la placa, la más reciente primero (`Exchange::plan` → `Aim::Card`); no pide memoria nueva a la placa. |
 | `2` | además **intercambio**: por cada *hot* que espera, una *cold* de la placa de su tamaño (o la siguiente, hasta 4×) va al lado (`Aim::Beside`) y deja su hueco. Solo con ≥ 8 MiB esperando. |
 
 Frenos (todos en `fork_cold.rs`, con test):

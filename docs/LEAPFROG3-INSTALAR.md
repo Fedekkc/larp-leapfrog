@@ -1,10 +1,14 @@
-# larp-leapfrog 3.1: instalar y validar
+# larp-leapfrog 3.2: instalar, tres pruebas y validar
 
-Nada de esto se probó todavía en el juego. Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.4, no sobre la que usás.
+Nada de esto se probó todavía en el juego. Va sobre la release oficial de **Clancy 3.1.4** (no sobre 3.1.3 ni sobre otra versión del fork).
+Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.4, no sobre la que usás.
+
+Prioridad de esta versión: que no pueda colgar la placa ni reiniciar la PC. Por eso **por defecto solo está prendido lo que baja topes o mide**;
+lo que mueve memoria se prueba después, por etapas (PRUEBA 2), y lo que cambia la imagen aparte (PRUEBA 3).
 
 ## Qué se reemplaza
 
-Son dos artefactos del CI de la rama `v3-314-int`. Los dos tienen que decir el mismo `commit` (`LEAPFROG-VERSION.txt` y `LEAPFROG-LAUNCHER.txt`).
+Son dos artefactos del CI de la rama `v3-314-int2`. Los dos tienen que decir el mismo `commit` (`LEAPFROG-VERSION.txt` y `LEAPFROG-LAUNCHER.txt`).
 
 | Artefacto | Archivo | Va a |
 |---|---|---|
@@ -13,7 +17,8 @@ Son dos artefactos del CI de la rama `v3-314-int`. Los dos tienen que decir el m
 | | `bin\native\NOTICE.md`, `THIRD-PARTY-NOTICES.md` | igual (textos de licencia) |
 | `leapfrog3-launcher-<commit>` | `Clancy Launcher.exe` | `<Clancy>\` (la raíz) |
 
-Lo demás del overlay (los `.md`, `watch.py`, `pressure_report.py`) no lo usa el juego: dejalo en una carpeta aparte.
+Lo demás del overlay no lo usa el juego: dejalo en una carpeta aparte. Son los `LEAPFROG3*.md` y los scripts para leer el log
+(`watch.py`, `present.py`, `cost.py`, `pressure_report.py`, `alias_estimate.py`, `upstream_check.py` con su `upstream_watch.tsv`).
 **No** copies ni borres `bin\native\render.pipelines`: es el de la 3.1.4, sin él el launcher no ofrece el motor nativo.
 
 ## Pasos
@@ -23,7 +28,8 @@ Lo demás del overlay (los `.md`, `watch.py`, `pressure_report.py`) no lo usa el
    Las partidas pueden estar fuera de esa carpeta: hacé también una copia de ellas (página *Partidas*).
 3. En la copia, guardá en `backup-3.1.4\` los tres que se van a reemplazar: `bin\native\clancy_native.dll`, `bin\native\clancy-native.exe` y
    `Clancy Launcher.exe`.
-4. Copiá encima los de los artefactos. (Opcional: comparar con `SHA256SUMS.txt`: `Get-FileHash archivo` en PowerShell.)
+4. Copiá encima los de los artefactos: el contenido de `bin\native\` del overlay sobre `<Clancy>\bin\native\`, y `Clancy Launcher.exe` sobre el de la raíz.
+   (Opcional: comparar con `SHA256SUMS.txt`: `Get-FileHash archivo` en PowerShell.)
 5. Abrí el `Clancy Launcher.exe` **de la copia**. En *Inicio*, *Motor*: Nativo.
 6. JUGAR. Si avisa que otros programas usan mucha memoria de la placa, cerralos: es del fork.
 
@@ -36,10 +42,12 @@ MEDIDO en el código (`engine.rs` `stamp`, `setup/mod.rs`): el launcher anota ta
 
 ### Confirmar que está activo
 
-En `logs\native.log`, cerca del principio:
+En `logs\native.log`, cerca del principio (sin ninguna variable puesta, en una RX 6600):
 
-    leapfrog3: profile 8gb (auto): track=1, squeeze=1, ..., squeeze_mb=256, room_net=1, ...
-    leapfrog3: card 0x1002 with ... MiB: track on (margin 300 MiB), squeeze on (256 MiB), release on, net room on
+    leapfrog3: profile 8gb (auto): track=1, squeeze=0, release=1, margin_mb=300, squeeze_mb=256, room_net=1, bench=0, bench_shared=0, ..., cold=0, cold_mbps=8, stream=0, reclaim=0, owner=1, owner_buffers=0, sleep=0; whatever the profile: watch=1, present=1, perf=0, ...
+    leapfrog3: card 0x1002 with ... MiB: track on (margin 300 MiB), squeeze off (256 MiB), release on, net room on
+
+Lo que pusiste vos aparece con `(the player's)` al lado.
 
 ### Volver atrás
 
@@ -58,7 +66,94 @@ MEDIDO en el código (`apps/clancy-launcher/src/play.rs`): el launcher **borra**
 - Cuentan desde el próximo JUGAR. Lista completa: `LEAPFROG3.md`.
 - Excepción: `CLANCY_FORK_VRAM_WARN` la lee el launcher de su propio entorno: `setx CLANCY_FORK_VRAM_WARN 0` y volver a abrirlo.
 
-## Validación corta (unos 20 minutos, una sola vez)
+## Las tres pruebas (recetas para el campo de variables)
+
+Cada receta es **todo** el contenido del campo «Variables de entorno» (*Soporte* > *Más variables*); se copia tal cual, con `;` entre una y otra.
+Una prueba por sesión, en este orden, y la siguiente solo si la anterior anduvo bien. No hace falta jugar una hora: 15–20 minutos normales alcanzan
+para ver si algo anda mal; lo que tarda 47 minutos en aparecer se mira después en los logs que vayas juntando.
+
+**Siempre**: `logs\native.log` se borra en cada JUGAR. Al cerrar el juego, **copiá `logs\native.log` con otro nombre antes de volver a abrirlo**
+(`prueba1.log`, `prueba2.log`, …). Si se colgó o se reinició la PC, copiá también `logs\native-start.log`.
+
+### PRUEBA 1: segura, para jugar normal
+
+    CLANCY_FORK_PROFILE=8gb
+
+(En una RX 6600 el campo vacío hace lo mismo: el perfil `8gb` se elige solo en AMD con menos de 10 GB. Ponerlo deja dicho en el log que fue pedido.)
+
+Qué hace: baja el tope de las texturas de archivos 300 MiB bajo el budget (`track`), deja 192 MiB libres con ray tracing (`reserve`), suelta heaps
+vacíos de buffers cuando Windows sacó algo (`release`), lleva la cuenta de qué hay afuera (`owner`) y escribe las líneas por minuto.
+**No** hace squeeze, no pide reclaims propios, no muda texturas por frías, no toca el streaming ni el bench de rayos: en eso es upstream 3.1.4.
+
+Qué mirar en el log:
+- `leapfrog3: profile 8gb (CLANCY_FORK_PROFILE): track=1, squeeze=0, …, stream=0, reclaim=0, owner=1, …` y `leapfrog3: card … track on …, squeeze off …`: quedó como se esperaba.
+- `leapfrog3: watch: min=… fps_p50=… fps_p5=… free_p50=… out_mib=… out_max=… demoted_at_s=…`: una por minuto. `out_mib` es lo que Windows sacó a la RAM;
+  `demoted_at_s=na` quiere decir que no hubo una democión que se quedara. `python watch.py prueba1.log` las resume.
+- `leapfrog3: present: …`: una por minuto; qué frena el cuadro (tope de fps, Present, la placa). `python present.py prueba1.log`.
+- `leapfrog3: owner: … MiB short; outside: … nobody needs, … to bring back; …`: solo si la placa quedó corta; es una cuenta, no una acción.
+- `leapfrog3: track: files' room … MiB (budget …)`: al empezar y cuando el tope se mueve 128 MiB o más.
+- **No** tienen que aparecer `leapfrog3: squeeze:`, `leapfrog3: fetch_back now`, `leapfrog3: bench:`, `leapfrog3: sleep:` ni `leapfrog3: stream:`.
+
+### PRUEBA 2: memoria (después de una PRUEBA 1 sin problemas)
+
+    CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_RECLAIM=1;CLANCY_FORK_SQUEEZE=1;CLANCY_FORK_BENCH_SHARED=1;CLANCY_FORK_COLD=1
+
+Qué agrega: con ≥ 128 MiB afuera durante 15 s baja el tope 256 MiB más hasta que haya lugar, muda texturas a memoria nueva y pide el reclaim
+(`Evict` + `MakeResident` de texturas de render y heaps de rayos, con las colas quietas); un solo bench para los builds de rayos; y elige qué texturas
+de archivos van al lado por lo que el título pidió hace poco.
+
+Qué mirar en el log, además de lo de PRUEBA 1:
+- `leapfrog3: squeeze: X MiB outside for 15 s, … files' room 256 MiB lower until there is` → `squeeze: room made in N s …` → `squeeze: over (A MiB outside before, B MiB now)`:
+  si B < 128, funcionó. `squeeze: no room after 45 s` quiere decir que bajar texturas de archivos no alcanzó.
+- `leapfrog3: owner: asked back: what never goes … MiB in …, ray heaps …, render textures …` y enseguida `PC renderer: … reclaimed residency for … in N ms`:
+  el reclaim corrió; **N ms es el tirón que costó**. `owner: a reclaim brought nothing back` / `brought memory back`: qué aprendió.
+- `leapfrog3: bench: shared N MiB (peak …), … temporary blocks (…), 0 waits (… times full); … MiB in use in … buffers, at most 128 MiB stay`: por minuto; `times full` alto quiere decir que 128 MiB quedan cortos (`CLANCY_FORK_BENCH_MB`).
+- `leapfrog3: cold: the heap the title asked least of leaves the card first, …` al arrancar y `leapfrog3: cold: level=1 … beside_hot_mib=… went_hot_mib=…` por minuto.
+- En `watch:`, comparar con `prueba1.log`: `out_mib`/`out_max` más bajos, `h100` (cuadros de más de 100 ms) no más altos.
+
+Si querés ir más despacio, PRUEBA 2 se puede partir en cuatro sesiones agregando de a una, en este orden: `CLANCY_FORK_COLD=1`,
+`CLANCY_FORK_BENCH_SHARED=1`, `CLANCY_FORK_SQUEEZE=1`, `CLANCY_FORK_RECLAIM=1` (squeeze sin reclaim hace lugar pero trae menos de vuelta).
+
+### PRUEBA 3: rendimiento (cambia la imagen; no depende de PRUEBA 2)
+
+Primero una, después la otra, y recién después las dos:
+
+    CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1
+
+    CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_RT=min
+
+    CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1;CLANCY_FORK_RT=min
+
+Qué hacen: `PERF=1` sostiene en *low* la luz de la niebla y su ray march, las estructuras de rayos y los espejos (valores que el propio juego tiene; no
+escribe `settings.ini`; `PERF=2` baja además GI, sombras, reflejos, partículas, agua y cantidad de gente y autos). `RT=min` deja el ray tracing en su
+trabajo mínimo (`LEAPFROG3-RT.md`). Ninguna de las dos deja afuera programas ni mueve memoria por su cuenta.
+
+Qué mirar en el log:
+- `leapfrog3: perf: level 1 (CLANCY_FORK_PERF=1): held for this run: volumetrics_lighting_quality=low, …; settings.ini is not written` al arrancar: qué opciones quedaron sostenidas (y cuáles ya tenías igual o más bajas).
+- `leapfrog3: rt: min (asked: min): the engine's settings for rays at their lowest, moving structures updated every other time` al arrancar.
+- En `watch:`: `fps_p50`, `fps_p5` y `gpu_pct` contra `prueba1.log`, **en el mismo lugar y con la misma partida**; `rays_mib` y `used_mib` más bajos.
+- En `present:`: si lo que frena el cuadro deja de ser la placa.
+- Para ver qué efecto cuesta qué: agregar `;CLANCY_FORK_PASS_TIMES=1` y `python cost.py prueba3.log` (`LEAPFROG3-COSTO.md`). Solo para medir.
+
+### Si algo anda mal: qué apagar primero
+
+Copiá el log antes de reabrir. Después:
+
+| Qué pasó | Primero | Si sigue |
+|---|---|---|
+| **Cuelgue, pantalla congelada, «device removed», reinicio** | volver a PRUEBA 1 (borrar del campo todo menos `CLANCY_FORK_PROFILE=8gb`). Si fue en PRUEBA 2, lo más probable por orden: `BENCH_SHARED`, `RECLAIM`, `SQUEEZE`, `COLD` | `CLANCY_FORK=0`; si con eso también pasa, restaurar el backup: no es del fork |
+| **Imagen negra o texturas negras** | sacar `CLANCY_FORK_RT` y `CLANCY_FORK_PERF`; después `CLANCY_FORK_COLD` y `CLANCY_FORK_RECLAIM` | `CLANCY_FORK=0` |
+| **Tirones nuevos (cada tanto, de 0,1–2 s)** | mirar si coinciden con `reclaimed residency … in N ms` → sacar `CLANCY_FORK_RECLAIM`; con `squeeze:`/`fetch_back now` → sacar `CLANCY_FORK_SQUEEZE`; con `cold:` moviendo mucho (`went_hot_mib`) → sacar `CLANCY_FORK_COLD` | `CLANCY_FORK_RELEASE=0`, después `CLANCY_FORK=0` |
+| **Texturas borrosas o que tardan en llegar** | bajar el margen: agregar `;CLANCY_FORK_MARGIN_MB=200`; si estaba, sacar `CLANCY_FORK_COLD` | `CLANCY_FORK_TRACK=0` |
+| **Menos fps que con la 3.1.4 oficial en el mismo lugar** | `CLANCY_FORK_WATCH=0;CLANCY_FORK_PRESENT=0` (solo miden) | `CLANCY_FORK=0` y comparar de nuevo |
+
+`CLANCY_FORK=0` apaga todo lo de memoria sin desinstalar; qué sigue distinto de upstream aun así está en `LEAPFROG3.md` («Con `CLANCY_FORK=0`»).
+Nunca pongas `CLANCY_FORK_SLEEP`, `CLANCY_FORK_OWNER_BUFFERS`, `CLANCY_FORK_SPARE` ni `CLANCY_FORK_FINAL_BLUR` en estas pruebas: no son parte de ninguna.
+La prueba de presión (`CLANCY_FORK_TEST_PRESSURE_MB`) **no es para la primera sesión**: recién después de PRUEBA 1 y PRUEBA 2 sin problemas (ver abajo).
+
+## Validación corta (unos 20 minutos, una sola vez; **no en la primera sesión**)
+
+Recién después de PRUEBA 1 y PRUEBA 2 sin problemas. La prueba de presión llena la placa a propósito: es lo contrario de una sesión segura.
 
 **Ojo**: `logs\native.log` se borra en cada JUGAR. Después de cada corrida cerrá el juego y copiá el log con otro nombre **antes** de volver a abrir.
 Los scripts piden Python 3; si no lo tenés, salteá esos comandos y mandá los logs.
@@ -67,7 +162,9 @@ Los scripts piden Python 3; si no lo tenés, salteá esos comandos y mandá los 
 
 Provoca a propósito lo que en una partida pasa recién a los 47 minutos.
 
-1. Cerrá navegador, Discord y grabadores. Campo de variables: `CLANCY_FORK_TEST_PRESSURE_MB=768`
+1. Cerrá navegador, Discord y grabadores. Campo de variables, **la primera vez con 384**: la receta que estés probando más `;CLANCY_FORK_TEST_PRESSURE_MB=384`
+   (por ejemplo `CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_RECLAIM=1;CLANCY_FORK_SQUEEZE=1;CLANCY_FORK_TEST_PRESSURE_MB=384`). Si con 384 dice `NO CONCLUYENTE`
+   porque Windows no sacó nada, repetir con `768`. Sin número no hace nada; el tope duro es 2048, y no hay motivo para pasar de 1024.
 2. JUGAR, cargá la partida y quedate **quieto en el mismo lugar**, sin menús, **7 minutos** desde que se ve el mundo. En el medio los fps bajan: es la prueba.
 3. Cerrá el juego. Copiá `logs\native.log` como `presion.log`.
 4. **Sacá la variable del campo.**
@@ -77,9 +174,11 @@ Provoca a propósito lo que en una partida pasa recién a los 47 minutos.
 |---|---|
 | `PASA` | Windows sacó ≥ 128 MiB, volvió a < 64 MiB en ≤ 180 s y los fps quedaron en ≥ 95 % de los de antes. El arreglo funciona en tu placa |
 | `NO PASA` | no volvió, no volvieron los fps o se perdió la placa. La línea de arriba dice cuál |
-| `NO CONCLUYENTE` | no llegó a probar nada (Windows no sacó memoria, ya había afuera, se cerró antes). Si no sacó nada, repetir con `=1024` |
+| `NO CONCLUYENTE` | no llegó a probar nada (Windows no sacó memoria, ya había afuera, se cerró antes). Si no sacó nada, repetir con el escalón siguiente: 384 → 768 → 1024 |
 
-El simulador espera que vuelva en ~140 s, **si** el reclaim alcanza lo que Windows eligió sacar; eso es SUPUESTO y es lo que esta prueba contesta.
+El simulador (T10a/T10b de `LEAPFROG3-SIM.md`) espera que con **PRUEBA 2** vuelva en ~140 s, **si** el reclaim alcanza lo que Windows eligió sacar; eso es
+SUPUESTO y es lo que esta prueba contesta. Con **PRUEBA 1** (sin squeeze ni reclaim del fork) lo esperable es `NO PASA` por «no volvió» en el estado típico de
+la placa: PRUEBA 1 previene, no trae de vuelta.
 Un `NO PASA` por «nunca» es una respuesta útil, no un error tuyo. Si el log dice `owner: a reclaim brought nothing back`, puede que lo que quedó afuera no haga falta.
 
 ### (b) FSR 4 contra FSR 3.1: 3 minutos cada uno

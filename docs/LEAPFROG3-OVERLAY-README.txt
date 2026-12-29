@@ -20,6 +20,13 @@ Interruptores (tabla completa en LEAPFROG3.md): van en el launcher, Soporte > Ma
 "Variables de entorno", como NOMBRE=valor separadas por ; . Con set, setx o un .bat NO llegan
 al juego. CLANCY_FORK=0 apaga todo lo de memoria.
 
+3.2: por defecto solo esta prendido lo que baja topes o mide. Recetas (LEAPFROG3-INSTALAR.md):
+  PRUEBA 1 (segura):      CLANCY_FORK_PROFILE=8gb
+  PRUEBA 2 (memoria):     CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_RECLAIM=1;CLANCY_FORK_SQUEEZE=1;CLANCY_FORK_BENCH_SHARED=1;CLANCY_FORK_COLD=1
+  PRUEBA 3 (rendimiento): CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1   y/o   ;CLANCY_FORK_RT=min
+Copiar logs\native.log con otro nombre ANTES de volver a abrir el juego: se borra en cada JUGAR.
+Tambien vienen: watch.py, present.py, cost.py, pressure_report.py, alias_estimate.py, upstream_check.py.
+
 Volver atras: restaurar los dos archivos del backup (el launcher vuelve a preparar).
 
 Notas: los shaders propios del pack se compilan con el dxc del Windows SDK del runner de

@@ -72,7 +72,7 @@ MEDIDO con la herramienta: 23 de nuestros 50 archivos con enganches cambiaron; 2
 | `ba6297e4`, `52b563ec`, `a8731b51`, `6fbdc4d1`, `01811750` | copias parciales al desbloquear buffers, guarda de blob nulo; jitter de DLSS; pelo/reflejos 4K/mira ultrawide; sombra del sol en NVIDIA; silencio en segundo plano, pacing «Even», giroscopio, fotos JPEG | sin relación con la memoria |
 
 **Conflictos y cómo se resolvieron** (MEDIDO):
-- `VERSION` → `3.1.4-leapfrog3.1`.
+- `VERSION` → `3.1.4-leapfrog3.1` (la rama `v3-314-int2`, con las seis ramas w2/w3 y los defaults de 3.2: `3.1.4-leapfrog3.2`).
 - `render/dlss.rs`, `evaluate`: upstream cambió la línea que elige el color de entrada de FSR (ahora primero la salida de Ray Regeneration) y nosotros
   habíamos agregado al lado `clock::part("FSR")` (tiempos por pase). Quedó la línea de upstream y después la nuestra. Efecto: en una RX 9000 con Ray
   Regeneration su tiempo se cuenta en la parte anterior, no en «FSR». No se perdió nada de ninguno.
@@ -85,8 +85,8 @@ MEDIDO con la herramienta: 23 de nuestros 50 archivos con enganches cambiaron; 2
   porque «un heap que quedaba vacío se iba enseguida, un cuarto de segundo después la textura siguiente necesitaba otro, y Windows tenía que sacar algo».
   Nuestro `release` llama `Card::empties()` (suelta **todos** los vacíos, sin repuesto) en cada mirada al budget mientras haya ≥ 64 MiB afuera o dure el
   squeeze: en esos tramos deshace lo que upstream acaba de arreglar. Durante el squeeze tiene sentido (se quiere el lugar ya); con solo «≥ 64 MiB afuera»
-  probablemente no. Propuesta, **sin aplicar** (cambia el comportamiento por defecto y no hay medición): que `fork_room` pida `press` solo en Squeeze/Hold, o
-  que fuera del squeeze llame a `card::press()` sin `empties()`. `CLANCY_FORK_RELEASE=0` es la forma de probar hoy la conducta de upstream.
+  probablemente no. **Aplicado en 3.2**: `Act` tiene `press` (`card::press()`, como antes) y `empties` (solo con el squeeze en curso); `Card::budget` llama a
+  `Card::empties()` solo con `empties`. Con `SQUEEZE=0` (el valor por defecto de 3.2) el heap de repuesto de upstream no se toca nunca.
 - `CLANCY_FORK_SPARE` (heaps de **buffers**, `space.rs`) no se superpone: en ≤ 9 GiB `no_stock()` es `short()`, igual que antes.
 - `fork_stream` / `fork_reserve` contra `texture_relief`: no se pisan en el código (uno mueve los budgets del streaming, el otro la distancia a la que se
   pide cada mip) pero atacan lo mismo. Ver (c).

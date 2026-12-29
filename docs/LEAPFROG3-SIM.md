@@ -21,7 +21,13 @@ Sin GPU, sin Windows, sin dependencias. Semilla fija: el CI rehace las tablas y 
 - `build.rs` toma `native/.../render/fork_room.rs` **tal cual** (`Room::step`, `Settings::from_env`). Para barrer el umbral y la espera,
   que son constantes, genera copias con esa única línea cambiada; si la línea ya no existe, no compila.
 - `fork_owner.rs` también se toma tal cual (hasta la marca `ENGINE:`). `fork_room_31.rs` es una copia congelada de la lógica de leapfrog3.1:
-  las filas «3.0» y «3.1» salen de ella; «fork actual» es el código de hoy.
+  las filas «3.0» y «3.1» salen de ella.
+- **«PRUEBA 1»** es el código de hoy con sus valores por defecto (3.2: `track`, `release`, `owner`; sin squeeze y sin reclaims del fork; un test lo ata a
+  `Settings::from_env`). **«PRUEBA 2»** es lo mismo con `CLANCY_FORK_SQUEEZE=1` y `CLANCY_FORK_RECLAIM=1` (lo que 3.1 + owner hacía sin pedirlo).
+  Son las recetas de `LEAPFROG3-INSTALAR.md`. El modelo **no** tiene `CLANCY_FORK_BENCH_SHARED`, `CLANCY_FORK_COLD` ni `CLANCY_FORK_STREAM`: para él
+  PRUEBA 2 son solo esos dos interruptores, y lo que esos otros ahorren de memoria entra, si acaso, por T8.
+- Con `RECLAIM=0` el modelo hace lo que `fork_owner::fits`: el fork no pide reclaims, y el de upstream (que sí puede pedirse al terminar un
+  `fetch_back`) corre solo si `uso + 384 ≤ budget`.
 - `trace_rx6600.csv`: traza numérica (segundos y MiB) de los primeros 74,7 min del log de una RX 6600 con 3.1.1, sin rutas, nombres ni horas.
   Se corta donde el jugador cambió ajustes. El simulador empieza a los 200 s.
 
@@ -300,20 +306,39 @@ No se modelan: heaps vacíos que se sueltan antes, benches de rayos ociosos, ni 
 
 ## Lectura
 
-«fork 3.0» es la lógica de 3.1 con la cuenta vieja y SQUEEZE 448; «fork actual» es el código de hoy, con `CLANCY_FORK_OWNER`. La 3.1 está en T11.
+«fork 3.0» es la lógica de 3.1 con la cuenta vieja y SQUEEZE 448; «PRUEBA 1» y «PRUEBA 2» son el código de hoy (ver arriba). La 3.1 está en T11.
 Las tablas cambiaron respecto de 3.1 porque el modelo ahora saca primero las texturas de render muertas (INFERIDO).
 
-- **El fork demora y acorta la degradación; no la elimina.** Con budget 6646 la probabilidad de una democión sostenida a los 30 min es 68 % sin fork y 43 %
-  con él; a los 60, 94 y 83 %; a los 120 es casi segura (100 y 99 %). El tiempo afuera mediano: 99 y 31 min.
+### PRUEBA 1 contra PRUEBA 2 (T4: 1000 sesiones de 2 h, los tres budgets)
+
+Probabilidad de una democión sostenida (≥ 128 MiB afuera por ≥ 60 s) antes del minuto 30, 60 y 120:
+
+| | P30 | P60 | P120 | min con ≥ 128 MiB afuera (p50) | reclaims por sesión | squeezes |
+|---|---|---|---|---|---|---|
+| sin fork (3.1.3) | 76 % | 95 % | 100 % | 101 | 0,01 | 0 |
+| **PRUEBA 1** (3.2 por defecto) | **55 %** | **80 %** | **95 %** | 88 | 0,60 | 0 |
+| **PRUEBA 2** (+ RECLAIM + SQUEEZE) | **52 %** | **80 %** | **95 %** | 49 | 5,44 | 4,9 |
+
+- **La prevención es casi toda del margen (`track`), que está en las dos**: P30/P60/P120 son prácticamente iguales (55/80/95 contra 52/80/95).
+- **Lo que PRUEBA 1 no hace es traer de vuelta**: una vez que salió algo, se queda afuera casi tanto como sin fork (88 min de mediana contra 101), porque
+  el único reclaim que queda es el de upstream, con 384 MiB libres. PRUEBA 2 lo baja a 49 min, a cambio de ~5 reclaims y ~5 squeezes en 2 h, que son
+  justo lo que nadie corrió todavía en una placa.
+- En fps promedio el modelo da +0,2 % (−2,5 a +4,4) para PRUEBA 1 y +2,5 % (−1,7 a +10,1) para PRUEBA 2: dentro del error en los dos casos.
+- T5a: en PRUEBA 1 el margen es la única perilla: 200 → 400 MiB baja P60 de 85 a 77 % y manda más texturas al lado.
+
+### Lo demás
+
+- **El fork demora y acorta la degradación; no la elimina.** Con budget 6646 la probabilidad de una democión sostenida a los 30 min es 68 % sin fork, 47 %
+  con PRUEBA 1 y 43 % con PRUEBA 2; a los 60: 94, 86 y 83 %; a los 120 es casi segura (100, 99 y 99 %). El tiempo afuera mediano: 99, 86 y 31 min.
 - **Lo que más se sabe que no se sabe es qué saca Windows.** Si son muertas, buena parte de lo de afuera no hace falta; si no, vale T11, abajo.
 - **`owner` cambia poco; `sleep` baja P60 4–16 puntos** (T11 y `LEAPFROG3-OWNER.md`), con un caso en que empeora los minutos con algo necesario afuera.
 - **Casi todo lo hace el *track* (margen); el *squeeze*, poco**: SQUEEZE_MB, umbral y espera dan lo mismo en todo el rango (T5).
 - SQUEEZE 256 en vez de 448: mismo resultado, y el ciclo dura ~80 s en vez de ~109.
-- Son ~5,4 reclaims por sesión de 2 h. Cada uno frena las colas un momento (hasta 2 s de tope): ese tirón **no** está en la columna de fps.
+- Con PRUEBA 2 son ~5,4 reclaims por sesión de 2 h (0,6 con PRUEBA 1). Cada uno frena las colas un momento (hasta 2 s de tope): ese tirón **no** está en la columna de fps.
 - El umbral 128–256 no se distingue por construcción: las demociones sostenidas del modelo son de 175 o 256 MiB. No es prueba de que dé igual.
 - **T2 es el caso con suerte**: repite solo las demociones del log. Evitada la de 256 MiB, la escena de rayos pesada podría haber provocado otra;
   eso lo cuenta T3.
-- **El fps promedio cambia poco** (+2,5 % en T4, rango −1,7 a +10,1): lo ganado se paga en parte leyendo ~135 MiB más por el bus. La mejora está
+- **El fps promedio cambia poco** (PRUEBA 2: +2,5 % en T4, rango −1,7 a +10,1): lo ganado se paga en parte leyendo ~135 MiB más por el bus. La mejora está
   en los tramos degradados, no en el promedio.
 - **Lo que más pesa es cuánto pide el juego** (T8): cada 150 MiB menos (rayos, streaming, reserva) bajan P60 con fork unos 7–9 puntos.
 - Las probabilidades absolutas son más débiles que las comparaciones: la misma traza da 59 % de democión en 30 min, y la partida real aguantó 48.
@@ -340,21 +365,27 @@ Sin tocar: `strayed::take_reclaim` gasta su minuto de descanso aunque después n
 
 | Variable | Por defecto | |
 |---|---|---|
-| `CLANCY_FORK_TEST_PRESSURE_MB` | sin poner = apagada | MiB a tomar, de a 64 por segundo; máximo 2048 |
+| `CLANCY_FORK_TEST_PRESSURE_MB` | sin poner = apagada | MiB a tomar, de a 64 por segundo. **La primera vez: 384.** La prueba completa: 768. Tope duro: 2048 |
 | `CLANCY_FORK_TEST_PRESSURE_AFTER_S` | 60 | segundos desde que se dibuja el mundo |
 | `CLANCY_FORK_TEST_PRESSURE_HOLD_S` | 90 | cuánto se mantiene; máximo 600 |
 
-1. En el launcher, *Soporte* > *Más variables* > «Variables de entorno»: `CLANCY_FORK_TEST_PRESSURE_MB=768` (con `;` delante si ya hay otra). Con `set`,
+**No es para la primera sesión.** Llena la placa a propósito para provocar lo que el resto del fork trata de evitar; primero van PRUEBA 1 y PRUEBA 2 de
+`LEAPFROG3-INSTALAR.md`, jugando normal, y recién con las dos sin problemas, esto. La primera vez con **384** MiB: si Windows no saca nada
+(`NO CONCLUYENTE`), el escalón siguiente es 768, y después 1024.
+
+1. En el launcher, *Soporte* > *Más variables* > «Variables de entorno»: `CLANCY_FORK_TEST_PRESSURE_MB=384` (con `;` delante si ya hay otra). Con `set`,
    `setx` o un .bat no llega al juego. Los 60 s cuentan desde que se dibuja el mundo; `;CLANCY_FORK_TEST_PRESSURE_AFTER_S=120` da más tiempo.
-2. Entrá al mundo y quedate **quieto en el mismo lugar**, sin menús, unos 7 minutos (60 + 12 + 90 + 180 de límite + 60 de fps).
+2. Entrá al mundo y quedate **quieto en el mismo lugar**, sin menús, unos 7 minutos (60 + 6 o 12 de llenado + 90 + 180 de límite + 60 de fps).
 3. `python tools/leapfrog3/pressure_report.py ruta\native.log`
 
 **PASA** si: Windows llegó a sacar ≥ 128 MiB, afuera volvió a < 64 MiB y se quedó ahí en ≤ 180 s desde que se soltó, la mediana de fps del minuto
 siguiente es ≥ 95 % de la de los 45 s anteriores a la prueba, y no se perdió la placa. Si Windows no sacó nada, si ya había memoria afuera o si se
-cerró antes, dice **NO CONCLUYENTE** (probar con 1024). Para comparar: una corrida igual con `CLANCY_FORK=0`.
+cerró antes, dice **NO CONCLUYENTE** (probar con el escalón siguiente). Para comparar: una corrida igual con `CLANCY_FORK=0`.
 
-Qué esperar (T10): en el estado típico de esa placa (~6400 MiB sin contar archivos) 3.0 **no debería pasar**, y el fork actual debería volver en ~140 s **si el
-reclaim alcanza lo que salió**: espera a que el lugar dure y a la prueba del dueño. Si no lo alcanza, o si lo que salió son texturas muertas, no vuelve con ninguna versión.
+Qué esperar (T10a con 384, T10b con 768): en el estado típico de esa placa (~6400 MiB sin contar archivos) **PRUEBA 2** debería volver en ~140 s **si el
+reclaim alcanza lo que salió**: espera a que el lugar dure y a la prueba del dueño. **PRUEBA 1 no debería pasar** ahí (no trae de vuelta: «no vuelve»), y 3.0
+tampoco con 768. Si el reclaim no lo alcanza, o si lo que salió son texturas muertas, no vuelve con ninguna. Con 384 y la placa holgada (≤ 6250 MiB) el
+modelo dice que Windows no saca nada: `NO CONCLUYENTE`, y ahí corresponde 768. Cuánto saca Windows con cada escalón (128 y 256 MiB en las tablas) es SUPUESTO.
 
 Seguridad: heaps propios sin ningún recurso del juego; se sueltan al terminar, si no se puede crear uno, si la PC se queda sin RAM o si se pierde la
 placa; al cerrar el juego los libera Windows. No se probó todavía en una placa: que el relleno sin usar desaloje lo nuestro es SUPUESTO (lo dice el log).

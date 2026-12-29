@@ -17,7 +17,10 @@ espacio libre. `CLOSEST` (64 MiB) es, entonces, el mínimo **realmente** libre c
 - Histéresis: se sale de la placa al bajar de la línea y se vuelve con 128 MiB + un bloque (16) más. Es la de upstream (`limit::comfort`).
 - Límite: esto gobierna las texturas de archivos. No frena render targets ni estructuras de rayos, que son los que pegan el salto.
 
-## 2. Streaming atado al budget (`system/fork_stream.rs`, `CLANCY_FORK_STREAM`, 1)
+## 2. Streaming atado al budget (`system/fork_stream.rs`, `CLANCY_FORK_STREAM=1`; **apagado por defecto desde 3.2**)
+
+3.2: el perfil lo deja en `0` (streaming como upstream). Motivo de la auditoría: en los picos baja los budgets más lento que upstream (espera 15 s sin
+lugar), y nadie lo corrió en una placa. Lo que sigue describe qué hace con `=1`.
 
 Upstream (MEDIDO, `system/aim.rs`, `streamed.rs::follow`): crece con 128 MiB libres por encima de `max(10 %, 512 MiB)` (con 6646 de budget,
 **792 MiB libres**) y baja en el mismo segundo en que hay menos de 664. Con p95 = 230 MiB libres, en esa placa queda clavado en el mínimo.
@@ -79,9 +82,9 @@ espera y el juego no arrancaría en Series S.
 | `CLANCY_FORK_PROFILE` | auto | `8gb`, `off`, `auto` |
 | `CLANCY_FORK_RESERVE_MB` | 192 | mínimo libre con ray tracing; `0` = upstream (64); máx 1024 |
 | `CLANCY_FORK_RETURN` | 1 | `0`: el margen y la línea de upstream se vuelven a sumar |
-| `CLANCY_FORK_STREAM` | 1 | `0`: streaming como upstream |
+| `CLANCY_FORK_STREAM` | **0** (3.2) | `1`: streaming atado al budget; `0`: como upstream |
 
-- `leapfrog3: profile 8gb (auto): track=1, …, stream=1` (con `(the player's)` en lo que puso el jugador)
+- `leapfrog3: profile 8gb (auto): track=1, …, stream=0, …` (con `(the player's)` en lo que puso el jugador)
 - `leapfrog3: reserve: N MiB of the card's B stay free: … from M on they come back (…)`: al empezar "too full" y cuando cambia ≥128 MiB
 - `leapfrog3: stream: no room for 15 s, the budgets fall: goal …` / `leapfrog3: stream: there is room, the budgets may rise: goal …`
 

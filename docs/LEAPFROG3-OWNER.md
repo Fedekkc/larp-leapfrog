@@ -4,7 +4,7 @@ Cada afirmación va marcada: **MEDIDO** (log o corrida), **INFERIDO** (código o
 
 | Pieza | Dónde | Estado |
 |---|---|---|
-| Orden de qué sale, y qué no hace falta traer | `render/fork_owner.rs` (`CLANCY_FORK_OWNER`) | prendido con el perfil `8gb` |
+| Orden de qué sale, y qué no hace falta traer | `render/fork_owner.rs` (`CLANCY_FORK_OWNER`) | prendido con el perfil `8gb`. Desde 3.2 `CLANCY_FORK_RECLAIM` está en `0`: el owner cuenta y da prioridades, pero no pide reclaims (ni su «prueba») sin `CLANCY_FORK_RECLAIM=1` |
 | Dormir texturas de render muertas | `render/fork_sleep.rs` (`CLANCY_FORK_SLEEP`) | implementado, **apagado** |
 | Buffers (`space.rs`) en el reclaim | `Space::fork_pageables` (`CLANCY_FORK_OWNER_BUFFERS`) | implementado, **apagado** |
 | Reclaim con todas las colas quietas | `hooks.rs`, `screen.rs` `fork_at_rest`, `mapper.rs` `fork_through` | siempre (también el de upstream) |

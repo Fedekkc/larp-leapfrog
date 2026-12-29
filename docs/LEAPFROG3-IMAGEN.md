@@ -6,7 +6,7 @@ Nada de esto se probó todavía en el juego.
 | Interruptor (variable de entorno) | Por defecto | Efecto |
 |---|---|---|
 | `CLANCY_FORK_FINAL_BLUR` | **off** | `1` *mientras se hace el pack*: usa nuestro shader final con motion blur |
-| `CLANCY_FORK_XESS_RESUME` | on | `0`: XeSS FG vuelve de una pausa como en la 3.1.3 original |
+| `CLANCY_FORK_XESS_RESUME` | **off** (desde 3.2) | `1`: XeSS FG vuelve de una pausa desde el segundo cuadro, como el motor normal. Sin ponerla: como upstream |
 | `CLANCY_FORK_VRAM_WARN` | on (600 MiB) | launcher: `0` no avisa; un número es otro límite en MiB. Es la única que se pone como variable de Windows (`setx`): el launcher la lee de su propio entorno, no de su campo de variables |
 
 ## 1. Vidrios rompibles (`cad3ecfdcdcf2a7d`)
@@ -51,12 +51,13 @@ Nada de esto se probó todavía en el juego.
 | Profundidad invertida, matrices | Igual (mismas banderas y mismas matrices, por filas) |
 | Escala de vectores | Igual, salvo que el nativo cambia un 0 por 1 |
 | Jitter | Igual: el que se le pasa al upscaler, en píxeles de render |
-| Reset tras cortes | **Distinto: corregido** |
+| Reset tras cortes | **Distinto**; el arreglo está, apagado por defecto desde 3.2 (`CLANCY_FORK_XESS_RESUME=1`) |
 
-**Corregido**: tras una pausa (menú, video, carga) el nativo describía el primer cuadro con XeSS FG todavía *apagado* y lo
+**3.2: apagado por defecto** (nadie lo vio en una placa; sin la variable XeSS FG vuelve de una pausa exactamente como en upstream). Con
+`CLANCY_FORK_XESS_RESUME=1`: tras una pausa (menú, video, carga) el nativo describía el primer cuadro con XeSS FG todavía *apagado* y lo
 prendía después. El motor normal cambió ese orden (`CLANCY_XESS_FG_STEADY=resume`, su valor por defecto) porque la
 librería de Intel no toma lo que se le dice estando apagada. INFERIDO: ese cuadro llevaba el aviso de "historia nueva"; si
-se perdía, el siguiente podía interpolarse contra la imagen de antes del corte. Ahora hace como el normal: vuelve en el segundo
+se perdía, el siguiente podía interpolarse contra la imagen de antes del corte. Con `=1` hace como el normal: vuelve en el segundo
 cuadro seguido con datos, prende primero y describe después, con reset. Log: `leapfrog3: XeSS FG goes on after a rest ...`.
 
 **Dudoso, sin tocar**:

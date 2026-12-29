@@ -71,7 +71,7 @@ Con una placa con ray tracing y el DXC del SDK 26100:
 
 | Variable | Por defecto | Efecto |
 |---|---|---|
-| `CLANCY_FORK_BENCH_SHARED` | perfil: 1 | `0`: uno por recorder, como upstream (ahí vuelve a contar `CLANCY_FORK_BENCH`) |
+| `CLANCY_FORK_BENCH_SHARED` | perfil: **0** (3.2: hasta la primera prueba en una placa) | `1`: un bench para todos; `0`: uno por recorder, como upstream (ahí cuenta `CLANCY_FORK_BENCH`, que también está en `0` por defecto) |
 | `CLANCY_FORK_BENCH_MB` | perfil: 128 | cuánto puede quedar; 32 a 1024 |
 
 ## Log

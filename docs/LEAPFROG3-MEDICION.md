@@ -104,6 +104,18 @@ timestamps. Apagado, el camino es el de upstream. Prendido, no sale la línea la
   (`fork_pass_names.rs`, 326) están juntados de comentarios y documentación de este repo; unos 30 se nombraron por lo que el código dice que hacen.
 - 6 miradas por minuto es una muestra: para comparar, quedarse quieto en el mismo lugar 2–3 minutos.
 
+## Cuánto cuesta la línea por minuto (3.2)
+
+Corre en el hilo que cierra el cuadro, una vez por minuto, y lo que tarda se anota como `report` (si alargó un cuadro, lo dice la misma línea).
+MEDIDO en el código, no en una placa:
+- `buf_empty` (heaps de buffers vacíos): un `try_lock` de los libros de `Space` y una pasada por unos cientos de heaps. **Nunca espera**: si otro hilo
+  tiene el lock, usa la cuenta anterior. Lo mismo vale para la mirada cada 60 cuadros de `fork_owner::look_at_idle`. (Hasta 3.1 esperaba ese lock.)
+- `tex_mib`/`tex_over_mib`: la lista de texturas de render se lee con su lock de lectura y se copia (unos cientos de `Arc`), como hace la vista de depuración
+  de upstream. Puede esperar a quien esté creando o soltando una textura, que lo tiene un instante. No se sacó del hilo del cuadro: pasarlo a otro hilo
+  pedía otra copia de la lista o un lock más largo, y el costo es de microsegundos una vez por minuto. INFERIDO, sin medir.
+- `files_*`: el lock de los heaps de archivos, para una suma. Ese lock lo toma también el hilo que muda texturas; sus tramos son cortos.
+- `CLANCY_FORK_WATCH=0` saca todo esto (y la línea `cold:`).
+
 ## Dónde está
 
 En `native/crates/clancy-native-pc/src/render/`: `fork_watch.rs`, `fork_passes.rs`, `fork_pass_window.rs`, `fork_pass_names.rs`. Enganches de pocas líneas en `clock.rs`, `dlss.rs`,
