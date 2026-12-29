@@ -289,11 +289,26 @@ impl PromptMode {
     }
 }
 
-/// Default virtual-key code for cycling vehicle camera auto-center (`VK_F8`).
-const DEFAULT_AUTO_CENTER_KEY: u8 = 0x77;
+/// Default virtual-key codes for Clancy's own live hotkeys.
+const DEFAULT_MENU_KEY: u8 = 0x79; // VK_F10 (also accepts F1 when not customized)
+const DEFAULT_LIMITS_KEY: u8 = 0x71; // VK_F2
+const DEFAULT_OVERLAY_KEY: u8 = 0x72; // VK_F3
+const DEFAULT_FPS_KEY: u8 = 0x73; // VK_F4
+const DEFAULT_ON_FOOT_KEY: u8 = 0x74; // VK_F5
+const DEFAULT_MOUSE_CAPTURE_KEY: u8 = 0x75; // VK_F6
+const DEFAULT_AUTO_CENTER_KEY: u8 = 0x77; // VK_F8
+const DEFAULT_OVERLAY_MORE_KEY: u8 = 0x78; // VK_F9
 
+static HOTKEY_MENU: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_MENU_KEY);
+static HOTKEY_MENU_CUSTOM: AtomicBool = AtomicBool::new(false);
+static HOTKEY_LIMITS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_LIMITS_KEY);
+static HOTKEY_OVERLAY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_OVERLAY_KEY);
+static HOTKEY_FPS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_FPS_KEY);
+static HOTKEY_ON_FOOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_ON_FOOT_KEY);
+static HOTKEY_MOUSE_CAPTURE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_MOUSE_CAPTURE_KEY);
 static VEHICLE_AUTO_CENTER_KEY: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(DEFAULT_AUTO_CENTER_KEY);
+static HOTKEY_OVERLAY_MORE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(DEFAULT_OVERLAY_MORE_KEY);
 
 fn parse_auto_center_key(input: &str) -> Option<u8> {
     let trimmed = input.trim();
@@ -311,6 +326,73 @@ fn default_auto_center_key() -> u8 {
         .ok()
         .and_then(|v| parse_auto_center_key(&v))
         .unwrap_or(DEFAULT_AUTO_CENTER_KEY)
+}
+
+/// Reloads Clancy's configurable menu and utility hotkeys from `controls.ini`.
+pub fn reload_menu_hotkeys() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let load = |name: &str, default: u8| -> (u8, bool) {
+        match crate::controls_ini::kept(name).and_then(|v| parse_auto_center_key(&v)) {
+            Some(vk) => (vk, true),
+            None => (default, false),
+        }
+    };
+    let (menu, custom) = load("hotkey_menu", DEFAULT_MENU_KEY);
+    HOTKEY_MENU.store(menu, Relaxed);
+    HOTKEY_MENU_CUSTOM.store(custom, Relaxed);
+    HOTKEY_LIMITS.store(load("hotkey_limits", DEFAULT_LIMITS_KEY).0, Relaxed);
+    HOTKEY_OVERLAY.store(load("hotkey_overlay", DEFAULT_OVERLAY_KEY).0, Relaxed);
+    HOTKEY_FPS.store(load("hotkey_fps", DEFAULT_FPS_KEY).0, Relaxed);
+    HOTKEY_ON_FOOT.store(load("hotkey_on_foot", DEFAULT_ON_FOOT_KEY).0, Relaxed);
+    HOTKEY_MOUSE_CAPTURE.store(load("hotkey_mouse_capture", DEFAULT_MOUSE_CAPTURE_KEY).0, Relaxed);
+    HOTKEY_OVERLAY_MORE.store(load("hotkey_overlay_more", DEFAULT_OVERLAY_MORE_KEY).0, Relaxed);
+    if let Some(vk) = crate::controls_ini::kept("hotkey_auto_center")
+        .or_else(|| crate::controls_ini::kept("vehicle_auto_center_key"))
+        .and_then(|v| parse_auto_center_key(&v))
+    {
+        VEHICLE_AUTO_CENTER_KEY.store(vk, Relaxed);
+    }
+}
+
+pub fn is_menu_key(vk: usize) -> bool {
+    let key = usize::from(HOTKEY_MENU.load(std::sync::atomic::Ordering::Relaxed));
+    if HOTKEY_MENU_CUSTOM.load(std::sync::atomic::Ordering::Relaxed) {
+        key != 0 && vk == key
+    } else {
+        vk == 0x70 || (key != 0 && vk == key)
+    }
+}
+
+pub fn hotkey_menu() -> u8 {
+    HOTKEY_MENU.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn hotkey_limits() -> u8 {
+    HOTKEY_LIMITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn hotkey_overlay() -> u8 {
+    HOTKEY_OVERLAY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn hotkey_fps() -> u8 {
+    HOTKEY_FPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn hotkey_overlay_more() -> u8 {
+    HOTKEY_OVERLAY_MORE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn hotkey_on_foot() -> u8 {
+    HOTKEY_ON_FOOT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn hotkey_mouse_capture() -> u8 {
+    HOTKEY_MOUSE_CAPTURE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn hotkey_auto_center() -> u8 {
+    VEHICLE_AUTO_CENTER_KEY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Vehicle controls settings (`crate::vehicle`), from `bindings.ini`:
@@ -1507,6 +1589,7 @@ impl LiveStore {
         crate::vehicle::set_keyboard_driving(b.vehicle.keyboard_driving);
         crate::vehicle::set_auto_center_mode(b.vehicle.auto_center);
         VEHICLE_AUTO_CENTER_KEY.store(b.vehicle.auto_center_key, std::sync::atomic::Ordering::Relaxed);
+        reload_menu_hotkeys();
         *snapshot = Arc::new(b);
         CONFIG_REV.fetch_add(1, Release);
     }
@@ -3156,43 +3239,37 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
         wm::WM_KEYDOWN => {
             let is_repeat = (lparam & (1 << 30)) != 0;
             if !is_repeat && !crate::held_out() {
-                match wparam {
-                    0x74 /* VK_F5 */ => {
-                        let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
-                        tracing::info!(active = next, "mouse and keyboard: force on-foot mode toggled (F5)");
-                        crate::tell(if next { "Keyboard driving off: keys act as on foot" } else { "Keyboard driving on" });
+                let on_foot_vk = usize::from(hotkey_on_foot());
+                let mouse_vk = usize::from(hotkey_mouse_capture());
+                let ac_vk = usize::from(hotkey_auto_center());
+                if on_foot_vk != 0 && wparam == on_foot_vk {
+                    let next = !FORCE_ON_FOOT_MODE.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+                    tracing::info!(active = next, "mouse and keyboard: force on-foot mode toggled");
+                    crate::tell(if next { "Keyboard driving off: keys act as on foot" } else { "Keyboard driving on" });
+                } else if mouse_vk != 0 && wparam == mouse_vk {
+                    let unlocked = !USER_UNLOCKED.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+                    if unlocked {
+                        crate::mouselook::set_captured(hwnd, false);
+                        // Show the arrow immediately without waiting for the next WM_SETCURSOR.
+                        // SAFETY: plain Win32 call on the window's thread; a system cursor.
+                        unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
                     }
-                    0x75 /* VK_F6 */ => {
-                        let unlocked = !USER_UNLOCKED.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
-                        if unlocked {
-                            crate::mouselook::set_captured(hwnd, false);
-                            // Show the arrow immediately without waiting for the next WM_SETCURSOR.
-                            // SAFETY: plain Win32 call on the window's thread; a system cursor.
-                            unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+                    tracing::info!(unlocked, "mouse and keyboard: cursor lock toggled");
+                    crate::tell(if unlocked { "Mouse released" } else { "Mouse captured" });
+                } else if ac_vk != 0 && wparam == ac_vk && crate::vehicle::auto_center_hook_active() {
+                    let next = crate::vehicle::cycle_auto_center();
+                    let _ = set_vehicle_auto_center_mode(next);
+                    crate::tell(&format!("Vehicle camera auto-center: {}", next.as_str()));
+                } else if matches!(wparam, 0xDB | 0xDD) && crate::mouselook::captured() {
+                    let factor = if wparam == 0xDB { 1.0 / 1.15 } else { 1.15 };
+                    match step_aim_sensitivity(factor) {
+                        Ok(_) => {
+                            tracing::info!(aim_sensitivity = aim_sensitivity(), "mouse and keyboard: AimSensitivity adjusted");
+                            // (Counted as Clancy does: 1 is what is usual.)
+                            crate::tell(&format!("Mouse sensitivity {:.2}", aim_sensitivity() / DEFAULT_AIM_SENSITIVITY));
                         }
-                        tracing::info!(unlocked, "mouse and keyboard: cursor lock toggled (F6)");
-                        crate::tell(if unlocked { "Mouse released" } else { "Mouse captured" });
+                        Err(error) => tracing::warn!(%error, "mouse and keyboard: could not save AimSensitivity"),
                     }
-                    0xDB | 0xDD if crate::mouselook::captured() => {
-                        let factor = if wparam == 0xDB { 1.0 / 1.15 } else { 1.15 };
-                        match step_aim_sensitivity(factor) {
-                            Ok(_) => {
-                                tracing::info!(aim_sensitivity = aim_sensitivity(), "mouse and keyboard: AimSensitivity adjusted");
-                                // (Counted as Clancy does: 1 is what is usual.)
-                                crate::tell(&format!("Mouse sensitivity {:.2}", aim_sensitivity() / DEFAULT_AIM_SENSITIVITY));
-                            }
-                            Err(error) => tracing::warn!(%error, "mouse and keyboard: could not save AimSensitivity"),
-                        }
-                    }
-                    k if k != 0
-                        && k == usize::from(VEHICLE_AUTO_CENTER_KEY.load(std::sync::atomic::Ordering::Relaxed))
-                        && crate::vehicle::auto_center_hook_active() =>
-                    {
-                        let next = crate::vehicle::cycle_auto_center();
-                        let _ = set_vehicle_auto_center_mode(next);
-                        crate::tell(&format!("Vehicle camera auto-center: {}", next.as_str()));
-                    }
-                    _ => {}
                 }
             }
         }

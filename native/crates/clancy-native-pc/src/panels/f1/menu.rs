@@ -472,15 +472,17 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         // Prefer a side/middle mouse button click or non-modifier keyboard key
         // if multiple keys are held at once, while still allowing standalone
         // Shift / Ctrl / Alt bindings.
+        let meta_for_capture = mouse::CONTROLS[rb.control_idx.min(mouse::CONTROLS.len() - 1)];
+        let allow_f10 = meta_for_capture.key.starts_with("hotkey_");
         let is_modifier = |vk: u8| matches!(vk, 0x10..=0x12 | 0xA0..=0xA5);
         let key_vk = mouse::take_rebind_mouse_vk()
             .or_else(|| {
                 raw_vks
                     .iter()
                     .copied()
-                    .find(|&vk| vk != 0x79 && !is_modifier(vk))
+                    .find(|&vk| (allow_f10 || vk != 0x79) && !is_modifier(vk))
             })
-            .or_else(|| raw_vks.iter().copied().find(|&vk| vk != 0x79));
+            .or_else(|| raw_vks.iter().copied().find(|&vk| allow_f10 || vk != 0x79));
         if let Some(vk) = key_vk {
             s.menu.rebind = None;
             mouse::set_capturing_rebind(false);
