@@ -97,14 +97,19 @@ fn a_texture_sleeps_when_nobody_can_name_it_and_wakes_for_who_does() {
     let gpu = Gpu::get().expect("a device, Windows' own at the least");
     SMALL_WINDOWS.set(Some(256 << 20));
     let space = Arc::new(Space::new(&gpu.device).expect("space"));
+    // (SAFETY: a plain question.) Where the card goes, if it does.
+    let alive = |after: &str| unsafe { gpu.device.GetDeviceRemovedReason() }.unwrap_or_else(|why| panic!("the card is gone after {after}: {why}"));
+    alive("the space");
     let textures = Arc::new(Textures::new(&gpu.device).expect("textures"));
     let tables = Arc::new(Mapped::new(&gpu.device, WORDS + 65536).expect("tables"));
     let v = Views::new(&gpu.device, space, textures.clone(), tables, Files::new(&gpu.device).expect("the books")).expect("views");
+    alive("the views");
     let of = Arc::downgrade(&v);
     textures.on_birth(Box::new(move |object| of.upgrade().into_iter().for_each(|v| v.born(object))));
     const OBJECT: usize = 0x7000;
     let tex = textures.of(OBJECT, &SHAPE).expect("a texture");
     fill(&gpu, &tex.resource, 77);
+    alive("the first copy");
     let id = tex.id;
     [101, 102, 103].iter().for_each(|&slot| v.own(slot, OBJECT, &SHAPE, None, false));
     let shows = || [101, 102, 103].map(|slot| v.shown(slot).is_some());
@@ -112,6 +117,7 @@ fn a_texture_sleeps_when_nobody_can_name_it_and_wakes_for_who_does() {
     let (through, patient) = (AtomicBool::new(false), Duration::from_secs(3600));
     let put_away = || textures.put_away(&gpu.device, patient, |_| through.load(Relaxed)).0;
     assert_eq!(shows(), [true; 3]);
+    alive("its views");
 
     // Its views are gone at once. It is not: somebody has it, then lists may read its views, then the card is not through with those.
     let went = v.went();
@@ -125,11 +131,13 @@ fn a_texture_sleeps_when_nobody_can_name_it_and_wakes_for_who_does() {
     assert_eq!(put_away(), 0, "a list from before goes on");
     through.store(true, Relaxed);
     assert_eq!((put_away(), put_away()), (1, 0));
+    alive("it was put away");
 
     // A view written meanwhile shows nothing either, and has it wake at the frame's end; who reads a slot has it at once, in all of them.
     v.own(104, OBJECT, &SHAPE, None, false);
     assert!(textures.sleeps(OBJECT) && v.shown(104).is_none() && [101, 104].iter().all(|&slot| v.is_napping(slot)));
     v.wake(102);
+    alive("it woke");
     assert!(!textures.sleeps(OBJECT) && shows() == [true; 3] && v.shown(104).is_some());
     assert!(holds(&gpu, &textures.get(OBJECT).expect("it is there").resource, 77), "as it was");
     textures.wake_those();

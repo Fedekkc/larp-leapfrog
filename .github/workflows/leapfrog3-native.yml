@@ -72,6 +72,7 @@ jobs:
           # thread those tests fail, with many they get no device and pass without having tested anything (the last step). They want a real card.
           cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::files_card render::files:: render::files_tiles render::recorder::transfer render::recorder::tests::hooks render::strayed render::textures render::stale render::submit render::mapper render::field ring_blocks_wait_for blocks_go_round --test-threads=1 --skip whoever_waits_lends_his_rank_to_those_who_bring --skip what_windows_moved_out_comes_back_in_new_heaps --skip the_engine_gets_the_memory_it_insists_on_with_ray_tracing_off --skip the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should --skip windows_knows_what_this_process_has --skip a_word_nobody_says
           if ($LASTEXITCODE -ne 0) { throw "tests of files_card, recorder and what is around them failed" }
+          $env:RUST_BACKTRACE = '1'
           cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::sleep_tests --test-threads=1 --nocapture
           if ($LASTEXITCODE -ne 0) { throw "tests of what sleeps failed" }
           cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pack --lib -- ours:: our_own_programs_are_whole each_of_ours_that_traces a_tabled_mismatch
