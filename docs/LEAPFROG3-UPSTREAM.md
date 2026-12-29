@@ -68,7 +68,7 @@ MEDIDO con la herramienta: 23 de nuestros 50 archivos con enganches cambiaron; 2
 | `011d7e6e` | las placas de más de 9 GiB guardan heaps de buffers vacíos hasta estar casi llenas (`card::no_stock`); log del pipeline en un crash; guardas varias | no cambia nada en ≤ 9 GiB (INFERIDO de `no_stock_with`) |
 | `d662682d` | FSR Ray Regeneration, solo RX 9000 (`rayregen.rs`, apagado por defecto) | no aplica a RDNA2; tocó `fsr.rs`, `dlss.rs`, F1 |
 | `a4a17c21` | RX 7000: `discard` → rechazo por depth 0 en draws de malla | no aplica a RDNA2 (INFERIDO del título y de `Radeon::Rdna3`) |
-| `905af51d` | RTX 50: saltea un pase de vidrio que cuelga | no aplica; tocó `left_out`, donde está nuestro `CLANCY_FORK_GLASS_PREPASS` |
+| `905af51d` | RTX 50: saltea un pase de vidrio que cuelga | no aplica; tocó `left_out` (nuestro `CLANCY_FORK_GLASS_PREPASS` estaba ahí hasta 3.2, que lo quitó) |
 | `ba6297e4`, `52b563ec`, `a8731b51`, `6fbdc4d1`, `01811750` | copias parciales al desbloquear buffers, guarda de blob nulo; jitter de DLSS; pelo/reflejos 4K/mira ultrawide; sombra del sol en NVIDIA; silencio en segundo plano, pacing «Even», giroscopio, fotos JPEG | sin relación con la memoria |
 
 **Conflictos y cómo se resolvieron** (MEDIDO):
@@ -77,7 +77,7 @@ MEDIDO con la herramienta: 23 de nuestros 50 archivos con enganches cambiaron; 2
   habíamos agregado al lado `clock::part("FSR")` (tiempos por pase). Quedó la línea de upstream y después la nuestra. Efecto: en una RX 9000 con Ray
   Regeneration su tiempo se cuenta en la parte anterior, no en «FSR». No se perdió nada de ninguno.
 - Entraron solos, revisados a mano: `card.rs` (nuestro `press()` junto al `IS_FULL` nuevo), `fsr.rs` (nuestra cadena `OverrideVersion` con las estructuras que
-  upstream hizo `pub(super)`), `pipelines.rs` (`left_out` con su tercer argumento y nuestro `without_glass`), `recorder.rs`, `streamed.rs` (su `texture_relief::frame`
+  upstream hizo `pub(super)`), `pipelines.rs` (`left_out` con su tercer argumento; desde 3.2 el vidrio vuelve a ser la línea de upstream), `recorder.rs`, `streamed.rs` (su `texture_relief::frame`
   antes de nuestro `small_card_left`), `files_card.rs`, `space.rs` (`stock_done_with`).
 
 **(a) Upstream ya lo cubre: candidatos a quitar o ajustar**
@@ -133,6 +133,6 @@ Para aislar un parche: `git diff v3.1.4 v3-314-int -- <archivos>` y sacarle los 
 | 6 | Soltar el bench de builds de rayos ocioso | `d8f1cad4` (parte) | `R/render/structures.rs:454–474` (`bench_tidy`) y su llamada en `R/render/recorder.rs:845`. ~25 líneas | INFERIDO del código: un bench > 32 MiB queda vivo si ese recorder no vuelve a construir | medir cuántos MiB devuelve en una sesión (`leapfrog3: bench: an idle ray-build bench of N MiB goes back`); sin ese número no se propone |
 
 No candidatos por ahora: `fork_room` (track/squeeze), `fork_reserve`, `fork_stream` y el perfil `8gb` (grandes, sin probar en el juego, y upstream va por otro camino con
-`texture_relief`); `CLANCY_FORK_GLASS_PREPASS` (riesgo de cuelgue del driver); `CLANCY_FORK_RT` y el shader final (cambian la imagen).
+`texture_relief`); `CLANCY_FORK_RT` y el shader final (cambian la imagen).
 
 Orden sugerido, cuando el jugador haya probado: 4 y 1 (triviales) → 2 → 5 → 3 con el log de la sesión como evidencia. Uno por PR, en inglés, con el log adjunto.

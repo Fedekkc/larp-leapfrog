@@ -121,7 +121,6 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
 | `CLANCY_FORK_RT` | sin poner = como upstream | `min`: menos trabajo de rayos; `off`: sin trazas | medio: imagen; `off` arma otro pack la primera vez |
 | `CLANCY_FORK_PERF` | 0 | `1`: niebla, estructuras de rayos y espejos en low; `2`: además GI, sombras, reflejos, partículas, agua y 75 % de gente y autos ([LEAPFROG3-COSTO.md](LEAPFROG3-COSTO.md)) | bajo: imagen; no escribe `settings.ini` |
-| `CLANCY_FORK_GLASS_PREPASS` | 0 | `1`: prepase de vidrios en RX 6000 | **alto**: cuelgue del driver (TDR) |
 | `CLANCY_FORK_FINAL_BLUR` | 0 | `1` *al hacer el pack*: shader final propio con blur | **alto**: imagen negra si falla; pide el launcher del fork y rehacer el pack |
 | `CLANCY_FORK_XESS_RESUME` | 1 | `0`: XeSS FG vuelve de una pausa como en 3.1.3 | bajo |
 | `CLANCY_FORK_TEST_PRESSURE_MB` | 0 | prueba de presión: MiB a tomar; máx 2048 | baja los fps mientras dura; **sacarla después** |

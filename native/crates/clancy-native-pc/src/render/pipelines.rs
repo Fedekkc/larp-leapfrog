@@ -1056,37 +1056,6 @@ pub(super) struct Programs {
 /// The pass that notes where breakable glass is see-through, before it is drawn. On AMD's RX 6000 and 9000 cards it brings the driver down or stops the
 /// card for good; on RX 7000 cards it runs. Car windows may look darker without.
 const GLASS: u64 = 0xcad3_ecfd_cdcf_2a7d;
-/// larp-leapfrog 3: `1` draws [`GLASS`] on the RX 6000 all the same, as Clancy's other engine does there (`glass_left_out_on` in its `make.rs`). Off
-/// unless asked for: it may stop the card. It changes nothing on the RX 9000 and unknown cards, whose compiler crashes on the program.
-const DRAWS_GLASS: &str = "CLANCY_FORK_GLASS_PREPASS";
-
-/// Whether an RX 6000 draws [`GLASS`], by what [`DRAWS_GLASS`] says.
-fn draws_glass(asked: Option<&str>) -> bool {
-    asked.is_some_and(|v| ["1", "on", "true", "yes"].iter().any(|yes| v.trim().eq_ignore_ascii_case(yes)))
-}
-
-/// Whether `card` goes without [`GLASS`]; `asked`: the player wants it on an RX 6000.
-fn without_glass(card: Option<Radeon>, asked: bool) -> bool {
-    match card {
-        Some(Radeon::Rdna2) => !asked,
-        Some(Radeon::Later) => true,
-        _ => false,
-    }
-}
-
-/// What the player asks for, said once in the log where it matters.
-fn glass_asked(card: Option<Radeon>) -> bool {
-    static ASKED: OnceLock<bool> = OnceLock::new();
-    let asked = *ASKED.get_or_init(|| draws_glass(std::env::var(DRAWS_GLASS).ok().as_deref()));
-    if card == Some(Radeon::Rdna2) {
-        static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| match asked {
-            true => tracing::warn!("leapfrog3: glass prepass: drawn on this RX 6000 ({DRAWS_GLASS}=1); if the card stops or the driver goes, take the switch away"),
-            false => tracing::info!("leapfrog3: glass prepass: left out on this RX 6000 ({DRAWS_GLASS}=1 draws it, at the risk of the driver)"),
-        });
-    }
-    asked
-}
 
 /// The pass that lays down the depth of a car lamp's lens. On every one of AMD's cards the lens glitters like a TV without a signal with it; other
 /// programs draw the lens itself, which stays.
@@ -1136,7 +1105,8 @@ fn left_out(hash: u64, card: Option<Radeon>, blackwell: bool) -> bool {
     static KEPT: OnceLock<bool> = OnceLock::new();
     static KEPT_BLACKWELL_GLASS: OnceLock<bool> = OnceLock::new();
     match hash {
-        GLASS => without_glass(card, glass_asked(card)),
+        // (larp-leapfrog 3: as upstream. The fork's switch that drew it on an RX 6000 is gone: nobody may ask for what can stop the card.)
+        GLASS => matches!(card, Some(Radeon::Rdna2 | Radeon::Later)),
         LAMP_LENS => card.is_some() && !*KEPT.get_or_init(|| keeps_lens(std::env::var(SKIPS_LENS).ok().as_deref())),
         BLACKWELL_GLASS => blackwell && !*KEPT_BLACKWELL_GLASS.get_or_init(|| keeps_lens(std::env::var(SKIPS_BLACKWELL_GLASS).ok().as_deref())),
         _ => false,
@@ -1726,14 +1696,6 @@ pub(crate) mod tests {
         let of = |card| left_out(GLASS, card, false);
         assert_eq!([Some(Radeon::Rdna2), Some(Radeon::Later), Some(Radeon::Rdna3), None].map(of), [true, true, false, false]);
         assert!(!left_out(GLASS + 1, Some(Radeon::Rdna2), false));
-    }
-
-    #[test]
-    fn an_rx_6000_alone_draws_the_pass_for_glass_when_asked() {
-        assert_eq!([None, Some(""), Some("0"), Some("off"), Some("1"), Some(" ON ")].map(draws_glass), [false, false, false, false, true, true]);
-        let cards = [Some(Radeon::Rdna2), Some(Radeon::Later), Some(Radeon::Rdna3), None];
-        assert_eq!(cards.map(|card| without_glass(card, false)), [true, true, false, false]);
-        assert_eq!(cards.map(|card| without_glass(card, true)), [false, true, false, false]);
     }
 
     #[test]

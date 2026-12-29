@@ -9,7 +9,7 @@ use super::fork_room::{AMD, SMALL_CARD};
 
 /// The switches and what the profile gives them. (Those a module reads by itself have the same value there by default: a new one of the fork's belongs
 /// here too, so that the log's line has it.) An empty value: not set. From [`ALONE`] on they are read whatever the profile, and are here for that line.
-const RECOMMENDED: [(&str, &str); 26] = [
+const RECOMMENDED: [(&str, &str); 25] = [
     ("CLANCY_FORK_TRACK", "1"),
     ("CLANCY_FORK_SQUEEZE", "1"),
     ("CLANCY_FORK_RELEASE", "1"),
@@ -33,7 +33,6 @@ const RECOMMENDED: [(&str, &str); 26] = [
     ("CLANCY_FORK_WATCH", "1"),
     ("CLANCY_FORK_PASS_TIMES", "0"),
     ("CLANCY_FORK_RT", ""),
-    ("CLANCY_FORK_GLASS_PREPASS", "0"),
     ("CLANCY_FORK_FINAL_BLUR", "0"),
     ("CLANCY_FORK_XESS_RESUME", "1"),
     ("CLANCY_FORK_TEST_PRESSURE_MB", "0"),

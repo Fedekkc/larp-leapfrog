@@ -5,7 +5,6 @@ Nada de esto se probó todavía en el juego.
 
 | Interruptor (variable de entorno) | Por defecto | Efecto |
 |---|---|---|
-| `CLANCY_FORK_GLASS_PREPASS` | **off** | `1`: el nativo dibuja el prepase de vidrios rompibles en RX 6000 |
 | `CLANCY_FORK_FINAL_BLUR` | **off** | `1` *mientras se hace el pack*: usa nuestro shader final con motion blur |
 | `CLANCY_FORK_XESS_RESUME` | on | `0`: XeSS FG vuelve de una pausa como en la 3.1.3 original |
 | `CLANCY_FORK_VRAM_WARN` | on (600 MiB) | launcher: `0` no avisa; un número es otro límite en MiB. Es la única que se pone como variable de Windows (`setx`): el launcher la lee de su propio entorno, no de su campo de variables |
@@ -19,11 +18,10 @@ Nada de esto se probó todavía en el juego.
   ver `native/NOTICE.md`): afuera en RX 6000 y RX 9000 porque "tira el driver o para la placa".
 - INFERIDO: divergen por tener orígenes distintos, no porque alguien los haya comparado. Los dos traducen el shader con
   conversores distintos, así que andar en el normal no garantiza nada en el nativo.
-- `1` cambia solo las RX 6000. RX 9000 y placas desconocidas siguen sin él.
-- **Riesgo**: cuelgue del driver (TDR), con posible reinicio. Si se cae el *compilador*, el nativo ya anota ese pipeline y
-  no lo compila más (`render/broken.rs`); contra un cuelgue de la placa *dibujando* no hay red. Ante el primer
-  problema, sacar la variable. Probarlo sin nada importante abierto.
-- Log: `leapfrog3: glass prepass: ...`.
+- **3.2: el interruptor `CLANCY_FORK_GLASS_PREPASS` se quitó del código.** En RX 6000 (RDNA2) el nativo saltea siempre el prepase,
+  igual que upstream; ponerla no hace nada y no hay forma de pedirlo. Motivo: lo único que podía dar era un cuelgue del driver (TDR)
+  con posible reinicio, y contra un cuelgue de la placa *dibujando* no hay red. Los vidrios de los autos pueden verse algo más oscuros.
+- El motor normal (no el nativo) conserva la suya de upstream, `CLANCY_AMD_GLASS_PREPASS`: no es del fork y no se toca.
 
 ## 2. Shader final con desenfoque de movimiento (`6318f669e4f17d65`)
 
