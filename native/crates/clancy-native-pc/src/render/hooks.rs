@@ -1053,29 +1053,30 @@ extern "system" fn frame_ends() -> u64 {
             s.sheets.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
         });
         s.r.frame();
-        if super::strayed::take_reclaim()
-            && let Some([used, room, _]) = super::card::memory()
-            && used + super::strayed::RECLAIM_ROOM <= room
-        {
+        if let Some([used, room, _]) = super::card::memory() {
             let outside = super::strayed::bytes();
-            if outside >= super::strayed::RECLAIM_OUTSIDE {
-                let mut items = s.r.textures.active_pageables();
+            if super::strayed::take_reclaim_if_needed(outside, used, room) {
+                let (mut items, cold) = s.r.textures.split_pageables(super::stale::now(), 300);
                 let tex_count = items.len();
+                let cold_count = cold.len();
                 items.extend(s.r.rays.pageables());
                 let ray_count = items.len() - tex_count;
                 let began = std::time::Instant::now();
                 let mut done = (0usize, 0u64);
                 let ran = s.lists.with_idle(std::time::Duration::from_secs(2), || {
-                    done = super::strayed::reclaim_pageables(&s.r.device, &items);
+                    done = super::strayed::reclaim_pageables(&s.r.device, &items, &cold);
                 });
                 if ran {
                     tracing::info!(
-                        "PC renderer: {} MiB still outside the card after textures moved: reclaimed residency for {} of {} active textures and {} ray heaps ({} MiB) in {:.1} ms",
+                        "PC renderer: {} MiB outside the card ({} of {} MiB used): reclaimed residency for {} of {} hot textures and {} ray heaps ({} MiB; {} cold lowered) in {:.1} ms",
                         outside >> 20,
+                        used >> 20,
+                        room >> 20,
                         done.0,
                         tex_count,
                         ray_count,
                         done.1 >> 20,
+                        cold_count,
                         began.elapsed().as_secs_f64() * 1000.0
                     );
                 } else {

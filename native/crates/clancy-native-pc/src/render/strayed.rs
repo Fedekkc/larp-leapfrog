@@ -20,8 +20,11 @@ const EVERY: Duration = Duration::from_secs(3);
 pub(crate) const WORTH_A_WORD: u64 = 64 << 20;
 /// Still outside the card after file textures moved: reclaim active render targets and ray heaps.
 pub(super) const RECLAIM_OUTSIDE: u64 = 128 << 20;
-/// Room required under the card's budget to reclaim demoted allocations.
-pub(super) const RECLAIM_ROOM: u64 = 384 << 20;
+/// Outside threshold that triggers a hot-resource residency reclaim even when VRAM is at/over budget
+/// (e.g. 8 GB cards where WDDM demoted hot render targets during a mission/cutscene spike and never promotes them back).
+pub(super) const RECLAIM_FORCED_OUTSIDE: u64 = 256 << 20;
+/// Room required under the card's budget to reclaim demoted allocations on the normal path.
+pub(super) const RECLAIM_ROOM: u64 = 128 << 20;
 /// Minimum interval between reclaim passes.
 const RECLAIM_COOLDOWN: Duration = Duration::from_secs(60);
 /// Pageables evicted and made resident together per batch.
@@ -49,9 +52,19 @@ pub(super) fn ask_reclaim() {
     }
 }
 
-/// Takes a pending reclaim request if cooldown has elapsed.
-pub(super) fn take_reclaim() -> bool {
-    if !reclaim_on() || !RECLAIM_WANTED.swap(false, Relaxed) {
+/// Takes a pending reclaim request, or triggers one automatically when significant VRAM has been
+/// demoted to system RAM (`outside >= RECLAIM_OUTSIDE` with headroom, or `outside >= RECLAIM_FORCED_OUTSIDE`
+/// on a full card so hot render targets are promoted back ahead of cold textures), respecting cooldown.
+pub(super) fn take_reclaim_if_needed(outside: u64, used: u64, room: u64) -> bool {
+    if !reclaim_on() {
+        return false;
+    }
+    let requested = RECLAIM_WANTED.swap(false, Relaxed);
+    let has_headroom = used + RECLAIM_ROOM <= room;
+    let should = (requested && outside >= RECLAIM_OUTSIDE && has_headroom)
+        || (outside >= RECLAIM_OUTSIDE && has_headroom)
+        || outside >= RECLAIM_FORCED_OUTSIDE;
+    if !should {
         return false;
     }
     let mut last = LAST_RECLAIM.lock().unwrap_or_else(|e| e.into_inner());
@@ -64,8 +77,28 @@ pub(super) fn take_reclaim() -> bool {
 
 /// Evicts and immediately makes resident `items` in small batches while the GPU is idle,
 /// prompting WDDM to promote allocations that were demoted to system RAM back into local VRAM.
+/// When `cold` is non-empty, its residency priority is lowered first so WDDM evicts cold textures
+/// rather than the hot render targets being promoted.
 /// Returns `(reclaimed_count, reclaimed_bytes)`.
-pub(super) fn reclaim_pageables(device: &ID3D12Device, items: &[(ID3D12Pageable, u64)]) -> (usize, u64) {
+pub(super) fn reclaim_pageables(device: &ID3D12Device, items: &[(ID3D12Pageable, u64)], cold: &[ID3D12Pageable]) -> (usize, u64) {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESIDENCY_PRIORITY_HIGH, D3D12_RESIDENCY_PRIORITY_LOW, ID3D12Device1,
+    };
+    use windows::core::Interface;
+    if let Ok(dev1) = device.cast::<ID3D12Device1>() {
+        if !cold.is_empty() {
+            let list: Vec<Option<ID3D12Pageable>> = cold.iter().map(|p| Some(p.clone())).collect();
+            let prios = vec![D3D12_RESIDENCY_PRIORITY_LOW; list.len()];
+            // SAFETY: live pageables; both slices live for the call.
+            let _ = unsafe { dev1.SetResidencyPriority(list.len() as u32, list.as_ptr(), prios.as_ptr()) };
+        }
+        if !items.is_empty() {
+            let list: Vec<Option<ID3D12Pageable>> = items.iter().map(|(p, _)| Some(p.clone())).collect();
+            let prios = vec![D3D12_RESIDENCY_PRIORITY_HIGH; list.len()];
+            // SAFETY: live pageables; both slices live for the call.
+            let _ = unsafe { dev1.SetResidencyPriority(list.len() as u32, list.as_ptr(), prios.as_ptr()) };
+        }
+    }
     let (mut count, mut bytes) = (0usize, 0u64);
     for chunk in items.chunks(RECLAIM_CHUNK) {
         let list: Vec<Option<ID3D12Pageable>> = chunk.iter().map(|(p, _)| Some(p.clone())).collect();
@@ -214,7 +247,7 @@ mod tests {
         let res = res.unwrap();
         let va_before = unsafe { res.GetGPUVirtualAddress() };
         let pageable: ID3D12Pageable = res.cast().unwrap();
-        let (n, b) = reclaim_pageables(&gpu.device, &[(pageable, 65536)]);
+        let (n, b) = reclaim_pageables(&gpu.device, &[(pageable, 65536)], &[]);
         assert_eq!((n, b), (1, 65536));
         assert_eq!(unsafe { res.GetGPUVirtualAddress() }, va_before);
         assert_eq!(gpu.complaints(), Vec::<String>::new());
