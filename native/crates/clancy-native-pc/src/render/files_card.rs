@@ -56,11 +56,16 @@ const CHUNKS: usize = 16;
 const CHUNKS_KEPT: usize = 2;
 /// Textures nobody sees yet get a list of their own when finer levels with at least so many bytes are before them ([`Card::ahead`]).
 const AHEAD: u64 = 4 << 20;
-/// Bytes of one buffer of rows kept for the RAM-VRAM cache (GPU-visible system memory).
-const SNAPSHOT_CHUNK: u64 = 16 << 20;
-/// Snapshot chunks nobody has anything in go back to Windows one at a time, so far apart. (Windows takes 0.15 ms for each MiB, and nobody else gets to
-/// the card's memory meanwhile: 3 GiB at once were two frames of 190 and 245 ms.) Until then they are there for the next snapshot.
+/// Bytes of one buffer of rows kept for the RAM-VRAM cache (GPU-visible system memory). A snapshot of more than half of that has one of its own size. (One
+/// small snapshot that stays keeps the whole of it: with 16 MiB what outlived a rush held several times its own bytes.)
+const SNAPSHOT_CHUNK: u64 = 4 << 20;
+/// Windows takes whole pages of so many bytes for one of its own size.
+const WHOLE_PAGES: u64 = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT as u64;
+/// Snapshot chunks nobody has anything in go back to Windows a few at a time ([`GIVE_AT_ONCE`]), so far apart. (Windows takes 0.15 ms for each MiB, and
+/// nobody else gets to the card's memory meanwhile: 3 GiB at once were two frames of 190 and 245 ms.) Until then they are there for the next snapshot.
 pub(super) const GIVE_EVERY: Duration = Duration::from_millis(25);
+/// So many bytes of them go back at a time, and what the last of them has over that. (Nobody waits longer for it than that takes.)
+const GIVE_AT_ONCE: u64 = 16 << 20;
 /// So many heaps of textures go back at a time.
 const GONE_AT_ONCE: usize = 2;
 /// What went back so lately still counts as the snapshots': Windows does not say at once that it is free.
@@ -528,6 +533,8 @@ struct PoolChunk {
 struct PoolState {
     chunks: BTreeMap<u64, PoolChunk>,
     bytes: u64,
+    /// Bytes of the chunks somebody has something in. (Asked for with the books held that everybody who draws needs: not worked out anew each time.)
+    held: u64,
     reserved: u64,
     limit: u64,
     /// What went back to Windows, and when ([`GIVEN_LATELY`]).
@@ -535,9 +542,18 @@ struct PoolState {
 }
 
 impl PoolState {
-    /// Takes `most` chunks out that nobody has anything in.
-    fn empty(&mut self, most: usize) -> Vec<Arc<Chunk>> {
-        let empty: Vec<u64> = self.chunks.iter().filter(|(_, c)| c.used == 0 && Arc::strong_count(&c.chunk) == 1).map(|(&id, _)| id).take(most).collect();
+    /// Takes chunks out that nobody has anything in, the oldest first, as long as `more` wants another: it is told the bytes of those before it.
+    fn empty(&mut self, more: impl Fn(u64) -> bool) -> Vec<Arc<Chunk>> {
+        let mut taken = 0;
+        let nobodys = self.chunks.iter().filter(|(_, c)| c.used == 0 && Arc::strong_count(&c.chunk) == 1);
+        let empty: Vec<u64> = nobodys
+            .take_while(|(_, c)| {
+                let wants = more(taken);
+                taken += c.chunk.bytes;
+                wants
+            })
+            .map(|(&id, _)| id)
+            .collect();
         let gone: Vec<Arc<Chunk>> = empty.into_iter().filter_map(|id| self.chunks.remove(&id)).map(|c| c.chunk).collect();
         let bytes: u64 = gone.iter().map(|c| c.bytes).sum();
         if bytes > 0 {
@@ -546,6 +562,16 @@ impl PoolState {
         }
         gone
     }
+}
+
+/// What came of making room for a snapshot.
+enum MadeRoom {
+    /// Empty chunks went back: there may be enough now.
+    Made,
+    /// There are no empty ones.
+    NoneEmpty,
+    /// The limit fell far below what lies there. That goes back at its pace ([`GIVE_EVERY`]): nothing new is made until then.
+    Over,
 }
 
 /// Persistent system-memory buffers the card can read directly, where texture snapshots live.
@@ -575,10 +601,13 @@ impl SnapshotBlock {
 
 impl Drop for SnapshotBlock {
     fn drop(&mut self) {
-        let mut state = lock(&self.pool.state);
+        let state = &mut *lock(&self.pool.state);
         if let Some(c) = state.chunks.get_mut(&self.chunk_id) {
             c.free.give(self.offset, self.bytes);
             c.used = c.used.saturating_sub(self.bytes);
+            if c.used == 0 {
+                state.held = state.held.saturating_sub(c.chunk.bytes);
+            }
         }
     }
 }
@@ -1142,9 +1171,9 @@ impl Card {
         !lock(&self.jobs).none() || unsafe { self.fence.GetCompletedValue() } < *lock(&self.sent)
     }
 
-    /// Makes a snapshot of a texture that has left the card, to be filled by the copy queue. `make_room` drops old snapshots
+    /// Makes a snapshot of a texture that has left the card, to be filled by the copy queue. `drop_old` drops old snapshots
     /// when the snapshot budget is full.
-    pub(super) fn capture_snapshot(&self, tex: &Arc<Tex>, layout: &Arc<Layout>, make_room: &mut dyn FnMut() -> bool) -> Result<HostSnapshot, String> {
+    pub(super) fn capture_snapshot(&self, tex: &Arc<Tex>, layout: &Arc<Layout>, drop_old: &mut dyn FnMut() -> bool) -> Result<HostSnapshot, String> {
         if tex.there().is_none() {
             return Err("not on the card".into());
         }
@@ -1170,14 +1199,7 @@ impl Card {
         if bytes == 0 {
             return Err("nothing to keep".into());
         }
-        let mut made = self.snapshot_alloc(bytes);
-        while let Err(why) = &made {
-            if why != SNAPSHOT_FULL || bytes > self.snapshot_limit() || !make_room() {
-                break;
-            }
-            made = self.snapshot_alloc(bytes);
-        }
-        let block = made?;
+        let block = self.snapshot_alloc_with(bytes, drop_old)?;
         let format = tex.desc.Format;
         let offset = block.offset();
         let pieces = rows
@@ -1203,16 +1225,26 @@ impl Card {
         lock(&self.snapshots.state).limit
     }
 
+    /// The bytes of the chunk that is made for so many, and whether that is one of its own size: it looks for an empty one only.
+    fn snapshot_chunk_for(bytes: u64) -> (u64, bool) {
+        let large = bytes > SNAPSHOT_CHUNK / 2;
+        (if large { bytes.next_multiple_of(WHOLE_PAGES) } else { SNAPSHOT_CHUNK }, large)
+    }
+
     /// A range of a persistent snapshot chunk, made on demand.
     fn snapshot_alloc(&self, bytes: u64) -> Result<Arc<SnapshotBlock>, String> {
         let bytes = bytes.max(1);
-        let large = bytes > SNAPSHOT_CHUNK / 2;
-        let mut state = lock(&self.snapshots.state);
+        let (chunk_bytes, large) = Self::snapshot_chunk_for(bytes);
+        let mut guard = lock(&self.snapshots.state);
+        let state = &mut *guard;
         let mut found = None;
         for (&id, c) in state.chunks.iter_mut() {
-            if !large
+            if (!large || c.used == 0)
                 && let Some(at) = c.free.take_aligned(bytes, PLACEMENT)
             {
+                if c.used == 0 {
+                    state.held += c.chunk.bytes;
+                }
                 c.used += bytes;
                 found = Some((id, at, c.chunk.clone()));
                 break;
@@ -1221,12 +1253,11 @@ impl Card {
         if let Some((chunk_id, offset, chunk)) = found {
             return Ok(Arc::new(SnapshotBlock { pool: self.snapshots.clone(), chunk_id, chunk, offset, bytes }));
         }
-        let chunk_bytes = if large { bytes.next_multiple_of(PLACEMENT).max(PLACEMENT) } else { SNAPSHOT_CHUNK };
         if state.bytes.saturating_add(state.reserved).saturating_add(chunk_bytes) > state.limit {
             return Err(SNAPSHOT_FULL.into());
         }
         state.reserved += chunk_bytes;
-        drop(state);
+        drop(guard);
         let chunk = match self.chunk(chunk_bytes) {
             Ok(c) => c,
             Err(why) => {
@@ -1247,31 +1278,58 @@ impl Card {
             return Err("no room in a snapshot chunk".into());
         };
         state.bytes += chunk.bytes;
+        state.held += chunk.bytes;
         state.chunks.insert(chunk_id, PoolChunk { chunk: chunk.clone(), free, used: bytes });
         Ok(Arc::new(SnapshotBlock { pool: self.snapshots.clone(), chunk_id, chunk, offset, bytes }))
     }
 
-    /// Gives a snapshot chunk back that nobody holds any of any more, if the last one went long enough ago ([`GIVE_EVERY`]).
+    /// The same, with room made for it: empty chunks go back, and where there are none `drop_old` drops the oldest snapshot (whether there was one).
+    /// While far more lies there than may ([`MadeRoom::Over`]) it is not made, and no old one goes for it.
+    fn snapshot_alloc_with(&self, bytes: u64, drop_old: &mut dyn FnMut() -> bool) -> Result<Arc<SnapshotBlock>, String> {
+        loop {
+            let made = self.snapshot_alloc(bytes);
+            if !made.as_ref().is_err_and(|why| why == SNAPSHOT_FULL) || bytes > self.snapshot_limit() {
+                return made;
+            }
+            match self.snapshot_make_room(bytes) {
+                MadeRoom::Made => {}
+                MadeRoom::NoneEmpty if drop_old() => {}
+                MadeRoom::NoneEmpty | MadeRoom::Over => return made,
+            }
+        }
+    }
+
+    /// Gives snapshot chunks back that nobody holds any of any more, [`GIVE_AT_ONCE`] of them, if the last ones went long enough ago ([`GIVE_EVERY`]).
     pub(super) fn snapshot_trim(&self) {
         let gone = {
             let mut state = lock(&self.snapshots.state);
             if state.given.back().is_some_and(|(at, _)| at.elapsed() < GIVE_EVERY) {
                 return;
             }
-            state.empty(1)
+            state.empty(|before| before < GIVE_AT_ONCE)
         };
         drop(gone);
     }
 
-    /// Somebody needs room for a snapshot now: gives one such chunk back. Whether there was one.
-    pub(super) fn snapshot_make_room(&self) -> bool {
-        let gone = lock(&self.snapshots.state).empty(1);
-        !gone.is_empty()
+    /// Somebody needs room for a snapshot of so many bytes now: gives such chunks back until there is, as many as it takes itself or [`GIVE_AT_ONCE`].
+    fn snapshot_make_room(&self, bytes: u64) -> MadeRoom {
+        let its = Self::snapshot_chunk_for(bytes).0;
+        let gone = {
+            let mut state = lock(&self.snapshots.state);
+            let over = (state.bytes + state.reserved + its).saturating_sub(state.limit);
+            if over > its.max(GIVE_AT_ONCE) {
+                drop(state);
+                self.snapshot_trim();
+                return MadeRoom::Over;
+            }
+            state.empty(|before| before < over.max(1))
+        };
+        if gone.is_empty() { MadeRoom::NoneEmpty } else { MadeRoom::Made }
     }
 
     /// Gives all such chunks back at once.
     pub(super) fn snapshot_clear(&self) {
-        let gone = lock(&self.snapshots.state).empty(usize::MAX);
+        let gone = lock(&self.snapshots.state).empty(|_| true);
         drop(gone);
     }
 
@@ -1281,8 +1339,7 @@ impl Card {
         while state.given.front().is_some_and(|(at, _)| at.elapsed() >= GIVEN_LATELY) {
             state.given.pop_front();
         }
-        let held = state.chunks.values().filter(|c| c.used > 0 || Arc::strong_count(&c.chunk) > 1).map(|c| c.chunk.bytes).sum();
-        (held, state.bytes + state.given.iter().map(|(_, bytes)| bytes).sum::<u64>())
+        (state.held, state.bytes + state.given.iter().map(|(_, bytes)| bytes).sum::<u64>())
     }
 
     /// Bytes of snapshot chunks and bytes dealt out of them.
