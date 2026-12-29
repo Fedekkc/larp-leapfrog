@@ -1304,6 +1304,10 @@ const CUTSCENE_THERE: usize = 0xa9e_cae0;
 /// Whether the title's cutscene question can be asked now, on the script thread: while the world loads the title keeps nothing of the script
 /// that runs, and the question reads through nought.
 fn cutscene_can_be_asked() -> bool {
+    // (Its beginning is not the title's any more then, and it looks for itself.)
+    if crate::engine::cutscene_question::safe() {
+        return true;
+    }
     static FITS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !FITS.get_or_init(|| [SCRIPT_NUMBER, SCRIPT_OF, CUTSCENE_ASKED].iter().all(|&(rva, code)| direct::code_at(rva, code))) {
         return false;

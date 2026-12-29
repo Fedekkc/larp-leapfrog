@@ -196,8 +196,22 @@ pub fn step_over_checks(base: usize, bytes: usize, on: bool) {
     STEP_OVER.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The stop of the title's check for frames that take long (`int3`, and a short jump to where its function ends): some slow frames in a row that no job
+/// explains, as where the card's memory is short. Nothing is wrong with the title then, and nobody listens; the game ended there with 0x80000003.
+const SLOW_FRAMES: usize = 0x227_9daa;
+
+/// Whether the breakpoint at `at` of the program at `base` is that one, `bytes` being what stands there.
+fn is_of_slow_frames(at: usize, base: usize, bytes: Option<[u8; 2]>) -> bool {
+    base != 0 && at.checked_sub(base) == Some(SLOW_FRAMES) && bytes == Some([0xcc, 0xeb])
+}
+
 fn steps_over(at: usize, context: &mut CONTEXT) -> bool {
-    if !STEP_OVER.load(std::sync::atomic::Ordering::Relaxed) {
+    // (That one always, any other where the player asked for it.)
+    let slow = at & 0xfff == SLOW_FRAMES & 0xfff && {
+        let base = CHECKS.lock().unwrap_or_else(|e| e.into_inner()).0;
+        is_of_slow_frames(at, base, diagnostic_bytes::<2>(at))
+    };
+    if !slow && !STEP_OVER.load(std::sync::atomic::Ordering::Relaxed) {
         return false;
     }
     let mut checks = CHECKS.lock().unwrap_or_else(|e| e.into_inner());

@@ -110,10 +110,43 @@ pub struct Made {
     since: AtomicU64,
 }
 
+thread_local! {
+    /// The one this thread sets in a list just now. Null: none.
+    static BEING_SET: Cell<*const Made> = const { Cell::new(std::ptr::null()) };
+}
+
+/// A pipeline that a thread was setting in a list when it crashed. NVIDIA's driver has been seen to crash there, with one that other lists had had before:
+/// what it had not finished by then, and why, is not known. Which pipeline it was, and how long after it was first used, may tell.
+pub(crate) struct BeingSet(*const Made);
+
+// SAFETY: only read, and only while the thread that sets it stands still in its crash ([`BeingSet::words`]).
+unsafe impl Send for BeingSet {}
+
+impl BeingSet {
+    /// # Safety
+    /// The thread that [`being_set`] was asked on has not gone on since.
+    pub(crate) unsafe fn words(&self) -> String {
+        // SAFETY: whoever sets it holds it until that is over, and it is not over.
+        let made = unsafe { &*self.0 };
+        let first = match made.there().and_then(|s| s.used.get()) {
+            Some(since) => format!("first set {:.3} s ago", since.elapsed().as_secs_f64()),
+            None => "never set before".into(),
+        };
+        format!("{} ({:032x}), {first}", made.past(), made.name)
+    }
+}
+
+/// The pipeline this thread is setting in a list, if it is at that.
+pub(crate) fn being_set() -> Option<BeingSet> {
+    let made = BEING_SET.get();
+    (!made.is_null()).then_some(BeingSet(made))
+}
+
 /// A pipeline state, and whether some list had it set before ([`Made::set`]).
 struct State {
     state: ID3D12PipelineState,
-    used: OnceLock<()>,
+    /// Since when.
+    used: OnceLock<Instant>,
     born: Instant,
     /// How often lists had it set, while somebody wants to know ([`slow::begins`]).
     sets: AtomicU32,
@@ -209,18 +242,28 @@ impl Made {
         // SAFETY: a live list. (It does not hold on to the state: that stays until the card is through with every list that may have it.)
         let set = || unsafe { list.SetPipelineState(state) };
         let mut first = false;
-        used.get_or_init(|| {
-            first = true;
-            set();
+        self.while_set(|| {
+            used.get_or_init(|| {
+                first = true;
+                set();
+                Instant::now()
+            });
+            if !first {
+                set();
+            }
         });
-        if !first {
-            set();
-        }
         if began.is_some() {
             slow::is_over(began, || format!("to set {}", self.past()));
             sets.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+
+    /// Does `f`, and meanwhile [`being_set`] knows that this thread sets this one.
+    fn while_set(&self, f: impl FnOnce()) {
+        BEING_SET.set(self);
+        f();
+        BEING_SET.set(std::ptr::null());
     }
 
     /// The programs, and what became of the state so far.
@@ -2416,6 +2459,34 @@ pub(crate) mod tests {
                 picture
             }
         }
+    }
+
+    /// If the driver crashes in there, the log can say with which pipeline.
+    #[test]
+    fn a_crash_can_say_which_pipeline_was_being_set() {
+        let (Some(device), Some(pack)) = (device(), small_pack("being-set")) else { return };
+        let pipelines = Pipelines::new(&device, pack, 2).unwrap();
+        let made = pipelines.get(&described(V_TRIANGLE, None, depth_alone()), false);
+        assert!(made.wait(Duration::from_secs(20)).is_some(), "{:?}", made.failed());
+        let card = Card::new(device.clone());
+        // SAFETY (all of them): asked and answered while it is being set.
+        let words = || being_set().map(|b| unsafe { b.words() });
+        let meanwhile = || {
+            let mut said = None;
+            made.while_set(|| said = words());
+            said.expect("it is being set")
+        };
+        assert!(words().is_none());
+        let before = meanwhile();
+        assert!(before.contains("never set before") && before.contains(&format!("{:032x}", made.name)), "{before}");
+        // SAFETY: a list of ours that never runs.
+        unsafe {
+            card.list.Reset(&card.allocator, None).unwrap();
+            assert!(made.set(&card.list));
+            card.list.Close().unwrap();
+        }
+        assert!(words().is_none(), "it is over");
+        assert!(meanwhile().contains("first set 0."), "{}", meanwhile());
     }
 
     /// Drawn on the card: the words go where the plan says, a rectangle of three corners is drawn whole, and the quad mask leaves out the

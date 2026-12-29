@@ -93,10 +93,18 @@ pub(crate) fn connected() -> bool {
     xinput::connected() || sdl::active() && sdl::pads().iter().any(Option::is_some) || OURSELVES.load(Relaxed) && !others().is_empty()
 }
 
-/// Whether the only pad is in the first place.
-pub(crate) fn only_the_first() -> bool {
-    let there = if sdl::active() { sdl::pads().map(|pad| pad.is_some()) } else { xinput::there() };
-    there == [true, false, false, false]
+/// Whether the only pad is in the first place, and may be an Xbox pad. Windows.Gaming.Input shows Nintendo's as gamepads too, says yes to levels
+/// for their motors, and they stay still: only SDL turns those.
+pub(crate) fn only_an_xbox_pad() -> bool {
+    if !sdl::active() {
+        return an_xbox_pad_alone(xinput::there(), [false; PADS]);
+    }
+    let (pads, nintendo) = sdl::read();
+    an_xbox_pad_alone(pads.map(|pad| pad.is_some()), nintendo)
+}
+
+fn an_xbox_pad_alone(there: [bool; PADS], nintendo: [bool; PADS]) -> bool {
+    there == [true, false, false, false] && !nintendo[0]
 }
 
 fn others() -> Vec<(PadState, bool)> {
@@ -197,6 +205,15 @@ mod tests {
         fill(&mut places, &mut nintendo, vec![(pad(Y), false), (pad(Y), true)]);
         assert_eq!(places[3], Some(pad(Y)));
         assert_eq!(nintendo, [true, false, false, false]);
+    }
+
+    #[test]
+    fn a_nintendo_pad_is_not_taken_for_an_xbox_pad() {
+        let first = [true, false, false, false];
+        assert!(an_xbox_pad_alone(first, [false; PADS]));
+        assert!(!an_xbox_pad_alone(first, first), "its rumble would go where it cannot be felt");
+        assert!(!an_xbox_pad_alone([true, true, false, false], [false; PADS]));
+        assert!(!an_xbox_pad_alone([false; PADS], [false; PADS]));
     }
 
     #[test]

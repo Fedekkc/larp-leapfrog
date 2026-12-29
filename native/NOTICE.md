@@ -762,3 +762,11 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/files_card.rs` (`Heap::goes`, one empty heap kept on a full card), `crawl.rs` (`went_well` and NVIDIA/Wine guard), `engine/order.rs` (short recording jobs raised above engine workers), and `render/layouts.rs`, `textures.rs`, `start.rs`, `screen.rs`, `screen_generated.rs`, `neural.rs`, `passes.rs`, `recorder.rs`, `fsr_generated.rs`, `barriers_cost.rs`, `engine/threads.rs` (`DIRECT_QUEUE_COMMON` home layout for targets and depth on AMD cards):
 - From TrustNo1/Darner (GPL-3.0-or-later; `738fa445`, `0904cb4e`, `878edf25`, `ef80b712`, `e2862ff6`, including PR #1340 by Avngr001 and Baphomet's agent).
+
+
+`crates/clancy-native-pc/src/mods.rs` (missing mod DLL diagnostics), `engine/cutscene_question.rs` (safe cutscene query during world load), `render/pipelines.rs` and `system/ending.rs` (pipeline name logged on crash), and `crates/clancy-native-input/src/pads.rs` and `impulse/mod.rs` (Nintendo pad rumble):
+- From TrustNo1/Darner (GPL-3.0-or-later; `9e1c4b0b`, `602a3fa7`, `12e67ee9`, `0a6230ea`).
+
+
+`crates/clancy-native-loader/src/crash.rs` (auto step-over slow-frames breakpoint `+0x227_9daa`), and `crates/clancy-native-pc/src/render/card.rs` and `space.rs` (`no_stock`, keeping empty buffer heaps on larger cards until nearly full):
+- From Mandy by OreoFR (GPL-3.0-or-later; `96d843980`, PR #4151).

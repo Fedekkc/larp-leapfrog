@@ -223,6 +223,9 @@ const SHORT: u64 = 768 << 20;
 /// And so much more until it is not any longer: what goes back at once would else come and go from frame to frame.
 const NOT_SHORT: u64 = SHORT + (256 << 20);
 static IS_SHORT: AtomicBool = AtomicBool::new(false);
+/// With less than this left there is no room even for what is about to be wanted.
+const FULL: u64 = 256 << 20;
+static IS_FULL: AtomicBool = AtomicBool::new(false);
 
 /// Until when it counts as short whatever Windows says: memory was refused ([`again`]).
 static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
@@ -231,7 +234,13 @@ static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
 pub(super) fn look() {
     let refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|until| Instant::now() < until);
     let was = IS_SHORT.load(Relaxed);
-    IS_SHORT.store(refused || memory_used().is_some_and(|[used, room]| is_short(was, used, room)), Relaxed);
+    let there = memory_used();
+    IS_SHORT.store(refused || there.is_some_and(|[used, room]| is_short(was, used, room)), Relaxed);
+    IS_FULL.store(refused || there.is_some_and(|[used, room]| is_full(used, room)), Relaxed);
+}
+
+fn is_full(used: u64, room: u64) -> bool {
+    used + FULL > room
 }
 
 fn is_short(was: bool, used: u64, room: u64) -> bool {
@@ -267,6 +276,17 @@ pub(super) fn short() -> bool {
     IS_SHORT.load(Relaxed)
 }
 
+/// Whether empty heaps for buffers are too much to keep. A card with little memory gives them back as soon as it is [`short`];
+/// a larger card keeps them until it is all but full.
+pub(super) fn no_stock() -> bool {
+    let small = get().is_some_and(|c| c.memory <= 9 << 30);
+    no_stock_with(small, short(), IS_FULL.load(Relaxed))
+}
+
+fn no_stock_with(small: bool, short: bool, full: bool) -> bool {
+    if small { short } else { full }
+}
+
 /// What is kept for so long with nothing in it is not wanted any more.
 const KEPT: Duration = Duration::from_secs(5);
 
@@ -274,6 +294,11 @@ const KEPT: Duration = Duration::from_secs(5);
 /// enough memory.)
 pub(super) fn is_done_with(since: Instant) -> bool {
     short() || since.elapsed() >= KEPT
+}
+
+/// As [`is_done_with`], for empty buffer heap stock: a larger card keeps its stock until it is all but full ([`no_stock`]).
+pub(super) fn stock_done_with(since: Instant) -> bool {
+    no_stock() || since.elapsed() >= KEPT
 }
 
 /// This memory of the card's is to stay there when there is not enough for everybody. Windows puts away what counts least, and what it put away lies
