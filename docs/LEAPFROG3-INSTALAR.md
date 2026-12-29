@@ -79,8 +79,8 @@ Provoca a propósito lo que en una partida pasa recién a los 47 minutos.
 | `NO PASA` | no volvió, no volvieron los fps o se perdió la placa. La línea de arriba dice cuál |
 | `NO CONCLUYENTE` | no llegó a probar nada (Windows no sacó memoria, ya había afuera, se cerró antes). Si no sacó nada, repetir con `=1024` |
 
-El simulador espera que vuelva en ~70 s, **si** el reclaim alcanza lo que Windows eligió sacar; eso es SUPUESTO y es lo que esta prueba contesta.
-Un `NO PASA` por «nunca» es una respuesta útil, no un error tuyo.
+El simulador espera que vuelva en ~140 s, **si** el reclaim alcanza lo que Windows eligió sacar; eso es SUPUESTO y es lo que esta prueba contesta.
+Un `NO PASA` por «nunca» es una respuesta útil, no un error tuyo. Si el log dice `owner: a reclaim brought nothing back`, puede que lo que quedó afuera no haga falta.
 
 ### (b) FSR 4 contra FSR 3.1: 3 minutos cada uno
 

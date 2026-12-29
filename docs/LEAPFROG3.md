@@ -11,6 +11,7 @@ Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows n
 | `LEAPFROG3-INSTALAR.md` | instalar, volver atrás, dónde van las variables, validación corta |
 | este | hacer lugar y traer de vuelta (`fork_room`), y la tabla de **todos** los interruptores |
 | `LEAPFROG3-PREVENCION.md` | reserva, vuelta de las texturas, streaming por budget, perfil |
+| `LEAPFROG3-OWNER.md` | qué sale primero de la placa, texturas muertas que duermen, auditoría |
 | `LEAPFROG3-SIM.md` | simulador, probabilidades, prueba de presión |
 | `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
@@ -53,7 +54,7 @@ El reclaim de `hooks.rs` y `Room::step` comparan con el budget **real**, no con 
 mínimo porque ya no son parte de la imagen (`limit::behind`).
 
 ### a) track — prevención (`CLANCY_FORK_TRACK`)
-`objetivo = budget − margen(300 MiB) − afuera` (afuera solo si ≥ 64 MiB), piso `max(budget − 1280 MiB, budget/2)`.
+`objetivo = budget − margen(300 MiB) − afuera` (afuera solo si ≥ 64 MiB desde hace 5 s, y ≤ 256), piso `max(budget − 1280 MiB, budget/2)`.
 Banda muerta ±32 MiB: baja de una si el objetivo cae > 32 MiB; sube como mucho 64 MiB cada 10 s.
 
 ### b) squeeze — hacer lugar (`CLANCY_FORK_SQUEEZE`)
@@ -61,7 +62,7 @@ Banda muerta ±32 MiB: baja de una si el objetivo cae > 32 MiB; sube como mucho 
 - Calm → si afuera ≥ 128 MiB **sostenido 15 s** (las demociones de 80–112 MiB vuelven solas) y pasó el cooldown:
   - si ya hay `need` libres: fetch + reclaim directo (Hold);
   - si no: tope −256 MiB (Squeeze; 448 en 3.0: el simulador da lo mismo con un ciclo más corto).
-- Squeeze → cuando `uso − afuera + need ≤ budget`: fetch_back ya + ask_reclaim (Hold). Si en 45 s no hay lugar: se rinde (Rise).
+- Squeeze → cuando `uso − afuera + need ≤ budget` durante 5 s: fetch_back ya (≤ 256 MiB) + ask_reclaim (Hold). Si en 45 s no hay lugar: se rinde (Rise).
 - Hold → espera ≥ 10 s y que termine de mover (máx 60 s); al salir pide reclaim otra vez si hace falta (el cooldown propio de 60 s del reclaim decide).
 - Rise → devuelve 64 MiB cada 10 s; al llegar a 0, Calm con cooldown 60 s, que se duplica (hasta 16 min) si no bajó lo de afuera de 128 MiB.
 
@@ -98,6 +99,10 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_RESERVE_MB` | perfil: 192 | mínimo libre con ray tracing; `0` = upstream (64); máx 1024 | bajo |
 | `CLANCY_FORK_RETURN` | perfil: 1 | `0`: margen y línea de upstream se suman | bajo |
 | `CLANCY_FORK_STREAM` | perfil: 1 | `0`: streaming como upstream | medio: texturas borrosas si baja de más |
+| `CLANCY_FORK_RECLAIM` | perfil: 1 | `0`: el fork no pide reclaims; queda el de upstream, con 384 MiB libres | con 1: un tirón posible por reclaim |
+| `CLANCY_FORK_OWNER` | perfil: 1 | orden de qué sale, y no traer lo que nadie usa; `0` = como 3.1 | bajo: hasta 20 s más antes de traer algo |
+| `CLANCY_FORK_OWNER_BUFFERS` | perfil: 0 | `1`: buffers en el reclaim, de a 64 MiB | **medio**: el juego los escribe mientras tanto y Microsoft no lo documenta |
+| `CLANCY_FORK_SLEEP` | perfil: 0 | `1`: texturas de render muertas duermen fuera de la placa | medio: algo negro si se lee sin avisar |
 | `CLANCY_FORK_WATCH` | 1 | línea por minuto en el log | – |
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
 | `CLANCY_FORK_RT` | sin poner = como upstream | `min`: menos trabajo de rayos; `off`: sin trazas | medio: imagen; `off` arma otro pack la primera vez |
@@ -137,11 +142,11 @@ Todas las líneas del fork empiezan con `leapfrog3:`.
 
 ## No hecho / documentado
 
-- **Liberar texturas de render "surely over with"** (`textures.rs` `put_behind`, `stale.rs`): upstream solo les baja
+- **Liberar texturas de render "surely over with"**: desde w2 pueden *dormir* (`LEAPFROG3-OWNER.md`, apagado). Lo que sigue es por qué no alcanzaba con sacarlas (`textures.rs` `put_behind`, `stale.rs`): upstream solo les baja
   la prioridad. Liberarlas de verdad mientras el título conserva el objeto exige recrearlas si el título las vuelve
   a leer (los `touch()` no cubren lecturas de shaders, `stale.rs`): un error es page fault / TDR. No implementado.
   Ojo: Windows expulsa primero lo de menor prioridad, así que parte de lo "moved out" pueden ser justamente esas, y
-  `active_pageables()` ya no las re-trae.
+  `active_pageables()` ya no las re-trae: de eso se ocupa `CLANCY_FORK_OWNER`.
 - **Reclaim por tandas de ~64 MiB**: `reclaim_pageables` evicta/re-residentea todo en lotes de 16 objetos sin saber
   cuáles están afuera; no se cambió. En su lugar el umbral bajó a `need()`.
 - **Reserva CLOSEST 64 → 192 MiB con rayos**: hecha en la etapa 2 (`CLANCY_FORK_RESERVE_MB`, `LEAPFROG3-PREVENCION.md`). Con el margen de *track* (300)

@@ -255,23 +255,22 @@ No se modelan: heaps vacíos que se sueltan antes, benches de rayos ociosos, ni 
 
 ## Lectura
 
-«fork 3.0» es la cuenta vieja con SQUEEZE 448; «fork actual» es 3.1: cuenta neta (`CLANCY_FORK_ROOM_NET`) y SQUEEZE 256.
+«fork 3.0» es la lógica de 3.1 con la cuenta vieja y SQUEEZE 448; «fork actual» es el código de hoy, con `CLANCY_FORK_OWNER`. La 3.1 está en T11.
+Las tablas cambiaron respecto de 3.1 porque el modelo ahora saca primero las texturas de render muertas (INFERIDO).
 
-- **El fork demora y acorta la degradación; no la elimina.** Con budget 6646 la probabilidad de una democión sostenida a los 30 min es 68 % sin fork,
-  40 % con 3.0 y 34 % con 3.1; a los 60, 94, 80 y 71 %; a los 120 sigue siendo casi segura (100, 98 y 96 %). El tiempo afuera mediano: 99, 75 y 73 min.
-- **La cuenta neta ayuda poco en promedio y mucho en un caso.** Si el reclaim alcanza todo lo que sale, el tiempo afuera mediano baja de 43 a 7 min;
-  si no alcanza nada, no cambia nada (T7). Es la incógnita que resuelve la prueba de presión.
-- **Casi todo lo hace el *track* (margen); el *squeeze*, poco.** Los squeezes por sesión bajan de 6,0 a 4,0 y los que terminan en vano, de 5,2 a 2,8:
-  muchas veces ya no quedan texturas de archivos en la placa. Por eso SQUEEZE_MB, umbral y espera dan lo mismo en todo el rango.
-- SQUEEZE 256 en vez de 448: mismo resultado, y el ciclo dura ~79 s en vez de ~108 (T5).
-- La cuenta neta hace el doble de reclaims (2,5 → 5,4 por sesión de 2 h). Cada uno frena las colas un momento (hasta 2 s de tope): ese tirón **no** está
-  en la columna de fps. Si molesta, `CLANCY_FORK_ROOM_NET=0`.
+- **El fork demora y acorta la degradación; no la elimina.** Con budget 6646 la probabilidad de una democión sostenida a los 30 min es 68 % sin fork y 43 %
+  con él; a los 60, 94 y 83 %; a los 120 es casi segura (100 y 99 %). El tiempo afuera mediano: 99 y 31 min.
+- **Lo que más se sabe que no se sabe es qué saca Windows.** Si son muertas, buena parte de lo de afuera no hace falta; si no, vale T11, abajo.
+- **`owner` cambia poco; `sleep` baja P60 4–16 puntos** (T11 y `LEAPFROG3-OWNER.md`), con un caso en que empeora los minutos con algo necesario afuera.
+- **Casi todo lo hace el *track* (margen); el *squeeze*, poco**: SQUEEZE_MB, umbral y espera dan lo mismo en todo el rango (T5).
+- SQUEEZE 256 en vez de 448: mismo resultado, y el ciclo dura ~80 s en vez de ~109.
+- Son ~5,4 reclaims por sesión de 2 h. Cada uno frena las colas un momento (hasta 2 s de tope): ese tirón **no** está en la columna de fps.
 - El umbral 128–256 no se distingue por construcción: las demociones sostenidas del modelo son de 175 o 256 MiB. No es prueba de que dé igual.
 - **T2 es el caso con suerte**: repite solo las demociones del log. Evitada la de 256 MiB, la escena de rayos pesada podría haber provocado otra;
   eso lo cuenta T3.
-- **El fps promedio casi no cambia** (+0,7 % en T4, rango −2,5 a +5,9): lo ganado se paga en parte leyendo ~145 MiB más por el bus. La mejora está
+- **El fps promedio cambia poco** (+2,5 % en T4, rango −1,7 a +10,1): lo ganado se paga en parte leyendo ~135 MiB más por el bus. La mejora está
   en los tramos degradados, no en el promedio.
-- **Lo que más pesa es cuánto pide el juego** (T8): cada 150 MiB menos (rayos, streaming, reserva) bajan P60 con fork unos 8–11 puntos.
+- **Lo que más pesa es cuánto pide el juego** (T8): cada 150 MiB menos (rayos, streaming, reserva) bajan P60 con fork unos 7–9 puntos.
 - Las probabilidades absolutas son más débiles que las comparaciones: la misma traza da 59 % de democión en 30 min, y la partida real aguantó 48.
   Con 7 % por momento en vez de 18 %, P30 sin fork baja a 46 %.
 
@@ -279,7 +278,7 @@ No se modelan: heaps vacíos que se sueltan antes, benches de rayos ociosos, ni 
 
 | Parámetro | 3.0 | 3.1 | Por qué |
 |---|---|---|---|
-| MARGIN_MB | 300 | 300 (400 si se acepta más bus) | 200 → 400 baja P60 de 76 a 70 %; más de 400 no agrega nada |
+| MARGIN_MB | 300 | 300 (400 si se acepta más bus) | 200 → 400 baja P60 de 84 a 76 %; más de 400 no agrega nada |
 | SQUEEZE_MB | 448 | **256** | mismo resultado, ciclo más corto |
 | umbral, espera | 128, 15 s | igual | sin diferencia medible |
 | cuenta del lugar | `uso + need` | **`uso − afuera + need`** | punto 3 de arriba |
@@ -309,8 +308,8 @@ Sin tocar: `strayed::take_reclaim` gasta su minuto de descanso aunque después n
 siguiente es ≥ 95 % de la de los 45 s anteriores a la prueba, y no se perdió la placa. Si Windows no sacó nada, si ya había memoria afuera o si se
 cerró antes, dice **NO CONCLUYENTE** (probar con 1024). Para comparar: una corrida igual con `CLANCY_FORK=0`.
 
-Qué esperar (T10): en el estado típico de esa placa (~6400 MiB sin contar archivos) 3.0 **no debería pasar**, y 3.1 debería volver en ~70 s **si el
-reclaim alcanza lo que salió**. Si no lo alcanza, no vuelve con ninguna versión.
+Qué esperar (T10): en el estado típico de esa placa (~6400 MiB sin contar archivos) 3.0 **no debería pasar**, y el fork actual debería volver en ~140 s **si el
+reclaim alcanza lo que salió**: espera a que el lugar dure y a la prueba del dueño. Si no lo alcanza, o si lo que salió son texturas muertas, no vuelve con ninguna versión.
 
 Seguridad: heaps propios sin ningún recurso del juego; se sueltan al terminar, si no se puede crear uno, si la PC se queda sin RAM o si se pierde la
 placa; al cerrar el juego los libera Windows. No se probó todavía en una placa: que el relleno sin usar desaloje lo nuestro es SUPUESTO (lo dice el log).
