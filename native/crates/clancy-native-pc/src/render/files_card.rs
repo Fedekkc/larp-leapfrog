@@ -44,7 +44,6 @@ const REST: Duration = Duration::from_secs(20);
 /// Windows moved so much out of the card, and there is so much room for so long: the textures are laid into new heaps ([`Card::fetch_back`]). What that
 /// came to is looked at so long after it.
 const OUTSIDE: u64 = 192 << 20;
-const ROOM: u64 = 384 << 20;
 const STEADY: Duration = Duration::from_secs(10);
 /// The card is short of memory when Windows lets us have less than so much more.
 const SHORT: u64 = 768 << 20;
@@ -1000,9 +999,10 @@ impl Card {
             return;
         }
         let mut back = lock(&self.back);
-        // (larp-leapfrog 3: on a small card from 128 MiB on, with as much room as that takes, [`fork_room::need`].)
-        let (least, need) = if fork_room::active() { (fork_room::TRIGGER, fork_room::need(outside)) } else { (OUTSIDE, ROOM) };
-        let wanted = |stayed: u64| outside >= stayed + least && used + need <= room;
+        // (larp-leapfrog 3: on a small card from 128 MiB on, with as much room as that takes, [`fork_room::fits`].)
+        let least = if fork_room::active() { fork_room::TRIGGER } else { OUTSIDE };
+        let fits = fork_room::fits(used, outside, room);
+        let wanted = |stayed: u64| outside >= stayed + least && fits;
         let (now, stayed) = *back;
         *back = match now {
             Back::No if wanted(stayed) => (Back::Wanted(Instant::now()), stayed),
@@ -1014,7 +1014,7 @@ impl Card {
             }
             Back::Over(at, before) if at.elapsed() >= STEADY => {
                 tracing::info!("PC renderer: of {} MiB outside the card {} are left", before >> 20, outside >> 20);
-                if outside >= super::strayed::RECLAIM_OUTSIDE && used + need <= room {
+                if outside >= super::strayed::RECLAIM_OUTSIDE && fits {
                     super::strayed::ask_reclaim();
                 }
                 (Back::No, outside)

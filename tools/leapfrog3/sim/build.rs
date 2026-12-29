@@ -17,16 +17,11 @@ fn main() {
     let mut arms = String::new();
     for trigger in [128, 192, 256] {
         for sustain in [10, 15, 20, 30] {
-            for fixed in [false, true] {
-                let mut s = only(body, "const TRIGGER: u64 = 128 * MIB;", &format!("const TRIGGER: u64 = {trigger} * MIB;"));
-                s = only(&s, "const SUSTAIN: Duration = Duration::from_secs(15);", &format!("const SUSTAIN: Duration = Duration::from_secs({sustain});"));
-                // What Windows moved out is still in DXGI's CurrentUsage: bringing it back needs no room for it a second time.
-                let roomy = "let roomy = used.saturating_add(need) <= budget;";
-                s = if fixed { only(&s, roomy, "let roomy = used.saturating_sub(outside).saturating_add(need) <= budget;") } else { only(&s, roomy, roomy) };
-                let name = format!("v{trigger}_{sustain}_{fixed}");
-                write!(out, "pub mod {name} {{\n{s}}}\n").unwrap();
-                writeln!(arms, "({trigger}, {sustain}, {fixed}) => Box::new({name}::Room::new({name}::Settings::from_env(env, 0x1002, 8 << 30))),").unwrap();
-            }
+            let mut s = only(body, "const TRIGGER: u64 = 128 * MIB;", &format!("const TRIGGER: u64 = {trigger} * MIB;"));
+            s = only(&s, "const SUSTAIN: Duration = Duration::from_secs(15);", &format!("const SUSTAIN: Duration = Duration::from_secs({sustain});"));
+            let name = format!("v{trigger}_{sustain}");
+            write!(out, "pub mod {name} {{\n{s}}}\n").unwrap();
+            writeln!(arms, "({trigger}, {sustain}) => Box::new({name}::Room::new({name}::Settings::from_env(env, 0x1002, 8 << 30))),").unwrap();
         }
     }
     for name in out.lines().filter_map(|l| l.strip_prefix("pub mod ")).map(|l| l.trim_end_matches(" {").to_owned()).collect::<Vec<_>>() {
@@ -39,8 +34,8 @@ fn main() {
     }
     write!(
         out,
-        "pub fn room(trigger: u64, sustain: u64, fixed: bool, env: impl Fn(&str) -> Option<String>) -> Box<dyn Decide> {{\n match (trigger, sustain, fixed) {{\n\
-         (0, 0, false) => Box::new(real::Room::new(real::Settings::from_env(env, 0x1002, 8 << 30))),\n{arms}_ => panic!(\"no such variant\"),\n}}\n}}\n"
+        "pub fn room(trigger: u64, sustain: u64, env: impl Fn(&str) -> Option<String>) -> Box<dyn Decide> {{\n match (trigger, sustain) {{\n\
+         (0, 0) => Box::new(real::Room::new(real::Settings::from_env(env, 0x1002, 8 << 30))),\n{arms}_ => panic!(\"no such variant\"),\n}}\n}}\n"
     )
     .unwrap();
     std::fs::write(format!("{}/rooms.rs", std::env::var("OUT_DIR").unwrap()), out).unwrap();

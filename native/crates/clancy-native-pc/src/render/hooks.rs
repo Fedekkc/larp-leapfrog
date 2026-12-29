@@ -1047,11 +1047,12 @@ extern "system" fn frame_ends() -> u64 {
         });
         s.r.frame();
         super::fork_watch::frame(&s.r);
+        // (larp-leapfrog 3: what is outside is looked at once, for the room and for the rest.)
+        let outside = super::strayed::bytes();
         if super::strayed::take_reclaim()
             && let Some([used, room, _]) = super::card::memory()
-            && used + super::fork_room::need(super::strayed::bytes()) <= room
+            && super::fork_room::fits(used, outside, room)
         {
-            let outside = super::strayed::bytes();
             if outside >= super::strayed::RECLAIM_OUTSIDE {
                 let mut items = s.r.textures.active_pageables();
                 let tex_count = items.len();

@@ -1,4 +1,4 @@
-//! The engine's `fork_room.rs` (`build.rs`): the real one (0, 0, false), and those with another threshold, wait or idea of the room needed.
+//! The engine's `fork_room.rs` (`build.rs`): the real one (0, 0), and those with another threshold or wait.
 #![allow(dead_code)]
 use std::time::Instant;
 
@@ -20,3 +20,10 @@ pub trait Decide {
 }
 
 include!(concat!(env!("OUT_DIR"), "/rooms.rs"));
+
+/// Margin and squeeze (MiB) the engine takes unasked on a small AMD card, and whether it counts what is outside once.
+#[cfg(test)]
+pub fn usual() -> (u64, u64, bool) {
+    let s = real::Settings::from_env(|_| None, 0x1002, 8 << 30);
+    (s.margin >> 20, s.squeeze_bytes >> 20, s.net)
+}

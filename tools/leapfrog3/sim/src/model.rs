@@ -59,19 +59,22 @@ pub struct Fork {
     /// 0, 0: the real module.
     pub trigger: u64,
     pub sustain: u64,
-    /// The room needed does not count what is outside twice.
-    pub fixed: bool,
+    /// `CLANCY_FORK_ROOM_NET`: what is outside is not counted as used too.
+    pub net: bool,
 }
 
 impl Fork {
-    pub const REAL: Fork = Fork { margin: 300, squeeze: 448, trigger: 0, sustain: 0, fixed: false };
-    pub const FIXED: Fork = Fork { trigger: 128, sustain: 15, fixed: true, ..Fork::REAL };
+    /// As it is by default (a test holds these to `fork_room.rs`), and as leapfrog3.0 was.
+    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true };
+    pub const BEFORE: Fork = Fork { squeeze: 448, net: false, ..Fork::REAL };
 
     fn room(&self) -> Box<dyn Decide> {
         let (margin, squeeze) = (self.margin.to_string(), self.squeeze.to_string());
-        room(self.trigger, self.sustain, self.fixed, move |name| match name {
+        let net = if self.net { "1" } else { "0" };
+        room(self.trigger, self.sustain, move |name| match name {
             "CLANCY_FORK_MARGIN_MB" => Some(margin.clone()),
             "CLANCY_FORK_SQUEEZE_MB" => Some(squeeze.clone()),
+            "CLANCY_FORK_ROOM_NET" => Some(net.to_owned()),
             _ => None,
         })
     }
@@ -195,9 +198,10 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         } else if left >= if over { 128.0 + 16.0 } else { 512.0 + 16.0 } {
             card = (card + most).min(at.files);
         }
-        // Upstream's way back.
+        // Upstream's way back. (`fork_room::fits`: for it and for the reclaim.)
+        let counted = if fork.is_some_and(|f| f.net) { used - seen } else { used };
         let least = if fork.is_some() { 128.0 } else { 192.0 };
-        let roomy = seen >= stayed + least && used + need(seen, fork) <= room;
+        let roomy = seen >= stayed + least && counted + need(seen, fork) <= room;
         back = match back {
             Back::No if roomy => Back::Wanted(t),
             Back::No => {
@@ -208,7 +212,7 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
             Back::Wanted(s) if t - s >= 10.0 => Back::Moving(t + card / ph.rate),
             Back::Moving(until) if t >= until => Back::Over(t),
             Back::Over(s) if t - s >= 10.0 => {
-                wanted |= seen >= MUCH && used + need(seen, fork) <= room;
+                wanted |= seen >= MUCH && counted + need(seen, fork) <= room;
                 stayed = seen;
                 Back::No
             }
@@ -217,7 +221,6 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         if std::mem::take(&mut wanted) && t - last_reclaim >= 60.0 {
             // (The engine counts the minute from here even if there is no room after all.)
             last_reclaim = t;
-            let counted = if fork.is_some_and(|f| f.fixed) { used - seen } else { used };
             if counted + need(seen, fork) <= budget && seen >= MUCH {
                 out.reclaims += 1;
                 blocks.retain(|b| !b.back);

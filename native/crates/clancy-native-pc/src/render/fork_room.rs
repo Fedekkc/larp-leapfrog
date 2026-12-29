@@ -13,6 +13,9 @@
 //! * **release** (`CLANCY_FORK_RELEASE`): while Windows has moved something out, or while squeezing, empty heaps go back at once instead of being
 //!   kept for the next one who might want them.
 //!
+//! Whether there is room to bring it back (`CLANCY_FORK_ROOM_NET`): DXGI's usage still counts what Windows moved out, so it is taken off before the room it
+//! needs is added ([`fits`]). `0` counts it twice, as the first version did.
+//!
 //! All of it is pure logic, stepped from [`super::files_card::Card::budget`]; the card does what [`Act`] says.
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -26,7 +29,7 @@ pub(super) const AMD: u32 = 0x1002;
 
 /// Default margin under the budget, and how much more a squeeze takes.
 const MARGIN: u64 = 300 * MIB;
-const SQUEEZE: u64 = 448 * MIB;
+const SQUEEZE: u64 = 256 * MIB;
 /// Outside the card from so much on counts (less: the two counters are not from the same moment, [`super::strayed::WORTH_A_WORD`]).
 const WORTH: u64 = 64 * MIB;
 /// A squeeze begins with so much outside for so long. (A player's moves of 80 to 112 MiB came back by themselves within 15 s.)
@@ -56,6 +59,8 @@ const DEEPEST: u64 = 1280 * MIB;
 
 /// Whether the fork's thresholds are in use (for [`super::strayed`] and [`super::files_card`]).
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether what is outside is taken off what is used ([`fits`]); never without the fork.
+static NET: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn active() -> bool {
     ACTIVE.load(Relaxed)
@@ -71,25 +76,37 @@ fn need_by(outside: u64) -> u64 {
     outside.min(NEED_PART).saturating_add(NEED_MORE).max(NEED_LEAST)
 }
 
+/// Whether there is room in `room` to bring `outside` bytes back, with `used` by DXGI's count: for the reclaim and [`super::files_card::Card::fetch_back`].
+pub(super) fn fits(used: u64, outside: u64, room: u64) -> bool {
+    on_card(used, outside, NET.load(Relaxed)).saturating_add(need(outside)) <= room
+}
+
+/// What of `used` really lies on the card (`net`), or all of it: DXGI goes on counting what Windows moved out.
+fn on_card(used: u64, outside: u64, net: bool) -> u64 {
+    if net { used.saturating_sub(outside) } else { used }
+}
+
 /// What is asked of the fork, from the environment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Settings {
     pub(super) track: bool,
     pub(super) squeeze: bool,
     pub(super) release: bool,
+    /// What is outside is not counted as used too ([`on_card`]).
+    pub(super) net: bool,
     pub(super) margin: u64,
     pub(super) squeeze_bytes: u64,
 }
 
 impl Settings {
-    pub(super) const OFF: Settings = Settings { track: false, squeeze: false, release: false, margin: MARGIN, squeeze_bytes: SQUEEZE };
+    pub(super) const OFF: Settings = Settings { track: false, squeeze: false, release: false, net: false, margin: MARGIN, squeeze_bytes: SQUEEZE };
 
     pub(super) fn any(&self) -> bool {
         self.track || self.squeeze || self.release
     }
 
     /// `CLANCY_FORK=0` turns all of it off, `=1` on whatever the card; else it is on for AMD cards under 10 GB. `CLANCY_FORK_TRACK`,
-    /// `CLANCY_FORK_SQUEEZE`, `CLANCY_FORK_RELEASE` `=0` turn one off; `CLANCY_FORK_MARGIN_MB`, `CLANCY_FORK_SQUEEZE_MB` change those.
+    /// `CLANCY_FORK_SQUEEZE`, `CLANCY_FORK_RELEASE`, `CLANCY_FORK_ROOM_NET` `=0` turn one off; `CLANCY_FORK_MARGIN_MB`, `CLANCY_FORK_SQUEEZE_MB` change those.
     pub(super) fn from_env(get: impl Fn(&str) -> Option<String>, vendor: u32, dedicated: u64) -> Settings {
         let said = |name: &str| get(name).map(|v| v.trim().to_ascii_lowercase());
         let no = |v: &str| matches!(v, "0" | "off" | "false" | "no");
@@ -108,6 +125,7 @@ impl Settings {
             track: part("CLANCY_FORK_TRACK"),
             squeeze: part("CLANCY_FORK_SQUEEZE"),
             release: part("CLANCY_FORK_RELEASE"),
+            net: part("CLANCY_FORK_ROOM_NET"),
             margin: mib("CLANCY_FORK_MARGIN_MB", MARGIN, GIB),
             squeeze_bytes: mib("CLANCY_FORK_SQUEEZE_MB", SQUEEZE, GIB),
         }
@@ -115,7 +133,7 @@ impl Settings {
 
     pub(super) fn line(&self) -> String {
         let s = |b: bool| if b { "on" } else { "off" };
-        format!("track {} (margin {} MiB), squeeze {} ({} MiB), release {}", s(self.track), self.margin / MIB, s(self.squeeze), self.squeeze_bytes / MIB, s(self.release))
+        format!("track {} (margin {} MiB), squeeze {} ({} MiB), release {}, net room {}", s(self.track), self.margin / MIB, s(self.squeeze), self.squeeze_bytes / MIB, s(self.release), s(self.net))
     }
 }
 
@@ -171,7 +189,10 @@ impl Room {
     pub(super) fn new(s: Settings) -> Room {
         // (Not in tests: other modules' tests in the same process go by upstream's thresholds.)
         #[cfg(not(test))]
-        ACTIVE.store(s.any(), Relaxed);
+        {
+            ACTIVE.store(s.any(), Relaxed);
+            NET.store(s.any() && s.net, Relaxed);
+        }
         Room {
             s,
             phase: Phase::Calm,
@@ -230,7 +251,9 @@ impl Room {
         };
         // (b) The squeeze.
         let need = need_by(outside);
-        let roomy = used.saturating_add(need) <= budget;
+        let on_card = on_card(used, outside, self.s.net);
+        let free = budget.saturating_sub(on_card);
+        let roomy = on_card.saturating_add(need) <= budget;
         if outside < WORTH {
             self.cooldown = COOLDOWN;
         }
@@ -254,7 +277,7 @@ impl Room {
                             act.say.push(format!(
                                 "squeeze: {} MiB outside and {} MiB free under the budget: moving textures into new memory and reclaiming",
                                 outside / MIB,
-                                budget.saturating_sub(used) / MIB
+                                free / MIB
                             ));
                         } else {
                             self.extra = self.s.squeeze_bytes;
@@ -263,7 +286,7 @@ impl Room {
                                 "squeeze: {} MiB outside for {} s, {} MiB free of the {} MiB needed: files' room {} MiB lower until there is",
                                 outside / MIB,
                                 SUSTAIN.as_secs(),
-                                budget.saturating_sub(used) / MIB,
+                                free / MIB,
                                 need / MIB,
                                 self.extra / MIB
                             ));
@@ -278,7 +301,7 @@ impl Room {
                         act.say.push(format!(
                             "squeeze: room made in {:.0} s ({} MiB free, {} MiB outside): moving textures into new memory and reclaiming",
                             now.saturating_duration_since(since).as_secs_f64(),
-                            budget.saturating_sub(used) / MIB,
+                            free / MIB,
                             outside / MIB
                         ));
                     } else if now.saturating_duration_since(since) >= SQUEEZE_LONGEST {
@@ -286,7 +309,7 @@ impl Room {
                         act.say.push(format!(
                             "squeeze: no room after {} s ({} MiB free of {} MiB needed): giving up, room rises again",
                             SQUEEZE_LONGEST.as_secs(),
-                            budget.saturating_sub(used) / MIB,
+                            free / MIB,
                             need / MIB
                         ));
                     }
@@ -351,7 +374,7 @@ impl Room {
 mod tests {
     use super::*;
 
-    const ON: Settings = Settings { track: true, squeeze: true, release: true, margin: MARGIN, squeeze_bytes: SQUEEZE };
+    const ON: Settings = Settings { track: true, squeeze: true, release: true, net: true, margin: MARGIN, squeeze_bytes: SQUEEZE };
     /// The player's log: a budget of 6646 MiB.
     const BUDGET: u64 = 6646 * MIB;
 
@@ -434,16 +457,16 @@ mod tests {
         let a = r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, 15));
         assert_eq!(r.phase_name(), "squeeze");
         assert!(a.press && !a.fetch && !a.reclaim);
-        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 300 - 448);
-        // Not yet room: 6646 - 6400 = 246 < 320 needed.
-        let a = r.step(BUDGET, 6400 * MIB, 300 * MIB, false, at(t0, 20));
+        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 300 - 256);
+        // Not yet room: of 6700 the 300 outside do not lie on the card: 6646 - 6400 = 246 < 320 needed.
+        let a = r.step(BUDGET, 6700 * MIB, 300 * MIB, false, at(t0, 20));
         assert_eq!((r.phase_name(), a.fetch), ("squeeze", false));
-        // Room: 6646 - 6300 = 346 >= 320.
-        let a = r.step(BUDGET, 6300 * MIB, 300 * MIB, true, at(t0, 23));
+        // Room: 6646 - (6600 - 300) = 346 >= 320.
+        let a = r.step(BUDGET, 6600 * MIB, 300 * MIB, true, at(t0, 23));
         assert_eq!(r.phase_name(), "hold");
         assert!(a.fetch && a.reclaim, "{a:?}");
         assert!(!a.say.is_empty());
-        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 300 - 448, "the room stays low while the textures move");
+        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 300 - 256, "the room stays low while the textures move");
         // Still moving after the least hold: holds on.
         r.step(BUDGET, 6300 * MIB, 100 * MIB, true, at(t0, 35));
         assert_eq!(r.phase_name(), "hold");
@@ -502,6 +525,31 @@ mod tests {
         assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 200, "nothing taken off");
     }
 
+    /// Around the player's 48th minute: some 6580 of 6646 MiB by DXGI's count, 256 of them outside the card.
+    #[test]
+    fn what_is_outside_is_not_asked_room_for_twice() {
+        let at_15 = |net: bool, used: u64| {
+            let (mut r, t0) = (Room::new(Settings { net, ..ON }), Instant::now());
+            r.step(BUDGET, used * MIB, 256 * MIB, false, t0);
+            let a = r.step(BUDGET, used * MIB, 256 * MIB, false, at(t0, 15));
+            (r.phase_name(), a.fetch && a.reclaim)
+        };
+        assert_eq!(at_15(true, 6582), ("hold", true), "6326 + 320 = 6646: it fits to the byte");
+        assert_eq!(at_15(true, 6583), ("squeeze", false));
+        assert_eq!(at_15(false, 6582), ("squeeze", false), "CLANCY_FORK_ROOM_NET=0: 6582 + 320");
+        assert_eq!(at_15(false, 6326), ("hold", true));
+        assert_eq!([true, false].map(|net| on_card(100, 300, net)), [0, 100], "the two counts are not from the same moment");
+    }
+
+    /// For the reclaim and the textures' way back: upstream's count while the fork is off (as in tests).
+    #[test]
+    fn without_the_fork_the_room_is_counted_as_upstream_does() {
+        assert!(fits(BUDGET - NEED_UPSTREAM, 256 * MIB, BUDGET));
+        assert!(!fits(BUDGET - NEED_UPSTREAM + 1, 256 * MIB, BUDGET));
+        assert!(!Settings::OFF.net);
+        assert!(!Settings::from_env(env(&[("CLANCY_FORK_ROOM_NET", "0")]), AMD, 8 * GIB).net);
+    }
+
     #[test]
     fn little_outside_never_squeezes() {
         let (mut r, t0) = (Room::new(ON), Instant::now());
@@ -519,7 +567,7 @@ mod tests {
         assert_eq!(r.step(BUDGET, 6000 * MIB, 0, false, t0).cap, None);
         r.step(BUDGET, 6900 * MIB, 300 * MIB, false, t0);
         let a = r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, 15));
-        assert_eq!(a.cap.unwrap() / MIB, 6646 - 448);
+        assert_eq!(a.cap.unwrap() / MIB, 6646 - 256);
         assert!(!a.press, "release is off");
     }
 }
