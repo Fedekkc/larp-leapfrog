@@ -195,6 +195,25 @@ struct Heap {
     born: Instant,
 }
 
+impl Heap {
+    /// Whether it goes, if nobody has anything of it. `spare`: one of this kind may still stay for what comes next. (On a full card a heap that became
+    /// empty went at once, a quarter of a second later the next texture needed one again, and Windows had to put something away for that.)
+    fn goes(&mut self, short: bool, spare: &mut bool) -> bool {
+        let Some(empty) = self.empty else { return false };
+        if empty.elapsed() >= KEPT {
+            return true;
+        }
+        if !short {
+            return self.closing.is_some();
+        }
+        if self.beside || !std::mem::take(spare) {
+            return true;
+        }
+        self.closing = None;
+        false
+    }
+}
+
 /// The heaps nobody has anything of any more.
 fn without_empty(heaps: &mut [Vec<Option<Heap>>]) -> Vec<Heap> {
     heaps.iter_mut().flatten().filter_map(|h| h.take_if(|h| h.empty.is_some())).collect()
@@ -914,7 +933,7 @@ impl Card {
                     self.counts.stubborn.fetch_add(1, Relaxed);
                 }
                 closing += usize::from(h.closing.is_some());
-                if !h.beside {
+                if !h.beside && h.used > 0 {
                     all += h.bytes;
                     free += h.bytes - h.used;
                 }
@@ -1990,14 +2009,28 @@ impl Worker {
         let mut gone = Vec::new();
         if !card.keep_heaps.load(Relaxed) {
             let short = card.short.load(Relaxed);
+            // (While the textures move into new heaps none of the old ones stays.)
+            let moving = card.moving().is_some();
             // (No more at a time: Windows is at it a while for each, and nobody else gets to the card's memory meanwhile.)
-            for h in lock(&card.heaps).iter_mut().flatten() {
-                if gone.len() == GONE_AT_ONCE {
-                    break;
-                }
-                if h.as_ref().is_some_and(|h| h.empty.is_some_and(|e| short || h.closing.is_some() || e.elapsed() >= KEPT)) {
-                    card.counts.emptied.fetch_add(u64::from(h.as_ref().is_some_and(|h| h.closing.is_some())), Relaxed);
-                    gone.extend(h.take());
+            'outer: for (kind, heaps) in lock(&card.heaps).iter_mut().enumerate() {
+                let mut spare = !moving;
+                for h in heaps {
+                    if gone.len() == GONE_AT_ONCE {
+                        break 'outer;
+                    }
+                    let Some(is) = h else { continue };
+                    if is.empty.is_none() {
+                        continue;
+                    }
+                    let closed = is.closing.is_some();
+                    let mut one = spare && is.bytes == HEAP[kind];
+                    let had = one;
+                    card.counts.emptied.fetch_add(u64::from(closed), Relaxed);
+                    if is.goes(short, &mut one) {
+                        gone.extend(h.take());
+                    } else if had && !one {
+                        spare = false;
+                    }
                 }
             }
             card.choose();

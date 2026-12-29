@@ -289,8 +289,15 @@ impl State {
         let bright_white = self.chain.as_ref().filter(|_| of.bright).map(|c| c.white);
         let n = self.air.open(&self.device)?;
         let list = self.air.all[n].list.clone();
-        // SAFETY: an open list of ours; the engine's picture is at home and kept with the list.
+        let opened = super::super::neural::asked();
+        if opened {
+            super::super::layouts::lay_open(&list, of.picture, true);
+        }
+        // SAFETY: an open list of ours; the engine's picture is in `COMMON` and kept with the list.
         let worked = unsafe { super::super::neural::over(&self.device, &list, &of.picture.resource, bright_white, &mut self.air.all[n].keeps) };
+        if opened {
+            super::super::layouts::lay_open(&list, of.picture, false);
+        }
         // (Neural rendering's has the format of the engine's, or a kin the card copies.)
         let copies: Vec<_> = std::iter::once((worked.as_ref().map_or(&of.picture.resource, |w| &w.0), &pictures.real)).chain(of.over.map(|o| &o.0.resource).zip(pictures.over.as_ref())).collect();
         let into: Vec<_> = copies.iter().map(|&(_, to)| to).collect();

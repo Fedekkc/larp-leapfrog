@@ -143,6 +143,8 @@ impl InPlace {
 /// A texture of ours.
 pub(crate) struct Tex {
     pub(crate) resource: ID3D12Resource,
+    /// At home it is in `DIRECT_QUEUE_COMMON`, not in `COMMON`: a target or depth, where nothing runs but on the graphics queue.
+    pub(crate) near: bool,
     /// Told apart for good (an object's address is used again).
     pub(crate) id: u32,
     /// The title's description it was made from.
@@ -422,6 +424,8 @@ impl Tex {
 struct Cards {
     /// Of [`STAND_INS`]: whether the other one is needed.
     stand_in: [bool; 3],
+    /// See [`Textures::on_one_queue`].
+    one_queue: bool,
     device: ID3D12Device10,
 }
 
@@ -497,7 +501,7 @@ impl Textures {
             r.is_err() || s.Support1.0 & both != both
         });
         Ok(Textures {
-            cards: Cards { stand_in, device: device.cast().map_err(err("the device is no ID3D12Device10"))? },
+            cards: Cards { stand_in, one_queue: false, device: device.cast().map_err(err("the device is no ID3D12Device10"))? },
             by_object: RwLock::default(),
             targets: RwLock::default(),
             copied: RwLock::default(),
@@ -575,6 +579,8 @@ impl Textures {
             Flags: D3D12_RESOURCE_FLAGS(flags as i32),
             ..Default::default()
         };
+        // (Not the twins of depth, which are neither.)
+        let near = |flags: u32| self.cards.one_queue && flags & (TARGET | DEPTH) != 0;
         let create = |format: u32, flags: u32, casts: &[u32]| -> windows::core::Result<Option<ID3D12Resource>> {
             let list: Vec<DXGI_FORMAT> = casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
             let mut r: Option<ID3D12Resource> = None;
@@ -584,7 +590,7 @@ impl Textures {
                     &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
                     D3D12_HEAP_FLAG_NONE,
                     &desc(format, flags),
-                    D3D12_BARRIER_LAYOUT_COMMON,
+                    if near(flags) { D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON } else { D3D12_BARRIER_LAYOUT_COMMON },
                     None,
                     None,
                     if list.is_empty() { None } else { Some(&list) },
@@ -640,7 +646,14 @@ impl Textures {
                 let _ = unsafe { r.SetName(&name) };
             }
         }
-        Ok(Tex { resource, id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now() })
+        Ok(Tex { resource, near: near(flags), id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now() })
+    }
+
+    /// `one`: everything that uses these textures runs on the graphics queue. Targets and depth then rest in its own layout ([`Tex::near`]): on an
+    /// RX 6600 it takes 1 to 4 us to put one of 2560x1440 there and take it back, and 47 to 51 us by way of `COMMON` (`barriers_cost.rs`).
+    pub(crate) fn on_one_queue(mut self, one: bool) -> Textures {
+        self.cards.one_queue = one;
+        self
     }
 
     /// Whether the title's processor reads the texture in place, and where: the title lays those out in plain rows (which begin on 256 bytes, as a

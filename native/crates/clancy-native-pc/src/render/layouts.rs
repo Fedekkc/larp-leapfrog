@@ -1,7 +1,9 @@
 //! The layouts of our textures in the list being recorded, and the barriers between its commands (`docs/PC_RENDER.md`, "Barriers").
 //!
-//! The rule that keeps lists independent of each other: every texture is at **home** (`COMMON`) when a list begins and when it ends. Home
-//! is good for reading and copying on any queue, so only three things leave it: what shaders write, targets, and depth.
+//! The rule that keeps lists independent of each other: every texture is at **home** when a list begins and when it ends. Home is good for
+//! reading and copying, so only three things leave it: what shaders write, targets, and depth. It is `COMMON`, which is good for that on any
+//! queue; but AMD's cards unpack the whole of a target or of depth on its way there. Where there is no queue but the graphics queue, those rest
+//! in its own `DIRECT_QUEUE_COMMON` ([`Tex::near`]), and are in `COMMON` only for work that says its own barriers ([`Tracker::open`]).
 //!
 //! * What shaders write is what the engine says: its barriers, and its note of the first state it wants a texture in in a segment
 //!   ([`Tracker::state`]). That is remembered over the ends of our lists ([`Tracker::enter`]).
@@ -24,7 +26,10 @@ use super::textures::Tex;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub(crate) enum Layout {
+    /// Read by anybody, and copied from and into.
     Home,
+    /// The same, for whoever takes a texture in `COMMON` and no other layout.
+    Open,
     /// Shaders write it.
     Written,
     Target,
@@ -34,9 +39,11 @@ pub(crate) enum Layout {
 }
 
 impl Layout {
-    fn api(self) -> D3D12_BARRIER_LAYOUT {
+    /// `near`: [`Tex::near`].
+    fn api(self, near: bool) -> D3D12_BARRIER_LAYOUT {
         match self {
-            Layout::Home => D3D12_BARRIER_LAYOUT_COMMON,
+            Layout::Home if near => D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON,
+            Layout::Home | Layout::Open => D3D12_BARRIER_LAYOUT_COMMON,
             Layout::Written => D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
             Layout::Target => D3D12_BARRIER_LAYOUT_RENDER_TARGET,
             Layout::Depth => D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,
@@ -47,8 +54,7 @@ impl Layout {
     /// Who does something with a texture in this layout, and what.
     fn uses(self) -> (D3D12_BARRIER_SYNC, D3D12_BARRIER_ACCESS) {
         match self {
-            // (Read by anybody, and copied from and into.)
-            Layout::Home => (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON),
+            Layout::Home | Layout::Open => (D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON),
             Layout::Written => (
                 D3D12_BARRIER_SYNC(D3D12_BARRIER_SYNC_ALL_SHADING.0 | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0),
                 D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
@@ -169,6 +175,8 @@ impl Bound {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Change {
     resource: usize,
+    /// [`Tex::near`]. (Its twins are not.)
+    near: bool,
     /// What shaders write in place of each of its planes (0: the texture has none such).
     twins: [usize; 2],
     /// The levels and slices there are.
@@ -211,15 +219,15 @@ impl Pending {
 }
 
 /// One texture barrier.
-fn barrier(resource: usize, from: Layout, to: Layout, range: Option<Range>) -> D3D12_TEXTURE_BARRIER {
+fn barrier(resource: usize, near: bool, from: Layout, to: Layout, range: Option<Range>) -> D3D12_TEXTURE_BARRIER {
     let ((before, wrote), (after, does)) = (from.uses(), to.uses());
     D3D12_TEXTURE_BARRIER {
         SyncBefore: before,
         SyncAfter: after,
         AccessBefore: wrote,
         AccessAfter: does,
-        LayoutBefore: from.api(),
-        LayoutAfter: to.api(),
+        LayoutBefore: from.api(near),
+        LayoutAfter: to.api(near),
         // SAFETY: the texture's own pointer, which its state keeps alive; it is only lent (nothing counts it).
         pResource: unsafe { std::mem::transmute::<usize, std::mem::ManuallyDrop<Option<ID3D12Resource>>>(resource) },
         Subresources: range.map_or(D3D12_BARRIER_SUBRESOURCE_RANGE { IndexOrFirstMipLevel: u32::MAX, ..Default::default() }, Range::api),
@@ -254,6 +262,15 @@ fn put(list: &ID3D12GraphicsCommandList7, memory: bool, textures: &[D3D12_TEXTUR
     true
 }
 
+/// For a list that has no [`Tracker`]: `tex`, which is at home, goes to `COMMON` for work that takes it in no other layout, or (`open`: `false`) home again.
+pub(crate) fn lay_open(list: &ID3D12GraphicsCommandList7, tex: &Tex, open: bool) {
+    if !tex.near {
+        return;
+    }
+    let (from, to) = if open { (Layout::Home, Layout::Open) } else { (Layout::Open, Layout::Home) };
+    put(list, false, &[barrier(windows::core::Interface::as_raw(&tex.resource) as usize, true, from, to, None)]);
+}
+
 /// Copies the parts of a texture whose twins take over, or give back.
 fn hand_over(list: &ID3D12GraphicsCommandList7, c: &Change) {
     let [mips, slices] = c.of;
@@ -274,6 +291,11 @@ fn hand_over(list: &ID3D12GraphicsCommandList7, c: &Change) {
 }
 
 impl Change {
+    /// The texture's own barrier for its part.
+    fn barrier(&self, from: Layout, to: Layout) -> D3D12_TEXTURE_BARRIER {
+        barrier(self.resource, self.near, from, to, self.range)
+    }
+
     /// It hands the texels to the twins or back.
     fn hands_over(&self) -> bool {
         self.twins[0] != 0 && (self.from == Layout::Written) != (self.to == Layout::Written)
@@ -289,7 +311,7 @@ impl Change {
     fn of_twins(&self, from: Layout, to: Layout) -> impl Iterator<Item = D3D12_TEXTURE_BARRIER> {
         let (twins, of, parts) = (self.twins, self.range, self.parts());
         (parts.planes[0]..parts.planes[0] + parts.planes[1])
-            .map(move |plane| barrier(twins[plane as usize], from, to, of.map(|r| Range { planes: [0, 1], ..r })))
+            .map(move |plane| barrier(twins[plane as usize], false, from, to, of.map(|r| Range { planes: [0, 1], ..r })))
     }
 
     /// Whether the two have a subresource in common (of the same texture).
@@ -333,16 +355,16 @@ impl Tracker {
         let [mips, slices, _] = shape(&state.tex);
         let resource = windows::core::Interface::as_raw(&state.tex.resource) as usize;
         let twins = state.tex.twins.each_ref().map(|t| t.as_ref().map_or(0, |t| windows::core::Interface::as_raw(t) as usize));
-        let of = [mips, slices];
+        let (of, near) = ([mips, slices], state.tex.near);
         let mut each = range.each(mips, slices);
         let Some(first) = each.next() else { return };
-        state.wrote |= range.each(mips, slices).any(|i| to(&state.want, i) != Layout::Home);
+        state.wrote |= range.each(mips, slices).any(|i| !matches!(to(&state.want, i), Layout::Home | Layout::Open));
         let (from, target) = (state.now[first], to(&state.want, first));
         let alike = each.all(|i| state.now[i] == from && to(&state.want, i) == target);
         if alike {
             if from != target {
                 let whole = range == Range::whole(&state.tex);
-                *memory |= pending.push(Change { resource, twins, of, from, to: target, range: (!whole).then_some(range) });
+                *memory |= pending.push(Change { resource, near, twins, of, from, to: target, range: (!whole).then_some(range) });
                 range.each(mips, slices).for_each(|i| state.now[i] = target);
             }
             return;
@@ -350,7 +372,7 @@ impl Tracker {
         for i in range.each(mips, slices) {
             let (from, to) = (state.now[i], to(&state.want, i));
             if from != to {
-                *memory |= pending.push(Change { resource, twins, of, from, to, range: Some(Range::one(i as u32, mips, slices)) });
+                *memory |= pending.push(Change { resource, near, twins, of, from, to, range: Some(Range::one(i as u32, mips, slices)) });
                 state.now[i] = to;
             }
         }
@@ -431,6 +453,18 @@ impl Tracker {
         if let Some(state) = self.states.get_mut(&tex.id) {
             Self::turn(&mut self.pending, &mut self.memory, state, range, |_, _| Layout::Home);
         }
+    }
+
+    /// Work that says itself what it does with a texture finds all of it in `COMMON`; [`Self::after_visit`] says that it is over.
+    pub(crate) fn open(&mut self, tex: &Arc<Tex>) {
+        let whole = Range::whole(tex);
+        if !tex.near {
+            return self.visit(tex, whole);
+        }
+        tex.touch();
+        self.entry(tex);
+        let state = self.states.get_mut(&tex.id).expect("just there");
+        Self::turn(&mut self.pending, &mut self.memory, state, whole, |_, _| Layout::Open);
     }
 
     /// What was at home for a command goes back to what the engine said.
@@ -536,19 +570,19 @@ impl Tracker {
             after.clear();
             for c in of {
                 if !c.hands_over() {
-                    before.push(barrier(c.resource, c.from, c.to, c.range));
+                    before.push(c.barrier(c.from, c.to));
                     continue;
                 }
                 match (c.from, c.to) {
                     (Layout::Written, to) => {
                         before.extend(c.of_twins(Layout::Written, Layout::Home));
                         if to != Layout::Home {
-                            after.push(barrier(c.resource, Layout::Home, to, c.range));
+                            after.push(c.barrier(Layout::Home, to));
                         }
                     }
                     (from, _) => {
                         if from != Layout::Home {
-                            before.push(barrier(c.resource, from, Layout::Home, c.range));
+                            before.push(c.barrier(from, Layout::Home));
                         }
                         after.extend(c.of_twins(Layout::Home, Layout::Written));
                     }
@@ -842,11 +876,16 @@ mod tests {
     /// Depth with a stencil: compute programs write each half on its own, and the other one keeps what it has.
     #[test]
     fn both_halves_of_depth_with_a_stencil_go_there_and_come_back() {
+        [false, true].into_iter().for_each(both_halves_go_there_and_come_back);
+    }
+
+    fn both_halves_go_there_and_come_back(one_queue: bool) {
         const ROW: u64 = 256;
         const PART: u64 = 64 * ROW;
         let Some(gpu) = Gpu::get() else { return };
         let device = &gpu.device;
         let textures = Textures::new(device).expect("textures");
+        let textures = textures.on_one_queue(one_queue);
         // Two slices; the parts in the buffer as the texture numbers them: depth, depth, stencil, stencil.
         let tex = texture(&textures, 1, 2, 118, DEPTH | UNORDERED);
         let bytes = crate::render::testgpu::committed(device, D3D12_HEAP_TYPE_DEFAULT, 8 * PART, D3D12_RESOURCE_FLAG_NONE);

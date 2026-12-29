@@ -180,8 +180,8 @@ pub(crate) fn above_the_rest() -> THREAD_PRIORITY {
 }
 
 /// The calling thread goes before the engine's others from now on. What it was before, if it has to be put back.
-fn raise() -> Option<i32> {
-    let rank = above_the_rest();
+fn raise(long: bool) -> Option<i32> {
+    let rank = if long { above_the_rest() } else { THREAD_PRIORITY_HIGHEST };
     // SAFETY: the calling thread's own.
     unsafe {
         let me = GetCurrentThread();
@@ -282,7 +282,7 @@ impl State {
         let began = self.now();
         kind.ready.store(ready_at(kind.ready.load(Relaxed), kind.taken.load(Relaxed), began), Relaxed);
         kind.begins.store(average(kind.begins.load(Relaxed), began.max(1)), Relaxed);
-        let own = if self.on && kind.takes.load(Relaxed) >= LONG { raise() } else { None };
+        let own = if self.on { raise(kind.takes.load(Relaxed) >= LONG) } else { None };
         let answer = f();
         if let Some(own) = own {
             // SAFETY: the calling thread's own.
@@ -588,15 +588,16 @@ mod tests {
     }
 
     #[test]
-    fn a_long_job_goes_before_others_only_while_it_is_recorded() {
+    fn whoever_records_a_job_goes_before_others_until_it_is_done() {
         // SAFETY: the thread's own.
         let rank = || unsafe { GetThreadPriority(GetCurrentThread()) };
         let ring = Ring::new(0, true);
         ring.takes(&[(1, LONG), (2, LONG - 1)]);
         let own = rank();
-        assert!(ring.state.record(Took { kind: 1, ahead: false }, rank) > own);
-        assert_eq!(rank(), own);
-        assert_eq!(ring.state.record(Took { kind: 2, ahead: false }, rank), own);
+        for (kind, raised) in [(1, above_the_rest()), (2, THREAD_PRIORITY_HIGHEST)] {
+            assert_eq!(ring.state.record(Took { kind, ahead: false }, rank), raised.0);
+            assert_eq!(rank(), own);
+        }
         let off = Ring::new(0, false);
         off.takes(&[(1, LONG)]);
         assert_eq!(off.state.record(Took { kind: 1, ahead: false }, rank), own);

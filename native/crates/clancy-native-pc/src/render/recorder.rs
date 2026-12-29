@@ -971,7 +971,7 @@ impl Recorder {
         self.tell();
     }
 
-    /// Records something of our own in a list by itself, with textures of ours at home for it. `false`: there is no list to be had.
+    /// Records something of our own in a list by itself, with textures of ours in `COMMON` for it. `false`: there is no list to be had.
     ///
     /// # Safety
     /// See [`Self::begin`].
@@ -981,7 +981,7 @@ impl Recorder {
         if !unsafe { self.begin() } {
             return false;
         }
-        textures.iter().for_each(|t| self.tracker.visit(t, Range::whole(t)));
+        textures.iter().for_each(|t| self.tracker.open(t));
         self.mark(clock::ASIDE, || "lists of our own".into());
         let list = self.list();
         self.tracker.emit(&list);

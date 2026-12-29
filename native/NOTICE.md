@@ -758,3 +758,7 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/files.rs`, `files_card.rs`, `host_cache.rs`, `slow.rs` and `space.rs` (lock-free snapshot allocation/trimming and paced heap freeing), and `crash.rs` (list lookup by name behind Streamline):
 - From Mandy by OreoFR (GPL-3.0-or-later; `ca8f8990`, `a364e30a`).
+
+
+`crates/clancy-native-pc/src/render/files_card.rs` (`Heap::goes`, one empty heap kept on a full card), `crawl.rs` (`went_well` and NVIDIA/Wine guard), `engine/order.rs` (short recording jobs raised above engine workers), and `render/layouts.rs`, `textures.rs`, `start.rs`, `screen.rs`, `screen_generated.rs`, `neural.rs`, `passes.rs`, `recorder.rs`, `fsr_generated.rs`, `barriers_cost.rs`, `engine/threads.rs` (`DIRECT_QUEUE_COMMON` home layout for targets and depth on AMD cards):
+- From TrustNo1/Darner (GPL-3.0-or-later; `738fa445`, `0904cb4e`, `878edf25`, `ef80b712`, `e2862ff6`, including PR #1340 by Avngr001 and Baphomet's agent).
