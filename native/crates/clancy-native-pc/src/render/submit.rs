@@ -151,6 +151,8 @@ struct Pair {
     begun: bool,
     sent: bool,
     since: Instant,
+    /// See [`Lists::keep`].
+    kept: Vec<Box<dyn Send>>,
 }
 
 /// What goes out with the next call, and what is told of with the next signal.
@@ -484,12 +486,14 @@ impl Submission {
     }
 
     fn give_back(&self, pair: usize) {
-        let kind = {
+        let (kind, kept) = {
             let pair = &mut lock(&self.pairs)[pair];
             (pair.begun, pair.sent) = (false, false);
             self.counts.longest.fetch_max(pair.since.elapsed().as_micros() as u64, Relaxed);
-            pair.kind
+            (pair.kind, std::mem::take(&mut pair.kept))
         };
+        // (Before anybody can begin it anew, and not under the lock.)
+        drop(kept);
         lock(&self.free[kind]).push(pair);
         *lock(&self.more.0) = true;
         self.more.1.notify_one();
@@ -615,7 +619,7 @@ impl Lists for Submission {
             (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
         };
         let mut pairs = lock(&self.pairs);
-        pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now() });
+        pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now(), kept: Vec::new() });
         Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new() })
     }
 
@@ -629,6 +633,10 @@ impl Lists for Submission {
 
     fn waste(&self, open: Open) {
         self.give_back(open.number);
+    }
+
+    fn keep(&self, number: usize, what: Box<dyn Send>) {
+        lock(&self.pairs)[number].kept.push(what);
     }
 
     fn still(&self, f: &mut dyn FnMut()) -> Result<(), [usize; 2]> {

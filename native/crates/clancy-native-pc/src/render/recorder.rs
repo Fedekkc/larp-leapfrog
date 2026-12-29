@@ -144,6 +144,9 @@ pub(crate) trait Lists: Send + Sync {
     fn send(&self, open: Open, token: usize);
     /// Nothing in it is worth running.
     fn waste(&self, open: Open);
+    /// larp-leapfrog 3 ([`super::fork_bench`]): `what` is dropped when the card is through with list `number` ([`Open::number`]), which is open now, or when
+    /// it is clear that it will never run; not before.
+    fn keep(&self, number: usize, what: Box<dyn Send>);
     /// Runs `f` when there is no list that was begun and that the card is not through with; none is begun meanwhile. An error: it did not come to
     /// that soon; so many were not sent yet, and so many the card had.
     fn still(&self, f: &mut dyn FnMut()) -> Result<(), [usize; 2]>;
@@ -939,6 +942,8 @@ impl Recorder {
     pub(crate) fn end(&mut self) {
         self.loose = false;
         self.no_draw_next();
+        // (larp-leapfrog 3.)
+        self.bench_ends();
         let Some(mut open) = self.open.take() else { return };
         let r = self.shared();
         self.end_queries(&open.list);

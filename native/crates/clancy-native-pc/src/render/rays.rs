@@ -17,7 +17,8 @@ use std::collections::HashMap;
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
@@ -28,6 +29,7 @@ use windows::core::{Interface, w};
 use super::card::{Intel, Radeon};
 use super::fast::Sum;
 use super::field::{ALIGN, Field};
+use super::fork_bench::Shared;
 use super::mapper::Mapper;
 use super::views::Mapped;
 use crate::d3d::err;
@@ -316,7 +318,7 @@ pub(crate) struct Counts {
     pub(super) made_small: AtomicU64,
     pub(super) unpacked: AtomicU64,
     pub(super) triangles: AtomicU64,
-    /// The buffers builds work in, one of each recorder that has built, and their bytes. They stay.
+    /// The buffers builds work in, one of each recorder that has built, and their bytes. They stay. (Or those all share: [`Rays::shared_bench`].)
     pub(super) benches: AtomicU64,
     pub(super) bench_bytes: AtomicU64,
     /// Sizes the engine asked for; memory it took and gave back; what there was none for.
@@ -406,6 +408,8 @@ pub(crate) struct Rays {
     frame: AtomicU64,
     old: Mutex<Vec<(u64, ID3D12Resource)>>,
     drops: Drops<ID3D12Resource>,
+    /// larp-leapfrog 3: what all recorders' builds work in, if they share it.
+    pub(super) bench: OnceLock<Option<Arc<Shared<ID3D12Resource>>>>,
     /// What became of each structure, if somebody looks at them ([`super::listing::follows_rays`]): when, what, its address, and a number.
     past: Mutex<Vec<(u64, &'static str, u64, u64)>>,
     pub(super) counts: Counts,
@@ -549,6 +553,7 @@ impl Rays {
             frame: AtomicU64::new(0),
             old: Mutex::default(),
             drops: Drops::new(super::stays_on("CLANCY_NATIVE_RAYS_DROP")),
+            bench: OnceLock::new(),
             past: Mutex::default(),
             counts: Counts::default(),
         })
@@ -840,6 +845,11 @@ impl Rays {
         self.old.lock().unwrap_or_else(|e| e.into_inner()).push((self.frame.load(Relaxed), buffer));
     }
 
+    /// larp-leapfrog 3 ([`super::fork_bench`]): the bench all recorders share; none: each has its own. Settled when the first build asks.
+    pub(super) fn shared_bench(&self) -> Option<&Arc<Shared<ID3D12Resource>>> {
+        self.bench.get_or_init(Shared::wanted).as_ref()
+    }
+
     /// How full the engine's own lists for rays were in a frame ([`Counts`]).
     pub(super) fn full(&self, materials: u64, files: [u64; 2], bytes: [u64; 2]) {
         let c = &self.counts;
@@ -869,6 +879,15 @@ impl Rays {
         let done: Vec<_> = self.old.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |(since, _)| *since + super::field::FRAMES <= now).map(|(_, buffer)| buffer).collect();
         if !done.is_empty() {
             self.drops.release(done);
+        }
+        if let Some(shared) = self.bench.get().and_then(Option::as_ref) {
+            // (Nobody has a piece of these, so the card is through with every list that did.)
+            let (gone, [benches, bytes]) = shared.frame(Instant::now());
+            if !gone.is_empty() {
+                self.drops.release(gone);
+            }
+            self.counts.benches.store(benches, Relaxed);
+            self.counts.bench_bytes.store(bytes, Relaxed);
         }
     }
 

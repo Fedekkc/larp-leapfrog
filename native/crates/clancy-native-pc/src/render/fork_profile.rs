@@ -9,7 +9,7 @@ use super::fork_room::{AMD, SMALL_CARD};
 
 /// The switches and what the profile gives them. (Those a module reads by itself have the same value there by default: a new one of the fork's belongs
 /// here too, so that the log's line has it.) An empty value: not set. From [`ALONE`] on they are read whatever the profile, and are here for that line.
-const RECOMMENDED: [(&str, &str); 22] = [
+const RECOMMENDED: [(&str, &str); 24] = [
     ("CLANCY_FORK_TRACK", "1"),
     ("CLANCY_FORK_SQUEEZE", "1"),
     ("CLANCY_FORK_RELEASE", "1"),
@@ -17,6 +17,8 @@ const RECOMMENDED: [(&str, &str); 22] = [
     ("CLANCY_FORK_SQUEEZE_MB", "256"),
     ("CLANCY_FORK_ROOM_NET", "1"),
     ("CLANCY_FORK_BENCH", "1"),
+    ("CLANCY_FORK_BENCH_SHARED", "1"),
+    ("CLANCY_FORK_BENCH_MB", "128"),
     ("CLANCY_FORK_SPARE", "0"),
     ("CLANCY_FORK_RESERVE_MB", "192"),
     ("CLANCY_FORK_RETURN", "1"),
@@ -35,7 +37,7 @@ const RECOMMENDED: [(&str, &str); 22] = [
     ("CLANCY_FORK_TEST_PRESSURE_MB", "0"),
 ];
 /// The first of [`RECOMMENDED`] that does not go by `CLANCY_FORK` and the profile.
-const ALONE: usize = 15;
+const ALONE: usize = 17;
 
 pub(super) fn is_no(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")

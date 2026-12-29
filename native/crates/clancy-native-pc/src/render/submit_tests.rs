@@ -506,3 +506,54 @@ fn a_thread_follows_the_queues() {
     println!("{:.0} us for a batch there and back", began.elapsed().as_micros() as f64 / 200.0);
     b.quiet();
 }
+
+/// larp-leapfrog 3: what a list has of the shared bench is another's when the card is through with that very list, whatever other lists and queues did.
+#[test]
+fn what_a_list_keeps_goes_when_the_card_is_through_with_it() {
+    let Some(b) = Bench::new() else { return };
+    b.put(&[7, 0]);
+    let keep = |order: &Order| {
+        let Order::Run(open) = order else { unreachable!() };
+        let mine = Arc::new(());
+        b.s.keep(open.number, Box::new(mine.clone()));
+        move || Arc::strong_count(&mine) == 1
+    };
+    let [first, second, other] = [b.copy(false, 0, 1), b.copy(false, 0, 1), b.copy(true, 0, 1)];
+    let gone = [&first, &second, &other].map(keep);
+    let word = Box::leak(Box::new(AtomicU64::new(0)));
+    let [done, beside]: [Arc<Word>; 2] = Default::default();
+    // The graphics queue is held up before the first; a compute queue runs its own, which was recorded last.
+    b.s.go(0, vec![Order::Wait { address: word.as_ptr() as u64, value: 1 }, first]);
+    b.s.signal(0, &done, 1);
+    b.s.go(0, vec![second]);
+    b.s.sent(0);
+    b.s.go(1, vec![other]);
+    b.s.signal(1, &beside, 1);
+    b.until("the other queue", || beside.now() == 1);
+    assert_eq!(gone.each_ref().map(|g| g()), [false, false, true]);
+    word.store(1, Relaxed);
+    b.s.told(word.as_ptr() as u64, 1);
+    b.until("the first list", || done.now() == 1);
+    // (The second has run by now or not: nobody was told, so it still counts.)
+    assert_eq!(gone.each_ref().map(|g| g()), [true, false, true]);
+    b.s.signal(0, &done, 2);
+    b.until("the second list", || done.now() == 2);
+    assert!(gone[1]());
+    // Lists that never run keep nothing, and the next in the same memory has nothing of theirs.
+    let [wasted, stale, wrong] = [b.copy(false, 0, 1), b.copy(false, 0, 1), b.copy(true, 0, 1)];
+    let gone = [&wasted, &stale, &wrong].map(keep);
+    match wasted {
+        Order::Run(open) => b.s.waste(open),
+        _ => unreachable!(),
+    }
+    b.s.forgotten(vec![stale]);
+    b.s.go(0, vec![wrong]);
+    assert!(gone.iter().all(|g| g()));
+    let next = b.copy(false, 0, 1);
+    let still = keep(&next);
+    b.s.land();
+    assert!(!still());
+    b.s.forgotten(vec![next]);
+    assert!(still());
+    b.quiet();
+}

@@ -1,6 +1,7 @@
 //! The recorder's part of [`super::super::rays`]: structures are built, brought up to date, made smaller, and bound.
 use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
 use super::super::records;
+use super::super::fork_bench::{Queue, Shared};
 use super::*;
 use crate::system::pieces;
 
@@ -28,9 +29,27 @@ pub(super) struct Bench {
     used: u64,
     /// When a build asked for more than [`BENCH`] last.
     large: Instant,
+    /// It is a piece of the one all recorders share, for one list.
+    piece: Option<Shares>,
+}
+
+/// larp-leapfrog 3 ([`super::super::fork_bench`]): whose a piece is, and what the list used of it.
+struct Shares {
+    of: Arc<Shared<ID3D12Resource>>,
+    lease: u64,
+    /// The list's number ([`Recorder::number`]).
+    list: u64,
+    /// Where in its buffer it begins.
+    at: u64,
+    most: u64,
 }
 
 impl Bench {
+    /// Where in the buffer an address on the bench is.
+    fn place(&self, at: u64) -> u64 {
+        self.piece.as_ref().map_or(0, |p| p.at) + at - self.va
+    }
+
     /// Whether another one is to take its place for a build of `bytes`: it is too small, or has been larger than needed for long and nothing lies on it.
     fn is_over(&self, bytes: u64, now: Instant) -> bool {
         bytes > self.bytes || (self.used == 0 && self.bytes > BENCH && bytes <= BENCH && now.saturating_duration_since(self.large) >= LARGE_FOR)
@@ -78,6 +97,11 @@ struct Build {
     notes: u64,
     /// Where on the bench its smaller size goes, and the engine's buffer for that.
     size: Option<(u64, usize)>,
+}
+
+/// Whether build `i` of a batch waits for those before it, where only so many may run beside each other ([`rays::Rays::at_once`]).
+fn waits(at_once: Option<usize>, i: usize) -> bool {
+    at_once.is_some_and(|most| i != 0 && i.is_multiple_of(most))
 }
 
 /// An address on the card as our programs take one: on 16 bytes, and what is left of it.
@@ -283,6 +307,9 @@ impl Recorder {
         let at = b.used;
         b.used = (at + bytes).next_multiple_of(256);
         debug_assert!(b.used <= b.bytes);
+        if let Some(p) = &mut b.piece {
+            p.most = p.most.max(b.used);
+        }
         b.va + at
     }
 
@@ -457,7 +484,7 @@ impl Recorder {
     pub(super) fn bench_tidy(&mut self) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let idle = self.bench.as_ref().is_some_and(|b| b.used == 0 && b.bytes > BENCH && b.large.elapsed() >= LARGE_FOR);
+        let idle = self.bench.as_ref().is_some_and(|b| b.piece.is_none() && b.used == 0 && b.bytes > BENCH && b.large.elapsed() >= LARGE_FOR);
         if !idle || !super::super::card::short() || !*ON.get_or_init(|| super::super::fork_room::active() && super::super::stays_on("CLANCY_FORK_BENCH")) {
             return;
         }
@@ -479,6 +506,9 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.finish(batch) };
         }
+        if let Some(shared) = self.shared().rays.shared_bench() {
+            return self.bench_of(shared, bytes);
+        }
         let now = Instant::now();
         if self.bench.as_ref().is_none_or(|b| b.is_over(bytes, now)) {
             let r = self.shared();
@@ -488,7 +518,7 @@ impl Recorder {
             let va = unsafe { buffer.GetGPUVirtualAddress() };
             let counts = &r.rays.counts;
             counts.bench_bytes.fetch_add(bytes, Relaxed);
-            if let Some(old) = self.bench.replace(Bench { buffer, va, bytes, used: 0, large: now }) {
+            if let Some(old) = self.bench.replace(Bench { buffer, va, bytes, used: 0, large: now, piece: None }) {
                 counts.bench_bytes.fetch_sub(old.bytes, Relaxed);
                 r.rays.no_longer(old.buffer);
             } else {
@@ -500,6 +530,35 @@ impl Recorder {
             b.large = now;
         }
         Ok(())
+    }
+
+    /// larp-leapfrog 3: the same with the bench all recorders share. A piece that does is this list's until the card is through with it, and nothing else
+    /// lies on it: a batch that needs the place again is recorded behind a barrier ([`Self::finish`]).
+    fn bench_of(&mut self, shared: &Arc<Shared<ID3D12Resource>>, bytes: u64) -> Result<(), String> {
+        let list = self.number;
+        if self.bench.as_ref().is_some_and(|b| b.piece.as_ref().is_some_and(|p| p.list == list) && b.used + bytes <= b.bytes) {
+            return Ok(());
+        }
+        // (The old one stays this list's too, as far as it was used.)
+        self.bench_ends();
+        let r = self.shared();
+        let open = self.open.as_ref().ok_or("no list for a build")?.number;
+        let queue = if self.compute_queue { Queue::Compute } else { Queue::Graphics };
+        let (piece, lease) = shared.take(bytes, list, queue, |bytes| rays::own_buffer(&r.device, bytes))?;
+        // From here on it is the list's, whatever becomes of it: nothing has been recorded that writes there.
+        r.lists.keep(open, Box::new(lease));
+        // SAFETY: a plain query.
+        let va = unsafe { piece.buffer.GetGPUVirtualAddress() } + piece.at;
+        let shares = Shares { of: shared.clone(), lease: piece.lease, list, at: piece.at, most: 0 };
+        self.bench = Some(Bench { buffer: piece.buffer, va, bytes: piece.bytes, used: 0, large: Instant::now(), piece: Some(shares) });
+        Ok(())
+    }
+
+    /// The list records no more builds on its piece of the shared bench: what it did not use is anybody's.
+    pub(super) fn bench_ends(&mut self) {
+        if let Some(Bench { piece: Some(p), .. }) = self.bench.take_if(|b| b.piece.is_some()) {
+            p.of.trim(p.lease, p.most);
+        }
     }
 
     /// Records everything of a batch.
@@ -549,7 +608,7 @@ impl Recorder {
                 rays::barrier(&list);
             }
             for (i, b) in batch.builds.iter().enumerate() {
-                if at_once.is_some_and(|most| i != 0 && i % most == 0) {
+                if waits(at_once, i) {
                     rays::barrier(&list);
                 }
                 self.crumb(|| format!("build {:#x} kind {} of {} flags {:#x}{}", b.to, b.of.kind, b.of.count, b.of.wanted(), if b.again { " again" } else { "" }));
@@ -586,7 +645,7 @@ impl Recorder {
                     r.why("a structure's smaller size has nowhere to go");
                     continue;
                 };
-                list.CopyBufferRegion(buffer, to, &bench.buffer, at - bench.va, 8);
+                list.CopyBufferRegion(buffer, to, &bench.buffer, bench.place(at), 8);
                 copied = true;
             }
             if copied {
@@ -606,13 +665,43 @@ mod tests {
     use super::super::super::testgpu::Gpu;
     use super::*;
 
+    /// RX 6000 cards are lost in long rows of builds: whatever the size of the bench makes of a batch, no more than four run beside each other.
+    #[test]
+    fn no_more_builds_run_beside_each_other_than_the_card_bears() {
+        for builds in 0..40 {
+            let mut beside = 0;
+            for i in 0..builds {
+                beside = if waits(Some(4), i) { 1 } else { beside + 1 };
+                assert!(beside <= 4 && !waits(None, i));
+            }
+        }
+    }
+
+    /// A piece that does not begin where its buffer does: the same byte by its address and by its place in the buffer.
+    #[test]
+    fn a_piece_of_the_shared_bench_is_where_its_address_says() {
+        let Some(gpu) = Gpu::get() else { return };
+        let shared = Shared::new(32 << 20);
+        let own = |bytes| rays::own_buffer(&gpu.device, bytes);
+        let (_first, _lease) = shared.take(1, 1, Queue::Graphics, own).unwrap();
+        let (piece, _lease) = shared.take(1, 2, Queue::Graphics, own).unwrap();
+        // SAFETY: a plain query.
+        let from = unsafe { piece.buffer.GetGPUVirtualAddress() };
+        let shares = Shares { of: shared.clone(), lease: piece.lease, list: 2, at: piece.at, most: 0 };
+        let b = Bench { buffer: piece.buffer, va: from + piece.at, bytes: piece.bytes, used: 0, large: Instant::now(), piece: Some(shares) };
+        assert!(piece.at != 0 && b.place(b.va + 512) == piece.at + 512 && b.place(b.va + 512) == b.va + 512 - from);
+        let b = Bench { piece: None, va: from, ..b };
+        assert_eq!(b.place(from + 512), 512);
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
     /// A bench made for a large build stays while such builds come, and while something lies on it; then a small one takes its place.
     #[test]
     fn a_large_bench_goes_when_nothing_large_was_built_for_a_while() {
         let Some(gpu) = Gpu::get() else { return };
         let buffer = rays::own_buffer(&gpu.device, 256).unwrap();
         let began = Instant::now();
-        let mut b = Bench { buffer, va: 0, bytes: 4 * BENCH, used: 0, large: began };
+        let mut b = Bench { buffer, va: 0, bytes: 4 * BENCH, used: 0, large: began, piece: None };
         assert!(b.is_over(4 * BENCH + 1, began) && !b.is_over(1, began));
         let later = began + LARGE_FOR;
         assert!(b.is_over(BENCH, later) && !b.is_over(BENCH + 1, later));
