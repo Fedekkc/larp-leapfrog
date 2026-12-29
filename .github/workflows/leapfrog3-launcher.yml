@@ -1,0 +1,74 @@
+# larp-leapfrog 3: builds the launcher alone (apps/clancy-launcher, main workspace) and runs its tests. Apart from leapfrog3-native, so
+# that neither can break the other. Fork-only workflow: it does not publish releases or tags.
+name: leapfrog3-launcher
+
+on:
+  push:
+    branches: ["v3-313*"]
+    paths:
+      - "apps/clancy-launcher/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/leapfrog3-launcher.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leapfrog3-launcher-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  launcher:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { rustup toolchain install }
+          rustc -vV
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Release build
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$env:GITHUB_WORKSPACE=clancy --remap-path-prefix=$env:USERPROFILE=user"
+          cargo build --locked --release -p clancy-launcher
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          $out = Join-Path $env:RUNNER_TEMP 'launcher'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item target/release/clancy-launcher.exe -Destination (Join-Path $out 'Clancy Launcher.exe')
+          Copy-Item LICENSE, docs/LEAPFROG3-IMAGEN.md -Destination $out
+          "commit $(git rev-parse HEAD)" | Out-File -Encoding ascii (Join-Path $out 'LEAPFROG-LAUNCHER.txt')
+          '{0}  Clancy Launcher.exe' -f (Get-FileHash -Algorithm SHA256 (Join-Path $out 'Clancy Launcher.exe')).Hash.ToLower() | Out-File -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leapfrog3-launcher-${{ github.sha }}
+          path: ${{ runner.temp }}/launcher/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Tests of what the fork changed
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p clancy-launcher -- vramusers texts::
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+      - name: All the launcher's tests
+        shell: pwsh
+        run: |
+          cargo test --locked --release -p clancy-launcher
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }

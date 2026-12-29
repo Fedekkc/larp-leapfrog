@@ -10,6 +10,13 @@ fn what_a_present_says_is_counted() {
     assert_eq!([(0, 0, true), (0, 0, false), (-1, 0, true)].map(|(code, answer, on)| made_or_none(code, &shown(2, answer), on)), [1, 0, 0]);
 }
 
+/// After a rest the first frame with inputs is shown as it is, the second is the first with pictures; while it runs, every one has them.
+#[test]
+fn it_goes_on_from_the_second_frame_with_inputs() {
+    assert_eq!([(false, 0), (false, 1), (false, 2), (false, 9), (true, 1)].map(|(on, streak)| resumes(on, streak)), [false, false, true, true, true]);
+    assert_eq!([None, Some(""), Some("1"), Some("resume"), Some("0"), Some(" Off ")].map(is_steady), [true, true, true, true, false, false]);
+}
+
 #[test]
 fn the_engines_frames_are_of_the_kind_the_swap_chain_is_made_for() {
     let said = generate::tests::SAID_LARGE;

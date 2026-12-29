@@ -581,6 +581,7 @@ m_update = 將 Clancy 從 v{0} 更新至 v{1}？\n\nzip（約 {2} MB）來自本
 m_update_bad = 未安裝更新：{0}
 m_update_done = Clancy 已更新至 v{0}。啟動器將重新開啟。
 m_update_wait = 正在更新：視窗會在幾秒內自行關閉。
+m_vram_others = 其他程式佔用了 {0} MiB 顯示記憶體。在 8 GB 的顯示卡上，Windows 會因此把遊戲的材質移出顯示記憶體，造成卡頓。請關閉不需要的程式（這裡不會關閉任何程式）。\n\n仍要啟動嗎？
 m_weather_no_id = 天氣修正保持關閉：遊戲資料夾中沒有 MicrosoftGame.config，無法事先複製你的存檔。
 m_weather_off = 首次啟用天氣修正前無法複製你的存檔（{0}），因此本次遊戲不啟用它。下次按下開始遊戲時會重試。
 mcat_all_categories = 全部類型

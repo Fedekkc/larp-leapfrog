@@ -2877,6 +2877,13 @@ impl App {
             self.ask(self.t("m_fullscreen_hdr"), Kind::Warning, Then::Play(8));
             return;
         }
+        // larp-leapfrog 3: other programs that hold much of the card's memory, named once a session. Nothing is closed: that is the player's to do.
+        if from <= 7
+            && let Some(others) = crate::vramusers::ask_once()
+        {
+            self.ask_detail(fmt(self.t("m_vram_others"), &[&others.mib.to_string()]), others.lines(), Kind::Warning, Then::Play(8));
+            return;
+        }
         // 8: DLSS INT8 on and offered: its files are read on a thread of their own the first time
         // (some 220 MB, never on the window's), and PLAY goes on from 9 once that is done ([`App::poll`]).
         let int8_dir = dlssint8::folder(&layer);
