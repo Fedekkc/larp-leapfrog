@@ -8,19 +8,30 @@ use std::sync::OnceLock;
 use super::fork_room::{AMD, SMALL_CARD};
 
 /// The switches and what the profile gives them. (Those a module reads by itself have the same value there by default: a new one of the fork's belongs
-/// here too, so that the log's line has it.)
-const RECOMMENDED: [(&str, &str); 10] = [
+/// here too, so that the log's line has it.) An empty value: not set. From [`ALONE`] on they are read whatever the profile, and are here for that line.
+const RECOMMENDED: [(&str, &str); 18] = [
     ("CLANCY_FORK_TRACK", "1"),
     ("CLANCY_FORK_SQUEEZE", "1"),
     ("CLANCY_FORK_RELEASE", "1"),
     ("CLANCY_FORK_MARGIN_MB", "300"),
-    ("CLANCY_FORK_SQUEEZE_MB", "448"),
+    ("CLANCY_FORK_SQUEEZE_MB", "256"),
+    ("CLANCY_FORK_ROOM_NET", "1"),
     ("CLANCY_FORK_BENCH", "1"),
     ("CLANCY_FORK_SPARE", "0"),
     ("CLANCY_FORK_RESERVE_MB", "192"),
     ("CLANCY_FORK_RETURN", "1"),
     ("CLANCY_FORK_STREAM", "1"),
+    // ([`ALONE`].)
+    ("CLANCY_FORK_WATCH", "1"),
+    ("CLANCY_FORK_PASS_TIMES", "0"),
+    ("CLANCY_FORK_RT", ""),
+    ("CLANCY_FORK_GLASS_PREPASS", "0"),
+    ("CLANCY_FORK_FINAL_BLUR", "0"),
+    ("CLANCY_FORK_XESS_RESUME", "1"),
+    ("CLANCY_FORK_TEST_PRESSURE_MB", "0"),
 ];
+/// The first of [`RECOMMENDED`] that does not go by `CLANCY_FORK` and the profile.
+const ALONE: usize = 11;
 
 pub(super) fn is_no(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
@@ -57,23 +68,28 @@ impl Profile {
             return Some(if self.on { "1" } else { "0" }.into());
         }
         let own = get(name).filter(|v| !v.trim().is_empty());
-        own.or_else(|| RECOMMENDED.iter().find(|(n, _)| self.on && *n == name).map(|(_, v)| (*v).into()))
+        own.or_else(|| RECOMMENDED.iter().find(|(n, v)| self.on && *n == name && !v.is_empty()).map(|(_, v)| (*v).into()))
     }
 
     pub(super) fn line(&self, get: impl Fn(&str) -> Option<String>) -> String {
-        if !self.on {
-            return format!("profile off ({}): the fork's switches do nothing (CLANCY_FORK_PROFILE=8gb turns them on)", self.why);
+        let said = |some: &[(&str, &str)]| {
+            let one = |(name, usual): &(&str, &str)| {
+                let own = get(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty() && v != usual);
+                let short = name.trim_start_matches("CLANCY_FORK_").to_ascii_lowercase();
+                match own {
+                    Some(v) => format!("{short}={v} (the player's)"),
+                    None if usual.is_empty() => format!("{short}=(not set)"),
+                    None => format!("{short}={usual}"),
+                }
+            };
+            some.iter().map(one).collect::<Vec<_>>().join(", ")
+        };
+        let (memory, alone) = RECOMMENDED.split_at(ALONE);
+        if self.on {
+            format!("profile 8gb ({}): {}; whatever the profile: {}", self.why, said(memory), said(alone))
+        } else {
+            format!("profile off ({}): the fork's memory switches do nothing (CLANCY_FORK_PROFILE=8gb turns them on); whatever the profile: {}", self.why, said(alone))
         }
-        let short = |name: &str| name.trim_start_matches("CLANCY_FORK_").to_ascii_lowercase();
-        let all: Vec<String> = RECOMMENDED
-            .iter()
-            .map(|(name, usual)| {
-                let v = self.value(&get, name).unwrap_or_default();
-                let v = v.trim();
-                format!("{}={v}{}", short(name), if v == *usual { "" } else { " (the player's)" })
-            })
-            .collect();
-        format!("profile 8gb ({}): {}", self.why, all.join(", "))
     }
 }
 
@@ -130,6 +146,12 @@ mod tests {
         assert_eq!(p.value(&get, "CLANCY_FORK_NOBODY"), None);
         let line = p.line(&get);
         assert!(line.starts_with("profile 8gb (auto): track=1, ") && line.contains("margin_mb=200 (the player's)") && line.contains("stream=1"), "{line}");
+        assert!(line.contains("room_net=1") && line.contains("; whatever the profile: watch=1, pass_times=0, rt=(not set), ") && line.ends_with("test_pressure_mb=0"), "{line}");
+        assert_eq!(p.value(&get, "CLANCY_FORK_RT"), None, "no value of the profile's");
+        let asked = set(&[("CLANCY_FORK_RT", "min"), ("CLANCY_FORK_TEST_PRESSURE_MB", "768")]);
+        let line = Profile::of(set(&[("CLANCY_FORK", "0")]), AMD, 8 * GIB).line(&asked);
+        assert!(line.contains("rt=min (the player's)") && line.contains("test_pressure_mb=768 (the player's)") && !line.contains("track="), "{line}");
+        assert_eq!((RECOMMENDED[ALONE - 1].0, RECOMMENDED[ALONE].0), ("CLANCY_FORK_STREAM", "CLANCY_FORK_WATCH"));
         let off = Profile::of(set(&[]), 0x10DE, 8 * GIB);
         assert_eq!((off.value(set(&[]), "CLANCY_FORK_STREAM"), off.value(set(&[]), "CLANCY_FORK").as_deref()), (None, Some("0")));
         assert!(off.line(set(&[])).starts_with("profile off (auto)"));

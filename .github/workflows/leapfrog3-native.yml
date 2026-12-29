@@ -28,8 +28,8 @@ jobs:
         run: cargo test --release --manifest-path tools/leapfrog3/sim/Cargo.toml
       - name: The report's tables again (same seed, same numbers)
         run: cargo run --release --manifest-path tools/leapfrog3/sim/Cargo.toml -- --check docs/LEAPFROG3-SIM.md
-      - name: Tests of pressure_report.py
-        run: python3 -m unittest discover -s tools/leapfrog3 -p 'test_pressure*.py' -v
+      - name: Tests of the log readers (watch.py, pressure_report.py)
+        run: python3 -m unittest discover -s tools/leapfrog3 -v
 
   native:
     runs-on: windows-latest
@@ -74,7 +74,7 @@ jobs:
         shell: pwsh
         run: |
           python -m unittest discover -s tools/leapfrog3
-          if ($LASTEXITCODE -ne 0) { throw "watch.py tests failed" }
+          if ($LASTEXITCODE -ne 0) { throw "log readers' tests failed" }
 
       - name: Release build (clancy_native.dll + clancy-native.exe)
         shell: pwsh

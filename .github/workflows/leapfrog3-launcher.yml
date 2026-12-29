@@ -10,6 +10,9 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "VERSION"
+      - "docs/LEAPFROG3-IMAGEN.md"
+      - "docs/LEAPFROG3-INSTALAR.md"
       - ".github/workflows/leapfrog3-launcher.yml"
   workflow_dispatch:
 
@@ -50,8 +53,8 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'launcher'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           Copy-Item target/release/clancy-launcher.exe -Destination (Join-Path $out 'Clancy Launcher.exe')
-          Copy-Item LICENSE, docs/LEAPFROG3-IMAGEN.md -Destination $out
-          "commit $(git rev-parse HEAD)" | Out-File -Encoding ascii (Join-Path $out 'LEAPFROG-LAUNCHER.txt')
+          Copy-Item LICENSE, docs/LEAPFROG3-IMAGEN.md, docs/LEAPFROG3-INSTALAR.md -Destination $out
+          "leapfrog $((Get-Content VERSION -TotalCount 1).Trim())`r`ncommit $(git rev-parse HEAD)" | Out-File -Encoding ascii (Join-Path $out 'LEAPFROG-LAUNCHER.txt')
           '{0}  Clancy Launcher.exe' -f (Get-FileHash -Algorithm SHA256 (Join-Path $out 'Clancy Launcher.exe')).Hash.ToLower() | Out-File -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
 
       - uses: actions/upload-artifact@v4
@@ -64,7 +67,7 @@ jobs:
       - name: Tests of what the fork changed
         shell: pwsh
         run: |
-          cargo test --locked --release -p clancy-launcher -- vramusers texts::
+          cargo test --locked --release -p clancy-launcher -- vramusers texts:: engine:: extra_variables_come_last
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 
       - name: All the launcher's tests

@@ -166,8 +166,16 @@ pub fn setup(s: &Settings, layer: &Layer, version: &str, card: &str) -> anyhow::
         .stderr(out.try_clone()?)
         .stdout(out)
         .creation_flags(CREATE_NO_WINDOW);
-    crate::play::with_environment(&mut cmd, &[]);
+    crate::play::with_environment(&mut cmd, &pack_choices(s.get("extra")));
     Ok(cmd.spawn()?)
+}
+
+/// larp-leapfrog 3: what the player typed among the extra variables that counts as the pack is made (`docs/LEAPFROG3-IMAGEN.md`). No other of them goes to
+/// that program, as before.
+fn pack_choices(extra: &str) -> Vec<(String, String)> {
+    const FINAL_BLUR: &str = "CLANCY_FORK_FINAL_BLUR";
+    let said = extra.split(';').filter_map(|piece| piece.split_once('=')).filter(|(name, _)| name.trim().eq_ignore_ascii_case(FINAL_BLUR)).last();
+    said.map(|(_, value)| (FINAL_BLUR.to_owned(), value.trim().to_owned())).into_iter().collect()
 }
 
 /// Why `setup` said no: the text for its kind, and its own words.
@@ -254,6 +262,15 @@ pub fn choices(s: &Settings) -> [(&'static str, &'static str, &'static str); 2] 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pack_maker_gets_the_one_choice_that_is_its_own() {
+        let blur = |v: &str| vec![("CLANCY_FORK_FINAL_BLUR".to_owned(), v.to_owned())];
+        assert_eq!(pack_choices("CLANCY_FORK_RT=min; clancy_fork_final_blur = 1 ;CLANCY_X=y"), blur("1"));
+        assert_eq!(pack_choices("CLANCY_FORK_FINAL_BLUR=1;CLANCY_FORK_FINAL_BLUR=0"), blur("0"), "the last one, as for the game");
+        assert_eq!(pack_choices("CLANCY_FORK_RT=min"), []);
+        assert_eq!(pack_choices(""), []);
+    }
 
     #[test]
     fn it_is_ready_for_the_same_files_game_and_card_alone() {
