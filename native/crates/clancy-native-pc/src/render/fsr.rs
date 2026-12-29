@@ -83,6 +83,8 @@ const PROVIDER: u64 = 6;
 const BACKEND: u64 = 2;
 const CREATE: u64 = 0x1_0000;
 const VERSION: u64 = 0x1_000B;
+/// `FFX_API_DESC_TYPE_OVERRIDE_VERSION`: chained to a creation, it pins the effect to one version id of [`versions_with_ids`] (larp-leapfrog 3).
+const OVERRIDE_VERSION: u64 = 5;
 
 /// Every description begins with its kind and the next one of its chain.
 #[repr(C)]
@@ -106,6 +108,12 @@ struct Backend {
 struct Version {
     header: Header,
     version: u32,
+}
+
+#[repr(C)]
+struct OverrideVersion {
+    header: Header,
+    id: u64,
 }
 
 #[repr(C)]
@@ -276,6 +284,11 @@ fn text(name: *const i8) -> String {
 
 /// What it has for this card of the kind that `of` makes, the newest first.
 fn versions(fsr: &Library, device: &ID3D12Device, of: u64) -> Vec<String> {
+    versions_with_ids(fsr, device, of).into_iter().map(|(_, name)| name).collect()
+}
+
+/// The same with the ids a creation can be pinned to.
+fn versions_with_ids(fsr: &Library, device: &ID3D12Device, of: u64) -> Vec<(u64, String)> {
     let mut count = 0u64;
     let mut ask = Versions { header: alone(VERSIONS), of, device: device.as_raw(), count: &mut count, ids: std::ptr::null_mut(), names: std::ptr::null_mut() };
     // SAFETY: a question without a context, and a place for the number.
@@ -288,7 +301,25 @@ fn versions(fsr: &Library, device: &ID3D12Device, of: u64) -> Vec<String> {
     if unsafe { (fsr.query)(std::ptr::null_mut(), &mut ask.header) } != 0 {
         return Vec::new();
     }
-    names.into_iter().map(text).collect()
+    ids.into_iter().zip(names.into_iter().map(text)).collect()
+}
+
+/// larp-leapfrog 3: the version `CLANCY_FSR_VERSION` asks for (`3`, `3.1`, `4.0.2`...), as the usual engine does: the first of `offered` (newest
+/// first) that is it or begins with it and a dot.
+fn asked_version(asked: &str, offered: &[(u64, String)]) -> Option<(u64, String)> {
+    let asked = asked.trim();
+    (!asked.is_empty()).then(|| offered.iter().find(|(_, name)| name == asked || name.starts_with(&format!("{asked}."))).cloned()).flatten()
+}
+
+#[cfg(test)]
+#[test]
+fn the_version_asked_for_is_the_newest_that_begins_with_it() {
+    let offered = [(41, "4.1.2".to_owned()), (31, "3.1.5".to_owned()), (30, "3.0.4".to_owned())];
+    assert_eq!(asked_version("3", &offered), Some((31, "3.1.5".to_owned())));
+    assert_eq!(asked_version(" 3.0 ", &offered), Some((30, "3.0.4".to_owned())));
+    assert_eq!(asked_version("4.1.2", &offered), Some((41, "4.1.2".to_owned())));
+    assert_eq!(asked_version("2", &offered), None);
+    assert_eq!(asked_version("", &offered), None);
 }
 
 /// Gets FSR ready if there is a folder with it ([`files`]).
@@ -385,8 +416,24 @@ impl Context {
         }
         let mut version = version.map(|version| Version { header: alone(VERSION), version });
         let mut backend = Backend { header: alone(BACKEND), device: device.as_raw() };
+        // (larp-leapfrog 3: `CLANCY_FSR_VERSION`, which the launcher sets, pins the version as in the usual engine.)
+        let asked = std::env::var("CLANCY_FSR_VERSION").ok().filter(|v| !v.trim().is_empty());
+        let mut pinned = asked.as_deref().and_then(|asked| {
+            let offered = versions_with_ids(library, device, CREATE);
+            let found = asked_version(asked, &offered);
+            match &found {
+                Some((id, name)) => tracing::info!("leapfrog3: FSR: version {name} (id {id:#x}) as CLANCY_FSR_VERSION={asked} asks"),
+                None => tracing::warn!("leapfrog3: FSR: CLANCY_FSR_VERSION={asked} is none of {:?}: the library chooses", offered.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>()),
+            }
+            found.map(|(id, _)| OverrideVersion { header: alone(OVERRIDE_VERSION), id })
+        });
         if let Some(version) = &mut version {
             backend.header.next = &mut version.header;
+            if let Some(pinned) = &mut pinned {
+                version.header.next = &mut pinned.header;
+            }
+        } else if let Some(pinned) = &mut pinned {
+            backend.header.next = &mut pinned.header;
         }
         let mut create = Create { header: Header { kind: CREATE, next: &mut backend.header }, message: Some(message), ..engine };
         let mut made = std::ptr::null_mut();
