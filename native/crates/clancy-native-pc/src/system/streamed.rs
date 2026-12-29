@@ -668,6 +668,10 @@ fn world_stands(drawn: bool, now: Instant) -> bool {
 
 /// Once a second the budgets follow the room on the card.
 pub(super) fn follow() {
+    crate::engine::texture_relief::frame(|| {
+        let least = AIM.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_none_or(|(aim, _)| aim.end() == Some(false));
+        (crate::render::card_memory_left().map(|([left, _], _)| left), least)
+    });
     let mut aim = AIM.lock().unwrap_or_else(PoisonError::into_inner);
     let Some((aim, last)) = aim.as_mut().filter(|(_, last)| last.elapsed() >= Duration::from_secs(1)) else { return };
     *last = Instant::now();
@@ -749,7 +753,9 @@ pub(super) fn line() -> String {
     // SAFETY: a number of the engine's, which one of its threads writes.
     let size = f32::from_bits(unsafe { AtomicU32::from_ptr((super::base() + place::SIZE) as *mut u32) }.load(Relaxed));
     let used = figures(place::OF_KINDS);
-    let kinds = kinds_line(used, figures(place::SHARES), size) + &full_line(counts.over_budget, used);
+    let kinds = kinds_line(used, figures(place::SHARES), size)
+        + &full_line(counts.over_budget, used)
+        + &crate::engine::texture_relief::line().map_or_else(String::new, |line| format!(", {line}"));
     let mb = |bytes: &AtomicU64| bytes.load(Relaxed) >> 20;
     format!(
         "streamed memory: {} of {} MiB in use, {} at the most, {} MiB more kept; since the last line {} lists out, {} back, {} refused for the budget and {} for want \

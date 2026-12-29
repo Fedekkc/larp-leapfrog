@@ -2753,6 +2753,8 @@
         "waiting.then": "Na nových místech se hra může zasekávat. Zbytek se připraví při příštím spuštění.",
         "waiting.title": "Příprava grafiky",
         "waiting.unknown": "odhaduje se čas",
-        "waiting.why": "Děje se to při prvním spuštění a po novém ovladači grafiky. Brání zasekávání při hře."
+        "waiting.why": "Děje se to při prvním spuštění a po novém ovladači grafiky. Brání zasekávání při hře.",
+        "notice.card.full": "Grafická karta je plná",
+        "notice.card.full.text": "Vzdálené textury jsou o něco hrubší, aby karta stíhala. Více místa získáš snížením detailu textur nebo velikosti obrazu v F1."
     }
 }

@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
+use super::apart::Apart;
 use super::cvv;
 use super::decode::{self, BufferView, Form, Why};
 use super::fast::Map;
@@ -336,11 +337,11 @@ struct Shown {
 
 #[derive(Default)]
 pub(crate) struct Counts {
-    pub(crate) records: AtomicU64,
-    buffers: AtomicU64,
-    constants: AtomicU64,
-    ours: AtomicU64,
-    files: AtomicU64,
+    pub(crate) records: Apart,
+    buffers: Apart,
+    constants: Apart,
+    ours: Apart,
+    files: Apart,
     files_shown: AtomicU64,
     /// Views of textures of the files that have no memory yet. (The engine writes them anew when they do.)
     empty: AtomicU64,
@@ -349,24 +350,24 @@ pub(crate) struct Counts {
     without: AtomicU64,
     bringing: AtomicU64,
     bringing_most: AtomicU64,
-    samplers: AtomicU64,
+    samplers: Apart,
     /// Records past the title's slots, and the highest number seen.
     beyond: AtomicU64,
     highest: AtomicU64,
     /// Typed views that begin between two texels of the buffer they lie in.
     between: AtomicU64,
     /// Views of one draw, and those of memory nobody had said a buffer lies in.
-    transient: AtomicU64,
+    transient: Apart,
     loose: AtomicU64,
     /// Views written again because their buffer got other memory ([`Views::moved`]).
     moved: AtomicU64,
     /// Constants without a short address: programs that take them for raw bytes read nothing.
     long: AtomicU64,
     /// Constants that begin between two multiples of 256 bytes.
-    off: AtomicU64,
+    off: Apart,
     /// Places of ready tables the engine wrote, and those of them that hold a copy of another place's record.
-    entries: AtomicU64,
-    same: AtomicU64,
+    entries: Apart,
+    same: Apart,
     /// Slots with a texture that were emptied because their place borrows another's.
     vacated: AtomicU64,
     /// Places that borrowed a view and got their own because the other place was written anew.

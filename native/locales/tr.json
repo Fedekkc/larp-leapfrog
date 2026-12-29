@@ -2754,6 +2754,8 @@
         "waiting.then": "Yeni yerlerde oyun takılabilir. Kalanı bir sonraki açılışta hazırlanır.",
         "waiting.title": "Grafikler hazırlanıyor",
         "waiting.unknown": "süre hesaplanıyor",
-        "waiting.why": "İlk açılışta ve yeni ekran kartı sürücüsünden sonra olur. Oynarken takılmaları önler."
+        "waiting.why": "İlk açılışta ve yeni ekran kartı sürücüsünden sonra olur. Oynarken takılmaları önler.",
+        "notice.card.full": "Ekran kartı dolu",
+        "notice.card.full.text": "Kartın yetişebilmesi için uzaktaki dokular biraz daha kaba gösteriliyor. Daha fazla yer için F1’da doku ayrıntısını veya görüntü boyutunu düşür."
     }
 }

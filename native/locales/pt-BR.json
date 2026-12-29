@@ -2753,6 +2753,8 @@
         "waiting.then": "O jogo pode travar um pouco em lugares novos. O resto é preparado na próxima vez.",
         "waiting.title": "Preparando os gráficos",
         "waiting.unknown": "calculando o tempo",
-        "waiting.why": "Acontece na primeira vez e depois de trocar o driver de vídeo. Evita travadas enquanto você joga."
+        "waiting.why": "Acontece na primeira vez e depois de trocar o driver de vídeo. Evita travadas enquanto você joga.",
+        "notice.card.full": "A placa de vídeo está cheia",
+        "notice.card.full.text": "As texturas distantes ficam um pouco menos nítidas para que ela dê conta. Reduza o detalhe das texturas ou o tamanho da imagem no F1 para ter mais espaço."
     }
 }

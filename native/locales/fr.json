@@ -2757,6 +2757,8 @@
         "waiting.then": "Des saccades sont possibles dans les lieux nouveaux. Le reste sera préparé au prochain lancement.",
         "waiting.title": "Préparation des graphismes",
         "waiting.unknown": "calcul de la durée",
-        "waiting.why": "Cela arrive au premier lancement et après un nouveau pilote graphique. Cela évite les saccades en jeu."
+        "waiting.why": "Cela arrive au premier lancement et après un nouveau pilote graphique. Cela évite les saccades en jeu.",
+        "notice.card.full": "La carte graphique est pleine",
+        "notice.card.full.text": "Les textures lointaines sont un peu moins fines pour qu’elle suive. Baissez le détail des textures ou la taille de l’image dans F1 pour libérer de la place."
     }
 }

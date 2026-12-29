@@ -2753,6 +2753,8 @@
         "waiting.then": "W nowych miejscach gra może się przycinać. Reszta zostanie przygotowana przy następnym uruchomieniu.",
         "waiting.title": "Przygotowywanie grafiki",
         "waiting.unknown": "obliczanie czasu",
-        "waiting.why": "Dzieje się to przy pierwszym uruchomieniu i po zmianie sterownika. Zapobiega przycięciom podczas gry."
+        "waiting.why": "Dzieje się to przy pierwszym uruchomieniu i po zmianie sterownika. Zapobiega przycięciom podczas gry.",
+        "notice.card.full": "Karta graficzna jest pełna",
+        "notice.card.full.text": "Odległe tekstury są nieco mniej dokładne, żeby karta nadążała. Więcej miejsca da niższa szczegółowość tekstur lub mniejszy obraz w F1."
     }
 }

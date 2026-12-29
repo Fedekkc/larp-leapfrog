@@ -21,6 +21,7 @@
 //!   [`broken`]: those its compiler crashes on.
 mod ahead;
 mod alike;
+mod apart;
 pub mod bindings;
 pub(crate) mod beside;
 mod broken;

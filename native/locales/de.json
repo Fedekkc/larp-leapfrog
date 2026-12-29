@@ -2757,6 +2757,8 @@
         "waiting.then": "In neuen Gegenden kann das Spiel ruckeln. Der Rest wird beim nächsten Start vorbereitet.",
         "waiting.title": "Grafik wird vorbereitet",
         "waiting.unknown": "Dauer wird ermittelt",
-        "waiting.why": "Das passiert beim ersten Start und nach einem neuen Grafiktreiber. Es verhindert Ruckler beim Spielen."
+        "waiting.why": "Das passiert beim ersten Start und nach einem neuen Grafiktreiber. Es verhindert Ruckler beim Spielen.",
+        "notice.card.full": "Die Grafikkarte ist voll",
+        "notice.card.full.text": "Texturen in der Ferne sind etwas gröber, damit sie mithält. Mehr Platz gibt es mit weniger Texturdetails oder einem kleineren Bild in F1."
     }
 }

@@ -2754,6 +2754,8 @@
         "waiting.then": "Nei luoghi nuovi il gioco può andare a scatti. Il resto viene preparato al prossimo avvio.",
         "waiting.title": "Preparazione della grafica",
         "waiting.unknown": "calcolo del tempo",
-        "waiting.why": "Succede al primo avvio e dopo un nuovo driver grafico. Evita scatti mentre giochi."
+        "waiting.why": "Succede al primo avvio e dopo un nuovo driver grafico. Evita scatti mentre giochi.",
+        "notice.card.full": "La scheda grafica è piena",
+        "notice.card.full.text": "Le texture lontane sono un po’ meno definite perché la scheda regga. Per avere più spazio abbassa il dettaglio delle texture o la dimensione dell’immagine in F1."
     }
 }

@@ -667,7 +667,7 @@ extern "system" fn table_constants(records: usize, entry: u32, object: usize) ->
 impl State {
     /// Bits 16 to 25 of what a layout says of an entry are its place among the table's records.
     fn entry(&self, records: usize, entry: u32) {
-        self.r.counts.ready_written.fetch_add(1, Relaxed);
+        self.r.ready_written.fetch_add(1, Relaxed);
         let record = records + 32 * (entry as usize >> 16 & 0x3ff);
         if let Some(slot) = self.place(record) {
             // SAFETY: a record of the engine's persistent heap it has just written.

@@ -54,6 +54,7 @@ mod shared_shader;
 mod slot_pools;
 mod small;
 mod tables;
+pub(crate) mod texture_relief;
 mod textures;
 pub mod threads;
 mod tree_fade;

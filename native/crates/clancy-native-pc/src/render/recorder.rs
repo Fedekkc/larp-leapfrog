@@ -24,6 +24,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
+use super::apart::Apart;
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
 use super::fast::{Map, Rows};
@@ -170,6 +171,8 @@ pub(crate) struct Renderer {
     pub(crate) rays: Rays,
     estimate: Estimate,
     pub(crate) counts: Counts,
+    /// Entries of ready tables the engine has written.
+    pub(crate) ready_written: Apart,
     whys: Mutex<HashMap<String, u64>>,
 }
 
@@ -233,8 +236,6 @@ counts! {
     /// Those that lie in a row already, and those another draw of the frame had copied.
     runs_in_place,
     runs_again,
-    /// Entries of ready tables the engine has written.
-    ready_written,
     /// Constants copied for a list, and their bytes.
     beside,
     beside_bytes,
@@ -303,6 +304,7 @@ impl Renderer {
             lists,
             ends: Ends::default(),
             counts: Counts::default(),
+            ready_written: Apart::default(),
             whys: Mutex::default(),
         })
     }
@@ -451,7 +453,7 @@ impl Renderer {
             n(&c.runs),
             n(&c.runs_in_place),
             n(&c.runs_again),
-            n(&c.ready_written),
+            self.ready_written.load(Relaxed),
             n(&c.beside),
             n(&c.beside_bytes) >> 10,
             n(&self.pieces.most),

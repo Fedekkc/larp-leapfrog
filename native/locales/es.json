@@ -2755,6 +2755,8 @@
         "waiting.then": "Puede haber tirones en lugares nuevos. El resto se prepara en el próximo inicio.",
         "waiting.title": "Preparando los gráficos",
         "waiting.unknown": "calculando el tiempo",
-        "waiting.why": "Ocurre en el primer inicio y tras un controlador gráfico nuevo. Evita tirones mientras juegas."
+        "waiting.why": "Ocurre en el primer inicio y tras un controlador gráfico nuevo. Evita tirones mientras juegas.",
+        "notice.card.full": "La tarjeta gráfica está llena",
+        "notice.card.full.text": "Las texturas lejanas se ven un poco menos finas para que no se pase. Baja el detalle de texturas o la resolución en F1 para tener más sitio."
     }
 }

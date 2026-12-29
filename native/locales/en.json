@@ -2754,6 +2754,8 @@
         "waiting.then": "The game may stutter where it is new to you. The rest is prepared at the next start.",
         "waiting.title": "Preparing graphics programs",
         "waiting.unknown": "working out how long it takes",
-        "waiting.why": "This happens at the first start and after a new graphics driver. It keeps the game from stuttering while you play."
+        "waiting.why": "This happens at the first start and after a new graphics driver. It keeps the game from stuttering while you play.",
+        "notice.card.full": "The graphics card is full",
+        "notice.card.full.text": "Textures far away are shown a little coarser so that it keeps up. Lower the texture detail or the picture size in F1 for more room."
     }
 }

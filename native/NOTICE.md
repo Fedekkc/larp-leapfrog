@@ -790,3 +790,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/written.rs`, `buffers.rs`, `hooks.rs` (partial buffer unlock copies, saving ~12 MiB/frame), and `pipelines.rs` (null/empty driver pipeline blob guard):
 - From Mandy by OreoFR, Tweek and underlight3d (GPL-3.0-or-later; `6ef00b432`, `b3a922bbf`).
+
+`crates/clancy-native-loader/src/empty_draws.rs` (skipping draws whose pass has no pipeline), `crates/clancy-native-pc/src/engine/texture_relief.rs` (automatic distant texture relief when GPU memory is full), and `crates/clancy-native-pc/src/render/apart.rs` (per-thread cache-line separated view/recorder counters):
+- From VIctory Bogdy V3.4 (GPL-3.0-or-later; `545b6df`).
