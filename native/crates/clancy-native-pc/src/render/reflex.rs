@@ -427,6 +427,7 @@ fn tick_begins() {
     let slept = began.elapsed().as_micros() as u64;
     COUNTS[0].fetch_add(1, Relaxed);
     COUNTS[1].fetch_add(slept, Relaxed);
+    super::fork_present::slept_for_latency(slept);
     COUNTS[2].fetch_max(slept, Relaxed);
     LATELY.store(lately(LATELY.load(Relaxed), slept), Relaxed);
     COUNTS[5].fetch_add((answer != 0).into(), Relaxed);

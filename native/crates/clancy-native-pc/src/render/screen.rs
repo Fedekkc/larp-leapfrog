@@ -1020,7 +1020,9 @@ impl Chain {
             (n, _) => (n, DXGI_PRESENT(0)),
         };
         // SAFETY: the window's own buffers, which nothing draws into now but what was sent.
+        let began = Instant::now();
         let answer = unsafe { self.swap.Present(interval, how) };
+        super::fork_present::presented(began.elapsed());
         // (Some answers are no failures and yet say that nothing was seen.)
         if answer.is_ok() && self.answered.replace(answer.0) != answer.0 {
             tracing::info!("PC renderer: a present answers {:#010x} now (0: shown; 0x087a0001: nobody sees the window)", answer.0);

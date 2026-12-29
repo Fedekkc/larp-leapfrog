@@ -15,6 +15,7 @@ Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows n
 | `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
 | `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
+| `LEAPFROG3-PRESENT.md` | tope de fps, Present, XeLL y placa: qué frena el cuadro |
 
 ## Problema (medido en el log 3.1.1 de un jugador)
 
@@ -99,6 +100,7 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_RETURN` | perfil: 1 | `0`: margen y línea de upstream se suman | bajo |
 | `CLANCY_FORK_STREAM` | perfil: 1 | `0`: streaming como upstream | medio: texturas borrosas si baja de más |
 | `CLANCY_FORK_WATCH` | 1 | línea por minuto en el log | – |
+| `CLANCY_FORK_PRESENT` | 1 | línea por minuto `leapfrog3: present:` (qué frena el cuadro; `LEAPFROG3-PRESENT.md`) | – |
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
 | `CLANCY_FORK_RT` | sin poner = como upstream | `min`: menos trabajo de rayos; `off`: sin trazas | medio: imagen; `off` arma otro pack la primera vez |
 | `CLANCY_FORK_GLASS_PREPASS` | 0 | `1`: prepase de vidrios en RX 6000 | **alto**: cuelgue del driver (TDR) |

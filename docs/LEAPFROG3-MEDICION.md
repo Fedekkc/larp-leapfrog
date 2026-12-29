@@ -6,6 +6,7 @@ Todo sale en `logs\native.log`, en líneas `leapfrog3: ...` de `clave=valor`. Na
 | Variable | Por defecto | Efecto |
 |---|---|---|
 | `CLANCY_FORK_WATCH` | **on** | `0`: sin la línea por minuto |
+| `CLANCY_FORK_PRESENT` | **on** | `0`: sin la línea por minuto `leapfrog3: present:` (tope, Present, XeLL, placa: `LEAPFROG3-PRESENT.md`) |
 | `CLANCY_FORK_PASS_TIMES` | **off** | `1`: tiempos de GPU por pase. `2`: además separa los dibujos por programa (muchos más timestamps, solo para mirar algo puntual) |
 
 Si está puesta `CLANCY_NATIVE_RENDER_TIMES` (la del motor), manda esa y `CLANCY_FORK_PASS_TIMES` no hace nada.

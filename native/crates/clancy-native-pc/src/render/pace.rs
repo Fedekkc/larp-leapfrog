@@ -118,6 +118,7 @@ impl Pace {
         if came { with } else { without }.fetch_add(1, Relaxed);
         at_once.fetch_add((came && left.is_zero()).into(), Relaxed);
         time.fetch_add(slept.as_micros() as u64, Relaxed);
+        super::fork_present::paced(slept);
         let begins = event == FRAME && (came || how & BEGINS_ANYWAY != 0);
         (came, begins.then(|| (self.begins)(every)))
     }
