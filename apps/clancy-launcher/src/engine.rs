@@ -22,6 +22,8 @@ const LIST: &str = "render.pipelines";
 const READY: &str = "ready.txt";
 /// What says that every pipeline is compiled, and for what ([`stamp`], with the driver).
 const COMPILED: &str = "compiled.txt";
+/// Counts consecutive foreground compiles that did not finish cleanly (e.g. BSOD or power cut).
+const COMPILING: &str = "compiling.txt";
 /// The logs of its preparation and of its games, in `logs\`.
 pub const SETUP_LOG: &str = "native-setup.log";
 pub const LOG: &str = "native.log";
@@ -96,10 +98,30 @@ pub fn compiled(s: &Settings, layer: &Layer, version: &str, card: &str, driver: 
 
 /// Written down once they are. (With the card or its driver not known, nothing is: the next PLAY looks again.)
 pub fn keep_compiled(s: &Settings, layer: &Layer, version: &str, card: &str, driver: &str) {
+    let dir = folder_of(&layer.exe);
+    let _ = std::fs::remove_file(dir.join(COMPILING));
     let of = for_driver(card, driver);
     if !of.is_empty() {
-        let _ = std::fs::write(folder_of(&layer.exe).join(COMPILED), stamp(s, layer, version, &of));
+        let _ = std::fs::write(dir.join(COMPILED), stamp(s, layer, version, &of));
     }
+}
+
+/// If foreground pipeline compilation was interrupted from outside twice in a row (for instance a
+/// blue screen under all-core load), caps `CLANCY_PRELOAD_JOBS` to half the logical processors
+/// (between 2 and 8) unless the player already chose a thread count.
+fn compile_env_with_guard(dir: &Path, env: &[(String, String)], behind: bool, cpus: usize) -> Vec<(String, String)> {
+    let mut out = env.to_vec();
+    if behind {
+        return out;
+    }
+    let marker = dir.join(COMPILING);
+    let prev: u32 = std::fs::read_to_string(&marker).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let _ = std::fs::write(&marker, format!("{}\n", prev.saturating_add(1)));
+    if prev >= 2 && !out.iter().any(|(k, _)| k.eq_ignore_ascii_case("CLANCY_PRELOAD_JOBS")) {
+        let safe = (cpus / 2).clamp(2, 8);
+        out.push(("CLANCY_PRELOAD_JOBS".to_owned(), safe.to_string()));
+    }
+    out
 }
 
 /// Starts compiling every pipeline that is missing, in the environment of a game (`env`); told and stopped as [`setup`]. `behind`: with what
@@ -112,13 +134,16 @@ pub fn compile(layer: &Layer, env: &[(String, String)], behind: bool) -> anyhow:
     std::fs::create_dir_all(&logs)?;
     std::fs::create_dir_all(&told)?;
     let out = std::fs::File::create(logs.join("native-compile.log"))?;
-    let mut cmd = std::process::Command::new(folder_of(&layer.exe).join(MAKER));
+    let dir = folder_of(&layer.exe);
+    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+    let env = compile_env_with_guard(&dir, env, behind, cpus);
+    let mut cmd = std::process::Command::new(dir.join(MAKER));
     cmd.arg("compile").arg(told);
     if behind {
         cmd.arg("behind");
     }
     cmd.stdin(std::process::Stdio::piped()).stderr(out.try_clone()?).stdout(out).creation_flags(CREATE_NO_WINDOW);
-    crate::play::with_environment(&mut cmd, env);
+    crate::play::with_environment(&mut cmd, &env);
     Ok(cmd.spawn()?)
 }
 
@@ -265,5 +290,22 @@ mod tests {
         assert_eq!((get("CLANCY_LOG_FILE"), get("CLANCY_NO_TEARING")), (Some("mine.log"), Some("1")));
         assert_eq!(get("CLANCY_CONTROLS_INI"), Some(r"C:\Clancy\bin\controls.ini"), "the file the Controls page writes");
         assert_eq!(get("CLANCY_DISPLAY_SIZE"), Some("host"), "without it the picture is 3840x2160 on every screen");
+    }
+
+    #[test]
+    fn compile_caps_threads_after_two_interrupted_attempts() {
+        let d = std::env::temp_dir().join(format!("clancy-compile-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let has_jobs = |e: &[(String, String)]| e.iter().find(|(k, _)| k == "CLANCY_PRELOAD_JOBS").map(|(_, v)| v.clone());
+        assert_eq!(has_jobs(&compile_env_with_guard(&d, &[], false, 20)), None);
+        assert_eq!(has_jobs(&compile_env_with_guard(&d, &[], false, 20)), None);
+        assert_eq!(has_jobs(&compile_env_with_guard(&d, &[], false, 20)), Some("8".into()));
+        // Respects user's explicit CLANCY_PRELOAD_JOBS.
+        let user = vec![("CLANCY_PRELOAD_JOBS".into(), "4".into())];
+        assert_eq!(has_jobs(&compile_env_with_guard(&d, &user, false, 20)), Some("4".into()));
+        // Background compile does not touch the marker or cap.
+        assert_eq!(has_jobs(&compile_env_with_guard(&d, &[], true, 20)), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
