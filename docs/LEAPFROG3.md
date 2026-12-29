@@ -19,6 +19,7 @@ Rama `v3-314-int`: la `v3-313-int` mergeada sobre upstream v3.1.4 (qué cambió 
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
 | `LEAPFROG3-BENCH.md` | el bench compartido de los builds de rayos |
 | `LEAPFROG3-ALIAS.md` | si conviene que las texturas de render compartan memoria: registro y estimador |
+| `LEAPFROG3-COSTO.md` | presupuesto de GPU por efecto, nombres de programas, `CLANCY_FORK_PERF`, `cost.py` |
 | `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
 | `LEAPFROG3-UPSTREAM.md` | seguir a upstream: `upstream_check.py`, rebase paso a paso, qué cambió en cada versión, aportes candidatos |
 | `LEAPFROG3-PRESENT.md` | tope de fps, Present, XeLL y placa: qué frena el cuadro |
@@ -115,6 +116,7 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_PRESENT` | 1 | línea por minuto `leapfrog3: present:` (qué frena el cuadro; `LEAPFROG3-PRESENT.md`) | – |
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
 | `CLANCY_FORK_RT` | sin poner = como upstream | `min`: menos trabajo de rayos; `off`: sin trazas | medio: imagen; `off` arma otro pack la primera vez |
+| `CLANCY_FORK_PERF` | 0 | `1`: niebla, estructuras de rayos y espejos en low; `2`: además GI, sombras, reflejos, partículas, agua y 75 % de gente y autos ([LEAPFROG3-COSTO.md](LEAPFROG3-COSTO.md)) | bajo: imagen; no escribe `settings.ini` |
 | `CLANCY_FORK_GLASS_PREPASS` | 0 | `1`: prepase de vidrios en RX 6000 | **alto**: cuelgue del driver (TDR) |
 | `CLANCY_FORK_FINAL_BLUR` | 0 | `1` *al hacer el pack*: shader final propio con blur | **alto**: imagen negra si falla; pide el launcher del fork y rehacer el pack |
 | `CLANCY_FORK_XESS_RESUME` | 1 | `0`: XeSS FG vuelve de una pausa como en 3.1.3 | bajo |

@@ -108,6 +108,7 @@ pub mod fork_rt;
 mod fork_sleep;
 #[cfg(test)]
 mod sleep_tests;
+pub(crate) mod fork_cost;
 pub(crate) mod mapper;
 mod meanwhile;
 mod itself;
