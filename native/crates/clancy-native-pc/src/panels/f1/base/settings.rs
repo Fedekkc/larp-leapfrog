@@ -112,7 +112,7 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => Some("quality"),
-            Target::Sharpening => Some("0.2"),
+            Target::Sharpening => Some("0.5"),
             Target::Exposure => Some("0.0 EV"),
             Target::Warmth => Some("0%"),
             Target::HudPlacement => Some("centered"),
