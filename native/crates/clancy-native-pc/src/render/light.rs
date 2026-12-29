@@ -41,7 +41,7 @@ static RAYS: AtomicBool = AtomicBool::new(true);
 pub(crate) fn set(of: Light, value: Option<f64>) {
     let keep = value != Some(0.0);
     let part = match of {
-        Light::Rays => return RAYS.store(keep, Relaxed),
+        Light::Rays => return,
         Light::ShadowLift => return super::laid::set_lift(value.unwrap_or(0.0) as f32),
         Light::Estimate | Light::Neutral | Light::Reflections | Light::Air | Light::Mirror => return super::recorder::estimate::set(of, value),
         Light::RaysBuild | Light::RaysTriangles | Light::RaysCompaction => return,

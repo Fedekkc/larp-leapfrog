@@ -48,11 +48,10 @@ pub(super) const REPAINTED: &[(&str, &str)] =
 pub(super) const MIRROR_LIGHT: &[(&str, &str)] =
     &[("", "look.start.mirror_light.default"), ("0", "menu.choice.off"), ("2", "2"), ("4", "4")];
 
-/// Ray tracing (`CLANCY_MENU_RT`): hardware, Clancy's play default, first.
+/// Ray tracing (`CLANCY_MENU_RT`): hardware only; disabling RT is no longer offered in the menu.
 pub(super) const RAY_TRACING: &[(&str, &str)] = &[
     ("hardware", "look.start.ray_tracing.hardware"),
     ("software", "look.start.ray_tracing.software"),
-    ("off", "menu.choice.off"),
 ];
 
 /// RT build: this build's structures are always built in place, in the title's memory.

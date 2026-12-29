@@ -374,7 +374,7 @@ fn start_choosable(key: &str) -> bool {
     extra::start(key).is_some_and(|i| !extra::fixed(i) && !crate::panels::f1::lighting::locked(key))
 }
 fn rays_choosable() -> bool {
-    start_choosable("ray_tracing")
+    false
 }
 /// DLSS 5 needs DLSS as the upscaler, which the run must be able to set.
 fn dlss5_choosable(s: &State) -> bool {
