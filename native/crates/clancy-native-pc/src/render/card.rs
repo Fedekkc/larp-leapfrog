@@ -96,6 +96,8 @@ impl Intel {
 }
 
 static INTEL: OnceLock<Option<Intel>> = OnceLock::new();
+static BLACKWELL: OnceLock<bool> = OnceLock::new();
+static RDNA4: OnceLock<bool> = OnceLock::new();
 
 #[cfg(test)]
 thread_local! {
@@ -112,6 +114,16 @@ pub(super) fn radeon() -> Option<Radeon> {
         return Some(kind);
     }
     RADEON.get().copied().flatten()
+}
+
+/// Whether the renderer's card is an NVIDIA RTX 50 (Blackwell) card.
+pub(super) fn blackwell() -> bool {
+    BLACKWELL.get().copied().unwrap_or(false)
+}
+
+/// Whether the renderer's card is an AMD RX 9000 (RDNA 4) card.
+pub(super) fn rdna4() -> bool {
+    RDNA4.get().copied().unwrap_or(false)
 }
 
 /// Which of Intel's cards the renderer's is, if it is one with Intel's own driver: not under Wine. (Nobody's until there is one.)
@@ -223,6 +235,9 @@ const SHORT: u64 = 768 << 20;
 /// And so much more until it is not any longer: what goes back at once would else come and go from frame to frame.
 const NOT_SHORT: u64 = SHORT + (256 << 20);
 static IS_SHORT: AtomicBool = AtomicBool::new(false);
+/// With less than this left there is no room even for what is about to be wanted.
+const FULL: u64 = 256 << 20;
+static IS_FULL: AtomicBool = AtomicBool::new(false);
 
 /// Until when it counts as short whatever Windows says: memory was refused ([`again`]).
 static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
@@ -233,7 +248,13 @@ pub(super) fn look() {
     // (larp-leapfrog 3: memory is being made room for, [`press`].)
     let refused = refused || PRESSED.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|until| Instant::now() < until);
     let was = IS_SHORT.load(Relaxed);
-    IS_SHORT.store(refused || memory_used().is_some_and(|[used, room]| is_short(was, used, room)), Relaxed);
+    let there = memory_used();
+    IS_SHORT.store(refused || there.is_some_and(|[used, room]| is_short(was, used, room)), Relaxed);
+    IS_FULL.store(refused || there.is_some_and(|[used, room]| is_full(used, room)), Relaxed);
+}
+
+fn is_full(used: u64, room: u64) -> bool {
+    used + FULL > room
 }
 
 fn is_short(was: bool, used: u64, room: u64) -> bool {
@@ -282,6 +303,17 @@ pub(super) fn short() -> bool {
     IS_SHORT.load(Relaxed)
 }
 
+/// Whether empty heaps for buffers are too much to keep. A card with little memory gives them back as soon as it is [`short`];
+/// a larger card keeps them until it is all but full.
+pub(super) fn no_stock() -> bool {
+    let small = get().is_some_and(|c| c.memory <= 9 << 30);
+    no_stock_with(small, short(), IS_FULL.load(Relaxed))
+}
+
+fn no_stock_with(small: bool, short: bool, full: bool) -> bool {
+    if small { short } else { full }
+}
+
 /// What is kept for so long with nothing in it is not wanted any more.
 const KEPT: Duration = Duration::from_secs(5);
 
@@ -289,6 +321,11 @@ const KEPT: Duration = Duration::from_secs(5);
 /// enough memory.)
 pub(super) fn is_done_with(since: Instant) -> bool {
     short() || since.elapsed() >= KEPT
+}
+
+/// As [`is_done_with`], for empty buffer heap stock: a larger card keeps its stock until it is all but full ([`no_stock`]).
+pub(super) fn stock_done_with(since: Instant) -> bool {
+    no_stock() || since.elapsed() >= KEPT
 }
 
 /// This memory of the card's is to stay there when there is not enough for everybody. Windows puts away what counts least, and what it put away lies
@@ -501,7 +538,7 @@ pub(super) fn make() -> Result<(), String> {
         // SAFETY: a plain query.
         let driver = unsafe { card.CheckInterfaceSupport(&IDXGIDevice::IID) }.unwrap_or(0) as u64;
         let version = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect::<Vec<_>>().join(".");
-        crawl::before(&name, &version);
+        crawl::before(&name, &version, said.VendorId == driver_profile::NVIDIA);
         let can = Can::of(&device, said.VendorId);
         crawl::chosen(can.in_place);
         let lacks = can.lacks();
@@ -544,8 +581,12 @@ pub(super) fn make() -> Result<(), String> {
         if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
             tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
         }
+        let _ = RDNA4.get_or_init(|| said.VendorId == 0x1002 && matches!(said.DeviceId, 0x7500..=0x75ff));
         if let Some(kind) = *INTEL.get_or_init(|| Intel::of(said.VendorId, said.DeviceId).filter(|_| !crate::panels::on_wine())) {
             tracing::info!("PC renderer: one of Intel's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
+        }
+        if *BLACKWELL.get_or_init(|| said.VendorId == 0x10DE && super::mfg::classify_adapter_description(&name) == super::mfg::Arch::Blackwell) {
+            tracing::info!("PC renderer: NVIDIA Blackwell (RTX 50) detected: glass pass aad44729dfb5ab59 left out by default (CLANCY_RTX50_SKIP_GLASS=0 keeps it)");
         }
         // SAFETY: a plain query with the structure it is for.
         let shares = unsafe { asked::<D3D12_FEATURE_DATA_ARCHITECTURE>(&device, D3D12_FEATURE_ARCHITECTURE) }.UMA.as_bool();

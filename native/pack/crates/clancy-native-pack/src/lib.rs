@@ -37,6 +37,8 @@ pub struct Card {
     pub amd: bool,
     /// AMD's cards of the RX 6000 kind ([`is_rdna2`]), whose driver wants other care than the later ones' (`emit::set_radeon`).
     pub rdna2: bool,
+    /// Those of the RX 7000 kind ([`is_rdna3`]): with more care still.
+    pub rdna3: bool,
     /// The most lanes of a wave.
     pub lanes: u32,
     /// It traces rays out of ordinary programs (DXR 1.1). Else no program for it does: every ray hits nothing.
@@ -47,6 +49,7 @@ pub struct Card {
 const NO_RAYS: &str = "-without-rays";
 /// What stands behind the lanes of AMD's, by [`Card::rdna2`]. (Programs made before there were two kinds had nothing there: they are made again.)
 const RDNA2: &str = "-rdna2";
+const RDNA3: &str = "-rdna3";
 const LATER: &str = "-later";
 
 /// Whether AMD's card with this number is of the RX 6000 kind, those inside a processor among them. (0x73f0 lies between them and is a later one.)
@@ -54,11 +57,16 @@ pub fn is_rdna2(device: u32) -> bool {
     device != 0x73f0 && matches!(device, 0x73a0..=0x73ff | 0x7420..=0x743f | 0x163f | 0x1435 | 0x1681 | 0x164e | 0x13c0 | 0x1506)
 }
 
+/// Whether it is of the RX 7000 kind (Navi 31, 32 and 33), those inside a processor among them.
+pub fn is_rdna3(device: u32) -> bool {
+    matches!(device, 0x7440..=0x749f | 0x73f0 | 0x15bf | 0x15c8 | 0x164f | 0x1900 | 0x1901)
+}
+
 impl std::fmt::Display for Card {
     /// One word, for the name of a file: `nvidia-32`, `amd-64-rdna2`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let maker = if self.nvidia { "nvidia" } else if self.amd { "amd" } else { "other" };
-        let kind = if !self.amd { "" } else if self.rdna2 { RDNA2 } else { LATER };
+        let kind = if !self.amd { "" } else if self.rdna2 { RDNA2 } else if self.rdna3 { RDNA3 } else { LATER };
         write!(f, "{maker}-{}{kind}{}", self.lanes, if self.rays { "" } else { NO_RAYS })
     }
 }
@@ -69,13 +77,14 @@ impl std::str::FromStr for Card {
     fn from_str(word: &str) -> Result<Self, ()> {
         let (word, rays) = word.strip_suffix(NO_RAYS).map_or((word, true), |word| (word, false));
         let (word, rdna2) = word.strip_suffix(RDNA2).map_or((word, false), |word| (word, true));
+        let (word, rdna3) = word.strip_suffix(RDNA3).map_or((word, false), |word| (word, true));
         let (word, later) = word.strip_suffix(LATER).map_or((word, false), |word| (word, true));
         let (maker, lanes) = word.split_once('-').ok_or(())?;
-        if (maker == "amd") != (rdna2 || later) || rdna2 && later {
+        if u8::from(maker == "amd") != u8::from(rdna2) + u8::from(rdna3) + u8::from(later) {
             return Err(());
         }
         let lanes = lanes.parse().map_err(|_| ())?;
-        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", rdna2, lanes, rays }).ok_or(())
+        matches!(maker, "nvidia" | "amd" | "other").then_some(Self { nvidia: maker == "nvidia", amd: maker == "amd", rdna2, rdna3, lanes, rays }).ok_or(())
     }
 }
 
@@ -109,6 +118,9 @@ pub const JOINED: u8 = 2;
 /// A program of [`REFUSED`] without the pack's own clean-up (`emit::without_lean`), for a driver that refuses its usual form. Its code alone: what
 /// it binds stands with that.
 pub const PLAIN: u8 = 3;
+/// A pixel program that leaves pixels out by their depth and not by `discard` (`emit::with_kills_by_depth`), for RX 7000 cards. Its code alone, as
+/// with that one; the renderer takes it for pipelines whose test of the depth allows it.
+pub const BY_DEPTH: u8 = 4;
 
 /// The 32 forms of the pass that gathers the light of lamps. Some older drivers of NVIDIA's refuse all of them on RTX 30 and 40 cards, at every start
 /// (0x8007000E after a fifth of a second; Windows' word for it is memory, of which there is enough). The same drivers take them from Clancy's classic
@@ -154,6 +166,8 @@ pub struct Went {
     pub joined: usize,
     /// Plain forms.
     pub plain: usize,
+    /// Forms that leave pixels out by their depth.
+    pub by_depth: usize,
     /// Of all, those a start before this one had made.
     pub kept: usize,
     /// Of all, those the pack of the version before had, which come out the same.
@@ -336,7 +350,7 @@ const EXACT: [u64; 32] = [
 
 /// Whether the converter makes program `hash` otherwise than for the pack of a version before.
 fn anew(hash: u64) -> bool {
-    hash == LIGHTS || emit::host_amd() && (HALVES.contains(&hash) || RADEONS.contains(&hash)) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || EXACT.contains(&hash) || hash == GRID
+    hash == LIGHTS || emit::host_amd() && (HALVES.contains(&hash) || RADEONS.contains(&hash)) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || EXACT.contains(&hash) || hash == GRID || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
 }
 
 /// Runs `f` with the rules for program `hash` alone.
@@ -438,6 +452,33 @@ fn plain(hash: u64, container: &[u8], usual: &Made) -> Result<Made, Missing> {
         Ok(Made { hash, stage: usual.stage, bindings: Vec::new(), code: host.dxil, ours: false, form: PLAIN })
     };
     made().map_err(|why| Missing { hash, stage: Some(usual.stage), why })
+}
+
+/// The forms of pixel program `hash` that leave pixels out by their depth, whose usual ones are `usual`: none where it leaves none out (the quad mask
+/// aside), or cannot be made so.
+fn by_depth(hash: u64, container: &[u8], usual: &[&Made]) -> Vec<Result<Made, Missing>> {
+    let made = |usual: &Made| -> Result<Option<Made>, String> {
+        let native = guarded(|| native(container))?;
+        let quad = usual.stage == Stage::Quad;
+        let translate = || by_program(hash, || bound(true, || if quad { emit::translate_quad_masked(container) } else { emit::translate(container) }));
+        let Some(host) = guarded(|| Ok(emit::with_kills_by_depth(translate)))? else { return Ok(None) };
+        let host = host.map_err(|e| e.to_string())?;
+        if bindings::written(&host, &native, &[])? != usual.bindings {
+            return Err("its form by the depth binds something else".to_owned());
+        }
+        Ok(Some(Made { hash, stage: usual.stage, bindings: Vec::new(), code: host.dxil, ours: false, form: BY_DEPTH }))
+    };
+    let mut out = Vec::new();
+    // (The one without the quad mask first: it says whether there is anything to do.)
+    for stage in [Stage::Pixel, Stage::Quad] {
+        let Some(usual) = usual.iter().find(|m| m.stage == stage) else { break };
+        match made(usual) {
+            Ok(Some(made)) => out.push(Ok(made)),
+            Ok(None) => break,
+            Err(why) => out.push(Err(Missing { hash, stage: Some(stage), why })),
+        }
+    }
+    out
 }
 
 fn too_much(container: &[u8]) -> Result<bool, String> {
@@ -752,6 +793,7 @@ impl State<'_> {
         self.went.made[m.stage as usize] += usize::from(m.form == USUAL);
         self.went.joined += usize::from(m.form == JOINED);
         self.went.plain += usize::from(m.form == PLAIN);
+        self.went.by_depth += usize::from(m.form == BY_DEPTH);
         self.went.ours += usize::from(m.ours);
         self.went.kept += usize::from(is_kept);
     }
@@ -813,7 +855,7 @@ pub fn make<C: AsRef<[u8]> + Sync>(
 ) -> Result<Went, String> {
     let before = before.and_then(|path| Before::open(path).ok());
     // (The others' programs do not depend on it.)
-    let behind = if card.nvidia {
+    let behind = if card.nvidia || card.rdna3 {
         let containers: Vec<(u64, &[u8])> = containers.iter().map(|c| (c.0, c.1.as_ref())).collect();
         behind_meshes(&containers, threads).map_err(|e| format!("{}: {e}", out.display()))?
     } else {
@@ -821,7 +863,8 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     };
     let taken = |hash| before.as_ref().and_then(|before| before.has(hash));
     let refused = refused_by(card);
-    make_of(containers, card, &taken, refused, work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
+    let depths = |hash| card.rdna3 && behind.contains(&hash);
+    make_of(containers, card, &taken, refused, &depths, work, out, threads, check, tell, &|hash, container| program(hash, container, card.nvidia && behind.contains(&hash)))
 }
 
 /// [`make`] of programs that did not come with the game's own: what a pixel program of these stands behind cannot be told from them alone (a mod
@@ -837,7 +880,7 @@ pub fn make_others<C: AsRef<[u8]> + Sync>(
 ) -> Result<Went, String> {
     let refused = refused_by(card);
     let pixel = |container: &[u8]| guarded(|| native(container)).is_ok_and(|native| native.stage == HwStage::Ps);
-    make_of(containers, card, &|_| None, refused, work, out, threads, check, tell, &|hash, container| {
+    make_of(containers, card, &|_| None, refused, &|_| card.rdna3, work, out, threads, check, tell, &|hash, container| {
         program(hash, container, card.nvidia && pixel(container))
     })
 }
@@ -863,7 +906,7 @@ pub fn make_raw<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    make_of(containers, card, &|_| None, &[], work, out, threads, check, tell, &raw_program)
+    make_of(containers, card, &|_| None, &[], &|_| false, work, out, threads, check, tell, &raw_program)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -872,6 +915,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
     card: Card,
     taken: &(dyn Fn(u64) -> Option<Vec<Made>> + Sync),
     refused: &[u64],
+    depths: &(dyn Fn(u64) -> bool + Sync),
     work: &Path,
     out: &Path,
     threads: usize,
@@ -910,6 +954,11 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         let plain = good().next().filter(|m| !m.ours && refused.contains(&hash)).map(|m| checked(plain(hash, container, m), check));
         let first = good().next().filter(|m| !m.ours);
         let pixel = first.filter(|m| m.stage == Stage::Pixel);
+        let depths: Vec<_> = if pixel.is_some() && depths(hash) {
+            by_depth(hash, container, &good().collect::<Vec<_>>()).into_iter().map(|m| checked(m, check)).collect()
+        } else {
+            Vec::new()
+        };
         let large = first.is_some_and(|m| m.stage == Stage::Mesh) && too_much(container).unwrap_or(false);
         let whole = (large || pixel.is_some()).then(|| {
             let declares = guarded(|| handed::declared(container, large).map_err(|e| e.to_string()))?;
@@ -924,7 +973,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
         }
         state.went.taken += taken_of_it;
         made.into_iter().for_each(|m| state.add(m, is_kept));
-        plain.into_iter().for_each(|m| state.add(m, false));
+        plain.into_iter().chain(depths).for_each(|m| state.add(m, false));
     };
     let mut all = each(containers.len(), threads, &program, &|done| tell(done as u64, total));
 
@@ -952,28 +1001,30 @@ fn make_of<C: AsRef<[u8]> + Sync>(
 mod tests {
     use super::*;
 
-    const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true };
+    const CARD: Card = Card { nvidia: true, amd: false, rdna2: false, rdna3: false, lanes: 32, rays: true };
     const AMDS: Card = Card { nvidia: false, amd: true, lanes: 64, ..CARD };
 
     #[test]
     fn a_kind_of_card_is_one_word() {
-        let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
+        let all = [CARD, AMDS, Card { rdna2: true, ..AMDS }, Card { rdna3: true, ..AMDS }, Card { nvidia: false, lanes: 16, ..CARD }];
         for card in all.into_iter().chain(all.map(|card| Card { rays: false, ..card })) {
             assert_eq!(card.to_string().parse(), Ok(card));
         }
         // (The name of the files that are there already.)
         assert_eq!((CARD.to_string(), Card { rays: false, ..CARD }.to_string()), ("nvidia-32".into(), "nvidia-32-without-rays".into()));
         assert_eq!("".parse::<Card>(), Err(()));
-        for no in ["matrox-32", "amd-64", "nvidia-32-rdna2", "amd-64-later-rdna2"] {
+        for no in ["matrox-32", "amd-64", "nvidia-32-rdna2", "amd-64-later-rdna2", "amd-64-rdna3-rdna2"] {
             assert_eq!(no.parse::<Card>(), Err(()), "{no}");
         }
         assert_eq!(Card { rdna2: true, rays: false, ..AMDS }.to_string(), "amd-64-rdna2-without-rays");
+        assert_eq!(Card { rdna3: true, ..AMDS }.to_string(), "amd-64-rdna3");
     }
 
     #[test]
     fn the_cards_of_the_older_kind_are_known() {
         // (RX 6750 XT, 6600, 6650 XT, 6500; then RX 7900 XTX, 7600M XT, 9070 XT, 9060 XT.)
         assert_eq!([0x73df, 0x73ff, 0x73ef, 0x743f, 0x744c, 0x73f0, 0x7550, 0x7590].map(is_rdna2), [true, true, true, true, false, false, false, false]);
+        assert_eq!([0x73df, 0x744c, 0x747e, 0x7480, 0x73f0, 0x7550, 0x7590].map(is_rdna3), [false, true, true, true, true, false, false]);
     }
 
     struct Folder(PathBuf);

@@ -774,6 +774,11 @@ fn bridge(device: &ID3D12Device) -> Result<&'static Bridge, String> {
     BRIDGE.get_or_init(|| Bridge::new(device)).as_ref().map_err(Clone::clone)
 }
 
+/// Whether [`over`] may do something with a picture.
+pub(super) fn asked() -> bool {
+    ASKED.load(Relaxed)
+}
+
 /// The list [`over`] recorded into does not go to the card: what was made in it never was.
 pub(super) fn not_run() {
     held(&SESSION).made = None;
@@ -783,7 +788,7 @@ pub(super) fn not_run() {
 /// its place, at home when the list has run, and the format to see it in; none: the picture itself. `keeps`: what has to live until then.
 ///
 /// # Safety
-/// `picture` is at home and lives until the list has run.
+/// `picture` is in `COMMON` ([`super::layouts::lay_open`]) and lives until the list has run.
 pub(super) unsafe fn over(
     device: &ID3D12Device,
     list: &ID3D12GraphicsCommandList7,

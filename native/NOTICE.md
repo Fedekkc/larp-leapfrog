@@ -758,3 +758,41 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/files.rs`, `files_card.rs`, `host_cache.rs`, `slow.rs` and `space.rs` (lock-free snapshot allocation/trimming and paced heap freeing), and `crash.rs` (list lookup by name behind Streamline):
 - From Mandy by OreoFR (GPL-3.0-or-later; `ca8f8990`, `a364e30a`).
+
+
+`crates/clancy-native-pc/src/render/files_card.rs` (`Heap::goes`, one empty heap kept on a full card), `crawl.rs` (`went_well` and NVIDIA/Wine guard), `engine/order.rs` (short recording jobs raised above engine workers), and `render/layouts.rs`, `textures.rs`, `start.rs`, `screen.rs`, `screen_generated.rs`, `neural.rs`, `passes.rs`, `recorder.rs`, `fsr_generated.rs`, `barriers_cost.rs`, `engine/threads.rs` (`DIRECT_QUEUE_COMMON` home layout for targets and depth on AMD cards):
+- From TrustNo1/Darner (GPL-3.0-or-later; `738fa445`, `0904cb4e`, `878edf25`, `ef80b712`, `e2862ff6`, including PR #1340 by Avngr001 and Baphomet's agent).
+
+
+`crates/clancy-native-pc/src/mods.rs` (missing mod DLL diagnostics), `engine/cutscene_question.rs` (safe cutscene query during world load), `render/pipelines.rs` and `system/ending.rs` (pipeline name logged on crash), and `crates/clancy-native-input/src/pads.rs` and `impulse/mod.rs` (Nintendo pad rumble):
+- From TrustNo1/Darner (GPL-3.0-or-later; `9e1c4b0b`, `602a3fa7`, `12e67ee9`, `0a6230ea`).
+
+
+`crates/clancy-native-loader/src/crash.rs` (auto step-over slow-frames breakpoint `+0x227_9daa`), and `crates/clancy-native-pc/src/render/card.rs` and `space.rs` (`no_stock`, keeping empty buffer heaps on larger cards until nearly full):
+- From Mandy by OreoFR (GPL-3.0-or-later; `96d843980`, PR #4151).
+
+
+`crates/clancy-native-pc/shaders/programs/ab5455fc6abb804f.{compute.hlsl,dxil}`, `render/renewed.rs` (`SUN_ON_NVIDIA`) and `render/renewed/sun.rs` (sun's shadow through coloured casters in a third of the time on NVIDIA):
+- From TrustNo1/Darner (GPL-3.0-or-later; `8dae3574`, PR #1283 by relaymlg, after Tequila 0.7.2).
+
+
+`crates/clancy-native-sound/src/quiet.rs` (mute in background), and `crates/clancy-native-pc/src/render/by_clock.rs`, `pace.rs`, `refresh.rs` (Frame pacing `Even`, after Vodka by LarpedChimera and MiB119):
+- From TrustNo1/Darner (GPL-3.0-or-later; `f71cb430`, `3470b72d`).
+
+
+`crates/clancy-native-input/src/sony_gyro.rs` (DualSense / DualShock 4 gyro aiming while L2 is held) and `crates/clancy-native-pc/src/player/photos.rs` (phone photos exported as JPEGs):
+- From TrustNo1/Darner (GPL-3.0-or-later; `070c3f55`, `00bb19cf`).
+
+
+`pack/crates/clancy-native-shader/src/emit/{thirds.rs,lens.rs,strands.rs}`, `pack/shaders/replace/thirds.hlsli` and `crates/clancy-native-pc/src/render/hair.rs` (exact 4K reflection ray indexing, ultrawide scope lens fix, and finer hair strands with DLSS after LarpSandwich Native by MochaMishu):
+- From TrustNo1/Darner (GPL-3.0-or-later; `1dd25551`, `4bf45591`, `9b25fa7a`).
+
+
+`crates/clancy-native-pc/src/render/written.rs`, `buffers.rs`, `hooks.rs` (partial buffer unlock copies, saving ~12 MiB/frame), `pipelines.rs` (null/empty driver pipeline blob guard), and `dlss.rs` (16-phase minimum jitter floor for DLSS):
+- From Mandy by OreoFR, Tweek and underlight3d (GPL-3.0-or-later; `6ef00b432`, `b3a922bbf`, `e4be02cce`).
+
+`crates/clancy-native-loader/src/empty_draws.rs` (skipping draws whose pass has no pipeline), `crates/clancy-native-pc/src/engine/texture_relief.rs` (automatic distant texture relief when GPU memory is full), and `crates/clancy-native-pc/src/render/apart.rs` (per-thread cache-line separated view/recorder counters):
+- From VIctory Bogdy V3.4 (GPL-3.0-or-later; `545b6df`).
+
+`pack/crates/clancy-native-shader/src/emit/bitcode/opt/more.rs` (`kills_by_depth`), `pack/crates/clancy-native-pack/src/lib.rs` (`BY_DEPTH`, `is_rdna3`), and `crates/clancy-native-pc/src/render/by_depth.rs` (replacing `discard` with depth-0 rejection for mesh+pixel draws on AMD RX 7000 / RDNA 3 cards):
+- From VIctory Bogdy V3.4 (GPL-3.0-or-later; `545b6df`), after quiet_orbit and DominickDuh.

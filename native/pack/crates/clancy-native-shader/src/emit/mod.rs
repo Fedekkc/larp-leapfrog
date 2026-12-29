@@ -110,7 +110,9 @@ mod counted;
 pub mod handed;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
+mod lens;
 mod lower;
+mod strands;
 mod made;
 mod meshexact;
 mod own_bits;
@@ -118,6 +120,7 @@ mod postfx;
 mod rect;
 mod sampler;
 mod shader;
+mod thirds;
 mod threading;
 pub mod validator;
 mod wave;
@@ -128,6 +131,9 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use postfx::{Strips, postfx_asked, postfx_key, postfx_strip_flags, postfx_strips_for, with_postfx_strips};
 pub use sampler::StaticSampler;
+pub use lens::has_wide_lens;
+pub use strands::has_told_strands;
+pub use thirds::has_thirds;
 pub use lower::{with_agreed_branches, with_first_bits_of_nothing, with_idle_lds_reads, with_own_turns, with_rooted, with_tables, with_typed_counts, with_unknown_rows,
     host_amd, host_float_bits, host_nvidia, host_ray_queries, host_uses_wave32, set_host_amd, set_host_max_wave,
     host_sparing_barycentrics, set_host_nvidia, set_host_ray_queries, set_host_sparing_barycentrics,
@@ -139,7 +145,7 @@ pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, GLASS_SMUDGE_FULL_BIT, GLASS_SMUDGE_SLOT_MASK, MEMORY_FAULTS,
     MEMORY_PAGES, ROOTED_CBV, TABLED_SRV, WHOLE_LIST, LIST_LEAD, LISTED_SHIFT, LISTED_SLOT, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GLASS_SMUDGE_UAV, USER_GROUP_BASE, USER_MEMORY_BASE,
-USER_FRAMES, USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_POSTFX_STRIPS, USER_RAW_SHIFTS, USER_ZERO,
+USER_FRAMES, USER_STRANDS, USER_QUAD_MASK, USER_REFLECTION_FRAME, USER_REFLECTION_RESOLVE, USER_POSTFX_STRIPS, USER_RAW_SHIFTS, USER_ZERO,
     USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
@@ -887,16 +893,21 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     let mut native = translated_program(&c)?;
     // The PostFX effects F1 leaves out, as this thread is asked ([`with_postfx_strips`]).
     postfx::apply(&mut native);
+    lens::apply(&c, &mut native);
+    let told = strands::apply(&c, &mut native);
     let p = crate::spill::build(&native)?;
-    // Host ray queries in place of listed structure walks ([`sites`]); as before if that
-    // form does not translate.
-    if let Some(q) = sites::substituted(&c, &native, &p) {
-        match translate_built(&c, &native, &q) {
-            Ok(shader) => return Ok(shader),
-            Err(e) => sites::note(by_hash::hash(&c), &format!("translated with its walks: {e}")),
+    let run = || {
+        // Host ray queries in place of listed structure walks ([`sites`]); as before if that
+        // form does not translate.
+        if let Some(q) = sites::substituted(&c, &native, &p) {
+            match translate_built(&c, &native, &q) {
+                Ok(shader) => return Ok(shader),
+                Err(e) => sites::note(by_hash::hash(&c), &format!("translated with its walks: {e}")),
+            }
         }
-    }
-    translate_built(&c, &native, &p)
+        translate_built(&c, &native, &p)
+    };
+    lower::with_told(told, || lower::with_exact_thirds(thirds::place(&c), run))
 }
 
 /// [`translate`] of a pixel program's container, as the variant that takes the
@@ -1017,6 +1028,31 @@ const LANES_OWN_VIEWS: u64 = 0xc1ee_e35d_bc50_a9ef;
 
 /// Lost AMD's later cards with its killed lanes going on.
 const TEXTURED_EIGHT: u64 = 0xc5d4_ff74_b695_d1f2;
+
+thread_local! {
+    /// See [`with_kills_by_depth`].
+    static BY_DEPTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the last pixel program finished on this thread is one of those.
+    static MADE_BY_DEPTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many times the last pixel program finished on this thread leaves pixels out.
+    static KILLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs `f`, a translation of a pixel program, so that the program leaves no pixel out by `discard`: those pixels get the depth 0, and the test
+/// against the depth that is there throws them away. Every other pixel writes its own depth. Only for a pipeline that tests for *greater* and has no
+/// use for a pixel that fails (`render/by_depth.rs` of the native renderer). `None`: this program cannot be made so.
+pub fn with_kills_by_depth(f: impl FnOnce() -> Result<HostShader, ShaderError>) -> Option<Result<HostShader, ShaderError>> {
+    let before = BY_DEPTH.replace(true);
+    MADE_BY_DEPTH.set(false);
+    let out = f();
+    BY_DEPTH.set(before);
+    (out.is_err() || MADE_BY_DEPTH.get()).then_some(out)
+}
+
+/// How many times the last pixel program translated on this thread leaves pixels out.
+pub fn kills() -> usize {
+    KILLS.get()
+}
 
 thread_local! {
     /// Why the last [`translate_built`] on this thread left its killed lanes leaving at the

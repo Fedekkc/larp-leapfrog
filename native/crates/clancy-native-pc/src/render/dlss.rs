@@ -414,12 +414,20 @@ fn halton(mut index: i32, base: i32) -> f32 {
     sum
 }
 
+const PHASES_WITH_DLSS: i32 = 16;
 const PHASES_WITH_RAYS: i32 = 32;
 
 /// How many such places there are for a width drawn and a width shown.
-fn phases(render: u32, output: u32, rays: bool) -> i32 {
+/// NVIDIA's guides ask for at least 16 with DLSS and 32 with Ray Reconstruction; FSR and XeSS keep the ratio's.
+fn phases(render: u32, output: u32, dlss: bool, rays: bool) -> i32 {
     let by_size = (8 * u128::from(output).pow(2)).div_ceil(u128::from(render.max(1)).pow(2)).min(i32::MAX as u128) as i32;
-    if rays { by_size.max(PHASES_WITH_RAYS) } else { by_size }
+    if rays {
+        by_size.max(PHASES_WITH_RAYS)
+    } else if dlss {
+        by_size.max(PHASES_WITH_DLSS)
+    } else {
+        by_size
+    }
 }
 
 extern "system" fn query(context: *mut usize, desc: *mut u8) -> u32 {
@@ -427,14 +435,18 @@ extern "system" fn query(context: *mut usize, desc: *mut u8) -> u32 {
         return WRONG;
     }
     let desc = desc.cast_const();
+    let mut is_dlss = true;
     if !context.is_null() {
         // SAFETY: the engine's place for what `create` gave it.
         let name = unsafe { context.read() };
         let mut all = held(&CONTEXTS);
-        // SAFETY: a description of the engine's.
-        let said = all.as_mut().and_then(|all| unsafe { all.get_mut(&name)?.fsr.as_mut()?.query(desc) });
-        if let Some(DONE) = said {
-            return DONE;
+        if let Some(c) = all.as_mut().and_then(|all| all.get_mut(&name)) {
+            is_dlss = c.fsr.is_none() && c.xess.is_none();
+            // SAFETY: a description of the engine's.
+            let said = unsafe { c.fsr.as_mut().and_then(|fsr| fsr.query(desc)) };
+            if let Some(DONE) = said {
+                return DONE;
+            }
         }
     }
     // SAFETY: a description of the engine's, by its kind, with places for the answers.
@@ -445,7 +457,7 @@ extern "system" fn query(context: *mut usize, desc: *mut u8) -> u32 {
                 if out.is_null() {
                     return WRONG;
                 }
-                out.write(phases(field(desc, 0x10), field(desc, 0x14), rr::on()));
+                out.write(phases(field(desc, 0x10), field(desc, 0x14), is_dlss, is_dlss && rr::on()));
             }
             0x1_0005 => {
                 let (index, count) = (field::<i32>(desc, 0x10), field::<i32>(desc, 0x14));
@@ -660,7 +672,12 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     } else {
         None
     };
-    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(&bias).chain(found.iter().flat_map(|f| f.textures())).cloned().collect();
+    let regen = if asked.fsr.is_some() && super::rayregen::tracking() {
+        rr::find_surfaces_and_camera(&renderer, render, &depth, jitter)
+    } else {
+        None
+    };
+    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(&bias).chain(found.iter().flat_map(|f| f.textures())).chain(regen.iter().flat_map(|(s, _)| s.iter())).cloned().collect();
     let mut done = Err("no list to be had".to_owned());
     let mut neural = None;
     let mut inputs = None;
@@ -684,13 +701,38 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             read.sort_by_key(|t| t.id);
             read.dedup_by_key(|t| t.id);
             let clean = super::clean::clean(&renderer.device, list, [(&color, render), (&vectors, area)]);
-            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Home, Is::Read));
+            let denoised = regen.as_ref().and_then(|(surfaces, view)| {
+                let color_tex = clean[0].as_ref().unwrap_or(&color.resource);
+                let vec_tex = clean[1].as_ref().unwrap_or(&vectors.resource);
+                let color_fmt = super::passes::plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(color.format as i32));
+                let vec_fmt = super::passes::plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(vectors.format as i32));
+                super::rayregen::run(
+                    &renderer.device,
+                    list,
+                    &super::rayregen::Inputs {
+                        color: (color_tex, color_fmt),
+                        depth: &depth,
+                        vectors: (vec_tex, vec_fmt),
+                        surfaces,
+                        view: *view,
+                        render,
+                        upscale: output,
+                        vectors_scale: said.vectors_scale,
+                        vectors_at_output,
+                        vectors_jittered: said.vectors_jittered,
+                        jitter,
+                        planes: said.planes,
+                        reset,
+                    },
+                )
+            });
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).chain(&denoised).for_each(|t| turn(list, t, Is::Home, Is::Read));
             let [a, b, c, d, e, f] = textures.map(|t| t.map(|t| &t.resource));
-            let (a, c) = (clean[0].as_ref().or(a), clean[1].as_ref().or(c));
+            let (a, c) = (denoised.as_ref().or(clean[0].as_ref()).or(a), clean[1].as_ref().or(c));
             clock::part("FSR");
             // SAFETY: the engine's description; an open list of ours, which keeps the textures.
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength(), old) };
-            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Read, Is::Home));
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).chain(&denoised).for_each(|t| turn(list, t, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
             clock::part("copies for pictures in between");
             if done.is_ok() {
@@ -953,8 +995,9 @@ mod tests {
 
     #[test]
     fn places_within_a_pixel_are_as_many_as_the_guide_says() {
-        assert_eq!([2560, 1280, 1707].map(|render| phases(render, 2560, false)), [8, 32, 18]);
-        assert_eq!([2560, 1280, 1707, 853].map(|render| phases(render, 2560, true)), [32, 32, 32, 73], "Ray Reconstruction wants no fewer than 32");
+        assert_eq!([2560, 1280, 1707].map(|render| phases(render, 2560, false, false)), [8, 32, 18]);
+        assert_eq!([2560, 1280, 1707].map(|render| phases(render, 2560, true, false)), [16, 32, 18], "DLSS wants no fewer than 16");
+        assert_eq!([2560, 1280, 1707, 853].map(|render| phases(render, 2560, true, true)), [32, 32, 32, 73], "Ray Reconstruction wants no fewer than 32");
         let all: Vec<[f32; 2]> = (1..=8).map(|i| [halton(i, 2) - 0.5, halton(i, 3) - 0.5]).collect();
         assert!(all.iter().flatten().all(|v| (-0.5..0.5).contains(v)));
         assert_eq!(all[0][0], 0.0);

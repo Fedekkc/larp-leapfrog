@@ -1582,7 +1582,7 @@ impl Space {
         // (Counted once: there are thousands of heaps, and hundreds can run empty in one frame.)
         let mut empty = None;
         while let Some(&(since, n, at)) = b.empty.front()
-            && (since + KEPT <= now || card::is_done_with(at))
+            && (since + KEPT <= now || card::stock_done_with(at))
         {
             b.empty.pop_front();
             // (Used again since: if it ran empty again, that is written down behind this one.)

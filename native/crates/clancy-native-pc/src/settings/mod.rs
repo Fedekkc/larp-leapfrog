@@ -202,7 +202,7 @@ fn of_the_other_engine<'a>(key: &str, value: &'a str) -> Option<(&'static str, &
 /// Options of the translating engine's that this one has nothing for: known, and no reason for a warning.
 fn only_the_other_engines(key: &str) -> bool {
     const THEIRS: &[&str] = &[
-        "dlss_rr", "dlss_stabilise", "fov_first_on_foot", "fov_first_vehicle", "fov_third_on_foot", "fov_third_vehicle", "fsr_ray_regen",
+        "dlss_rr", "dlss_stabilise", "fov_first_on_foot", "fov_first_vehicle", "fov_third_on_foot", "fov_third_vehicle",
         "gi_after_ultra", "hdr_paper_white", "hdr_peak_nits", "language", "rain_fix", "reflex_warp",
         "title_denoisers", "ultrawide_menus", "vsync", "weather_fix",
     ];
@@ -524,6 +524,7 @@ fn tell(o: &Opt) {
         Target::FastMenus => crate::render::frames::set_menus_fast(value == Some(1.0)),
         Target::FullReflections => crate::engine::full_reflections::set(value == Some(1.0)),
         Target::Fsr4Model => crate::render::fsr::model::ask(value.map(|v| v as u32)),
+        Target::FsrRayRegen => crate::render::rayregen::set(value == Some(1.0)),
         Target::RayReconstruction => crate::render::rr::ask(value == Some(1.0)),
         Target::Sharpening => crate::render::sharpen::ask(value),
         Target::Sharpener => crate::render::sharpen::ask_kind(value.map_or(0, |v| v as u32)),

@@ -46,7 +46,7 @@ use super::formats::{Formats, depth_bias, plain};
 use super::pack::{Code, Pack};
 use super::plan::{Plan, Source};
 use super::slow::{self, On};
-use super::{joined, rectangles, rootsig, sampler_places, values};
+use super::{by_depth, joined, rectangles, rootsig, sampler_places, values};
 
 /// shaders/quad_mask.hlsl, as its header says how.
 pub const QUAD_MASK_SHADER: &[u8] = include_bytes!("../../shaders/quad_mask.dxil");
@@ -110,10 +110,43 @@ pub struct Made {
     since: AtomicU64,
 }
 
+thread_local! {
+    /// The one this thread sets in a list just now. Null: none.
+    static BEING_SET: Cell<*const Made> = const { Cell::new(std::ptr::null()) };
+}
+
+/// A pipeline that a thread was setting in a list when it crashed. NVIDIA's driver has been seen to crash there, with one that other lists had had before:
+/// what it had not finished by then, and why, is not known. Which pipeline it was, and how long after it was first used, may tell.
+pub(crate) struct BeingSet(*const Made);
+
+// SAFETY: only read, and only while the thread that sets it stands still in its crash ([`BeingSet::words`]).
+unsafe impl Send for BeingSet {}
+
+impl BeingSet {
+    /// # Safety
+    /// The thread that [`being_set`] was asked on has not gone on since.
+    pub(crate) unsafe fn words(&self) -> String {
+        // SAFETY: whoever sets it holds it until that is over, and it is not over.
+        let made = unsafe { &*self.0 };
+        let first = match made.there().and_then(|s| s.used.get()) {
+            Some(since) => format!("first set {:.3} s ago", since.elapsed().as_secs_f64()),
+            None => "never set before".into(),
+        };
+        format!("{} ({:032x}), {first}", made.past(), made.name)
+    }
+}
+
+/// The pipeline this thread is setting in a list, if it is at that.
+pub(crate) fn being_set() -> Option<BeingSet> {
+    let made = BEING_SET.get();
+    (!made.is_null()).then_some(BeingSet(made))
+}
+
 /// A pipeline state, and whether some list had it set before ([`Made::set`]).
 struct State {
     state: ID3D12PipelineState,
-    used: OnceLock<()>,
+    /// Since when.
+    used: OnceLock<Instant>,
     born: Instant,
     /// How often lists had it set, while somebody wants to know ([`slow::begins`]).
     sets: AtomicU32,
@@ -209,18 +242,28 @@ impl Made {
         // SAFETY: a live list. (It does not hold on to the state: that stays until the card is through with every list that may have it.)
         let set = || unsafe { list.SetPipelineState(state) };
         let mut first = false;
-        used.get_or_init(|| {
-            first = true;
-            set();
+        self.while_set(|| {
+            used.get_or_init(|| {
+                first = true;
+                set();
+                Instant::now()
+            });
+            if !first {
+                set();
+            }
         });
-        if !first {
-            set();
-        }
         if began.is_some() {
             slow::is_over(began, || format!("to set {}", self.past()));
             sets.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+
+    /// Does `f`, and meanwhile [`being_set`] knows that this thread sets this one.
+    fn while_set(&self, f: impl FnOnce()) {
+        BEING_SET.set(self);
+        f();
+        BEING_SET.set(std::ptr::null());
     }
 
     /// The programs, and what became of the state so far.
@@ -781,7 +824,10 @@ impl Shared {
 
     /// What a pipeline reads, and what it is made of.
     fn recipe(&self, of: &Pipeline, quad: bool) -> Result<(Arc<Plan>, Recipe), String> {
-        let programs = Programs::of(&self.pack, of, quad)?;
+        let mut programs = Programs::of(&self.pack, of, quad)?;
+        let thinner = plain_raster(of);
+        let mut state = of.graphics.as_ref().map(|g| self.state_of(g, quad, thinner));
+        let spared = by_depth::spare(&self.pack, &mut programs, state.as_mut());
         let inputs = programs.first.stage == Stage::Vertex && of.graphics.as_ref().is_some_and(|g| !g.inputs.is_empty());
         let mut stages = vec![(programs.first.stage, &*programs.first.bindings)];
         match &programs.pixel {
@@ -791,10 +837,12 @@ impl Shared {
         }
         let rootsig::Signature { bytes, plan } = rootsig::build(&stages, inputs).map_err(|e| self.wrong(&programs, e))?;
         let mut name = compiled::name(compiled::name(NAMELESS, &key(of, quad)), &bytes);
-        let thinner = plain_raster(of);
         if thinner {
             // (Another pipeline than the one that may lie on disk under the engine's name.)
             name = compiled::name(name, b"plain raster");
+        }
+        if !spared.is_empty() {
+            name = compiled::name(name, spared.as_bytes());
         }
         let (signature, plan) = self.signature(bytes, plan)?;
         let rectangles = if of.graphics.as_ref().is_some_and(|g| g.topology == TOPOLOGY_RECTANGLES) { Rectangles::GeometryStage } else { Rectangles::No };
@@ -802,7 +850,7 @@ impl Shared {
         if !lasting && !self.said.swap(true, Ordering::AcqRel) {
             tracing::warn!("PC renderer: {programs}: a sampler that is not in the list; such pipelines are compiled anew in every run");
         }
-        Ok((plan, Recipe { signature, programs, rectangles, graphics: of.graphics.as_ref().map(|g| self.state_of(g, quad, thinner)), name, lasting }))
+        Ok((plan, Recipe { signature, programs, rectangles, graphics: state, name, lasting }))
     }
 
     fn wrong(&self, programs: &Programs, why: impl std::fmt::Display) -> String {
@@ -975,33 +1023,34 @@ pub(super) struct Trial {
     pub state: Option<ID3D12PipelineState>,
 }
 
-/// What the driver has to keep of a pipeline, as it is now.
+/// What the driver has to keep of a pipeline, as it is now. None if it hands out nothing: a blob may come without a place or without a size.
 pub(super) fn blob(state: &ID3D12PipelineState) -> Option<Vec<u8>> {
-    // SAFETY: a plain question; the bytes are copied while the blob lives.
+    // SAFETY: plain questions; the bytes are copied while the blob lives.
     unsafe {
         let blob = state.GetCachedBlob().ok()?;
-        Some(std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec())
+        let (at, len) = (blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+        (!at.is_null() && len > 0).then(|| std::slice::from_raw_parts(at, len).to_vec())
     }
 }
 
 /// One program of a pipeline.
-struct Shader {
-    stage: Stage,
-    hash: u64,
-    code: Code,
+pub(super) struct Shader {
+    pub(super) stage: Stage,
+    pub(super) hash: u64,
+    pub(super) code: Code,
     bindings: Arc<Bindings>,
 }
 
-enum Pixel {
+pub(super) enum Pixel {
     None,
     Of(Shader),
     /// [`QUAD_MASK_SHADER`].
     MaskAlone,
 }
 
-struct Programs {
-    first: Shader,
-    pixel: Pixel,
+pub(super) struct Programs {
+    pub(super) first: Shader,
+    pub(super) pixel: Pixel,
 }
 
 /// The pass that notes where breakable glass is see-through, before it is drawn. On AMD's RX 6000 and 9000 cards it brings the driver down or stops the
@@ -1045,7 +1094,13 @@ const LAMP_LENS: u64 = 0x3f1c_61d9_54b4_6f31;
 /// `0` keeps [`LAMP_LENS`].
 const SKIPS_LENS: &str = "CLANCY_AMD_SKIP_LENS_PREPASS";
 
-/// Whether [`LAMP_LENS`] is drawn all the same, by what [`SKIPS_LENS`] says.
+/// The breakable-glass pass that hangs NVIDIA RTX 50 (Blackwell) cards (`0x887A0006`) on car crashes and shattered glass.
+/// Left out on Blackwell by default; `CLANCY_RTX50_SKIP_GLASS=0` keeps it.
+const BLACKWELL_GLASS: u64 = 0xaad4_4729_dfb5_ab59;
+/// `0` keeps [`BLACKWELL_GLASS`].
+const SKIPS_BLACKWELL_GLASS: &str = "CLANCY_RTX50_SKIP_GLASS";
+
+/// Whether a skipped pass is kept all the same, by what its environment variable says.
 fn keeps_lens(asked: Option<&str>) -> bool {
     asked.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)))
 }
@@ -1077,11 +1132,13 @@ fn skipped_by_user(hash: u64) -> bool {
 }
 
 /// Whether the renderer's card goes without the pixel program `hash`.
-fn left_out(hash: u64, card: Option<Radeon>) -> bool {
+fn left_out(hash: u64, card: Option<Radeon>, blackwell: bool) -> bool {
     static KEPT: OnceLock<bool> = OnceLock::new();
+    static KEPT_BLACKWELL_GLASS: OnceLock<bool> = OnceLock::new();
     match hash {
         GLASS => without_glass(card, glass_asked(card)),
         LAMP_LENS => card.is_some() && !*KEPT.get_or_init(|| keeps_lens(std::env::var(SKIPS_LENS).ok().as_deref())),
+        BLACKWELL_GLASS => blackwell && !*KEPT_BLACKWELL_GLASS.get_or_init(|| keeps_lens(std::env::var(SKIPS_BLACKWELL_GLASS).ok().as_deref())),
         _ => false,
     }
 }
@@ -1113,7 +1170,7 @@ impl std::fmt::Display for Programs {
 }
 
 impl Programs {
-    fn of(pack: &Pack, p: &Pipeline, quad: bool) -> Result<Self, String> {
+    pub(super) fn of(pack: &Pack, p: &Pipeline, quad: bool) -> Result<Self, String> {
         let (stage, hash) = match (p.compute, p.mesh, p.vertex) {
             (Some(h), None, None) if p.pixel.is_none() => (Stage::Compute, h),
             (None, Some(h), None) if p.graphics.is_some() => (Stage::Mesh, h),
@@ -1209,7 +1266,7 @@ impl Recipe {
         let own = Cell::new(false);
         let make = || {
             if self.is_left_out() {
-                return Err("this card goes without it: AMD's driver does not come back from it, or draws it wrong".into());
+                return Err("this card goes without it: the driver does not come back from it, or draws it wrong".into());
             }
             let (first, pixel, name, is) = self.code(pack, broken)?;
             own.set(is);
@@ -1262,7 +1319,7 @@ impl Recipe {
     /// See [`left_out`] and [`skipped_by_user`].
     fn is_left_out(&self) -> bool {
         skipped_by_user(self.programs.first.hash)
-            || matches!(&self.programs.pixel, Pixel::Of(p) if skipped_by_user(p.hash) || left_out(p.hash, card::radeon()))
+            || matches!(&self.programs.pixel, Pixel::Of(p) if skipped_by_user(p.hash) || left_out(p.hash, card::radeon(), card::blackwell()))
     }
 
     /// Whether it would be that other form now.
@@ -1324,10 +1381,14 @@ impl Recipe {
                 broken.add(name, &self.programs.to_string());
             }
         })?;
-        if let Some(blob) = blob(&state) {
-            compiled.put(name, blob);
-        }
+        Self::keep_made(compiled, name, &state);
         Ok(state)
+    }
+
+    /// Has what the driver made of a pipeline kept. One it hands out nothing of counts as not kept: a preparation that can keep nothing ends by that count,
+    /// and would else compile the whole list at every start.
+    fn keep_made(compiled: &Compiled, name: Name, state: &ID3D12PipelineState) {
+        compiled.put(name, blob(state).unwrap_or_default());
     }
 
     fn name_with(&self, first: &[u8], pixel: Option<&[u8]>) -> Name {
@@ -1564,7 +1625,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::d3d::tests::{complaints, device};
     use crate::d3d::tests::{buffer, mapped, transition};
+    use std::ffi::c_void;
+    use windows::Win32::Graphics::Direct3D::{ID3DBlob, ID3DBlob_Impl};
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIFactory4};
+    use windows::core::{GUID, IUnknown, PCWSTR, Ref};
 
     // -------------------------------------------------------------------
     // Without a card.
@@ -1580,11 +1644,88 @@ pub(crate) mod tests {
         a
     }
 
+    /// A pipeline whose blob says of itself what a test wants: its place and its size.
+    #[windows::core::implement(ID3D12PipelineState)]
+    struct HandsOut(*const u8, usize);
+
+    #[windows::core::implement(ID3DBlob)]
+    struct Blob(*const u8, usize);
+
+    impl ID3DBlob_Impl for Blob_Impl {
+        fn GetBufferPointer(&self) -> *mut c_void {
+            self.0.cast_mut().cast()
+        }
+
+        fn GetBufferSize(&self) -> usize {
+            self.1
+        }
+    }
+
+    impl ID3D12PipelineState_Impl for HandsOut_Impl {
+        fn GetCachedBlob(&self) -> windows::core::Result<ID3DBlob> {
+            Ok(Blob(self.0, self.1).into())
+        }
+    }
+
+    impl ID3D12Pageable_Impl for HandsOut_Impl {}
+
+    impl ID3D12DeviceChild_Impl for HandsOut_Impl {
+        fn GetDevice(&self, _: *const GUID, _: *mut *mut c_void) -> windows::core::Result<()> {
+            unreachable!()
+        }
+    }
+
+    impl ID3D12Object_Impl for HandsOut_Impl {
+        fn GetPrivateData(&self, _: *const GUID, _: *mut u32, _: *mut c_void) -> windows::core::Result<()> {
+            unreachable!()
+        }
+
+        fn SetPrivateData(&self, _: *const GUID, _: u32, _: *const c_void) -> windows::core::Result<()> {
+            unreachable!()
+        }
+
+        fn SetPrivateDataInterface(&self, _: *const GUID, _: Ref<IUnknown>) -> windows::core::Result<()> {
+            unreachable!()
+        }
+
+        fn SetName(&self, _: &PCWSTR) -> windows::core::Result<()> {
+            unreachable!()
+        }
+    }
+
+    const MADE: &[u8] = b"what the driver made of it";
+
+    /// The driver may say that it hands out what it made, and the blob has a null pointer or no size: reported of D3DMetal on a Mac.
+    #[test]
+    fn a_blob_without_a_place_or_without_a_size_is_none() {
+        let of = |at, len| blob(&HandsOut(at, len).into());
+        assert_eq!(of(MADE.as_ptr(), MADE.len()).as_deref(), Some(MADE));
+        assert_eq!(of(std::ptr::null(), 0), None, "neither");
+        assert_eq!(of(std::ptr::null(), MADE.len()), None, "no place, whatever size it claims");
+        assert_eq!(of(MADE.as_ptr(), 0), None, "no size");
+    }
+
+    /// A preparation that can keep nothing ends by that count (`prepare`'s `LOST`). Without it, it would compile the whole list at every start.
+    #[test]
+    fn a_pipeline_without_a_blob_counts_as_not_kept() {
+        let at = compiled::tests::folder("handed-out");
+        let kept = Compiled::open(&at, [7; compiled::HEAD]).expect("the files");
+        Recipe::keep_made(&kept, 1, &HandsOut(MADE.as_ptr(), MADE.len()).into());
+        assert_eq!(kept.not_written(), 0);
+        for (n, (at, len)) in [(std::ptr::null(), 0), (std::ptr::null(), MADE.len()), (MADE.as_ptr(), 0)].into_iter().enumerate() {
+            Recipe::keep_made(&kept, 2 + n as Name, &HandsOut(at, len).into());
+            assert_eq!((kept.not_written(), kept.has(2 + n as Name)), (1 + n as u64, false));
+        }
+        drop(kept);
+        let kept = Compiled::open(&at, [7; compiled::HEAD]).expect("the files");
+        assert_eq!((kept.len(), kept.get(1).as_deref()), (1, Some(MADE)));
+    }
+
     #[test]
     fn some_of_amds_cards_go_without_the_pass_for_glass() {
-        let of = |card| left_out(GLASS, card);
+        let of = |card| left_out(GLASS, card, false);
         assert_eq!([Some(Radeon::Rdna2), Some(Radeon::Later), Some(Radeon::Rdna3), None].map(of), [true, true, false, false]);
-        assert!(!left_out(GLASS + 1, Some(Radeon::Rdna2)));
+        assert!(!left_out(GLASS + 1, Some(Radeon::Rdna2), false));
     }
 
     #[test]
@@ -1597,9 +1738,17 @@ pub(crate) mod tests {
 
     #[test]
     fn all_of_amds_cards_go_without_the_depth_of_a_lamps_lens() {
-        let of = |card| left_out(LAMP_LENS, card);
+        let of = |card| left_out(LAMP_LENS, card, false);
         assert_eq!([Some(Radeon::Rdna2), Some(Radeon::Later), Some(Radeon::Rdna3), None].map(of), [true, true, true, false]);
         assert_eq!([None, Some(""), Some("1"), Some("0"), Some(" off ")].map(keeps_lens), [false, false, false, true, true]);
+    }
+
+    #[test]
+    fn blackwell_cards_go_without_the_hanging_glass_pass() {
+        assert!(left_out(BLACKWELL_GLASS, None, true));
+        assert!(!left_out(BLACKWELL_GLASS, None, false));
+        assert!(!left_out(BLACKWELL_GLASS, Some(Radeon::Rdna3), false));
+        assert!(!left_out(BLACKWELL_GLASS + 1, None, true));
     }
 
     #[test]
@@ -2455,6 +2604,34 @@ pub(crate) mod tests {
                 picture
             }
         }
+    }
+
+    /// If the driver crashes in there, the log can say with which pipeline.
+    #[test]
+    fn a_crash_can_say_which_pipeline_was_being_set() {
+        let (Some(device), Some(pack)) = (device(), small_pack("being-set")) else { return };
+        let pipelines = Pipelines::new(&device, pack, 2).unwrap();
+        let made = pipelines.get(&described(V_TRIANGLE, None, depth_alone()), false);
+        assert!(made.wait(Duration::from_secs(20)).is_some(), "{:?}", made.failed());
+        let card = Card::new(device.clone());
+        // SAFETY (all of them): asked and answered while it is being set.
+        let words = || being_set().map(|b| unsafe { b.words() });
+        let meanwhile = || {
+            let mut said = None;
+            made.while_set(|| said = words());
+            said.expect("it is being set")
+        };
+        assert!(words().is_none());
+        let before = meanwhile();
+        assert!(before.contains("never set before") && before.contains(&format!("{:032x}", made.name)), "{before}");
+        // SAFETY: a list of ours that never runs.
+        unsafe {
+            card.list.Reset(&card.allocator, None).unwrap();
+            assert!(made.set(&card.list));
+            card.list.Close().unwrap();
+        }
+        assert!(words().is_none(), "it is over");
+        assert!(meanwhile().contains("first set 0."), "{}", meanwhile());
     }
 
     /// Drawn on the card: the words go where the plan says, a rectangle of three corners is drawn whole, and the quad mask leaves out the

@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Dxgi::{IDXGIOutput, IDXGISwapChain3};
 use windows::core::Interface;
 
-/// Nought: not at all; less: as few as go.
+/// Nought: not at all; less: as few as go ([`EVEN`]: by the clock).
 static PACE: AtomicI32 = AtomicI32::new(0);
+/// Even distances by the clock ([`super::by_clock`]).
+const EVEN: i32 = -2;
 static INTERVAL: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn set_pace(refreshes: i32) {
-    PACE.store(refreshes.clamp(-1, 64), Relaxed);
+    PACE.store(refreshes.clamp(EVEN, 64), Relaxed);
 }
 
 /// Every present waits for so many refreshes; nothing: as `CLANCY_VSYNC` has it.
@@ -208,6 +210,41 @@ impl World {
     }
 }
 
+/// Returns at `due`.
+fn until(due: Instant) {
+    const AWAKE: Duration = Duration::from_millis(1);
+    if let Some(left) = due.saturating_duration_since(Instant::now()).checked_sub(AWAKE) {
+        std::thread::sleep(left);
+    }
+    while Instant::now() < due {
+        std::thread::yield_now();
+    }
+}
+
+/// Waits until the frame is due by the clock, if that is wished for. Whether it is held to a time at all.
+fn by_clock(wished: bool) -> bool {
+    static BY_CLOCK: Mutex<Option<super::by_clock::Even>> = Mutex::new(None);
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let mut now = BY_CLOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !wished {
+        *now = None;
+        return false;
+    }
+    let even = now.get_or_insert_default();
+    until(even.due(Instant::now(), super::pace::now()));
+    let held = even.every();
+    // (A line for each whole frame a second it goes by, and no more than those of the first hundred.)
+    let rate = held.map_or(0, |every| (1.0 / every.as_secs_f64()).round() as u32);
+    static LINES: AtomicU32 = AtomicU32::new(0);
+    if SAID.swap(rate, Relaxed) != rate && LINES.fetch_add(1, Relaxed) < 100 {
+        match held {
+            Some(every) => tracing::info!("pace: a frame every {every:?} now, by the clock"),
+            None => tracing::info!("pace: the frames keep the limit, or are too slow to be held: they are shown as they come"),
+        }
+    }
+    held.is_some()
+}
+
 /// Before a present; `drawn`: all draws so far. Whether the present is to be one that cannot tear.
 pub(super) fn wait(chain: &IDXGISwapChain3, drawn: u64) -> bool {
     static NOW: Mutex<Option<Paced>> = Mutex::new(None);
@@ -217,9 +254,10 @@ pub(super) fn wait(chain: &IDXGISwapChain3, drawn: u64) -> bool {
     let world = WORLD.lock().unwrap_or_else(PoisonError::into_inner).frame(draws);
     let wish = PACE.load(Relaxed);
     let mut now = NOW.lock().unwrap_or_else(PoisonError::into_inner);
-    if wish == 0 {
+    let is_even = by_clock(wish == EVEN && world);
+    if wish == 0 || wish == EVEN {
         *now = None;
-        return false;
+        return is_even;
     }
     if now.as_ref().is_none_or(|p| (p.chain, p.wish) != (chain.as_raw() as usize, wish)) {
         *now = Some(Paced::new(chain, wish));

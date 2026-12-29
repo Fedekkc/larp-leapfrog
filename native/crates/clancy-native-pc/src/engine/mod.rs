@@ -22,6 +22,7 @@ pub mod car_detail;
 mod child_guard;
 pub mod crowds;
 pub mod cutscene_bars;
+pub(crate) mod cutscene_question;
 pub mod finer;
 mod dead_ends;
 pub mod effects;
@@ -53,6 +54,7 @@ mod shared_shader;
 mod slot_pools;
 mod small;
 mod tables;
+pub(crate) mod texture_relief;
 mod textures;
 pub mod threads;
 mod tree_fade;
@@ -184,6 +186,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         shared_shader::install(base)?;
     }
     cutscene_bars::install(base);
+    // SAFETY: by contract.
+    unsafe { cutscene_question::install(base) };
     // SAFETY: by contract.
     unsafe { finer::install(base) };
     // (Ends of the game players met, kept from happening.)

@@ -1,10 +1,10 @@
 # larp-leapfrog 3.1: instalar y validar
 
-Nada de esto se probó todavía en el juego. Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.3, no sobre la que usás.
+Nada de esto se probó todavía en el juego. Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.4, no sobre la que usás.
 
 ## Qué se reemplaza
 
-Son dos artefactos del CI de la rama `v3-313-int`. Los dos tienen que decir el mismo `commit` (`LEAPFROG-VERSION.txt` y `LEAPFROG-LAUNCHER.txt`).
+Son dos artefactos del CI de la rama `v3-314-int`. Los dos tienen que decir el mismo `commit` (`LEAPFROG-VERSION.txt` y `LEAPFROG-LAUNCHER.txt`).
 
 | Artefacto | Archivo | Va a |
 |---|---|---|
@@ -14,14 +14,14 @@ Son dos artefactos del CI de la rama `v3-313-int`. Los dos tienen que decir el m
 | `leapfrog3-launcher-<commit>` | `Clancy Launcher.exe` | `<Clancy>\` (la raíz) |
 
 Lo demás del overlay (los `.md`, `watch.py`, `pressure_report.py`) no lo usa el juego: dejalo en una carpeta aparte.
-**No** copies ni borres `bin\native\render.pipelines`: es el de la 3.1.3, sin él el launcher no ofrece el motor nativo.
+**No** copies ni borres `bin\native\render.pipelines`: es el de la 3.1.4, sin él el launcher no ofrece el motor nativo.
 
 ## Pasos
 
 1. Cerrá el juego y el launcher.
-2. Copiá la carpeta entera de Clancy 3.1.3 a otro lado (por ejemplo `Clancy-leapfrog`). El original queda como backup.
+2. Copiá la carpeta entera de Clancy 3.1.4 a otro lado (por ejemplo `Clancy-leapfrog`). El original queda como backup.
    Las partidas pueden estar fuera de esa carpeta: hacé también una copia de ellas (página *Partidas*).
-3. En la copia, guardá en `backup-3.1.3\` los tres que se van a reemplazar: `bin\native\clancy_native.dll`, `bin\native\clancy-native.exe` y
+3. En la copia, guardá en `backup-3.1.4\` los tres que se van a reemplazar: `bin\native\clancy_native.dll`, `bin\native\clancy-native.exe` y
    `Clancy Launcher.exe`.
 4. Copiá encima los de los artefactos. (Opcional: comparar con `SHA256SUMS.txt`: `Get-FileHash archivo` en PowerShell.)
 5. Abrí el `Clancy Launcher.exe` **de la copia**. En *Inicio*, *Motor*: Nativo.
@@ -43,7 +43,7 @@ En `logs\native.log`, cerca del principio:
 
 ### Volver atrás
 
-Cerrá todo y restaurá los tres archivos de `backup-3.1.3\` (o usá la carpeta original). El launcher vuelve a preparar solo.
+Cerrá todo y restaurá los tres archivos de `backup-3.1.4\` (o usá la carpeta original). El launcher vuelve a preparar solo.
 Una actualización desde el launcher también pisa los archivos del fork.
 
 ## Dónde van las variables

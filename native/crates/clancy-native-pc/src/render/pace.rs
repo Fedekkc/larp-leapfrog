@@ -20,6 +20,17 @@ const AWAKE: Duration = Duration::from_micros(1500);
 const LONG: Duration = Duration::from_millis(40);
 const LOOK: Duration = Duration::from_millis(8);
 
+/// How long a frame is now, in microseconds, as our clock has it (0: it has not said).
+static NOW: AtomicU64 = AtomicU64::new(0);
+
+/// The length of a frame at the limit that holds now.
+pub(super) fn now() -> Duration {
+    match NOW.load(Relaxed) {
+        0 => SIXTIETH,
+        us => Duration::from_micros(us),
+    }
+}
+
 /// How long a frame is when the engine asks for `asked` and is to make at most `cap` of them a second: what the limit in its settings says, if that
 /// is known. What it asks for does not follow that limit: it is whole refreshes of a screen of 60, and the engine asks before it takes over new
 /// settings, so for the limit it had before (30 stayed 30 when the player chose 60, and 30 after "unlimited" was not held). For anything else, a
@@ -43,6 +54,7 @@ impl Clock {
     fn set(&mut self, every: Duration, now: Instant) {
         // (Ticks only count up.)
         let first = self.last.into_iter().max().unwrap_or(0);
+        NOW.store(every.as_micros() as u64, Relaxed);
         (self.every, self.since, self.first) = (every, now, first);
     }
 

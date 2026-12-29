@@ -52,9 +52,11 @@ pub(crate) enum ControllerOption {
     GripHaptics,
     /// Times its turning, while the player aims.
     GyroAim,
+    /// The same of a PlayStation pad.
+    SonyGyroAim,
 }
 
-const COUNT: usize = ControllerOption::GyroAim as usize + 1;
+const COUNT: usize = ControllerOption::SonyGyroAim as usize + 1;
 
 /// No choice made: the default.
 const NONE: u32 = u32::MAX;

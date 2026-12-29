@@ -278,6 +278,9 @@ fn crashes(at: &Folders, base: usize) {
     // (A mission's script that lets go of what it never had, a search that finds no model, a number no table has.)
     let on = clancy_native_loader::guard_scripts(base);
     tracing::info!("a script's clean-up and a search without their data are {}", if on { "answered (CLANCY_SCRIPT_NULL=0: not)" } else { "left to crash" });
+    // (A draw whose pass has no pipeline.)
+    let on = clancy_native_loader::leave_out_empty_draws(base);
+    tracing::info!("a draw without a pipeline is {}", if on { "left out (CLANCY_NATIVE_EMPTY_DRAWS=0: not)" } else { "left to crash" });
     // (A frame so long that its jobs find the ones before still at work.)
     if !clancy_native_loader::wait_for_contexts(base) {
         tracing::warn!("jobs that find no context free are left to crash: another program");

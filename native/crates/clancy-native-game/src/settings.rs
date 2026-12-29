@@ -102,6 +102,8 @@ pub enum Target {
     Fsr4Int8,
     /// Which of FSR 4's models runs: 1 INT8, 2 INT8 for RX 6000, 3 Lite; AMD's own pick else.
     Fsr4Model,
+    /// AMD FSR Ray Regeneration before FSR upscales (`render::rayregen`): 0 off, 1 on.
+    FsrRayRegen,
     /// A filter of the finished picture.
     Filter(Filter),
     /// The pause menu and the map at 60 frames a second under a lower limit: 0 off, 1 on.
@@ -225,7 +227,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::RayReconstruction | Target::Fsr4Int8 => Some("off"),
             Target::Fsr4Model => Some("AMD's own pick"),
-            Target::FullReflections | Target::ReflectionSparkles | Target::FastMenus => Some("off"),
+            Target::FullReflections | Target::ReflectionSparkles | Target::FastMenus | Target::FsrRayRegen => Some("off"),
             Target::Filter(of) => Some(of.usual()),
             Target::DlssPreset => Some("m, k at native"),
             Target::RrPreset => Some("auto"),
@@ -283,6 +285,7 @@ impl Target {
             | Target::RrRaw
             | Target::Fsr4Int8
             | Target::Fsr4Model
+            | Target::FsrRayRegen
             | Target::FullReflections
             | Target::FastMenus
             | Target::ReflectionSparkles
@@ -987,6 +990,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("int8", 1.0), c("int8-rdna2", 2.0), c("lite", 3.0)],
         when: When::Start("AMD's library is given the model once, when FSR is made ready at start"),
         env: Some("CLANCY_FSR4_MODEL"),
+    },
+    Setting {
+        key: "fsr_ray_regen",
+        page: Page::Picture,
+        label: "FSR Ray Regeneration (experimental)",
+        about: "Experimental, off by default: AMD's Ray Regeneration denoiser (amd_fidelityfx_denoiser_dx12.dll, beside FSR's files) cleans the picture before FSR upscales it, guided by the game's G-buffer, depth, motion and camera. Costs card time and card memory. AMD's library runs it on RX 9000 cards only, while FSR is the upscaler; dimmed elsewhere, with the reason. AMD cards.",
+        target: Target::FsrRayRegen,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("CLANCY_FSR_RAY_REGEN"),
     },
     Setting {
         key: "neural_rendering",
@@ -1883,9 +1896,9 @@ pub const SETTINGS: &[Setting] = &[
     ours(
         "pace",
         "Frame pacing",
-        "Each frame stays for the same number of screen refreshes. Auto: for as few as the PC keeps up with.",
+        "Each frame stays for the same number of screen refreshes. Auto: for as few as the PC keeps up with. Even: at even distances by the clock.",
         Ours::Pace,
-        &[c("off", 0.0), c("auto", -1.0), c("1", 1.0), c("2", 2.0), c("4", 4.0)],
+        &[c("off", 0.0), c("auto", -1.0), c("even", -2.0), c("1", 1.0), c("2", 2.0), c("4", 4.0)],
         When::Now,
         Some("CLANCY_PACE"),
     ),

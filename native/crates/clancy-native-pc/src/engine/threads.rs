@@ -47,7 +47,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::sync::{OnceLock, RwLock};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use clancy_native_game::subrender::{Act, By, Fill, Subrender, Table};
 
@@ -64,6 +64,15 @@ struct Live {
 }
 
 static LIVE: OnceLock<Live> = OnceLock::new();
+
+/// See [`one_queue`].
+static ONE_QUEUE: AtomicBool = AtomicBool::new(false);
+
+/// Async compute was switched off with the threads: all the title draws and computes goes to the graphics queue. For good, once [`recording_threads`]
+/// is through; `false` where the title keeps its own threads.
+pub(crate) fn one_queue() -> bool {
+    ONE_QUEUE.load(Ordering::Relaxed)
+}
 
 /// The element of an added thread (its number among the added ones, its
 /// index byte) in an array addressed by `by`.
@@ -905,6 +914,7 @@ pub fn recording_threads(base: usize) {
 
     match place(s, base, tls, threads) {
         Ok(replayed) => {
+            ONE_QUEUE.store(true, Ordering::Relaxed);
             tracing::info!("recording threads: {threads} (index bytes {added:?} for the added ones), {replayed} setters reach each; async compute off");
             if super::split::wanted() {
                 super::split::install(crate::title::BUILD, s, base, threads);

@@ -74,6 +74,10 @@ fn crashed(at: usize) {
         within(Duration::from_secs(4), stood_still);
     } else {
         within(Duration::from_secs(4), move || tracing::error!("{}", ends_here(at, super::base())));
+        if let Some(pipeline) = crate::render::being_set() {
+            // SAFETY: this thread waits here, in its crash. (Should that take too long, the process is over soon after.)
+            within(Duration::from_secs(4), move || tracing::error!("this thread was setting a pipeline in a list: {}", unsafe { pipeline.words() }));
+        }
     }
     within(Duration::from_secs(4), clancy_native_core::logging::written);
     within(Duration::from_secs(4), last_things);

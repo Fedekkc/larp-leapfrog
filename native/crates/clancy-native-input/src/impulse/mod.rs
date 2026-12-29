@@ -182,7 +182,7 @@ fn felt(drives: bool, shifts: bool, source: Source) -> bool {
 
 /// The one Xbox pad there is: ours in the first place, and the only one of Windows.Gaming.Input's (the same, then).
 fn find_pad() -> Option<Gamepad> {
-    if !pads::only_the_first() {
+    if !pads::only_an_xbox_pad() {
         return None;
     }
     let pads = Gamepad::Gamepads().ok()?;

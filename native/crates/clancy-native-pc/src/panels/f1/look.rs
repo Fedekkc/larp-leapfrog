@@ -182,6 +182,7 @@ pub(super) enum Item {
     ImportSave,
     AutoDetect,
     ZipLogs,
+    PhonePhotos,
     /// Opens the settings advisor (`super::studio`), where the benchmark is.
     Benchmark,
     /// Player profiles (`crate::panels::f1::base::profiles`): add one, and restart to choose who plays.
@@ -260,7 +261,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.upscaler", &["+dlss_preset", "fsr4_model", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
             ("look.section.world", &["crowd_density", "traffic_density"]),
-            ("look.section.ray_tracing", &["+ray_reconstruction", "+rr_preset", "+rr_raw", "+water_filter", "reflection_quality", "full_reflections", "reflection_sparkles", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
+            ("look.section.ray_tracing", &["+ray_reconstruction", "+rr_preset", "+rr_raw", "fsr_ray_regen", "+water_filter", "reflection_quality", "full_reflections", "reflection_sparkles", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
         ],
     ),
     (
@@ -330,7 +331,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.power", &["+keep_awake", "+pause_idle", "+record_side", "+cores"]),
             ("look.section.achievements", &["+achievements", "+pause_entries"]),
             ("look.section.screenshots", &["+screenshot_folder"]),
-            ("look.section.sound", &["+dsp_gain"]),
+            ("look.section.sound", &["+quiet_behind", "+dsp_gain"]),
         ],
     ),
     (
@@ -403,7 +404,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 "look.section.dualsense",
                 &[
                     "+ds_haptics", "+ds_haptics_boost", "+ds_triggers", "+ds_speed_limiter", "+ds_trigger_strength", "+ds_aim_trigger", "+ds_shoot_trigger",
-                    "+ds_brake_trigger", "+ds_gas_trigger", "+ds_stiffness", "+ds_speaker", "+ds_speaker_volume", "+ds_phone", "+ds_police_radio",
+                    "+ds_brake_trigger", "+ds_gas_trigger", "+ds_stiffness", "+ds_gyro", "+ds_speaker", "+ds_speaker_volume", "+ds_phone", "+ds_police_radio",
                     "+ds_mute_button", "+ds_lightbar", "+ds_lightbar_first", "+ds_lightbar_second", "+ds_police_lights", "+ds_wanted_stars",
                 ],
             ),
@@ -439,7 +440,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         // every tab ([`entries`]), not here.
         &[
             ("look.section.menu", &["*benchmark", "*see", "*text", "+menu_layout"]),
-            ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs"]),
+            ("look.section.folders", &["*home_folder", "*cache_folder", "*zip_logs", "*phone_photos"]),
             ("look.section.shaders", &["+preload_workers"]),
         ],
     ),
@@ -1514,6 +1515,7 @@ fn tools_item(key: &str) -> Option<Item> {
         "*cache_folder" => Item::Folder(true),
         // (On the bar too, which the simple view has not and the search does not look at.)
         "*zip_logs" => Item::ZipLogs,
+        "*phone_photos" => Item::PhonePhotos,
         // (Else only behind T, Tools, where nobody looks for it and the search does not go.)
         "*benchmark" => Item::Benchmark,
         _ => return None,
@@ -1531,6 +1533,7 @@ fn tools_action(item: Item) -> Option<&'static str> {
         Item::KeybindPresets => "look.keybinds",
         Item::AutoDetect => "look.auto",
         Item::ZipLogs => "look.zip_logs",
+        Item::PhonePhotos => "look.phone_photos",
         Item::Benchmark => "look.benchmark",
         Item::AddPlayer => "look.add_player",
         Item::SwitchPlayer => "look.switch_player",
@@ -1843,6 +1846,7 @@ fn run_action(s: &mut State, item: Item, armed: bool) {
         Item::KeybindPresets => super::tools::open_keybinds(),
         Item::AutoDetect => super::tools::run_auto(s),
         Item::ZipLogs => super::tools::zip_logs(s),
+        Item::PhonePhotos => super::tools::phone_photos(s),
         Item::Benchmark => {
             // (The page takes the keys: an open search box would have its letters.)
             if s.menu.look.search.take().is_some() {
@@ -2113,6 +2117,7 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         | Item::KeybindPresets
         | Item::AutoDetect
         | Item::ZipLogs
+        | Item::PhonePhotos
         | Item::Benchmark
         | Item::AddPlayer
         | Item::SwitchPlayer
@@ -2465,6 +2470,11 @@ fn left_button_down() -> bool {
     our_window().is_some() && unsafe { GetAsyncKeyState(0x01) } < 0
 }
 
+/// Whether the game is silent while another window is in front.
+pub(super) fn quiet_behind(on: bool) {
+    clancy_native_sound::quiet_behind(on, || our_window().is_some(), super::base::folders::home().map(|home| home.join("quiet-outputs.txt")));
+}
+
 /// One of our windows in front, if one is.
 fn our_window() -> Option<windows_sys::Win32::Foundation::HWND> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
@@ -2732,7 +2742,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             }
             // The menu's actions are on the bar, not in a tab's rows; one put there would act
             // as on the bar.
-            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+            Some(&item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
                 if act & CONFIRM != 0 {
                     run_action(s, item, armed);
                 }
@@ -3112,7 +3122,7 @@ fn view(s: &State) -> View {
                         pending,
                     }
                 }
-                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
+                item @ (Item::Export | Item::Import | Item::Restart(_) | Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow) => {
                     let key = action_key(item).unwrap_or_default();
                     Line::Row {
                         label: t(&format!("{key}.label")).to_owned(),
@@ -3414,7 +3424,7 @@ fn view(s: &State) -> View {
                 notes,
             )
         }
-        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
+        Some(&item @ (Item::ResetAll | Item::ExportSave | Item::ImportSave | Item::ExportControls | Item::ImportControls | Item::KeybindPresets | Item::AutoDetect | Item::ZipLogs | Item::PhonePhotos | Item::Benchmark | Item::AddPlayer | Item::SwitchPlayer | Item::Close | Item::SaveQuit | Item::SaveNow)) => {
             let key = tools_action(item).unwrap_or_default();
             (t(&format!("{key}.label")).to_owned(), t(&format!("{key}.about")).to_owned(), Vec::new(), Vec::new())
         }
@@ -3930,7 +3940,7 @@ fn another_makers(s: &State, item: Item) -> bool {
     let Item::Opt(o) = item else { return false };
     match s.opts[o].def.key {
         "reflex" | "reflection_sparkles" => !crate::render::figures::may_be(0x10de),
-        "antilag2" | "fsr4_model" => !crate::render::figures::may_be(0x1002),
+        "antilag2" | "fsr4_model" | "fsr_ray_regen" => !crate::render::figures::may_be(0x1002),
         _ => false,
     }
 }

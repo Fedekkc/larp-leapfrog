@@ -586,6 +586,23 @@ pub(super) fn find(r: &Renderer, wanted: &Wanted) -> Option<Found> {
     found.inspect_err(|why| without(why)).ok()
 }
 
+/// Surfaces and camera alone, for AMD FSR Ray Regeneration.
+pub(super) fn find_surfaces_and_camera(r: &Renderer, render: [u32; 2], depth: &Arc<Tex>, jitter: [f32; 2]) -> Option<([Arc<Tex>; 3], View)> {
+    let told = held(&TOLD);
+    let now = r.space.frames();
+    let surfaces = told.surfaces.iter().find(|s| s.depth == depth.id && now.abs_diff(s.frame) <= FRESH)?;
+    if surfaces.size != render {
+        return None;
+    }
+    let [a, b, c] = surfaces.textures.each_ref().map(Weak::upgrade);
+    let textures = a.zip(b).zip(c).map(|((a, b), c)| [a, b, c])?;
+    let fits = |c: &&Camera| c.depth == depth.id && c.size == render && now.abs_diff(c.frame) <= FRESH;
+    let of = |ok: &dyn Fn(&&Camera) -> bool| told.cameras.iter().rev().filter(fits).find(ok).map(|c| c.view);
+    let moved = |c: &&Camera| c.view.moved(jitter, render);
+    let view = of(&|c| c.drawn && moved(c)).or_else(|| of(&moved)).or_else(|| of(&|c| c.drawn)).or_else(|| of(&|_| true))?;
+    Some((textures, view))
+}
+
 fn without(why: &str) {
     *held(&LAST) = Some(Err(why.to_owned()));
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -726,6 +743,52 @@ pub(super) fn guides(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, f
     let guides = guides.clone();
     let motion = if far.is_some() && found.exact { moves(device, list, found, render, before, &guides, behind_glass.as_ref(), all).unwrap_or_else(|why| lacks("how mirrored things move", &why)) } else { None };
     Ok((guides, motion))
+}
+
+/// Unpacks the three G-buffer targets into `[diffuse_albedo, specular_albedo, normals_roughness]` in [`Is::Home`] (`COMMON`),
+/// for AMD FSR Ray Regeneration.
+pub(super) fn unpack_surfaces(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList7,
+    surfaces: &[Arc<Tex>; 3],
+    depth: &Arc<Tex>,
+    view: &View,
+    render: [u32; 2],
+) -> Result<[ID3D12Resource; 3], String> {
+    let mut all = held(&MADE);
+    let all = all.get_or_insert_default();
+    all.left.retain(|(since, _)| since.elapsed() < Duration::from_secs(5));
+    if all.guides.as_ref().is_some_and(|g| g.0 != render) {
+        let old = all.guides.take().into_iter().flat_map(|g| g.1).chain(all.reflector.take()).chain(all.motion.take()).collect();
+        all.left.push((Instant::now(), old));
+    }
+    if all.guides.is_none() {
+        let [a, b, c, d] = FORMATS.map(|f| texture(device, render, f));
+        all.guides = Some((render, [a?, b?, c?, d?]));
+    }
+    if all.pass.is_none() {
+        all.pass = Some(Pass::new(device, PROGRAM, WORDS as u32, 7, 4)?);
+    }
+    let (Some(pass), Some((_, guides))) = (&mut all.pass, &all.guides) else { return Err("no guides".into()) };
+    let seen = |t: &'_ Arc<Tex>, format: u32| t.view_format(format, false, 0).map(|f| DXGI_FORMAT(f as i32)).unwrap_or_else(|| plain(DXGI_FORMAT(t.format as i32)));
+    let [colour, facing, head_on] = surfaces;
+    let depth_fmt = depth.view_format(0, false, 0).ok_or("depth cannot be read")?;
+    let reads = [
+        Some((&colour.resource, seen(colour, SURFACES[0]))),
+        Some((&facing.resource, seen(facing, SURFACES[1]))),
+        Some((&facing.resource, seen(facing, SURFACES[1]))),
+        Some((&head_on.resource, seen(head_on, SURFACES[2]))),
+        None,
+        None,
+        Some((&depth.resource, DXGI_FORMAT(depth_fmt as i32))),
+    ];
+    let writes = [0, 1, 2, 3].map(|i| (&guides[i], FORMATS[i]));
+    guides.iter().for_each(|g| turn(list, g, Is::Home, Is::Written));
+    [&colour.resource, &facing.resource, &head_on.resource, &depth.resource].iter().for_each(|t| turn(list, t, Is::Home, Is::Read));
+    pass.run(device, list, &words(render, view, false, false), &reads, &writes, render.map(|s| s.div_ceil(8)));
+    [&colour.resource, &facing.resource, &head_on.resource, &depth.resource].iter().for_each(|t| turn(list, t, Is::Read, Is::Home));
+    guides.iter().for_each(|g| turn(list, g, Is::Written, Is::Home));
+    Ok([guides[0].clone(), guides[1].clone(), guides[2].clone()])
 }
 
 /// Records what makes the picture without values no light has, and the mask of the points whose earlier frames count for little, for raw

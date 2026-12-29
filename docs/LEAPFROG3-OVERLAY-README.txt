@@ -1,12 +1,12 @@
-larp-leapfrog 3 - overlay del motor nativo para Clancy 3.1.3
+larp-leapfrog 3 - overlay del motor nativo para Clancy 3.1.4
 =============================================================
 
-Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-313-int de
-Fedekkc/larp-leapfrog (Clancy v3.1.3 + cambios de memoria para placas de 8 GB).
+Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-314-int de
+Fedekkc/larp-leapfrog (Clancy v3.1.4 + cambios de memoria para placas de 8 GB).
 Ver LEAPFROG3.md; paso a paso y validacion corta: LEAPFROG3-INSTALAR.md.
 
-Requisito: tener instalada la release oficial de Clancy 3.1.3 (con bin\native\
-render.pipelines). Este overlay NO trae render.pipelines: se usa el de la 3.1.3.
+Requisito: tener instalada la release oficial de Clancy 3.1.4 (con bin\native\
+render.pipelines). Este overlay NO trae render.pipelines: se usa el de la 3.1.4.
 
 Instalar
 1. Cerrar el juego y el launcher.

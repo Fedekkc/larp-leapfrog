@@ -4,7 +4,7 @@ name: leapfrog3-launcher
 
 on:
   push:
-    branches: ["v3-313*"]
+    branches: ["v3-*"]
     paths:
       - "apps/clancy-launcher/**"
       - "crates/**"

@@ -268,6 +268,9 @@ pub const USER_POSTFX_STRIPS: u32 = 0x10f;
 /// with b [`super::Tables::unordered_shift_base`].
 pub const USER_RAW_SHIFTS: u32 = 0x110;
 pub const USER_FRAMES: u32 = 0x111;
+/// `RootType::Other` code of a user-data dword the host sets for the two programs of `strands.rs`: how wide a strand of hair is to be at least, as a
+/// part of two drawn pixels (the bits of a float), or nought for the title's own way.
+pub const USER_STRANDS: u32 = 0x112;
 pub const GLASS_SMUDGE_SLOT_MASK: u32 = 0x00FF_FFFF;
 pub const GLASS_SMUDGE_FULL_BIT: u32 = 1 << 31;
 
@@ -1004,6 +1007,21 @@ impl Shader {
         }
     }
 
+    /// See [`super::with_kills_by_depth`].
+    fn leave_out_by_depth(&mut self) {
+        let writes_depth = self.outputs.iter().any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20));
+        let position = self.inputs.iter().position(|i| i.kind == 3 && i.cols == 4);
+        let position = position.filter(|_| super::BY_DEPTH.get() && !writes_depth);
+        let made = position.filter(|&at| self.m.kills_by_depth(at as u32, self.outputs.len() as u32));
+        if let Some(position) = made {
+            self.inputs[position].usage |= 0b100;
+            self.flags &= !flags::EARLY_DEPTH;
+            self.outputs.push(SigElement { name: "SV_Depth".into(), index: 0, kind: 17, comp: 9, interp: 0, row: None, col: 0, cols: 1, usage: 1, half: false });
+        }
+        super::MADE_BY_DEPTH.set(made.is_some());
+        super::KILLS.set(self.m.kills());
+    }
+
     /// The finished container.
     pub fn finish(mut self) -> Vec<u8> {
         if self.read_alone {
@@ -1102,6 +1120,9 @@ impl Shader {
             if self.pixel && self.flags & flags::BARYCENTRICS != 0 && super::host_sparing_barycentrics() {
                 self.forget_barycentrics();
             }
+        }
+        if self.pixel {
+            self.leave_out_by_depth();
         }
         let mut resources = None;
         let mut bindings = Vec::new();

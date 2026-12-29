@@ -15,7 +15,7 @@ pub fn leave_out_levels(levels: u32) {
 /// In place of the engine's choice of how fine a texture is wanted: 3 (the finest) to 0, one less with every threshold that its distance (squared)
 /// reaches. Each is one level.
 extern "system" fn level(distance: f32, thresholds: *const f32, count: u32, scale: f32) -> u32 {
-    let distance = distance * scale;
+    let distance = distance * scale * super::texture_relief::farther();
     let thresholds = if count == 0 {
         &[]
     } else {

@@ -333,6 +333,11 @@ impl State {
         // SAFETY: an open list of ours; the buffer, the pictures (kept with the list) and the panels' sheets live until it has run.
         let read = unsafe {
             let bright = planes[under].colours == BRIGHT;
+            // (These two take it in `COMMON` alone. The window's own passes read it at home.)
+            let opened = super::neural::asked() || warp::wanted();
+            if opened {
+                super::layouts::lay_open(&list, &picture, true);
+            }
             // (Before the interface and the panels come over it.)
             let worked = match self.generated.worked.take() {
                 Some(worked) => {
@@ -357,6 +362,9 @@ impl State {
             } else {
                 self.warp.shows(&self.device, &list, warp::Picture { texture, size: picture_is, format: format_of_it }, &mut flight.keeps)
             };
+            if opened {
+                super::layouts::lay_open(&list, &picture, false);
+            }
             let under = || Part { texture: turned.as_ref().unwrap_or(texture), format: format_of_it, bright };
             if let Some((plain, view)) = &plain {
                 let laid = Laid { under: under(), over: None, white: chain.white };

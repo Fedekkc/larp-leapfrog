@@ -1,8 +1,10 @@
-# larp-leapfrog 3 (3.1.3-leapfrog3.1)
+# larp-leapfrog 3 (3.1.4-leapfrog3.1)
 
-Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.3**, solo sobre el **motor nativo** (`native/`).
+Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.4**, solo sobre el **motor nativo** (`native/`).
 Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows no deje memoria del juego
 "moved out" en la RAM para siempre, y si lo hace, traerla de vuelta.
+
+Rama `v3-314-int`: la `v3-313-int` mergeada sobre upstream v3.1.4 (qué cambió y qué supuestos toca: `LEAPFROG3-UPSTREAM.md`).
 
 **Nada de esto se probó todavía en el juego**: compila, pasan los tests sin GPU y el simulador. Para instalar y validar: `LEAPFROG3-INSTALAR.md`.
 
@@ -15,6 +17,7 @@ Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows n
 | `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
 | `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
+| `LEAPFROG3-UPSTREAM.md` | seguir a upstream: `upstream_check.py`, rebase paso a paso, qué cambió en cada versión, aportes candidatos |
 
 ## Problema (medido en el log 3.1.1 de un jugador)
 

@@ -65,6 +65,52 @@ fn load_library(_path: &Path) -> Result<(), u32> {
     Err(0)
 }
 
+/// Windows' error for a library that is not there: the one asked for, or, as with a mod that lies where it was found, one of those it needs.
+const NOT_THERE: u32 = 126;
+
+/// Whether Windows finds a library by its name alone, as it does for those a mod needs. (Names of its own that stand for no file are always there.)
+#[cfg(windows)]
+fn found(name: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::SearchPathW;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("api-ms-") || lower.starts_with("ext-ms-") {
+        return true;
+    }
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: a text with an end, and questions that write nowhere: without room for an answer the second one says how much it takes.
+    unsafe {
+        !GetModuleHandleW(wide.as_ptr()).is_null()
+            || SearchPathW(std::ptr::null(), wide.as_ptr(), std::ptr::null(), 0, std::ptr::null_mut(), std::ptr::null_mut()) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn found(_name: &str) -> bool {
+    true
+}
+
+/// The libraries the program file `data` needs and [`found`] does not find. `None`: it is no program file for this PC.
+fn lacks(data: &[u8], found: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    // A file may name one library several times, in large and in small letters.
+    let mut lacks: Vec<String> = Vec::new();
+    for needed in clancy_native_pe::ImageInfo::parse(data).ok()?.imports {
+        if !found(&needed.dll) && !lacks.iter().any(|l| l.eq_ignore_ascii_case(&needed.dll)) {
+            lacks.push(needed.dll);
+        }
+    }
+    Some(lacks)
+}
+
+/// What the log says of a mod that did not load for [`NOT_THERE`].
+fn why_not(lacks: Option<Vec<String>>) -> String {
+    match lacks {
+        None => "the file is damaged, or no 64-bit library".into(),
+        Some(names) if names.is_empty() => "all it needs is there, but one of those files needs another one that is not".into(),
+        Some(names) => format!("it needs {}, not found on this PC", names.join(", ")),
+    }
+}
+
 fn has_ext(path: &Path, ext: &str) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
@@ -294,6 +340,11 @@ pub fn load_mods() {
         ModEvent::Loaded(dll) => {
             let name = file_stem(&dll);
             tracing::info!(mod_name = %name, path = %dll.display(), "mod loaded");
+        }
+        ModEvent::Failed(dll, code @ NOT_THERE) if dll.is_file() => {
+            let name = file_stem(&dll);
+            let why = why_not(std::fs::read(&dll).ok().and_then(|data| lacks(&data, found)));
+            tracing::warn!(mod_name = %name, path = %dll.display(), error = code, "mod failed to load: {why}");
         }
         ModEvent::Failed(dll, code) => {
             let name = file_stem(&dll);
