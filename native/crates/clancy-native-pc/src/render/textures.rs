@@ -164,6 +164,8 @@ pub(crate) struct Tex {
     pub(super) used: stale::Used,
     /// larp-leapfrog 3: the window showed it once. Its queue is not one of the engine's, and may read it while those are at rest.
     pub(super) shown: AtomicBool,
+    /// larp-leapfrog 3: it never goes first, nor sleeps ([`super::fork_owner::is_vital`]).
+    pub(super) vital: AtomicBool,
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -187,6 +189,16 @@ impl Tex {
         if self.used.again() {
             stale::count(&self.memory(), false);
         }
+    }
+
+    /// larp-leapfrog 3: whatever goes, this does not. Whether that is news.
+    pub(super) fn is_vital(&self) -> bool {
+        if self.vital.swap(true, Relaxed) {
+            return false;
+        }
+        self.touch();
+        stale::count_most(&self.memory());
+        true
     }
 
     /// All that has memory of its own.
@@ -659,7 +671,7 @@ impl Textures {
                 let _ = unsafe { r.SetName(&name) };
             }
         }
-        Ok(Tex { resource, id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), shown: AtomicBool::new(false) })
+        Ok(Tex { resource, id, title: Shape { mips, ..title }, format: used, casts, flags, planes, twins, bytes: all, in_place: None, laid: 0, used: stale::Used::now(), shown: AtomicBool::new(false), vital: AtomicBool::new(false) })
     }
 
     /// Whether the title's processor reads the texture in place, and where: the title lays those out in plain rows (which begin on 256 bytes, as a
@@ -1057,7 +1069,7 @@ impl Textures {
     fn put_behind(&self, now: u32) {
         let all = self.all();
         let over = stale::over_with(&lies(&all), now);
-        let these: Vec<&Arc<Tex>> = all.iter().zip(&over).filter(|((_, t), over)| **over && t.used.goes_first()).map(|((_, t), _)| t).collect();
+        let these: Vec<&Arc<Tex>> = all.iter().zip(&over).filter(|((_, t), over)| **over && !t.vital.load(Relaxed) && t.used.goes_first()).map(|((_, t), _)| t).collect();
         stale::count(&these.iter().flat_map(|t| t.memory()).collect::<Vec<_>>(), true);
         super::limit::set_behind(all.iter().filter(|(_, t)| t.used.is_least()).map(|(_, t)| t.bytes).sum());
         // (Something may have been done with one just now, before it counted least.)
@@ -1112,9 +1124,12 @@ impl Textures {
     }
 
     /// Active (non-stale) committed textures, for residency reclaim when Windows leaves them outside the card.
-    pub(crate) fn active_pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
+    /// (larp-leapfrog 3: those that never go first. How many those are.)
+    pub(crate) fn active_pageables(&self) -> (Vec<(ID3D12Pageable, u64)>, usize) {
         let mut out = Vec::new();
-        for (_, t) in self.all() {
+        let (vital, others): (Vec<_>, Vec<_>) = self.all().into_iter().partition(|(_, t)| t.vital.load(Relaxed));
+        let count = vital.iter().filter(|(_, t)| !t.used.is_least() && !t.shown.load(Relaxed)).map(|(_, t)| t.memory().len()).sum();
+        for (_, t) in vital.into_iter().chain(others) {
             // (larp-leapfrog 3: nor what the window shows: its queue may be reading it.)
             if t.used.is_least() || t.shown.load(Relaxed) {
                 continue;
@@ -1127,7 +1142,7 @@ impl Textures {
                 }
             }
         }
-        out
+        (out, count)
     }
 
     /// The bytes of those that are there.

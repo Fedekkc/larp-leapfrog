@@ -135,10 +135,19 @@ pub(super) fn over_with(all: &[Lies], now: u32) -> Vec<bool> {
     all.iter().map(|l| (now.saturating_sub(l.last) >= OLD_PICTURE && picture(l)) || (is_old(l.last, now) && over(l))).collect()
 }
 
+/// These count more than anything else (larp-leapfrog 3, [`super::fork_owner::is_vital`]).
+pub(super) fn count_most(these: &[&ID3D12Resource]) {
+    count_as(these, D3D12_RESIDENCY_PRIORITY_MAXIMUM);
+}
+
 /// These count least when the card has not enough for everybody, or as much as others that are drawn into.
 pub(super) fn count(these: &[&ID3D12Resource], least: bool) {
+    count_as(these, if least { D3D12_RESIDENCY_PRIORITY_MINIMUM } else { D3D12_RESIDENCY_PRIORITY_HIGH });
+}
+
+fn count_as(these: &[&ID3D12Resource], how: D3D12_RESIDENCY_PRIORITY) {
     let Some(one) = these.first() else { return };
-    let how = vec![if least { D3D12_RESIDENCY_PRIORITY_MINIMUM } else { D3D12_RESIDENCY_PRIORITY_HIGH }; these.len()];
+    let how = vec![how; these.len()];
     let all: Vec<Option<ID3D12Pageable>> = these.iter().map(|r| r.cast().ok()).collect();
     let mut device: Option<ID3D12Device1> = None;
     // SAFETY: live textures with memory of their own; both lists live for the call. (If it fails they count as they did.)

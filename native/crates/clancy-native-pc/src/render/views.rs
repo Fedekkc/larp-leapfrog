@@ -1339,6 +1339,18 @@ impl Views {
         self.went.fetch_add(1, Relaxed);
     }
 
+    /// larp-leapfrog 3: a program that must not wait for its memory reads or writes what the slot shows ([`super::fork_owner::is_vital`]).
+    pub(crate) fn vital(&self, slot: u32) {
+        let tex = match self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&slot) {
+            Some(Keep::Ours(t, ..)) => t.clone(),
+            _ => return,
+        };
+        if tex.is_vital() {
+            let t = &tex.title;
+            tracing::info!("leapfrog3: owner: never goes: a texture of {}x{}x{}, format {}, {} KiB", t.width, t.height, t.depth, tex.format, tex.bytes >> 10);
+        }
+    }
+
     fn naps(&self, slot: u32, turn: u32, object: usize) {
         self.naps.all.lock().unwrap_or_else(|e| e.into_inner()).insert(slot, (turn, object));
         self.naps.bits[slot as usize / 64].fetch_or(1 << (slot % 64), Release);

@@ -86,10 +86,6 @@ pub(super) fn active() -> bool {
 
 /// The room under the budget needed to bring `outside` bytes back: upstream's 384 MiB, or with the fork what is outside (up to 256 MiB) and
 /// 64 MiB more, 160 MiB at the least.
-pub(super) fn need(outside: u64) -> u64 {
-    need_if(active(), outside)
-}
-
 fn need_if(active: bool, outside: u64) -> u64 {
     if active { need_by(outside) } else { NEED_UPSTREAM }
 }
@@ -472,7 +468,7 @@ mod tests {
     fn off_does_nothing() {
         let mut r = Room::new(Settings::OFF);
         assert_eq!(r.step(BUDGET, BUDGET + GIB, GIB, false, Instant::now()), Act::default());
-        assert_eq!(need(300 * MIB), NEED_UPSTREAM, "upstream's room when off");
+        assert_eq!(need_if(false, 300 * MIB), NEED_UPSTREAM, "upstream's room when off");
     }
 
     #[test]

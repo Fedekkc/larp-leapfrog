@@ -1057,12 +1057,18 @@ extern "system" fn frame_ends() -> u64 {
             && super::fork_owner::fits(used, outside, room)
         {
             if missed >= super::strayed::RECLAIM_OUTSIDE {
-                let mut items = s.r.textures.active_pageables();
+                let (mut items, vital) = s.r.textures.active_pageables();
                 let tex_count = items.len();
                 items.extend(s.r.rays.pageables());
+                // (larp-leapfrog 3: the first come back first: what must not wait, then what rays walk through.)
+                let rays = items.split_off(tex_count);
+                let others = items.split_off(vital);
+                let vital_bytes: u64 = items.iter().map(|(_, bytes)| bytes).sum();
+                items.extend(rays);
+                items.extend(others);
                 let ray_count = items.len() - tex_count;
                 let of = |some: &[(windows::Win32::Graphics::Direct3D12::ID3D12Pageable, u64)]| some.iter().map(|(_, bytes)| bytes).sum::<u64>();
-                let [tex_bytes, ray_bytes] = [of(&items[..tex_count]), of(&items[tex_count..])];
+                let (ray_bytes, tex_bytes) = (of(&items[vital..vital + ray_count]), of(&items[vital + ray_count..]));
                 items.extend(super::fork_owner::buffers_too().then(|| s.r.space.fork_pageables(super::fork_owner::BUFFERS)).into_iter().flatten());
                 let (buffers, buffer_bytes) = (items.len() - tex_count - ray_count, of(&items[tex_count + ray_count..]));
                 let began = std::time::Instant::now();
@@ -1082,7 +1088,7 @@ extern "system" fn frame_ends() -> u64 {
                     && rested;
                 if ran {
                     if super::fork_room::active() {
-                        let asked = super::fork_owner::asked_back(&[("render textures", tex_count, tex_bytes), ("ray heaps", ray_count, ray_bytes), ("buffer heaps", buffers, buffer_bytes)]);
+                        let asked = super::fork_owner::asked_back(&[("what never goes", vital, vital_bytes), ("ray heaps", ray_count, ray_bytes), ("render textures", tex_count - vital, tex_bytes), ("buffer heaps", buffers, buffer_bytes)]);
                         tracing::info!("leapfrog3: {asked}");
                     }
                     tracing::info!(

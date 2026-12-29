@@ -27,7 +27,7 @@ fn trace() -> Trace {
 
 /// The log's chances: how many of them ended in a lasting move out (3: minutes 48, 57 and 71), how many in a passing one (3).
 fn physics(tr: &Trace, over_by: f64) -> (Physics, u32) {
-    let ph = Physics { rate: 16.0, over_by, lasting: 0.0, passing: 0.0, back: 0.5 };
+    let ph = Physics { rate: 16.0, over_by, lasting: 0.0, passing: 0.0, back: 0.5, dead_first: 1.0, may_sleep: 0.5 };
     let chances = play(&tr.ats, |i| tr.budget[i], tr.begins_on_card, None, ph, &Windows::Measured(&[])).chances;
     let each = 3.0 / f64::from(chances);
     (Physics { lasting: each, passing: each, ..ph }, chances)
@@ -48,7 +48,9 @@ struct Came {
     first: Option<f64>,
     minutes: f64,
     mib_min: f64,
-    outside: f64,
+    live: f64,
+    live_minutes: f64,
+    asleep: f64,
     beside: f64,
     squeezes: f64,
     squeeze_s: f64,
@@ -62,7 +64,9 @@ fn came(o: &Out) -> Came {
         first: o.first,
         minutes: o.minutes,
         mib_min: o.mib_min,
-        outside: o.outside,
+        live: o.live,
+        live_minutes: o.live_minutes,
+        asleep: o.asleep,
         beside: o.beside,
         squeezes: o.squeezes.into(),
         squeeze_s: o.squeeze_s,
@@ -129,13 +133,13 @@ fn by(all: &[Came], m: f64) -> f64 {
 
 /// Change of fps against `without`, percent: least, taken, most.
 fn faster(with: &[Came], without: &[Came]) -> [f64; 3] {
-    let out = (mean(without, |c| c.outside) - mean(with, |c| c.outside)) / 256.0;
+    let out = (mean(without, |c| c.live) - mean(with, |c| c.live)) / 256.0;
     let beside = (mean(with, |c| c.beside) - mean(without, |c| c.beside)) / 256.0;
     // (The least: little for what is outside, much for what lies beside.)
     [0, 1, 2].map(|i| 100.0 * ((SLOWER_OUTSIDE[i] * out - SLOWER_BESIDE[2 - i] * beside).exp() - 1.0))
 }
 
-const FORKS: [(&str, Option<Fork>); 3] = [("sin fork (3.1.3)", None), ("fork 3.0 (cuenta vieja)", Some(Fork::BEFORE)), ("fork actual (cuenta neta)", Some(Fork::REAL))];
+const FORKS: [(&str, Option<Fork>); 3] = [("sin fork (3.1.3)", None), ("fork 3.0 (cuenta vieja)", Some(Fork::BEFORE)), ("fork actual (con owner)", Some(Fork::REAL))];
 
 fn table(out: &mut String, first: &str, rows: &[(String, &[Came], &[Came])]) {
     writeln!(out, "| {first} | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |").unwrap();
@@ -302,12 +306,64 @@ fn report(n: usize) -> String {
 
     // 4. The test in the game (`render/fork_pressure.rs`), in advance.
     writeln!(w, "\n### T10. La prueba de presión por adelantado: segundos desde que se sueltan {PRESS:.0} MiB hasta que afuera < 64 MiB (256 MiB sacados; budget 6646; 15 min)\n").unwrap();
-    writeln!(w, "| uso sin texturas de archivos (MiB) | sin fork | fork 3.0 (cuenta vieja) | fork actual (cuenta neta) | cualquiera, si el reclaim no alcanza lo sacado |\n|---|---|---|---|---|").unwrap();
+    writeln!(w, "| uso sin texturas de archivos (MiB) | sin fork | fork 3.0 (cuenta vieja) | fork actual (con owner) | cualquiera, si el reclaim no alcanza lo sacado |\n|---|---|---|---|---|").unwrap();
     for exo in [6150.0, 6250.0, 6350.0, 6450.0, 6550.0] {
         let row = [(None, 1.0), (Some(Fork::BEFORE), 1.0), (Some(Fork::REAL), 1.0), (Some(Fork::REAL), 0.0)].map(|(fork, back)| pressed(exo, fork, Physics { back, ..ph }));
         writeln!(w, "| {exo:.0} | {} |", row.map(|s| s.map_or("no vuelve".into(), |s| format!("{s:.0} s"))).join(" | ")).unwrap();
     }
+    writeln!(w, "\n### T11. Un solo dueño y texturas que duermen: las sesiones de T4, según qué saca Windows primero y qué alcanza el reclaim\n").unwrap();
+    out.push_str(&owners(&tr, ph, n));
     out
+}
+
+/// leapfrog3.1 against the owner and the sleepers, by what Windows takes first and what the reclaim reaches.
+fn owners(tr: &Trace, ph: Physics, n: usize) -> String {
+    let forks = [
+        ("sin fork (3.1.3)", None),
+        ("3.1", Some(Fork::V31)),
+        ("3.1 + auditoría, sin owner", Some(Fork { owner: false, ..Fork::REAL })),
+        ("3.1 + owner", Some(Fork::REAL)),
+        ("3.1 + owner + sleep", Some(Fork { sleep: true, ..Fork::REAL })),
+    ];
+    let worlds = [
+        ("primero las muertas, reclaim 50 %", ph),
+        ("primero las muertas, reclaim 100 %", Physics { back: 1.0, ..ph }),
+        ("ninguna muerta entre lo que sale, reclaim 50 %", Physics { dead_first: 0.0, ..ph }),
+        ("ninguna muerta entre lo que sale, reclaim 100 %", Physics { dead_first: 0.0, back: 1.0, ..ph }),
+    ];
+    let cases: Vec<Case> = worlds.iter().flat_map(|(_, ph)| forks.map(|(_, fork)| Case { fork, ph: *ph, budget: None, more: 0.0 })).collect();
+    let r = sessions(tr, n, false, &cases);
+    let mut w = String::new();
+    writeln!(w, "| | P30 | P60 | P120 | min ≥128 afuera p50/p90 | min ≥128 de lo que hace falta p50/p90 | MiB afuera que hacen falta (media) | MiB dormidos (media) | squeezes (en vano) | reclaims | MiB a RAM | fps vs sin fork |").unwrap();
+    writeln!(w, "|---|---|---|---|---|---|---|---|---|---|---|---|").unwrap();
+    for (i, a) in r.iter().enumerate() {
+        let m = |of: fn(&Came) -> f64, p| part(a.iter().map(of).collect(), p);
+        let f = faster(a, &r[i / forks.len() * forks.len()]);
+        writeln!(
+            w,
+            "| {}: {} | {:.0} % | {:.0} % | {:.0} % | {:.0} / {:.0} | {:.0} / {:.0} | {:.0} | {:.0} | {:.1} ({:.1}) | {:.2} | {:.0} | {:+.1} % ({:+.1} a {:+.1}) |",
+            worlds[i / forks.len()].0,
+            forks[i % forks.len()].0,
+            by(a, 30.0),
+            by(a, 60.0),
+            by(a, 120.0),
+            m(|c| c.minutes, 0.5),
+            m(|c| c.minutes, 0.9),
+            m(|c| c.live_minutes, 0.5),
+            m(|c| c.live_minutes, 0.9),
+            mean(a, |c| c.live),
+            mean(a, |c| c.asleep),
+            mean(a, |c| c.squeezes),
+            mean(a, |c| c.in_vain),
+            mean(a, |c| c.reclaims),
+            mean(a, |c| c.sent),
+            f[1],
+            f[0],
+            f[2],
+        )
+        .unwrap();
+    }
+    w
 }
 
 const PRESS: f64 = 768.0;
@@ -324,6 +380,8 @@ fn pressed(exo: f64, fork: Option<Fork>, ph: Physics) -> Option<f64> {
         })
         .collect();
     let took = [Event { at: BEGINS + full, mib: 256.0, stays: None }];
+    // (All of it is missed, or nobody could say when it is back.)
+    let ph = Physics { dead_first: 0.0, ..ph };
     let last = play(&ats, |_| 6646.0, 6570.0 - exo, fork, ph, &Windows::Measured(&took)).last.expect("Windows took it");
     (last < 890.0).then_some((last - gone).max(0.0))
 }
@@ -380,6 +438,22 @@ mod tests {
     }
 
     #[test]
+    fn what_nobody_needs_is_not_brought_back_and_what_sleeps_makes_room() {
+        let ats = |dead_again: f64| -> Vec<At> { (0..(900.0 / STEP) as usize).map(|i| At { exo: 6500.0, files: 100.0, least: if i as f64 * STEP < 300.0 { 400.0 } else { dead_again } }).collect() };
+        let ph = Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 1.0, dead_first: 1.0, may_sleep: 0.5 };
+        let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
+        let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
+        let run = |again, fork| play(&ats(again), budget, 0.0, Some(fork), ph, &Windows::Measured(&took));
+        let (before, owner) = (run(400.0, Fork::V31), run(400.0, Fork::REAL));
+        assert!(before.reclaims + before.squeezes > 0 && before.live == 0.0, "for nothing");
+        assert!(owner.squeezes == 0 && owner.reclaims <= 1, "but for the test: {} {}", owner.squeezes, owner.reclaims);
+        // The picture needs them again: they come back.
+        let again = run(0.0, Fork::REAL);
+        assert!(again.reclaims >= 1 && again.live_minutes < 4.0, "{} {}", again.reclaims, again.live_minutes);
+        assert!(run(400.0, Fork { sleep: true, ..Fork::REAL }).asleep > 100.0);
+    }
+
+    #[test]
     fn a_session_is_the_same_each_time() {
         let tr = trace();
         let sum = || tr.session(&mut Dice(7), 600.0).iter().map(|a| a.exo).sum::<f64>();
@@ -391,7 +465,7 @@ mod tests {
     #[test]
     fn what_windows_moved_out_comes_back_only_when_there_is_room_and_the_reclaim_reaches_it() {
         let ats = |exo: f64| vec![At { exo, files: 0.0, least: 0.0 }; (900.0 / STEP) as usize];
-        let ph = Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 1.0 };
+        let ph = Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 1.0, dead_first: 1.0, may_sleep: 0.5 };
         // The budget falls for ten seconds and Windows takes 256 MiB.
         let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];

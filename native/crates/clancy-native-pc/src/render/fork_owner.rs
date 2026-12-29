@@ -17,11 +17,13 @@ const MIB: u64 = 1 << 20;
 const WORTH: u64 = 64 * MIB;
 const MUCH: u64 = 128 * MIB;
 /// All of what is outside was taken for textures nobody needs for so long: the guess is tested.
-const TESTS_AFTER: Duration = Duration::from_secs(120);
+const TESTS_AFTER: Duration = Duration::from_secs(20);
 /// The reclaim has so long to run (it rests for a minute after each, and waits for room), and then the counters have so long to say what came of it.
 const RUNS_WITHIN: Duration = Duration::from_secs(90);
 const TELLS_AFTER: Duration = Duration::from_secs(10);
-/// Until the next test.
+/// Until the next one if it could not run.
+const RESTS: Duration = Duration::from_secs(120);
+/// Until the next test of what stayed outside through one.
 const TESTS_AGAIN: Duration = Duration::from_secs(1200);
 /// The log hears of the plan so often at the most.
 const SAYS_EVERY: Duration = Duration::from_secs(60);
@@ -54,8 +56,8 @@ pub(super) struct Seen {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Test {
-    /// Not before then.
-    Rests(Option<Instant>),
+    /// Not before then, unless [`WORTH`] more is outside than there was.
+    Rests(Option<(Instant, u64)>),
     /// Asked for, with so much outside, after so many reclaims.
     Asked { since: Instant, outside: u64, reclaims: u64 },
     /// It ran.
@@ -89,7 +91,7 @@ impl Owner {
             return all;
         }
         if outside < WORTH {
-            (self.least, self.hides, self.test) = (None, None, if let Test::Rests(until) = self.test { Test::Rests(until) } else { Test::Rests(Some(now + TESTS_AGAIN)) });
+            (self.least, self.hides, self.test) = (None, None, Test::Rests(None));
             return all;
         }
         // (One that somebody writes again comes back with him, or stays outside: then it is one that is missed.)
@@ -103,7 +105,7 @@ impl Owner {
         let lives = outside - dead;
         if outside >= MUCH && lives < MUCH {
             let since = *self.hides.get_or_insert(now);
-            let rested = matches!(self.test, Test::Rests(until) if until.is_none_or(|u| now >= u));
+            let rested = matches!(self.test, Test::Rests(until) if until.is_none_or(|(at, was)| now >= at || outside >= was + WORTH));
             if rested && now.saturating_duration_since(since) >= TESTS_AFTER {
                 self.test = Test::Asked { since: now, outside, reclaims };
                 self.say.push(format!("owner: {} MiB outside are taken for textures nobody needs: put to the test by a reclaim", outside / MIB));
@@ -117,9 +119,9 @@ impl Owner {
     fn tested(&mut self, outside: u64, reclaims: u64, now: Instant) {
         match self.test {
             Test::Asked { outside: before, reclaims: were, .. } if reclaims > were => self.test = Test::Ran { since: now, outside: before },
-            Test::Asked { since, .. } if now.saturating_duration_since(since) >= RUNS_WITHIN => self.test = Test::Rests(Some(now + TESTS_AFTER)),
+            Test::Asked { since, .. } if now.saturating_duration_since(since) >= RUNS_WITHIN => self.test = Test::Rests(Some((now + RESTS, outside))),
             Test::Ran { since, outside: before } if now.saturating_duration_since(since) >= TELLS_AFTER => {
-                self.test = Test::Rests(Some(now + TESTS_AGAIN));
+                self.test = Test::Rests(Some((now + TESTS_AGAIN, outside)));
                 self.trusts = outside + WORTH > before;
                 self.say.push(if self.trusts {
                     format!("owner: a reclaim brought nothing back ({} MiB outside before, {} now): it is not what the picture needs", before / MIB, outside / MIB)
@@ -208,6 +210,35 @@ pub(super) fn fits(used: u64, outside: u64, room: u64) -> bool {
     if reclaim_on() { super::fork_room::fits(used, outside, room) } else { used.saturating_add(super::strayed::RECLAIM_ROOM) <= room }
 }
 
+/// `GatherRaymarchedLocalLightsClassified16` (the lamps' light in the fog) and `CS_ScreenProbes_ActivateRays` (indirect light). A player's frame went from
+/// 50 to 77 ms when 431 MiB lay outside instead of 256, nearly all of it in one dispatch of each.
+const VITAL: [u64; 2] = [0x6697_dff1_5287_e544, 0x39f0_e9ae_b156_a61c];
+/// What they bind is looked at every so many frames.
+const LOOKS: u32 = 600;
+
+/// The textures this program (by its number) binds are to be known: they never go ([`super::views::Views::vital`]).
+#[inline]
+pub(super) fn is_vital(program: Option<u64>) -> bool {
+    static SEEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+    let Some(i) = program.and_then(|p| VITAL.iter().position(|v| *v == p)) else { return false };
+    if !super::fork_room::active() || !on() {
+        return false;
+    }
+    // (Its frame and one; noughts: never.)
+    let (now, seen) = (super::stale::now(), SEEN[i].load(Relaxed));
+    let due = seen == 0 || u64::from(now) + 1 >= seen + u64::from(LOOKS);
+    if due {
+        SEEN[i].store(u64::from(now) + 1, Relaxed);
+    }
+    due
+}
+
+/// `CLANCY_FORK_OWNER`.
+pub(super) fn on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| super::fork_profile::var("CLANCY_FORK_OWNER").is_none_or(|v| !super::fork_profile::is_no(&v)))
+}
+
 /// So much of the buffers' heaps goes with each reclaim.
 pub(super) const BUFFERS: u64 = 64 * MIB;
 
@@ -275,20 +306,21 @@ mod tests {
     fn put_to_the_test(after: u64) -> (Owner, Seen) {
         let (mut o, t0) = (Owner::new(true), Instant::now());
         let look = |o: &mut Owner, outside: u64, reclaims: u64, sec: u64| o.look(6600 * MIB, outside * MIB, 400 * MIB, reclaims, at(t0, sec));
-        assert!(!look(&mut o, 256, 0, 0).tests && !look(&mut o, 256, 0, 119).tests);
-        assert!(look(&mut o, 256, 0, 120).tests);
-        assert!(look(&mut o, 256, 0, 150).tests, "until it runs");
-        assert!(!look(&mut o, 256, 1, 151).tests);
-        look(&mut o, after, 1, 162);
-        let seen = look(&mut o, 256, 1, 163);
+        assert!(!look(&mut o, 256, 0, 0).tests && !look(&mut o, 256, 0, 19).tests);
+        assert!(look(&mut o, 256, 0, 20).tests);
+        assert!(look(&mut o, 256, 0, 50).tests, "until it runs");
+        assert!(!look(&mut o, 256, 1, 51).tests);
+        look(&mut o, after, 1, 62);
+        let seen = look(&mut o, 256, 1, 63);
         assert!(!look(&mut o, 256, 1, 700).tests, "not again so soon");
         (o, seen)
     }
 
     #[test]
     fn a_guess_that_was_wrong_is_not_made_again() {
-        let (o, seen) = put_to_the_test(256);
+        let (mut o, seen) = put_to_the_test(256);
         assert!(o.trusts && seen.outside == 0, "nothing came back: it was right");
+        assert!(o.look(6600 * MIB, 320 * MIB, 400 * MIB, 1, Instant::now() + Duration::from_secs(701)).tests, "more went out: that may be something else");
         let (o, seen) = put_to_the_test(100);
         assert!(!o.trusts && seen.outside == 256 * MIB, "something did");
         assert_eq!(o.say.len(), 2, "{:?}", o.say);
@@ -298,7 +330,7 @@ mod tests {
     fn a_test_nobody_could_run_says_nothing() {
         let (mut o, t0) = (Owner::new(true), Instant::now());
         let mut look = |sec: u64| o.look(6600 * MIB, 256 * MIB, 400 * MIB, 0, at(t0, sec)).tests;
-        assert_eq!([0, 120, 209, 210, 300, 330].map(&mut look), [false, true, true, false, false, true]);
+        assert_eq!([0, 20, 109, 110, 200, 230].map(&mut look), [false, true, true, false, false, true]);
         assert!(o.trusts);
     }
 

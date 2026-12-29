@@ -823,7 +823,7 @@ impl Card {
                 woken: [Event::new()?, Event::new()?],
                 adapter,
                 fork: Mutex::new(fork),
-                owner: Mutex::new(fork_owner::Owner::new(fork_room::active() && fork_profile::var("CLANCY_FORK_OWNER").is_none_or(|v| !fork_profile::is_no(&v)))),
+                owner: Mutex::new(fork_owner::Owner::new(fork_room::active() && fork_owner::on())),
                 fetches: Mutex::default(),
                 failures: Mutex::default(),
                 counts: Counts::default(),
