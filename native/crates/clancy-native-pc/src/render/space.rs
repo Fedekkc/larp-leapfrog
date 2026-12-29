@@ -122,6 +122,12 @@ const UPLOAD: D3D12_HEAP_PROPERTIES = D3D12_HEAP_PROPERTIES {
     VisibleNodeMask: 0,
 };
 
+#[cfg(test)]
+thread_local! {
+    /// larp-leapfrog 3: how long the windows are that this thread makes, for tests that need no more: Windows' own renderer has none of 4 GiB.
+    pub(super) static SMALL_WINDOWS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 struct Heap {
     heap: ID3D12Heap,
     /// Kept: its mapping is where the processor writes.
@@ -1028,7 +1034,10 @@ impl Space {
         if let Some(w) = cell.get() {
             return Ok(w);
         }
-        let desc = buffer_desc(2 * STEP, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        let bytes = 2 * STEP;
+        #[cfg(test)]
+        let bytes = SMALL_WINDOWS.get().unwrap_or(bytes);
+        let desc = buffer_desc(bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         let mut resource: Option<ID3D12Resource> = None;
         // SAFETY: a plain creation.
         unsafe { self.device.CreateReservedResource(&desc, D3D12_RESOURCE_STATE_COMMON, None, &mut resource) }.map_err(err("a window"))?;

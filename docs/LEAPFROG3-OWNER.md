@@ -87,7 +87,7 @@ No encontré un camino de lectura que se escape de las dos redes para las textur
 | 2 | **Cierto** (`strayed.rs`, `outside`) | El mínimo tiene que durar 4 lecturas (12 s). **No decae con el tiempo**, a propósito: una democión real dura media hora y desaparecería. «Afuera» se cree solo si la placa estaba a ≤ 128 MiB del budget en los 30 s anteriores (`Room::believes`). La resta en el tope: ≤ 256 MiB y tras 5 s |
 | 3 | **Cierto** | Lugar sostenido 5 s; `fetch_now` ya no pisa `Over`; ≤ 256 MiB por vez (`FETCHES`). Toca `files_card.rs` (`budget`, `fetch_now`, `next_moves`, `fetched`), no `choose` |
 | 4 | **Cierto** | `saturating_mul`; `fits_if`/`need_if` se prueban con el fork activo |
-| 5 | **Cierto**, con un matiz | Esas pruebas usan una placa, pero en el CI corren con WARP. Ahora son obligatorias, una por vez, menos cuatro (tres piden una placa real; una depende de la carga del procesador) |
+| 5 | **Cierto**, con un matiz | Las que WARP puede correr (`files_card`, `textures`, `strayed`, `submit`, `mapper`, `field`, copias y 3 de `hooks`) ahora son obligatorias, una por vez. **La mayoría de `recorder`, `structures` y `views` no**: WARP no hace buffers de 4 GiB. MEDIDO: con un hilo fallan ~32; en paralelo «pasan». INFERIDO: porque se quedan sin dispositivo y salen sin probar nada. Hacen falta en una placa real |
 
 ## Log
 

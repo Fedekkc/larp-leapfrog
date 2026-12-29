@@ -1,5 +1,5 @@
-//! larp-leapfrog 3: [`super::fork_sleep`] and what the reclaim may touch, on a card. (Apart from its other tests: each of these takes gigabytes of addresses, so
-//! they run one after the other, `--test-threads=1`.)
+//! larp-leapfrog 3: [`super::fork_sleep`] and what the reclaim may touch, on a card. (They run on Windows' own renderer too, one after the other:
+//! `--test-threads=1`.)
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::core::Interface;
 
 use super::files::Files;
-use super::space::Space;
+use super::space::{SMALL_WINDOWS, Space};
 use super::testgpu::{Gpu, committed};
 use super::textures::Textures;
 use super::views::{Mapped, Views, WORDS};
@@ -51,7 +51,8 @@ fn holds(gpu: &Gpu, texture: &ID3D12Resource, n: u32) -> bool {
 #[test]
 fn what_is_put_away_leaves_the_card_and_comes_back_as_it_was() {
     const COUNT: u64 = 8;
-    let Some(gpu) = Gpu::get() else { return };
+    // (Without a device nothing would be tested, and nobody would know.)
+    let gpu = Gpu::get().expect("a device, Windows' own at the least");
     // SAFETY: plain questions.
     let (adapter, soft) = unsafe {
         let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).expect("the list of cards");
@@ -92,7 +93,9 @@ fn what_is_put_away_leaves_the_card_and_comes_back_as_it_was() {
 /// All of it: out of the books, out of the views, put away when nobody can read it any more, and back for whoever asks.
 #[test]
 fn a_texture_sleeps_when_nobody_can_name_it_and_wakes_for_who_does() {
-    let Some(gpu) = Gpu::get() else { return };
+    // (Without a device nothing would be tested, and nobody would know.)
+    let gpu = Gpu::get().expect("a device, Windows' own at the least");
+    SMALL_WINDOWS.set(Some(256 << 20));
     let space = Arc::new(Space::new(&gpu.device).expect("space"));
     let textures = Arc::new(Textures::new(&gpu.device).expect("textures"));
     let tables = Arc::new(Mapped::new(&gpu.device, WORDS + 65536).expect("tables"));
@@ -169,7 +172,8 @@ fn a_texture_sleeps_when_nobody_can_name_it_and_wakes_for_who_does() {
 /// One somebody keeps for good wakes after a while.
 #[test]
 fn one_that_stays_in_use_does_not_sleep() {
-    let Some(gpu) = Gpu::get() else { return };
+    // (Without a device nothing would be tested, and nobody would know.)
+    let gpu = Gpu::get().expect("a device, Windows' own at the least");
     let textures = Textures::new(&gpu.device).expect("textures");
     let tex = textures.of(0x7000, &SHAPE).expect("a texture");
     assert!(textures.doze(0x7000, tex.id) && !textures.doze(0x7000, tex.id) && textures.dozes(0x7000, tex.id, Instant::now()));
@@ -182,7 +186,9 @@ fn one_that_stays_in_use_does_not_sleep() {
 /// `CLANCY_FORK_OWNER_BUFFERS`: the processor goes on writing a heap that is put away and brought back all the time.
 #[test]
 fn what_the_processor_writes_meanwhile_is_not_lost() {
-    let Some(gpu) = Gpu::get() else { return };
+    // (Without a device nothing would be tested, and nobody would know.)
+    let gpu = Gpu::get().expect("a device, Windows' own at the least");
+    SMALL_WINDOWS.set(Some(256 << 20));
     let space = Space::new(&gpu.device).expect("space");
     const AT: u64 = 0x5_0000_0000;
     const LEN: usize = 1 << 20;

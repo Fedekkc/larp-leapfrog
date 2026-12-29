@@ -62,19 +62,15 @@ jobs:
           "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           & $dxc --version
 
-      - name: Room for tests that take gigabytes of addresses
-        shell: pwsh
-        run: ./.github/pagefile.ps1
-
       - name: Tests without a GPU (fork logic + memory limits)
         shell: pwsh
         run: |
           cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::fork_ system::fork_stream system::aim without_rays_no_program_traces render::slow render::limit render::strayed::tests::what_is_always_there_does_not_count render::fsr::the_version_asked_for_is_the_newest_that_begins_with_it what_the_upscaler_draws_unasked_is_what_f1_names render::xess::tests::what_a_present_says_is_counted render::xess::tests::the_engines_frames render::xess::tests::it_goes_on_from_the_second_frame go_without_the_pass_for_glass an_rx_6000_alone_draws
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
-          # What the fork changed around them. The runner has no card: those that draw do so with Windows' own renderer (WARP). One after the other,
-          # for each takes gigabytes of addresses. Of the four left out three need a real card or memory the runner does not have and fail with 3.1.3-leapfrog3.1
-          # too, and one is about who gets a busy processor first (the last step runs them all, for information).
-          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::files_card render::files:: render::recorder render::strayed render::textures render::views render::stale render::submit render::mapper render::field --test-threads=1 --skip whoever_waits_lends_his_rank_to_those_who_bring --skip what_windows_moved_out_comes_back_in_new_heaps --skip the_engine_gets_the_memory_it_insists_on_with_ray_tracing_off --skip the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should
+          # What the fork changed around them. The runner has no card: these run with Windows' own renderer (WARP), one after the other. WARP makes no
+          # buffer with 4 GiB of addresses, so whatever needs the engine's address space (most of recorder, structures and views) cannot run here: with one
+          # thread those tests fail, with many they get no device and pass without having tested anything (the last step). They want a real card.
+          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::files_card render::files:: render::files_tiles render::recorder::transfer render::recorder::tests::hooks render::strayed render::textures render::stale render::submit render::mapper render::field ring_blocks_wait_for blocks_go_round --test-threads=1 --skip whoever_waits_lends_his_rank_to_those_who_bring --skip what_windows_moved_out_comes_back_in_new_heaps --skip the_engine_gets_the_memory_it_insists_on_with_ray_tracing_off --skip the_engines_calls_reach_the_recorder_and_its_own_functions_as_they_should --skip windows_knows_what_this_process_has --skip a_word_nobody_says
           if ($LASTEXITCODE -ne 0) { throw "tests of files_card, recorder and what is around them failed" }
           cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::sleep_tests --test-threads=1 --nocapture
           if ($LASTEXITCODE -ne 0) { throw "tests of what sleeps failed" }
