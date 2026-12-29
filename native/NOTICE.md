@@ -794,5 +794,5 @@ switches are those of today).
 `crates/clancy-native-loader/src/empty_draws.rs` (skipping draws whose pass has no pipeline), `crates/clancy-native-pc/src/engine/texture_relief.rs` (automatic distant texture relief when GPU memory is full), and `crates/clancy-native-pc/src/render/apart.rs` (per-thread cache-line separated view/recorder counters):
 - From VIctory Bogdy V3.4 (GPL-3.0-or-later; `545b6df`).
 
-`pack/crates/clancy-native-shader/src/emit/bitcode/opt/more.rs` (`kills_by_depth`), `pack/crates/clancy-native-pack/src/lib.rs` (`BY_DEPTH`, `is_rdna3`), and `crates/clancy-native-pc/src/render/by_depth.rs` (replacing `discard` with depth-0 rejection for mesh+pixel draws on AMD RX 7000 / RDNA 3 cards):
-- From VIctory Bogdy V3.4 (GPL-3.0-or-later; `545b6df`), after quiet_orbit and DominickDuh.
+`pack/crates/clancy-native-shader/src/emit/bitcode/opt/more.rs` (`kills_by_depth`), `pack/crates/clancy-native-pack/src/lib.rs` (`BY_DEPTH`, `is_rdna3`), and `crates/clancy-native-pc/src/render/by_depth.rs` (replacing `discard` with depth-0 rejection for mesh+pixel draws on AMD RX 7000 / RDNA 3 cards, opt-in via `CLANCY_NATIVE_KILL_BY_DEPTH=1`):
+- From VIctory Bogdy V3.4 / V3.4.1 (GPL-3.0-or-later; `545b6df`, `b7ba3a7`), after quiet_orbit and DominickDuh.
