@@ -16,6 +16,8 @@ pub struct Did {
 }
 
 pub trait Decide {
+    /// What of `outside` it takes for true.
+    fn believed(&mut self, budget: u64, used: u64, outside: u64, now: Instant) -> u64;
     fn step(&mut self, budget: u64, used: u64, outside: u64, moving: bool, now: Instant) -> Did;
 }
 

@@ -92,6 +92,7 @@ pub(crate) mod light;
 mod layouts;
 pub(crate) mod libraries;
 pub(crate) mod limit;
+mod fork_owner;
 mod fork_pass_names;
 mod fork_pass_window;
 mod fork_passes;
@@ -101,6 +102,9 @@ mod fork_pressure;
 mod fork_room;
 pub(crate) mod fork_watch;
 pub mod fork_rt;
+mod fork_sleep;
+#[cfg(test)]
+mod sleep_tests;
 pub(crate) mod mapper;
 mod meanwhile;
 mod itself;

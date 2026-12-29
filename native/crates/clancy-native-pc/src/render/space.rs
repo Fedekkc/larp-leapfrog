@@ -68,7 +68,7 @@ const PER: u64 = STEP / GRANULE;
 /// The size of a heap whose granules are dealt out one by one. One granule in use keeps all of it, so smaller ones leave less of them half empty. But
 /// Windows counts and moves each by itself: with 1 MiB there were 1,700 of them, and one player's card drew 11 fps where it had drawn 25.
 /// Whole allocations such as the lasting copies of constants keep their own sizes.
-const HEAP: u64 = 4 << 20;
+pub(super) const HEAP: u64 = 4 << 20;
 /// Frames such a heap stays with nothing in it.
 const KEPT: u64 = 300;
 /// They go back one by one, so far apart: Windows takes 0.25 ms for each MiB, nobody else gets to the card's memory meanwhile, and after a fast drive
@@ -121,6 +121,12 @@ const UPLOAD: D3D12_HEAP_PROPERTIES = D3D12_HEAP_PROPERTIES {
     CreationNodeMask: 0,
     VisibleNodeMask: 0,
 };
+
+#[cfg(test)]
+thread_local! {
+    /// larp-leapfrog 3: how long the windows are that this thread makes, for tests that need no more: Windows' own renderer has none of 4 GiB.
+    pub(super) static SMALL_WINDOWS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
 
 struct Heap {
     heap: ID3D12Heap,
@@ -1028,7 +1034,10 @@ impl Space {
         if let Some(w) = cell.get() {
             return Ok(w);
         }
-        let desc = buffer_desc(2 * STEP, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        let bytes = 2 * STEP;
+        #[cfg(test)]
+        let bytes = SMALL_WINDOWS.get().unwrap_or(bytes);
+        let desc = buffer_desc(bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         let mut resource: Option<ID3D12Resource> = None;
         // SAFETY: a plain creation.
         unsafe { self.device.CreateReservedResource(&desc, D3D12_RESOURCE_STATE_COMMON, None, &mut resource) }.map_err(err("a window"))?;
@@ -2158,6 +2167,20 @@ impl Space {
         self.counts.writes.fetch_add(1, Relaxed);
         self.counts.written.fetch_add(len, Relaxed);
         Ok(())
+    }
+
+    /// larp-leapfrog 3 ([`super::fork_owner::buffers_too`]): up to `most` bytes of the heaps that are dealt out in pieces and have something in them, for
+    /// the reclaim; those behind them the next time. None where the processor's writes come by copies: those go by a queue nobody waits for there.
+    pub(super) fn fork_pageables(&self, most: u64) -> Vec<(ID3D12Pageable, u64)> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        if self.copies {
+            return Vec::new();
+        }
+        let b = self.lock();
+        let all: Vec<&ID3D12Heap> = b.heaps.iter().filter(|t| t.used > 0 && !t.shows.is_empty()).filter_map(|t| t.heap.as_ref()).map(|h| &h.heap).collect();
+        let n = all.len().min((most / HEAP) as usize);
+        let from = NEXT.fetch_add(n, Relaxed);
+        (0..n).filter_map(|i| all[(from + i) % all.len()].cast().ok()).map(|p| (p, HEAP)).collect()
     }
 
     /// larp-leapfrog 3 ([`super::fork_watch`]): how many of the heaps that are dealt out in pieces have nothing in them.

@@ -422,6 +422,7 @@ impl Renderer {
         self.textures.frame();
         self.views.frame();
         self.rays.frame();
+        super::fork_sleep::frame(self);
     }
 
     pub(crate) fn line(&self) -> String {
@@ -674,6 +675,8 @@ pub(crate) struct Recorder {
     copies: Rows,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
     went: u64,
+    /// larp-leapfrog 3: what the program at hand binds never goes ([`super::fork_owner::is_vital`]).
+    vital: bool,
     /// The frame in which the piece and the block of the ring were taken.
     frame: u64,
     /// Constants copied for this list, by the title's address and size: their places in the tables' buffer.
@@ -756,6 +759,7 @@ impl Recorder {
             program_cache: std::array::from_fn(|_| None),
             copies: Rows::default(),
             went: 0,
+            vital: false,
             frame: 0,
             beside: Map::default(),
             longer: Map::default(),
@@ -1326,7 +1330,10 @@ impl Recorder {
                 let names = self.program.as_ref().map(|(_, p)| p.names()).unwrap_or_default();
                 self.mark(object as u64, || names.clone());
             }
-            if !self.arguments(&list, pipe, made, 0) {
+            self.vital = super::fork_owner::is_vital(self.hashes()[0]);
+            let named = self.arguments(&list, pipe, made, 0);
+            self.vital = false;
+            if !named {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(pipe, "LEFT OUT (arguments)", None, None, None);
                 return;
@@ -2052,6 +2059,14 @@ impl Recorder {
         if self.r.views.is_coming(slot) {
             self.r.views.bring(slot);
         }
+        // (larp-leapfrog 3: what the program at hand binds never goes, [`super::fork_owner::is_vital`].)
+        if self.vital {
+            self.r.views.vital(slot);
+        }
+        // (larp-leapfrog 3: one that sleeps wakes, [`super::fork_sleep`].)
+        if self.r.views.is_napping(slot) {
+            self.r.views.wake(slot);
+        }
     }
 
     /// The slot with the view of an entry, made now if it is a draw's own.
@@ -2310,7 +2325,7 @@ impl Recorder {
         let r = self.shared();
         let numbers = plan.entries_of(title_slot);
         let halves = stage.halves_of(title_slot);
-        if n == 1 {
+        if n == 1 || super::fork_sleep::any() {
             for &(_, e) in numbers {
                 // SAFETY: the caller's.
                 let slot = unsafe { self.slot_of(n, i, e) };

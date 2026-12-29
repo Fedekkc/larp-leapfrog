@@ -17,7 +17,7 @@
 //! needs is added ([`fits`]). `0` counts it twice, as the first version did.
 //!
 //! All of it is pure logic, stepped from [`super::files_card::Card::budget`]; the card does what [`Act`] says.
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 const MIB: u64 = 1 << 20;
@@ -56,11 +56,29 @@ const COOLDOWN: Duration = Duration::from_secs(60);
 const COOLDOWN_MOST: Duration = Duration::from_secs(960);
 /// The room never goes lower than so far under the budget, nor under half of it.
 const DEEPEST: u64 = 1280 * MIB;
+/// What is outside lowers the tracked room only once it has been there for so long, and by no more than so much: the counter it comes from is read every
+/// three seconds and may lag behind DXGI's.
+const FALLS_AFTER: Duration = Duration::from_secs(5);
+const FALLS_MOST: u64 = 256 * MIB;
+/// There has to be room for so long before anything is moved into it.
+const ROOMY: Duration = Duration::from_secs(5);
+/// Windows moves something out of a card that is full: within so much of its budget, no longer ago than this when the counter first says so. Else it is
+/// not believed ([`Room::believes`]).
+const FULL: u64 = 128 * MIB;
+const FULL_WITHIN: Duration = Duration::from_secs(30);
 
 /// Whether the fork's thresholds are in use (for [`super::strayed`] and [`super::files_card`]).
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Whether what is outside is taken off what is used ([`fits`]); never without the fork.
 static NET: AtomicBool = AtomicBool::new(false);
+
+/// What is outside as [`Room::believes`] has it (while the fork is on).
+static BELIEVED: AtomicU64 = AtomicU64::new(0);
+
+/// What of `counted` bytes outside ([`super::strayed::bytes`]) is to be believed: all of it while the fork is off.
+pub(super) fn outside(counted: u64) -> u64 {
+    if active() { BELIEVED.load(Relaxed).min(counted) } else { counted }
+}
 
 pub(super) fn active() -> bool {
     ACTIVE.load(Relaxed)
@@ -68,8 +86,8 @@ pub(super) fn active() -> bool {
 
 /// The room under the budget needed to bring `outside` bytes back: upstream's 384 MiB, or with the fork what is outside (up to 256 MiB) and
 /// 64 MiB more, 160 MiB at the least.
-pub(super) fn need(outside: u64) -> u64 {
-    if active() { need_by(outside) } else { NEED_UPSTREAM }
+fn need_if(active: bool, outside: u64) -> u64 {
+    if active { need_by(outside) } else { NEED_UPSTREAM }
 }
 
 fn need_by(outside: u64) -> u64 {
@@ -78,7 +96,11 @@ fn need_by(outside: u64) -> u64 {
 
 /// Whether there is room in `room` to bring `outside` bytes back, with `used` by DXGI's count: for the reclaim and [`super::files_card::Card::fetch_back`].
 pub(super) fn fits(used: u64, outside: u64, room: u64) -> bool {
-    on_card(used, outside, NET.load(Relaxed)).saturating_add(need(outside)) <= room
+    fits_if(active(), NET.load(Relaxed), used, outside, room)
+}
+
+fn fits_if(active: bool, net: bool, used: u64, outside: u64, room: u64) -> bool {
+    on_card(used, outside, net).saturating_add(need_if(active, outside)) <= room
 }
 
 /// What of `used` really lies on the card (`net`), or all of it: DXGI goes on counting what Windows moved out.
@@ -120,7 +142,7 @@ impl Settings {
             return Settings::OFF;
         }
         let part = |name: &str| !said(name).is_some_and(|v| no(&v));
-        let mib = |name: &str, default: u64, most: u64| said(name).and_then(|v| v.parse::<u64>().ok()).map_or(default, |m| (m * MIB).min(most));
+        let mib = |name: &str, default: u64, most: u64| said(name).and_then(|v| v.parse::<u64>().ok()).map_or(default, |m| m.saturating_mul(MIB).min(most));
         Settings {
             track: part("CLANCY_FORK_TRACK"),
             squeeze: part("CLANCY_FORK_SQUEEZE"),
@@ -178,6 +200,12 @@ pub(super) struct Room {
     extra: u64,
     /// Since when [`TRIGGER`] or more has been outside.
     outside_since: Option<Instant>,
+    /// Since when anything worth a word has, and since when there has been room to bring it back.
+    any_since: Option<Instant>,
+    roomy_since: Option<Instant>,
+    /// When the card was full last, and whether what is outside now is believed (nothing is: none).
+    full: Option<Instant>,
+    believed: Option<bool>,
     /// No squeeze before then, and how long the next cool-down is.
     rest_until: Option<Instant>,
     cooldown: Duration,
@@ -201,6 +229,10 @@ impl Room {
             tracked_said: 0,
             extra: 0,
             outside_since: None,
+            any_since: None,
+            roomy_since: None,
+            full: None,
+            believed: None,
             rest_until: None,
             cooldown: COOLDOWN,
             began_with: 0,
@@ -210,6 +242,24 @@ impl Room {
     /// The lowest the room goes with a budget of `budget`.
     fn floor(budget: u64) -> u64 {
         budget.saturating_sub(DEEPEST).max(budget / 2)
+    }
+
+    /// The counters say that `outside` bytes lie in ordinary memory. Whether that is so is decided when it begins: Windows does it to a card that is
+    /// full, and a counter that lags behind the other says it at any time (and then for good, for it is a difference to the least there ever was).
+    /// What is not believed counts as nothing until the counter has said so itself. Asked before every [`Self::step`].
+    pub(super) fn believes(&mut self, budget: u64, used: u64, outside: u64, now: Instant) -> u64 {
+        if used.saturating_add(FULL) >= budget {
+            self.full = Some(now);
+        }
+        if outside < WORTH {
+            self.believed = None;
+        } else if self.believed.is_none() {
+            self.believed = Some(self.full.is_some_and(|f| now.saturating_duration_since(f) <= FULL_WITHIN));
+        }
+        let it = if self.believed == Some(true) { outside } else { 0 };
+        #[cfg(not(test))]
+        BELIEVED.store(it, Relaxed);
+        it
     }
 
     /// One look: Windows gives `budget` (already less what the player asked for), we use `used`, `outside` of it lies in ordinary memory
@@ -222,8 +272,15 @@ impl Room {
         let outside = if outside >= WORTH { outside } else { 0 };
         let floor = Room::floor(budget);
         // (a) The tracked room.
+        if outside == 0 {
+            self.any_since = None;
+        } else {
+            self.any_since.get_or_insert(now);
+        }
+        let lasts = self.any_since.is_some_and(|s| now.saturating_duration_since(s) >= FALLS_AFTER);
         let tracked = if self.s.track {
-            let target = budget.saturating_sub(self.s.margin).saturating_sub(outside).max(floor);
+            let less = if lasts { outside.min(FALLS_MOST) } else { 0 };
+            let target = budget.saturating_sub(self.s.margin).saturating_sub(less).max(floor);
             let next = match self.tracked {
                 None => target,
                 Some(t) if target + BAND < t => target,
@@ -254,6 +311,12 @@ impl Room {
         let on_card = on_card(used, outside, self.s.net);
         let free = budget.saturating_sub(on_card);
         let roomy = on_card.saturating_add(need) <= budget;
+        if roomy {
+            self.roomy_since.get_or_insert(now);
+        } else {
+            self.roomy_since = None;
+        }
+        let steady = self.roomy_since.is_some_and(|s| now.saturating_duration_since(s) >= ROOMY);
         if outside < WORTH {
             self.cooldown = COOLDOWN;
         }
@@ -269,7 +332,7 @@ impl Room {
                     let rested = self.rest_until.is_none_or(|r| now >= r);
                     if sustained && rested {
                         self.began_with = outside;
-                        if roomy {
+                        if steady {
                             // (Room enough already: only bring it back.)
                             act.fetch = true;
                             act.reclaim = true;
@@ -279,7 +342,7 @@ impl Room {
                                 outside / MIB,
                                 free / MIB
                             ));
-                        } else {
+                        } else if !roomy {
                             self.extra = self.s.squeeze_bytes;
                             self.phase = Phase::Squeeze { since: now };
                             act.say.push(format!(
@@ -294,7 +357,7 @@ impl Room {
                     }
                 }
                 Phase::Squeeze { since } => {
-                    if roomy {
+                    if steady {
                         act.fetch = outside >= WORTH;
                         act.reclaim = outside >= WORTH;
                         self.phase = Phase::Hold { since: now };
@@ -304,7 +367,7 @@ impl Room {
                             free / MIB,
                             outside / MIB
                         ));
-                    } else if now.saturating_duration_since(since) >= SQUEEZE_LONGEST {
+                    } else if !roomy && now.saturating_duration_since(since) >= SQUEEZE_LONGEST {
                         self.phase = Phase::Rise { last: now };
                         act.say.push(format!(
                             "squeeze: no room after {} s ({} MiB free of {} MiB needed): giving up, room rises again",
@@ -405,7 +468,7 @@ mod tests {
     fn off_does_nothing() {
         let mut r = Room::new(Settings::OFF);
         assert_eq!(r.step(BUDGET, BUDGET + GIB, GIB, false, Instant::now()), Act::default());
-        assert_eq!(need(300 * MIB), NEED_UPSTREAM, "upstream's room when off");
+        assert_eq!(need_if(false, 300 * MIB), NEED_UPSTREAM, "upstream's room when off");
     }
 
     #[test]
@@ -421,16 +484,21 @@ mod tests {
         assert_eq!(cap(BUDGET, 0, 0), 6346, "budget less the margin");
         assert_eq!(cap(BUDGET - 20 * MIB, 0, 1), 6346, "inside the band: no change");
         assert_eq!(cap(BUDGET, 0, 2), 6346);
-        assert_eq!(cap(BUDGET, 200 * MIB, 3), 6146, "what Windows moved out counts: falls at once");
-        assert_eq!(cap(BUDGET, 30 * MIB, 4), 6210, "less than a word does not count; rises by 64 MiB");
-        assert_eq!(cap(BUDGET, 0, 5), 6210, "not before 10 s");
-        assert_eq!(cap(BUDGET, 0, 14), 6274);
-        assert_eq!(cap(BUDGET, 0, 24), 6338);
-        assert_eq!(cap(BUDGET, 0, 34), 6338, "within the band of the target");
+        assert_eq!(cap(BUDGET, 200 * MIB, 3), 6346, "what Windows moved out counts once it stays");
+        assert_eq!(cap(BUDGET, 200 * MIB, 7), 6346);
+        assert_eq!(cap(BUDGET, 200 * MIB, 8), 6146);
+        assert_eq!(cap(BUDGET, 900 * MIB, 9), 6090, "and for 256 MiB at the most");
+        assert_eq!(cap(BUDGET, 200 * MIB, 10), 6146, "rises by 64 MiB at the most");
+        assert_eq!(cap(BUDGET, 30 * MIB, 11), 6146, "not before 10 s");
+        assert_eq!(cap(BUDGET, 0, 20), 6210, "less than a word does not count");
+        assert_eq!(cap(BUDGET, 0, 30), 6274);
+        assert_eq!(cap(BUDGET, 0, 40), 6338);
+        assert_eq!(cap(BUDGET, 0, 50), 6338, "within the band of the target");
         // A budget that wobbles by less than the band never moves it.
-        let caps: Vec<u64> = (0..20).map(|i| cap(BUDGET + if i % 2 == 0 { 16 * MIB } else { 0 }, 0, 40 + 11 * i)).collect();
+        let caps: Vec<u64> = (0..20).map(|i| cap(BUDGET + if i % 2 == 0 { 16 * MIB } else { 0 }, 0, 60 + 11 * i)).collect();
         assert!(caps.iter().all(|&c| c == 6338), "{caps:?}");
-        assert_eq!(cap(1000 * MIB, 400 * MIB, 300), 500, "never under half the budget");
+        assert_eq!(cap(900 * MIB, 400 * MIB, 300), 600, "a budget that falls counts at once");
+        assert_eq!(cap(900 * MIB, 400 * MIB, 305), 450, "never under half the budget");
     }
 
     #[test]
@@ -457,24 +525,28 @@ mod tests {
         let a = r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, 15));
         assert_eq!(r.phase_name(), "squeeze");
         assert!(a.press && !a.fetch && !a.reclaim);
-        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 300 - 256);
+        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 256 - 256);
         // Not yet room: of 6700 the 300 outside do not lie on the card: 6646 - 6400 = 246 < 320 needed.
         let a = r.step(BUDGET, 6700 * MIB, 300 * MIB, false, at(t0, 20));
         assert_eq!((r.phase_name(), a.fetch), ("squeeze", false));
-        // Room: 6646 - (6600 - 300) = 346 >= 320.
-        let a = r.step(BUDGET, 6600 * MIB, 300 * MIB, true, at(t0, 23));
+        // Room: 6646 - (6600 - 300) = 346 >= 320. But it has to stay.
+        r.step(BUDGET, 6600 * MIB, 300 * MIB, false, at(t0, 21));
+        r.step(BUDGET, 6700 * MIB, 300 * MIB, false, at(t0, 22));
+        let a = r.step(BUDGET, 6600 * MIB, 300 * MIB, false, at(t0, 27));
+        assert_eq!((r.phase_name(), a.fetch), ("squeeze", false));
+        let a = r.step(BUDGET, 6600 * MIB, 300 * MIB, true, at(t0, 32));
         assert_eq!(r.phase_name(), "hold");
         assert!(a.fetch && a.reclaim, "{a:?}");
         assert!(!a.say.is_empty());
-        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 300 - 256, "the room stays low while the textures move");
+        assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 256 - 256, "the room stays low while the textures move");
         // Still moving after the least hold: holds on.
-        r.step(BUDGET, 6300 * MIB, 100 * MIB, true, at(t0, 35));
+        r.step(BUDGET, 6300 * MIB, 100 * MIB, true, at(t0, 43));
         assert_eq!(r.phase_name(), "hold");
-        let a = r.step(BUDGET, 6300 * MIB, 0, false, at(t0, 40));
+        let a = r.step(BUDGET, 6300 * MIB, 0, false, at(t0, 45));
         assert_eq!(r.phase_name(), "rise");
         assert!(!a.press, "nothing outside, not squeezing: no press");
         let mut caps = Vec::new();
-        for sec in 41..200 {
+        for sec in 46..200 {
             let a = r.step(BUDGET, 6300 * MIB, 0, false, at(t0, sec));
             caps.push(a.cap.unwrap() / MIB);
             if r.phase_name() == "calm" {
@@ -486,7 +558,7 @@ mod tests {
         assert_eq!(*caps.last().unwrap(), 6346, "back to the tracked room");
         assert_eq!(r.phase_name(), "calm");
         // Within the cool-down nothing begins.
-        let end = 41 + caps.len() as u64;
+        let end = 46 + caps.len() as u64;
         for sec in end..end + 30 {
             r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, sec));
         }
@@ -518,6 +590,8 @@ mod tests {
     #[test]
     fn with_room_already_it_only_brings_back() {
         let (mut r, t0) = (Room::new(ON), Instant::now());
+        assert_eq!(r.believes(BUDGET, 6600 * MIB, 200 * MIB, t0), 200 * MIB, "the card was full when it began");
+        assert_eq!(r.believes(BUDGET, 6000 * MIB, 200 * MIB, at(t0, 100)), 200 * MIB, "and it is not over because the card is not any more");
         r.step(BUDGET, 6000 * MIB, 200 * MIB, false, t0);
         let a = r.step(BUDGET, 6000 * MIB, 200 * MIB, false, at(t0, 15));
         assert_eq!(r.phase_name(), "hold");
@@ -547,7 +621,28 @@ mod tests {
         assert!(fits(BUDGET - NEED_UPSTREAM, 256 * MIB, BUDGET));
         assert!(!fits(BUDGET - NEED_UPSTREAM + 1, 256 * MIB, BUDGET));
         assert!(!Settings::OFF.net);
+        // With it: what is outside once ([`Settings::net`]) or twice, and less than upstream's room.
+        let fits = |net: bool, used: u64| fits_if(true, net, used * MIB, 256 * MIB, BUDGET);
+        assert_eq!([6582, 6583].map(|used| fits(true, used)), [true, false], "6326 + 320");
+        assert_eq!([6326, 6327].map(|used| fits(false, used)), [true, false]);
+        assert_eq!([need_if(true, 175 * MIB), need_if(false, 175 * MIB)], [239 * MIB, NEED_UPSTREAM]);
+        assert!(fits_if(true, true, 100 * MIB, 300 * MIB, 320 * MIB) && !fits_if(true, true, 100 * MIB, 300 * MIB, 319 * MIB), "more outside than used");
         assert!(!Settings::from_env(env(&[("CLANCY_FORK_ROOM_NET", "0")]), AMD, 8 * GIB).net);
+    }
+
+    #[test]
+    fn what_begins_with_room_on_the_card_is_the_counters_doing() {
+        let (mut r, t0) = (Room::new(ON), Instant::now());
+        let mut says = |used: u64, outside: u64, sec: u64| r.believes(BUDGET, used * MIB, outside * MIB, at(t0, sec)) / MIB;
+        assert_eq!([says(5000, 0, 0), says(5000, 300, 1), says(6640, 300, 2), says(6640, 300, 900)], [0; 4], "it began on a card with room: for good");
+        assert_eq!([says(6640, 20, 901), says(6400, 300, 930), says(5000, 280, 2000)], [0, 300, 280], "the counter came back in between, and this time it was full");
+        assert_eq!([says(5000, 0, 2001), says(5000, 256, 2040)], [0, 0]);
+    }
+
+    #[test]
+    fn a_number_that_is_too_large_is_the_most() {
+        let s = Settings::from_env(env(&[("CLANCY_FORK_MARGIN_MB", "18446744073709551615"), ("CLANCY_FORK_SQUEEZE_MB", "17592186044417")]), AMD, 8 * GIB);
+        assert_eq!((s.margin, s.squeeze_bytes), (GIB, GIB));
     }
 
     #[test]

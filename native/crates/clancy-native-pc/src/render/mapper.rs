@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
@@ -386,6 +386,25 @@ impl Mapper {
         if self.done() < n {
             // SAFETY: our fence; without an event the call returns when it has come so far.
             let _ = unsafe { self.fence.SetEventOnCompletion(n, Default::default()) };
+        }
+    }
+
+    /// larp-leapfrog 3: all that was asked for so far is done, after so long at the most.
+    pub(super) fn fork_through(&self, most: Duration) -> bool {
+        let began = Instant::now();
+        if self.tell().is_err() {
+            return false;
+        }
+        let n = self.sent();
+        loop {
+            let done = self.done();
+            if done >= n {
+                return done != u64::MAX;
+            }
+            if began.elapsed() >= most {
+                return false;
+            }
+            std::thread::sleep(Duration::from_micros(200));
         }
     }
 

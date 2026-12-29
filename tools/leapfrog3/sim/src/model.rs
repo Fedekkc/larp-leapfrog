@@ -1,7 +1,7 @@
 //! The memory of the card, as simply as the log allows (`docs/LEAPFROG3-SIM.md` says which number is measured and which is supposed).
 use std::time::{Duration, Instant};
 
-use crate::rooms::{Decide, room};
+use crate::rooms::{Decide, owner::Owner, room};
 
 /// Seconds between two looks at the budget (`files_card.rs`, `TIDY`).
 pub const STEP: f64 = 0.25;
@@ -34,6 +34,10 @@ pub struct Physics {
     pub passing: f64,
     /// Chance that what Windows moved out is something the reclaim touches and brings back.
     pub back: f64,
+    /// Part of what Windows moves out that it takes from the render textures nobody writes any more, as far as there are any.
+    pub dead_first: f64,
+    /// Part of those that may sleep (`fork_sleep::suits`).
+    pub may_sleep: f64,
 }
 
 /// What Windows did in the log, to be done again where the simulated card is over its budget at that time too.
@@ -61,12 +65,17 @@ pub struct Fork {
     pub sustain: u64,
     /// `CLANCY_FORK_ROOM_NET`: what is outside is not counted as used too.
     pub net: bool,
+    /// `CLANCY_FORK_OWNER`, `CLANCY_FORK_SLEEP`.
+    pub owner: bool,
+    pub sleep: bool,
 }
 
 impl Fork {
     /// As it is by default (a test holds these to `fork_room.rs`), and as leapfrog3.0 was.
-    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true };
-    pub const BEFORE: Fork = Fork { squeeze: 448, net: false, ..Fork::REAL };
+    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true, owner: true, sleep: false };
+    /// leapfrog3.1 (its own `fork_room.rs`), and 3.0 (the same with the old count).
+    pub const V31: Fork = Fork { sustain: 1, owner: false, ..Fork::REAL };
+    pub const BEFORE: Fork = Fork { squeeze: 448, net: false, ..Fork::V31 };
 
     fn room(&self) -> Box<dyn Decide> {
         let (margin, squeeze) = (self.margin.to_string(), self.squeeze.to_string());
@@ -87,6 +96,11 @@ pub struct Out {
     /// MiB x minutes outside, and minutes with [`MUCH`] or more there.
     pub mib_min: f64,
     pub minutes: f64,
+    /// The same of what is missed there, and MiB of it on average.
+    pub live_minutes: f64,
+    pub live: f64,
+    /// MiB asleep on average.
+    pub asleep: f64,
     /// Second in which 64 MiB or more were outside for the last time.
     pub last: Option<f64>,
     pub squeezes: u32,
@@ -105,7 +119,11 @@ pub struct Out {
 }
 
 struct Block {
-    mib: f64,
+    /// What is missed, and what nobody needs.
+    live: f64,
+    dead: f64,
+    /// Of `dead` once, and somebody writes it again.
+    again: f64,
     until: f64,
     lasting: bool,
     back: bool,
@@ -132,6 +150,8 @@ fn need(outside: f64, fork: Option<Fork>) -> f64 {
 pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork: Option<Fork>, ph: Physics, windows: &Windows) -> Out {
     let (mut out, clock) = (Out::default(), Instant::now());
     let mut decider = fork.map(|f| f.room());
+    let mut owner = Owner::new(fork.is_some_and(|f| f.owner));
+    let mut slept = 0.0f64;
     let mut card = begins_on_card.min(ats[0].files);
     // `limit::Fullness`.
     let (mut over, mut over_since) = (false, None::<f64>);
@@ -153,15 +173,36 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         }
         files_before = at.files;
         blocks.retain(|b| b.until > t);
-        let used = at.exo + card;
-        let outside: f64 = blocks.iter().map(|b| b.mib).sum();
+        // Those asleep are not on the card, nor are they there for Windows to take.
+        slept = slept.min(at.least * ph.may_sleep);
+        let least = at.least - slept;
+        // What somebody writes again is missed where it lies. (Render textures: the reclaim has all of those.)
+        let mut dead: f64 = blocks.iter().map(|b| b.dead).sum();
+        for b in &mut blocks {
+            let again = (dead - least).clamp(0.0, b.dead);
+            if again > 0.0 {
+                (b.dead, b.again, dead) = (b.dead - again, b.again + again, dead - again);
+            }
+        }
+        let used = at.exo - slept + card;
+        let outside: f64 = blocks.iter().map(|b| b.live + b.again + b.dead).sum();
+        if fork.is_some_and(|f| f.sleep) && (used + 768.0 > budget || seen >= 64.0) {
+            slept = (slept + 128.0 / 60.0 * STEP).min(at.least * ph.may_sleep);
+        }
         if i % 12 == 0 {
             seen = outside;
         }
         // The fork's look at the budget, and what upstream does with the room.
         let mut room = budget;
+        let mut missed = seen;
         if let Some(d) = &mut decider {
-            let did = d.step((budget * MIB as f64) as u64, (used * MIB as f64) as u64, (seen * MIB as f64) as u64, matches!(back, Back::Moving(_) | Back::Wanted(_)), clock + Duration::from_secs_f64(t));
+            let bytes = |mib: f64| (mib * MIB as f64) as u64;
+            let now = clock + Duration::from_secs_f64(t);
+            let believed = d.believed(bytes(budget), bytes(used), bytes(seen), now);
+            let looks = owner.look(bytes(used), believed, bytes(least), out.reclaims.into(), now);
+            missed = if looks.tests { seen } else { looks.outside as f64 / MIB as f64 };
+            wanted |= looks.tests;
+            let did = d.step(bytes(budget), looks.used, looks.outside, matches!(back, Back::Moving(_) | Back::Wanted(_)), now);
             room = did.cap.map_or(room, |c| room.min(c as f64 / MIB as f64));
             if did.fetch && !matches!(back, Back::Moving(_)) {
                 back = Back::Moving(t + card / ph.rate);
@@ -186,7 +227,7 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
             _ => {}
         }
         // `limit::left_for_files`, `files_card::turns`, `Card::take`.
-        let left = room - if over { (256.0 - at.least).max(64.0) } else { (room / 10.0).max(512.0) } - used;
+        let left = room - if over { (256.0 - least).max(64.0) } else { (room / 10.0).max(512.0) } - used;
         if grown > 0.0 && (!over || left >= 16.0) {
             card += grown;
         }
@@ -200,20 +241,20 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         }
         // Upstream's way back. (`fork_room::fits`: for it and for the reclaim.)
         let counted = if fork.is_some_and(|f| f.net) { used - seen } else { used };
-        let least = if fork.is_some() { 128.0 } else { 192.0 };
-        let roomy = seen >= stayed + least && counted + need(seen, fork) <= room;
+        let from = if fork.is_some() { 128.0 } else { 192.0 };
+        let roomy = missed >= stayed + from && counted + need(seen, fork) <= room;
         back = match back {
             Back::No if roomy => Back::Wanted(t),
             Back::No => {
-                stayed = stayed.min(seen);
+                stayed = stayed.min(missed);
                 Back::No
             }
             Back::Wanted(_) if !roomy => Back::No,
             Back::Wanted(s) if t - s >= 10.0 => Back::Moving(t + card / ph.rate),
             Back::Moving(until) if t >= until => Back::Over(t),
             Back::Over(s) if t - s >= 10.0 => {
-                wanted |= seen >= MUCH && counted + need(seen, fork) <= room;
-                stayed = seen;
+                wanted |= missed >= MUCH && counted + need(seen, fork) <= room;
+                stayed = missed;
                 Back::No
             }
             b => b,
@@ -221,19 +262,25 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         if std::mem::take(&mut wanted) && t - last_reclaim >= 60.0 {
             // (The engine counts the minute from here even if there is no room after all.)
             last_reclaim = t;
-            if counted + need(seen, fork) <= budget && seen >= MUCH {
+            if counted + need(seen, fork) <= budget && missed >= MUCH {
                 out.reclaims += 1;
-                blocks.retain(|b| !b.back);
+                blocks.iter_mut().for_each(|b| (b.live, b.again) = (if b.back { 0.0 } else { b.live }, 0.0));
+                blocks.retain(|b| b.live + b.dead > 0.0);
             }
         }
         // Windows.
+        let taken = |mib: f64, blocks: &[Block]| {
+            let dead = (mib * ph.dead_first).min((least - blocks.iter().map(|b| b.dead).sum::<f64>()).max(0.0));
+            [mib - dead, dead]
+        };
         let above = used - budget;
         match windows {
             Windows::Measured(events) => {
                 for (e, fired) in events.iter().zip(&mut fired) {
                     if !*fired && above > 0.0 && (e.at - 6.0..e.at + 4.0).contains(&(t + crate::trace::BEGINS)) {
                         *fired = true;
-                        blocks.push(Block { mib: e.mib, until: e.stays.map_or(f64::INFINITY, |s| t + s), lasting: e.stays.is_none_or(|s| s >= LONG), back: ph.back >= 0.5 });
+                        let [live, dead] = taken(e.mib, &blocks);
+                        blocks.push(Block { live, dead, again: 0.0, until: e.stays.map_or(f64::INFINITY, |s| t + s), lasting: e.stays.is_none_or(|s| s >= LONG), back: ph.back >= 0.5 });
                     }
                 }
                 if above > ph.over_by && t - last_chance >= SLOT {
@@ -248,14 +295,20 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
                         // The log's first stayed for good; the two later ones for some minutes.
                         let first = !blocks.iter().any(|b| b.until.is_infinite());
                         let (mib, until) = if first { (256.0, f64::INFINITY) } else { (175.0, t + 120.0 + 180.0 * how_long) };
-                        blocks.push(Block { mib, until, lasting: true, back: which < ph.back });
+                        let [live, dead] = taken(mib, &blocks);
+                        blocks.push(Block { live, dead, again: 0.0, until, lasting: true, back: which < ph.back });
                     } else if whether < ph.lasting + ph.passing {
-                        blocks.push(Block { mib: 80.0 + 48.0 * how_long, until: t + 5.0 + 5.0 * how_long, lasting: false, back: false });
+                        let [live, dead] = taken(80.0 + 48.0 * how_long, &blocks);
+                        blocks.push(Block { live, dead, again: 0.0, until: t + 5.0 + 5.0 * how_long, lasting: false, back: false });
                     }
                 }
             }
         }
-        let outside: f64 = blocks.iter().map(|b| b.mib).sum();
+        let live: f64 = blocks.iter().map(|b| b.live + b.again).sum();
+        let outside = live + blocks.iter().map(|b| b.dead).sum::<f64>();
+        out.live += live;
+        out.live_minutes += if live >= MUCH { STEP / 60.0 } else { 0.0 };
+        out.asleep += slept;
         if outside >= MUCH && blocks.iter().any(|b| b.lasting) {
             let since = *much_since.get_or_insert(t);
             if t - since >= LONG && out.first.is_none() {
@@ -272,12 +325,14 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         out.beside += at.files - card;
         out.outside += outside;
         if i % 20 == 0 {
-            out.used.push((at.exo + card, card));
+            out.used.push((at.exo - slept + card, card));
         }
     }
     let n = ats.len() as f64;
     out.beside /= n;
     out.outside /= n;
+    out.live /= n;
+    out.asleep /= n;
     out.squeeze_s /= f64::from(out.squeezes.max(1));
     out
 }

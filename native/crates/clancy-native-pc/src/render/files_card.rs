@@ -23,7 +23,7 @@ use windows::core::Interface;
 use super::decode::{self, family, members, pc_format, typeless};
 use super::files::Name;
 use super::files_tiles::{self as tiles, Key, Read, Rows};
-use super::{fork_profile, fork_reserve, fork_room};
+use super::{fork_owner, fork_profile, fork_reserve, fork_room};
 use super::limit;
 use super::slow::{self, On};
 use super::space::buffer_desc;
@@ -45,6 +45,8 @@ const REST: Duration = Duration::from_secs(20);
 /// came to is looked at so long after it.
 const OUTSIDE: u64 = 192 << 20;
 const STEADY: Duration = Duration::from_secs(10);
+/// larp-leapfrog 3: so much moves at the most each time [`super::fork_room`] made room: as much as it makes room for.
+const FETCHES: u64 = 256 << 20;
 /// The card is short of memory when Windows lets us have less than so much more.
 const SHORT: u64 = 768 << 20;
 /// Textures beside the card come back when there is room for them and so much more.
@@ -789,6 +791,10 @@ pub(super) struct Card {
     adapter: Option<IDXGIAdapter3>,
     /// larp-leapfrog 3: the files' room under the budget, and making room to bring back what Windows moved out ([`fork_room`]).
     fork: Mutex<fork_room::Room>,
+    /// larp-leapfrog 3: who goes first, and what need not come back ([`fork_owner`]).
+    owner: Mutex<fork_owner::Owner>,
+    /// larp-leapfrog 3: how many bytes more [`Self::fetch_now`] may move; none: it was not asked, and all go.
+    fetches: Mutex<Option<u64>>,
     failures: Mutex<Vec<String>>,
     pub(super) counts: Counts,
 }
@@ -836,6 +842,8 @@ impl Card {
                 woken: [Event::new()?, Event::new()?],
                 adapter,
                 fork: Mutex::new(fork),
+                owner: Mutex::new(fork_owner::Owner::new(fork_room::active() && fork_owner::on())),
+                fetches: Mutex::default(),
                 failures: Mutex::default(),
                 counts: Counts::default(),
                 device: device.cast().map_err(err("the device is no ID3D12Device10"))?,
@@ -1048,9 +1056,27 @@ impl Card {
             return;
         }
         let mut back = lock(&self.back);
-        if !matches!(back.0, Back::Moving(..)) {
-            tracing::info!("leapfrog3: fetch_back now: {} MiB outside the card, the files' textures move into new memory", outside >> 20);
+        // (What moves already goes on, and one that is just over says first what came of it.)
+        if matches!(back.0, Back::No | Back::Wanted(_)) {
+            tracing::info!("leapfrog3: fetch_back now: {} MiB outside the card, up to {} MiB of the files' textures move into new memory", outside >> 20, FETCHES >> 20);
+            *lock(&self.fetches) = Some(FETCHES);
             *back = (Back::Moving(Instant::now(), outside), back.1);
+        }
+    }
+
+    /// larp-leapfrog 3: so many bytes moved. Enough of them for one time ([`FETCHES`]): no further heap is emptied.
+    fn fetched(&self, bytes: u64) {
+        let mut back = lock(&self.back);
+        let mut fetches = lock(&self.fetches);
+        let Back::Moving(_, outside) = back.0 else {
+            *fetches = None;
+            return;
+        };
+        if let Some(left) = &mut *fetches {
+            *left = left.saturating_sub(bytes);
+            if *left == 0 {
+                (back.0, *fetches) = (Back::Over(Instant::now(), outside), None);
+            }
         }
     }
 
@@ -1073,6 +1099,8 @@ impl Card {
                 some.push(t);
             }
         }
+        drop(moves);
+        self.fetched(some.iter().map(|t| t.bytes()).sum());
         some
     }
 
@@ -1105,9 +1133,22 @@ impl Card {
         let (mut room, used) = (limit::of(info.Budget), info.CurrentUsage);
         let given = room;
         // larp-leapfrog 3 ([`fork_room`]): the room of the files' textures, and making room.
-        let outside = super::strayed::bytes();
-        let fetching = self.fetching();
-        let act = lock(&self.fork).step(room, used, outside, fetching, Instant::now());
+        let (now, fetching) = (Instant::now(), self.fetching());
+        let outside = lock(&self.fork).believes(room, used, super::strayed::bytes(), now);
+        let seen = lock(&self.owner).look(used, outside, limit::behind(), fork_owner::reclaims(), now);
+        let act = lock(&self.fork).step(room, seen.used, seen.outside, fetching, now);
+        if fork_room::active() {
+            let (all, free) = self.memory();
+            let mut owner = lock(&self.owner);
+            // (Over the room there is to be: that much is to go.)
+            let want = seen.used.saturating_sub(act.cap.unwrap_or(room));
+            let goes = owner.plans(fork_owner::stock(limit::behind(), all - free), want, &seen, now);
+            fork_owner::found(&seen, goes[fork_owner::DEAD]);
+            owner.say.drain(..).for_each(|line| tracing::info!("leapfrog3: {line}"));
+            if seen.tests && fork_owner::reclaim_on() {
+                super::strayed::ask_reclaim();
+            }
+        }
         for line in &act.say {
             tracing::info!("leapfrog3: {line}");
         }
@@ -1119,9 +1160,9 @@ impl Card {
             self.empties();
         }
         if act.fetch {
-            self.fetch_now(outside);
+            self.fetch_now(seen.outside);
         }
-        if act.reclaim {
+        if act.reclaim && fork_owner::reclaim_on() {
             super::strayed::ask_reclaim();
         }
         self.short.store(used + SHORT > room, Relaxed);

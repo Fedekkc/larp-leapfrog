@@ -1055,22 +1055,49 @@ extern "system" fn frame_ends() -> u64 {
         s.r.frame();
         super::fork_watch::frame(&s.r);
         // (larp-leapfrog 3: what is outside is looked at once, for the room and for the rest.)
-        let outside = super::strayed::bytes();
+        // (Of it what is to be believed, and of that what is missed: [`super::fork_room`], [`super::fork_owner`].)
+        let outside = super::fork_room::outside(super::strayed::bytes());
+        let missed = super::fork_owner::to_bring_back(outside);
+        super::fork_owner::look_at_idle(|| s.r.rays.counts.bench_bytes.load(Relaxed) + s.r.space.fork_empty_heaps() * super::space::HEAP);
         if super::strayed::take_reclaim()
             && let Some([used, room, _]) = super::card::memory()
-            && super::fork_room::fits(used, outside, room)
+            && super::fork_owner::fits(used, outside, room)
         {
-            if outside >= super::strayed::RECLAIM_OUTSIDE {
-                let mut items = s.r.textures.active_pageables();
+            if missed >= super::strayed::RECLAIM_OUTSIDE {
+                let (mut items, vital) = s.r.textures.active_pageables();
                 let tex_count = items.len();
                 items.extend(s.r.rays.pageables());
+                // (larp-leapfrog 3: the first come back first: what must not wait, then what rays walk through.)
+                let rays = items.split_off(tex_count);
+                let others = items.split_off(vital);
+                let vital_bytes: u64 = items.iter().map(|(_, bytes)| bytes).sum();
+                items.extend(rays);
+                items.extend(others);
                 let ray_count = items.len() - tex_count;
+                let of = |some: &[(windows::Win32::Graphics::Direct3D12::ID3D12Pageable, u64)]| some.iter().map(|(_, bytes)| bytes).sum::<u64>();
+                let (ray_bytes, tex_bytes) = (of(&items[vital..vital + ray_count]), of(&items[vital + ray_count..]));
+                items.extend(super::fork_owner::buffers_too().then(|| s.r.space.fork_pageables(super::fork_owner::BUFFERS)).into_iter().flatten());
+                let (buffers, buffer_bytes) = (items.len() - tex_count - ray_count, of(&items[tex_count + ray_count..]));
                 let began = std::time::Instant::now();
                 let mut done = (0usize, 0u64);
-                let ran = s.lists.with_idle(std::time::Duration::from_secs(2), || {
-                    done = super::strayed::reclaim_pageables(&s.r.device, &items);
-                });
+                // (larp-leapfrog 3: the engine's queues are not all that may read these: nothing goes to the window meanwhile, and what went is through;
+                // nor is memory being put behind addresses, which names the heaps.)
+                let mut rested = false;
+                let ran = s.screen.fork_at_rest(|through| {
+                    s.lists.with_idle(std::time::Duration::from_secs(2), || {
+                        const SOON: std::time::Duration = std::time::Duration::from_millis(200);
+                        rested = through(SOON) && s.r.space.mapper().fork_through(SOON);
+                        if rested {
+                            done = super::strayed::reclaim_pageables(&s.r.device, &items);
+                        }
+                    })
+                }) == Some(true)
+                    && rested;
                 if ran {
+                    if super::fork_room::active() {
+                        let asked = super::fork_owner::asked_back(&[("what never goes", vital, vital_bytes), ("ray heaps", ray_count, ray_bytes), ("render textures", tex_count - vital, tex_bytes), ("buffer heaps", buffers, buffer_bytes)]);
+                        tracing::info!("leapfrog3: {asked}");
+                    }
                     tracing::info!(
                         "PC renderer: {} MiB still outside the card after textures moved: reclaimed residency for {} of {} active textures and {} ray heaps ({} MiB) in {:.1} ms",
                         outside >> 20,
