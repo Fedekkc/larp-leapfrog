@@ -23,6 +23,7 @@ use windows::core::Interface;
 use super::decode::{self, family, members, pc_format, typeless};
 use super::files::Name;
 use super::files_tiles::{self as tiles, Key, Read, Rows};
+use super::fork_room;
 use super::limit;
 use super::slow::{self, On};
 use super::space::buffer_desc;
@@ -201,6 +202,20 @@ fn without_empty(heaps: &mut [Vec<Option<Heap>>]) -> Vec<Heap> {
 }
 
 static THE_FILES: OnceLock<Weak<Card>> = OnceLock::new();
+
+/// larp-leapfrog 3: what the environment asks of [`fork_room`] for this card, said once.
+fn fork_settings(adapter: Option<&IDXGIAdapter3>) -> fork_room::Settings {
+    // SAFETY: a plain question.
+    let desc = adapter.and_then(|a| unsafe { a.GetDesc1() }.ok());
+    let (vendor, dedicated) = desc.map_or((0, 0), |d| (d.VendorId, d.DedicatedVideoMemory as u64));
+    let s = fork_room::Settings::from(|name| std::env::var(name).ok(), vendor, dedicated);
+    tracing::info!(
+        "leapfrog3: card {vendor:#06x} with {} MiB: {}",
+        dedicated >> 20,
+        if s.any() { s.line() } else { "off (CLANCY_FORK=1 turns it on)".into() }
+    );
+    s
+}
 
 /// The files' heaps with nothing in them go back to the card at once: memory was refused to somebody.
 pub(super) fn empties() {
@@ -745,6 +760,8 @@ pub(super) struct Card {
     /// Set when there is something to do; set when the card has come so far.
     woken: [Event; 2],
     adapter: Option<IDXGIAdapter3>,
+    /// larp-leapfrog 3: the files' room under the budget, and making room to bring back what Windows moved out ([`fork_room`]).
+    fork: Mutex<fork_room::Room>,
     failures: Mutex<Vec<String>>,
     pub(super) counts: Counts,
 }
@@ -768,6 +785,7 @@ impl Card {
             let mut o = D3D12_FEATURE_DATA_D3D12_OPTIONS8::default();
             let asked = device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS8, (&raw mut o).cast(), size_of_val(&o) as u32);
             let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0)).and_then(|f| f.EnumAdapterByLuid(device.GetAdapterLuid())).ok();
+            let fork = fork_room::Room::new(fork_settings(adapter.as_ref()));
             let card = Arc::new(Card {
                 queue,
                 fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE).map_err(err("the files' fence"))?,
@@ -790,6 +808,7 @@ impl Card {
                 waited: AtomicU32::new(0),
                 woken: [Event::new()?, Event::new()?],
                 adapter,
+                fork: Mutex::new(fork),
                 failures: Mutex::default(),
                 counts: Counts::default(),
                 device: device.cast().map_err(err("the device is no ID3D12Device10"))?,
@@ -972,7 +991,9 @@ impl Card {
             return;
         }
         let mut back = lock(&self.back);
-        let wanted = |stayed: u64| outside >= stayed + OUTSIDE && used + ROOM <= room;
+        // (larp-leapfrog 3: on a small card from 128 MiB on, with as much room as that takes, [`fork_room::need`].)
+        let (least, need) = if fork_room::active() { (fork_room::TRIGGER, fork_room::need(outside)) } else { (OUTSIDE, ROOM) };
+        let wanted = |stayed: u64| outside >= stayed + least && used + need <= room;
         let (now, stayed) = *back;
         *back = match now {
             Back::No if wanted(stayed) => (Back::Wanted(Instant::now()), stayed),
@@ -984,13 +1005,30 @@ impl Card {
             }
             Back::Over(at, before) if at.elapsed() >= STEADY => {
                 tracing::info!("PC renderer: of {} MiB outside the card {} are left", before >> 20, outside >> 20);
-                if outside >= super::strayed::RECLAIM_OUTSIDE && used + ROOM <= room {
+                if outside >= super::strayed::RECLAIM_OUTSIDE && used + need <= room {
                     super::strayed::ask_reclaim();
                 }
                 (Back::No, outside)
             }
             _ => return,
         };
+    }
+
+    /// larp-leapfrog 3: the textures move into new memory now, whatever [`Self::fetch_back`] waits for ([`fork_room`] made room for it).
+    fn fetch_now(&self, outside: u64) {
+        if self.keep_heaps.load(Relaxed) {
+            return;
+        }
+        let mut back = lock(&self.back);
+        if !matches!(back.0, Back::Moving(..)) {
+            tracing::info!("leapfrog3: fetch_back now: {} MiB outside the card, the files' textures move into new memory", outside >> 20);
+            *back = (Back::Moving(Instant::now(), outside), back.1);
+        }
+    }
+
+    /// Whether the textures are on their way into new memory (or about to be).
+    fn fetching(&self) -> bool {
+        matches!(lock(&self.back).0, Back::Moving(..) | Back::Wanted(_))
     }
 
     /// Some of the textures that are to move.
@@ -1036,7 +1074,27 @@ impl Card {
         let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
         // SAFETY: a plain query into our own structure.
         unsafe { self.adapter.as_ref()?.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
-        let (room, used) = (limit::of(info.Budget), info.CurrentUsage);
+        let (mut room, used) = (limit::of(info.Budget), info.CurrentUsage);
+        // larp-leapfrog 3 ([`fork_room`]): the room of the files' textures, and making room.
+        let outside = super::strayed::bytes();
+        let fetching = self.fetching();
+        let act = lock(&self.fork).step(room, used, outside, fetching, Instant::now());
+        for line in &act.say {
+            tracing::info!("leapfrog3: {line}");
+        }
+        if let Some(cap) = act.cap {
+            room = room.min(cap);
+        }
+        if act.press {
+            super::card::press();
+            self.empties();
+        }
+        if act.fetch {
+            self.fetch_now(outside);
+        }
+        if act.reclaim {
+            super::strayed::ask_reclaim();
+        }
         self.short.store(used + SHORT > room, Relaxed);
         lock(&self.fullness).look([used, room]);
         self.left.store(limit::left_for_files([used, room]), Relaxed);

@@ -1048,7 +1048,7 @@ extern "system" fn frame_ends() -> u64 {
         s.r.frame();
         if super::strayed::take_reclaim()
             && let Some([used, room, _]) = super::card::memory()
-            && used + super::strayed::RECLAIM_ROOM <= room
+            && used + super::fork_room::need(super::strayed::bytes()) <= room
         {
             let outside = super::strayed::bytes();
             if outside >= super::strayed::RECLAIM_OUTSIDE {

@@ -230,6 +230,8 @@ static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
 /// A frame ended: whether the card's memory is short is looked at anew.
 pub(super) fn look() {
     let refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|until| Instant::now() < until);
+    // (larp-leapfrog 3: memory is being made room for, [`press`].)
+    let refused = refused || PRESSED.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|until| Instant::now() < until);
     let was = IS_SHORT.load(Relaxed);
     IS_SHORT.store(refused || memory_used().is_some_and(|[used, room]| is_short(was, used, room)), Relaxed);
 }
@@ -260,6 +262,19 @@ pub(super) fn again<T>(mut make: impl FnMut() -> windows::core::Result<T>, give:
         tracing::warn!("PC renderer: memory was refused ({why}); tried once more: {}{memory}", if second.is_ok() { "there" } else { "refused again" });
     }
     second
+}
+
+/// larp-leapfrog 3 (`render/fork_room.rs`, release): until then it counts as short, as after a refusal, so that empty heaps go back at once.
+static PRESSED: Mutex<Option<Instant>> = Mutex::new(None);
+const PRESS: Duration = Duration::from_secs(2);
+
+/// Memory is short for the next [`PRESS`]: Windows moved some of ours out, or room is being made to bring it back.
+pub(super) fn press() {
+    let was = PRESSED.lock().unwrap_or_else(PoisonError::into_inner).replace(Instant::now() + PRESS);
+    if was.is_none_or(|until| Instant::now() >= until + Duration::from_secs(30)) {
+        tracing::info!("leapfrog3: release: empty heaps go back at once while memory is made room for");
+    }
+    IS_SHORT.store(true, Relaxed);
 }
 
 /// Whether the card's memory is short: what is only kept for the next one who might want it goes back at once then.
