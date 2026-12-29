@@ -38,6 +38,14 @@ fn main() -> ExitCode {
         }
         ("setup", 4 | 5) => ExitCode::from(setup::run(arguments[1].as_ref(), arguments[2].as_ref(), &text(3), &text(4)) as u8),
         ("compile", 2 | 3) => ExitCode::from(setup::compile(arguments[1].as_ref(), text(2) == "behind") as u8),
+        // (larp-leapfrog 3: the programs for `CLANCY_FORK_RT=off`.)
+        (clancy_native_pc::render::fork_rt::MAKES, 3) => match setup::fork_no_rays::make(arguments[1].as_ref(), arguments[2].as_ref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                eprintln!("{why}");
+                ExitCode::FAILURE
+            }
+        },
         ("pc-program", 3 | 4) => match make(arguments[1].as_ref(), arguments[2].as_ref(), &text(3)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(why) => {

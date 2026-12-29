@@ -57,7 +57,7 @@ pub(super) fn rays() -> bool {
     static SAID: OnceLock<bool> = OnceLock::new();
     *SAID.get_or_init(|| {
         let traces = super::card::traces();
-        let on = traces && RAYS.load(Relaxed) && std::env::var("CLANCY_NATIVE_RENDER_RAYS").map_or(true, |v| v.trim() != "0");
+        let on = traces && RAYS.load(Relaxed) && !super::fork_rt::off() && std::env::var("CLANCY_NATIVE_RENDER_RAYS").map_or(true, |v| v.trim() != "0");
         if !traces {
             tracing::warn!("PC renderer: this card traces no rays out of ordinary programs (DXR 1.1): the game runs with ray tracing off");
         }

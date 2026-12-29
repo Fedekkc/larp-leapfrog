@@ -196,6 +196,7 @@ fn set_up() -> Result<Option<usize>, String> {
     }
     tracing::info!("the PC: {}", panels::pc());
     at.own = player::begins(&at.data, &at.game);
+    render::fork_rt::begins(&places.programs, &at.game);
     render::begins_again(&places);
     render::streamline::remembers_in(&places.pipelines);
     // (Mods know the game by its size and its sections: ours would be another one's to them.)

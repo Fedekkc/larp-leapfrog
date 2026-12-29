@@ -109,6 +109,11 @@ pub(crate) fn traces(code: &[u8]) -> bool {
     wants.is_some_and(|wants| wants & TIER_1_1 != 0)
 }
 
+/// Whether program `hash` traces rays, and ours for it has a form that does not.
+pub(crate) fn has_no_rays(hash: u64) -> bool {
+    OURS.iter().any(|o| o.hash == hash && o.no_rays.is_some())
+}
+
 /// Whether one of ours for program `hash` has a raw form.
 pub(crate) fn has_raw(hash: u64) -> bool {
     OURS.iter().any(|o| o.hash == hash && o.raw[0].is_some())

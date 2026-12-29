@@ -130,7 +130,8 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     };
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
     super::rr::made::if_wanted(&places.programs.with_file_name("render.raw.pack"));
-    let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("CLANCY_NATIVE_RENDER_SWAP").map(Into::into)).with_raw(&places.programs.with_file_name("render.raw.pack")).with_more(&places.more()));
+    let pack = Pack::open(&places.programs)?.with_others(std::env::var_os("CLANCY_NATIVE_RENDER_SWAP").map(Into::into)).with_raw(&places.programs.with_file_name("render.raw.pack")).with_more(&places.more());
+    let pack = Arc::new(if super::fork_rt::off() { pack.without_rays(&places.programs.with_file_name(super::fork_rt::PACK))? } else { pack });
     super::rr::raw_is_there(pack.any_raw());
     let most = std::env::var("CLANCY_NATIVE_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
     let pipelines = Pipelines::with(&device, pack.clone(), pipeline_threads(), compiled)?.at_most(most).without(broken(&device, folder.as_deref())).guarded(without_it);

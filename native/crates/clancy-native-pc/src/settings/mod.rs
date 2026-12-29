@@ -44,7 +44,8 @@ impl Opt {
     /// cuts the edges of leaves with is the same in every one: DLSS and FSR average nothing then, and what moves flickers. So 0 is for the engine's own
     /// upscaler alone (its pass for that does not run under DLSS and FSR anyway).
     fn for_engine(&self, upscaled: bool) -> Option<f64> {
-        self.value().filter(|&v| !(upscaled && self.def.key == TAA && v == 0.0))
+        // (larp-leapfrog 3: with `CLANCY_FORK_RT` those of ray tracing are held at their lowest.)
+        crate::render::fork_rt::field(self.def.key).or_else(|| self.value()).filter(|&v| !(upscaled && self.def.key == TAA && v == 0.0))
     }
 
     /// A value as the file would have it.

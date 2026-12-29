@@ -283,6 +283,8 @@ struct Taken {
     built: Option<Built>,
     /// What is kept beside it, in the pool: where, and how much.
     beside: Option<(u64, u64)>,
+    /// It was not brought up to date when that was asked for last ([`super::fork_rt::rests`]).
+    rested: bool,
 }
 
 /// Programs of ours that run for builds.
@@ -760,6 +762,11 @@ impl Rays {
         self.taken().get(&(address - self.structures.va)).map(|t| (t.len, t.built))
     }
 
+    /// larp-leapfrog 3 (`CLANCY_FORK_RT=min`): the structure at an address stays as it is this time, though its corners moved.
+    pub(super) fn rests(&self, address: u64) -> bool {
+        self.taken().get_mut(&address.wrapping_sub(self.structures.va)).is_some_and(|t| super::fork_rt::rests(&mut t.rested))
+    }
+
     /// For people: what lies at an address where no structure's memory begins, and since when.
     pub(super) fn whereabouts(&self, address: u64) -> String {
         if !self.holds(address) {
@@ -905,7 +912,7 @@ impl Rays {
              {} triangles kept; {alive} there ({built} built), {} MiB in pieces of the engine's {} MiB, {} MiB in all with {} MiB of memory, triangles beside them {} of {} MiB; \
              {} sizes asked, {} taken, {} given back, {} without memory; {} times one was named before it was built; at most in a frame since the last line: \
              {} materials (16384 fit), {} new of files; {} frames with as many new ones as may be; {} of the engine's {} MiB counted; \
-             the builds work in {} buffers of {} MiB{}",
+             the builds work in {} buffers of {} MiB{}{}",
             n(&c.built),
             n(&c.of_files),
             n(&c.anew),
@@ -934,6 +941,7 @@ impl Rays {
             n(&c.benches),
             n(&c.bench_bytes) >> 20,
             c.corners.line(),
+            super::fork_rt::line(),
         )
     }
 }
