@@ -125,7 +125,7 @@ mod tests {
         let Some(gpu) = Gpu::get() else { return };
         let w = Window::new(&gpu.device).expect("timestamps");
         let mut own = None;
-        let run = |looks: bool| {
+        let mut run = |looks: bool| {
             let mut before = None;
             gpu.run(|list| {
                 let list: ID3D12GraphicsCommandList7 = list.cast().unwrap();
