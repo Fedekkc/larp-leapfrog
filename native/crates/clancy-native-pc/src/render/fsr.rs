@@ -111,6 +111,7 @@ struct Version {
 }
 
 #[repr(C)]
+#[allow(dead_code, reason = "read by the library")]
 struct OverrideVersion {
     header: Header,
     id: u64,

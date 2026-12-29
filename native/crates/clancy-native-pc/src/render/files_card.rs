@@ -208,7 +208,7 @@ fn fork_settings(adapter: Option<&IDXGIAdapter3>) -> fork_room::Settings {
     // SAFETY: a plain question.
     let desc = adapter.and_then(|a| unsafe { a.GetDesc1() }.ok());
     let (vendor, dedicated) = desc.map_or((0, 0), |d| (d.VendorId, d.DedicatedVideoMemory as u64));
-    let s = fork_room::Settings::from(|name| std::env::var(name).ok(), vendor, dedicated);
+    let s = fork_room::Settings::from_env(|name| std::env::var(name).ok(), vendor, dedicated);
     tracing::info!(
         "leapfrog3: card {vendor:#06x} with {} MiB: {}",
         dedicated >> 20,

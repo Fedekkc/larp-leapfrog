@@ -90,7 +90,7 @@ impl Settings {
 
     /// `CLANCY_FORK=0` turns all of it off, `=1` on whatever the card; else it is on for AMD cards under 10 GB. `CLANCY_FORK_TRACK`,
     /// `CLANCY_FORK_SQUEEZE`, `CLANCY_FORK_RELEASE` `=0` turn one off; `CLANCY_FORK_MARGIN_MB`, `CLANCY_FORK_SQUEEZE_MB` change those.
-    pub(super) fn from(get: impl Fn(&str) -> Option<String>, vendor: u32, dedicated: u64) -> Settings {
+    pub(super) fn from_env(get: impl Fn(&str) -> Option<String>, vendor: u32, dedicated: u64) -> Settings {
         let said = |name: &str| get(name).map(|v| v.trim().to_ascii_lowercase());
         let no = |v: &str| matches!(v, "0" | "off" | "false" | "no");
         let yes = |v: &str| matches!(v, "1" | "on" | "true" | "yes");
@@ -367,13 +367,13 @@ mod tests {
     #[test]
     fn on_by_default_for_small_amd_cards_only_and_zero_turns_it_off() {
         let none = env(&[]);
-        assert_eq!(Settings::from(&none, AMD, 8 * GIB), ON);
-        assert_eq!(Settings::from(&none, AMD, 16 * GIB), Settings::OFF);
-        assert_eq!(Settings::from(&none, 0x10DE, 8 * GIB), Settings::OFF);
-        assert_eq!(Settings::from(&none, AMD, 0), Settings::OFF, "a card that says nothing");
-        assert_eq!(Settings::from(env(&[("CLANCY_FORK", "0")]), AMD, 8 * GIB), Settings::OFF);
-        assert_eq!(Settings::from(env(&[("CLANCY_FORK", "1")]), 0x10DE, 24 * GIB), ON);
-        let s = Settings::from(env(&[("CLANCY_FORK_SQUEEZE", "0"), ("CLANCY_FORK_MARGIN_MB", "200"), ("CLANCY_FORK_SQUEEZE_MB", "99999")]), AMD, 8 * GIB);
+        assert_eq!(Settings::from_env(&none, AMD, 8 * GIB), ON);
+        assert_eq!(Settings::from_env(&none, AMD, 16 * GIB), Settings::OFF);
+        assert_eq!(Settings::from_env(&none, 0x10DE, 8 * GIB), Settings::OFF);
+        assert_eq!(Settings::from_env(&none, AMD, 0), Settings::OFF, "a card that says nothing");
+        assert_eq!(Settings::from_env(env(&[("CLANCY_FORK", "0")]), AMD, 8 * GIB), Settings::OFF);
+        assert_eq!(Settings::from_env(env(&[("CLANCY_FORK", "1")]), 0x10DE, 24 * GIB), ON);
+        let s = Settings::from_env(env(&[("CLANCY_FORK_SQUEEZE", "0"), ("CLANCY_FORK_MARGIN_MB", "200"), ("CLANCY_FORK_SQUEEZE_MB", "99999")]), AMD, 8 * GIB);
         assert_eq!((s.track, s.squeeze, s.release, s.margin, s.squeeze_bytes), (true, false, true, 200 * MIB, GIB));
         assert!(!Settings::OFF.any());
     }

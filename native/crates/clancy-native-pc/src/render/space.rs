@@ -143,7 +143,7 @@ fn spare() -> usize {
     let on = *ON.get_or_init(|| {
         let on = std::env::var("CLANCY_FORK_SPARE").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true" | "yes"));
         if on {
-            tracing::info!("leapfrog3: spare: {} MiB of empty buffer heaps stay while memory is short (instead of {})", SMALL as u64 * HEAP >> 20, SPARE as u64 * HEAP >> 20);
+            tracing::info!("leapfrog3: spare: {} MiB of empty buffer heaps stay while memory is short (instead of {})", (SMALL as u64 * HEAP) >> 20, (SPARE as u64 * HEAP) >> 20);
         }
         on
     });
