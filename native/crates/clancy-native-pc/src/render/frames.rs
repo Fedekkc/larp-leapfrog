@@ -209,6 +209,7 @@ impl Given {
 /// The window was given a picture: one of the engine's, or a generated one between two of them.
 pub(super) fn given(generated: bool) {
     GIVEN.lock().unwrap_or_else(PoisonError::into_inner).one(Instant::now(), generated);
+    super::fork_present::given(generated);
 }
 
 /// How many pictures it was given in the last second, the generated ones too (none: there were none of those).

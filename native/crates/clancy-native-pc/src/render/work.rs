@@ -23,6 +23,9 @@ const ASKED: Duration = Duration::from_secs(3);
 /// An answer is about so many frames at least: the lists of the last ones are not through yet when they are counted.
 const FRAMES: u32 = 30;
 
+/// larp-leapfrog 3: a frame that takes this long is a stop.
+const FORK_STOP: Duration = Duration::from_millis(500);
+
 /// Where a list is with its clock.
 const NONE: u8 = 0;
 const BEGUN: u8 = 1;
@@ -54,6 +57,10 @@ struct Sums {
     answer: Option<f32>,
     /// For the log: frames, and the ticks of work in them, since its last line.
     told: (u32, u64),
+    /// larp-leapfrog 3 ([`super::fork_present`]), since the start: frames whose lists had a clock, the ticks of work in them, and the nanoseconds they took.
+    fork: (u64, u64, u64),
+    /// When the last of those frames was over.
+    fork_at: Option<Instant>,
 }
 
 impl Sums {
@@ -62,6 +69,7 @@ impl Sums {
         let more = to.saturating_sub(from.max(self.last));
         self.busy += more;
         self.told.1 += more;
+        self.fork.1 += more;
         self.last = self.last.max(to);
     }
 
@@ -69,6 +77,22 @@ impl Sums {
     fn frame(&mut self) {
         self.frames += u32::from(self.last > 0);
         self.told.0 += u32::from(self.last > 0);
+        self.fork_frame(Instant::now());
+    }
+
+    /// The same for [`Sums::fork`]: a frame counts with the time since the one before it, if that one was timed too.
+    fn fork_frame(&mut self, now: Instant) {
+        let took = self.fork_at.replace(now).filter(|_| self.last > 0).map(|before| now.saturating_duration_since(before));
+        // (A stop, for something that is loaded, is no frame to hold the card's work against.)
+        if let Some(took) = took.filter(|&took| took < FORK_STOP) {
+            self.fork.0 += 1;
+            self.fork.2 += took.as_nanos() as u64;
+        }
+    }
+
+    /// Frames, the milliseconds the card worked in them and the milliseconds they took.
+    fn fork_sums(&self) -> Option<(u64, f64, f64)> {
+        (self.rate > 0.0).then(|| (self.fork.0, self.fork.1 as f64 / self.rate, self.fork.2 as f64 / 1e6))
     }
 
     /// The milliseconds the card worked for a frame since the last time this was asked, and of how many frames that is.
@@ -88,7 +112,7 @@ impl Sums {
     }
 
     fn forget(&mut self) {
-        *self = Sums { rate: self.rate, told: self.told, ..Sums::default() };
+        *self = Sums { rate: self.rate, told: self.told, fork: self.fork, ..Sums::default() };
     }
 }
 
@@ -207,6 +231,12 @@ pub(super) fn share() -> Option<f32> {
     ask()?.sums().share(super::frames::usual())
 }
 
+/// larp-leapfrog 3: since the start, of the frames that were timed because somebody asked: how many, the milliseconds the card worked on the graphics
+/// queue in them, and the milliseconds they took. Does not ask by itself.
+pub(super) fn fork_sums() -> Option<(u64, f64, f64)> {
+    there()?.sums().fork_sums()
+}
+
 /// For the log's regular lines.
 pub(super) fn line() -> Option<String> {
     let (each, frames) = ask()?.sums().told()?;
@@ -224,6 +254,30 @@ mod tests {
     use super::super::testgpu::{Gpu, committed};
     use super::*;
     use windows::core::Interface;
+
+    #[test]
+    fn the_forks_sums_are_of_timed_frames_and_outlast_a_time_nobody_asks() {
+        let mut sums = Sums { rate: 1000.0, ..Sums::default() };
+        let start = Instant::now();
+        let ms = |n: u64| start + Duration::from_millis(n);
+        // The first frame has none before it; the next two are of 40 ms with 36 and 30 of work.
+        sums.worked(1_000, 30_000);
+        sums.fork_frame(ms(0));
+        sums.worked(40_000, 76_000);
+        sums.fork_frame(ms(40));
+        sums.worked(80_000, 110_000);
+        sums.fork_frame(ms(80));
+        assert_eq!(sums.fork_sums(), Some((2, 95.0, 80.0)));
+        // A stop is no frame; and when nobody asks, what was counted stays and the next frame has none before it again.
+        sums.fork_frame(ms(900));
+        assert_eq!(sums.fork_sums().map(|s| s.0), Some(2));
+        sums.forget();
+        assert_eq!(sums.fork_sums(), Some((2, 95.0, 80.0)));
+        sums.worked(2_000_000, 2_010_000);
+        sums.fork_frame(ms(2_000));
+        assert_eq!(sums.fork_sums(), Some((2, 105.0, 80.0)));
+        assert_eq!(Sums::default().fork_sums(), None);
+    }
 
     /// Frames of 25 ms with 24 ms of work in each, and a pause of 700 ms: the driver's count said 33 % there.
     #[test]

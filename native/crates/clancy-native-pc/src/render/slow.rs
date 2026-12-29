@@ -177,6 +177,7 @@ impl Slow {
         }
         self.before = now;
         super::fork_watch::shown(took, usual, is_long(took, usual), &longest);
+        super::fork_present::frame();
         if !is_long(took, usual) {
             return None;
         }

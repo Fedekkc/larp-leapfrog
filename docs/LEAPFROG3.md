@@ -21,6 +21,7 @@ Rama `v3-314-int`: la `v3-313-int` mergeada sobre upstream v3.1.4 (qué cambió 
 | `LEAPFROG3-ALIAS.md` | si conviene que las texturas de render compartan memoria: registro y estimador |
 | `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
 | `LEAPFROG3-UPSTREAM.md` | seguir a upstream: `upstream_check.py`, rebase paso a paso, qué cambió en cada versión, aportes candidatos |
+| `LEAPFROG3-PRESENT.md` | tope de fps, Present, XeLL y placa: qué frena el cuadro |
 
 ## Problema (medido en el log 3.1.1 de un jugador)
 
@@ -111,6 +112,7 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_OWNER_BUFFERS` | perfil: 0 | `1`: buffers en el reclaim, de a 64 MiB | **medio**: el juego los escribe mientras tanto y Microsoft no lo documenta |
 | `CLANCY_FORK_SLEEP` | perfil: 0 | `1`: texturas de render muertas duermen fuera de la placa | medio: algo negro si se lee sin avisar |
 | `CLANCY_FORK_WATCH` | 1 | línea por minuto en el log | – |
+| `CLANCY_FORK_PRESENT` | 1 | línea por minuto `leapfrog3: present:` (qué frena el cuadro; `LEAPFROG3-PRESENT.md`) | – |
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
 | `CLANCY_FORK_RT` | sin poner = como upstream | `min`: menos trabajo de rayos; `off`: sin trazas | medio: imagen; `off` arma otro pack la primera vez |
 | `CLANCY_FORK_GLASS_PREPASS` | 0 | `1`: prepase de vidrios en RX 6000 | **alto**: cuelgue del driver (TDR) |
