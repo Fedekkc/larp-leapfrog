@@ -1136,26 +1136,43 @@ impl Textures {
         self.by_object.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(&o, t)| (o, t.clone())).collect()
     }
 
-    /// Active (non-stale) committed textures, for residency reclaim when Windows leaves them outside the card.
-    /// (larp-leapfrog 3: those that never go first. How many those are.)
-    pub(crate) fn active_pageables(&self) -> (Vec<(ID3D12Pageable, u64)>, usize) {
-        let mut out = Vec::new();
+    /// Splits committed textures into hot (written within `window` frames, not stale) and cold
+    /// (not written recently, or stale), so residency reclaim promotes only active render targets
+    /// back into local VRAM while letting WDDM demote cold textures first.
+    ///
+    /// (larp-leapfrog 3: those that never go ([`Tex::is_vital`]) are hot whenever they are not stale, are the first of the hot, and are never cold: how
+    /// many of the hot are theirs. What the window showed is in neither: its queue may be reading it, so it is not put away, and counts as it did.)
+    pub(crate) fn split_pageables(&self, now: u32, window: u32) -> (Vec<(ID3D12Pageable, u64)>, Vec<ID3D12Pageable>, usize) {
+        let mut hot = Vec::new();
+        let mut cold = Vec::new();
         let (vital, others): (Vec<_>, Vec<_>) = self.all().into_iter().partition(|(_, t)| t.vital.load(Relaxed));
-        let count = vital.iter().filter(|(_, t)| !t.used.is_least() && !t.shown.load(Relaxed)).map(|(_, t)| t.memory().len()).sum();
-        for (_, t) in vital.into_iter().chain(others) {
-            // (larp-leapfrog 3: nor what the window shows: its queue may be reading it.)
-            if t.used.is_least() || t.shown.load(Relaxed) {
+        let mut vitals = 0;
+        for (never_goes, (_, t)) in vital.into_iter().map(|t| (true, t)).chain(others.into_iter().map(|t| (false, t))) {
+            if t.shown.load(Relaxed) {
                 continue;
             }
+            let is_hot = !t.used.is_least() && (never_goes || now.saturating_sub(t.used.last()) <= window);
             let mut first = true;
             for r in t.memory() {
                 if let Ok(p) = r.cast::<ID3D12Pageable>() {
-                    out.push((p, if first { t.bytes } else { 0 }));
-                    first = false;
+                    if is_hot {
+                        hot.push((p, if first { t.bytes } else { 0 }));
+                        first = false;
+                        vitals += usize::from(never_goes);
+                    } else if !never_goes {
+                        cold.push(p);
+                    }
                 }
             }
         }
-        (out, count)
+        (hot, cold, vitals)
+    }
+
+    /// larp-leapfrog 3: those that never go count most again. (Upstream's reclaim makes all it brings back count as much as any target.)
+    pub(crate) fn fork_vital_again(&self) {
+        for (_, t) in self.all().into_iter().filter(|(_, t)| t.vital.load(Relaxed) && !t.used.is_least()) {
+            stale::count_most(&t.memory());
+        }
     }
 
     /// The bytes of those that are there.

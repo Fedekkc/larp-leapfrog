@@ -615,6 +615,62 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         about: "Hold to aim a weapon out of a vehicle.",
         default_text: "Mouse2",
     },
+    ControlMeta {
+        key: "hotkey_menu",
+        aliases: &[],
+        label: "Clancy: settings menu",
+        about: "Opens and closes Clancy's settings menu (default F10; F1 also opens it until changed).",
+        default_text: "F10",
+    },
+    ControlMeta {
+        key: "hotkey_overlay",
+        aliases: &[],
+        label: "Clancy: performance overlay",
+        about: "Toggles the performance overlay (default F3 in Native, F11 in Classic).",
+        default_text: "F3",
+    },
+    ControlMeta {
+        key: "hotkey_fps",
+        aliases: &[],
+        label: "Clancy: FPS line",
+        about: "Toggles the compact FPS line.",
+        default_text: "F4",
+    },
+    ControlMeta {
+        key: "hotkey_overlay_more",
+        aliases: &[],
+        label: "Clancy: overlay details",
+        about: "Toggles extra details on the performance overlay.",
+        default_text: "F9",
+    },
+    ControlMeta {
+        key: "hotkey_limits",
+        aliases: &[],
+        label: "Clancy: FPS cap / VSync",
+        about: "Toggles frame rate limits.",
+        default_text: "F2",
+    },
+    ControlMeta {
+        key: "hotkey_auto_center",
+        aliases: &["vehicle_auto_center_key"],
+        label: "Clancy: vehicle camera auto-center",
+        about: "Cycles vehicle camera auto-center (auto / off / on). Clear to leave F8 free for mods.",
+        default_text: "F8",
+    },
+    ControlMeta {
+        key: "hotkey_mouse_capture",
+        aliases: &[],
+        label: "Clancy: release / capture mouse",
+        about: "Toggles mouse cursor capture.",
+        default_text: "F6",
+    },
+    ControlMeta {
+        key: "hotkey_on_foot",
+        aliases: &[],
+        label: "Clancy: keyboard driving toggle",
+        about: "Toggles on-foot keyboard mode while driving.",
+        default_text: "F5",
+    },
 ];
 pub(crate) fn parse_vk(name: &str) -> Option<u8> {
     let s = name.trim().to_ascii_uppercase();
@@ -902,8 +958,23 @@ const LINES: &[(&str, &[&str])] = &[
 ];
 
 /// Rows that are lines of Clancy's own file here too.
-const CLANCYS: &[&str] =
-    &["screenshot", "trigger_strength_up", "trigger_strength_down", "lt_strength_up", "lt_strength_down", "rt_strength_up", "rt_strength_down"];
+const CLANCYS: &[&str] = &[
+    "screenshot",
+    "trigger_strength_up",
+    "trigger_strength_down",
+    "lt_strength_up",
+    "lt_strength_down",
+    "rt_strength_up",
+    "rt_strength_down",
+    "hotkey_menu",
+    "hotkey_overlay",
+    "hotkey_fps",
+    "hotkey_overlay_more",
+    "hotkey_limits",
+    "hotkey_auto_center",
+    "hotkey_mouse_capture",
+    "hotkey_on_foot",
+];
 
 /// The lines that take one key only.
 const ONE_KEY: &[&str] =
@@ -928,6 +999,8 @@ fn keep(row: &str, value: &str) -> Result<PathBuf, String> {
     let path = clancy_native_input::keep_in_controls_ini(&[(row, value)])?;
     if row == "screenshot" {
         clancy_native_input::screenshot_keys_changed();
+    } else if row.starts_with("hotkey_") {
+        mnk::reload_menu_hotkeys();
     } else if clancy_native_input::actions::is(row) {
         clancy_native_input::actions::bind(clancy_native_input::kept_in_controls_ini);
     } else if CLANCYS.contains(&row) {

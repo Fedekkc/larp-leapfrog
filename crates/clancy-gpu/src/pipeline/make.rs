@@ -101,6 +101,8 @@ pub(crate) struct Pending {
     /// Its pixel program is one of the title's culling passes, by its name
     /// ([`Pending::draws_cull_chain`]); found at the first look.
     cull: OnceLock<bool>,
+    /// Whether it draws once what the title then keeps ([`Pending::bakes`]), once asked.
+    bakes: OnceLock<bool>,
     /// A draw or dispatch with it was dropped as it will never have a host
     /// pipeline, and that was looked at ([`said_unmade`]).
     unmade_said: AtomicBool,
@@ -167,6 +169,7 @@ impl Pending {
             first: AtomicBool::new(false),
             shadow: OnceLock::new(),
             cull: OnceLock::new(),
+            bakes: OnceLock::new(),
             unmade_said: AtomicBool::new(false),
             began_us: AtomicU64::new(0),
             driver: AtomicU64::new(0),
@@ -196,6 +199,7 @@ impl Pending {
             first: AtomicBool::new(false),
             shadow: OnceLock::new(),
             cull: OnceLock::new(),
+            bakes: OnceLock::new(),
             unmade_said: AtomicBool::new(false),
             began_us: AtomicU64::new(0),
             driver: AtomicU64::new(0),
@@ -492,9 +496,21 @@ impl Pending {
     /// pipeline is not: its draw falls back to the base pipeline meanwhile.
     fn lasting(&self) -> bool {
         self.computes()
-            || self.shaders.iter().any(|s| crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str()))
+            || self.bakes()
             || (self.base.is_none() && shadow_wait() && self.draws_shadows())
             || (self.base.is_none() && cull_first() && self.draws_cull_chain())
+    }
+
+    /// Whether it draws something once that the title then keeps: a table listed by its hash
+    /// ([`crate::draw::BAKE_PIXEL_SHADERS`]), or a character's tattoos, badges and dirt, whichever of
+    /// the title's forms draws them ([`decorates`]).
+    fn bakes(&self) -> bool {
+        *self.bakes.get_or_init(|| {
+            self.shaders.iter().any(|s| {
+                crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str())
+                    || (s.stage == "pixel" && decorates(&s.container))
+            })
+        })
     }
 
     /// Whether one of its shaders draws the title's shadows: its name
@@ -520,6 +536,15 @@ impl Pending {
             .collect();
         named.join(", ")
     }
+}
+
+/// Whether the pixel program in `container` draws decorations onto a character's skin or clothes, by the
+/// name the title's compiler left in it: 322 of its programs are `PS_BakeDecorations_*` and 17
+/// `PS_DecorationBlend_*`, and which of them a character needs shows only as it loads.
+fn decorates(container: &[u8]) -> bool {
+    [&b"PS_BakeDecorations_"[..], b"PS_DecorationBlend_"]
+        .into_iter()
+        .any(|name| container.windows(name.len()).any(|w| w == name))
 }
 
 /// What identifies a title pipeline across runs: its shaders, by stage and
@@ -7469,5 +7494,46 @@ mod ask_ahead_tests {
         let quad = Arc::new(Pending::quad_of(&base));
         ask_ahead_fed(&quad, || panic!("a quad mask variant asked ahead"));
         assert!(!quad.ahead.load(Ordering::Relaxed));
+    }
+
+    /// Every form of a character's decorations is waited for, by its name; a program drawn each frame is not,
+    /// nor a non-pixel stage alone.
+    #[test]
+    fn a_character_s_decorations_are_waited_for_whichever_form_draws_them() {
+        let drawn = |stage: &'static str, name: &str| {
+            let v = Arc::new(Shader {
+                stage: "vertex",
+                hash: "v".to_owned(),
+                container: Default::default(),
+                translated: OnceLock::new(),
+                quad: OnceLock::new(),
+                unreplaced: OnceLock::new(),
+            });
+            let s = Arc::new(Shader {
+                stage,
+                hash: "of no list".to_owned(),
+                container: format!("DXBC..\0{name}_Wrapped\0..").into_bytes().into(),
+                translated: OnceLock::new(),
+                quad: OnceLock::new(),
+                unreplaced: OnceLock::new(),
+            });
+            Arc::new(Pending::new(vec![v, s], None))
+        };
+        let forms = (0..16).flat_map(|n| {
+            [
+                format!("PS_BakeDecorations_{n:04b}_583f45fe"),
+                format!("PS_DecorationBlend_{n:04b}_ff00f5de"),
+            ]
+        });
+        for form in forms.chain(["PS_BakeDecorations_0656b4af".to_owned()]) {
+            let p = drawn("pixel", &form);
+            assert!(p.lasting(), "{form}");
+            assert!(Pending::quad_of(&p).lasting(), "{form}, its quad mask variant");
+        }
+        for name in ["PS_DeferredTextured_c5fd36bb", "PS_Decal_Dynamic_Forward_0123abcd", "PS_Bake"] {
+            let p = drawn("pixel", name);
+            assert!(!p.lasting(), "{name}");
+        }
+        assert!(!drawn("mesh", "MSNC_VS_BakeDecorations_b1e4d949").lasting());
     }
 }

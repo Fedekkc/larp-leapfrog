@@ -688,8 +688,7 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down,
     // Q and E (the tabs of the new look), Space and F (back to the default:
     // the row, the tab).
-    const KEYS: [(u8, u32); 15] = [
-        (0x79, menu::TOGGLE),
+    const KEYS: [(u8, u32); 14] = [
         (0x76, menu::FIRST_PERSON),
         (0x26, menu::UP),
         (0x28, menu::DOWN),
@@ -721,6 +720,10 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
         .iter()
         .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
         .fold(0, |all, (_, action)| all | action);
+    let menu_vk = mouse::hotkey_menu();
+    if menu_vk != 0 && keys.iter().any(|k| k.virtual_key == menu_vk) {
+        held |= menu::TOGGLE;
+    }
     for pad in pads.iter().flatten() {
         // Controller toggle for the F10 settings menu (Issue #32):
         // View + Menu (Back+Start / Create+Options) or LB + RB + View.

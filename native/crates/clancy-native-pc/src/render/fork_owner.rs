@@ -210,9 +210,33 @@ fn reclaim_asked(said: Option<&str>) -> bool {
     said.is_some_and(|v| !v.trim().is_empty() && !super::fork_profile::is_no(v))
 }
 
+/// Upstream's reclaim (3.1.6) runs without headroom from so much outside on ([`super::strayed::RECLAIM_FORCED_OUTSIDE`]). Whether the fork holds it back:
+/// the counter has that much, and what is believed of it, or missed, is less.
+fn holds_back(counted: u64, missed: u64, forced: u64) -> bool {
+    counted >= forced && missed < forced
+}
+
+/// Says so once a minute, with the three numbers: a log shows whether the reclaim did not run because of the fork.
+pub(super) fn held_back(counted: u64, believed: u64, missed: u64) {
+    static SAID: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    if !super::fork_room::active() || !super::strayed::reclaim_on() || !holds_back(counted, missed, super::strayed::RECLAIM_FORCED_OUTSIDE) {
+        return;
+    }
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if said.is_none_or(|s| s.elapsed() >= SAYS_EVERY) {
+        *said = Some(Instant::now());
+        tracing::info!(
+            "leapfrog3: reclaim: {} MiB outside by the counter, {} believed, {} missed: upstream's reclaim for much outside waits (CLANCY_FORK_OWNER=0: what is believed counts; CLANCY_FORK=0: all the counter says)",
+            counted / MIB,
+            believed / MIB,
+            missed / MIB
+        );
+    }
+}
+
 /// Whether there is room for a reclaim of `outside` bytes.
 pub(super) fn fits(used: u64, outside: u64, room: u64) -> bool {
-    if reclaim_on() { super::fork_room::fits(used, outside, room) } else { used.saturating_add(super::strayed::RECLAIM_ROOM) <= room }
+    if reclaim_on() { super::fork_room::fits(used, outside, room) } else { super::strayed::has_headroom(used, room) }
 }
 
 /// `GatherRaymarchedLocalLightsClassified16` (the lamps' light in the fog) and `CS_ScreenProbes_ActivateRays` (indirect light). A player's frame went from
@@ -353,6 +377,8 @@ mod tests {
     #[test]
     fn the_fork_asks_for_reclaims_only_when_told_to() {
         assert_eq!([None, Some(""), Some("0"), Some(" off "), Some("1"), Some("on")].map(reclaim_asked), [false, false, false, false, true, true]);
+        // Upstream's reclaim for much outside is held back only where the counter would start it and what is missed would not.
+        assert_eq!([(255, 0), (256, 255), (414, 0), (256, 256), (414, 300)].map(|(counted, missed)| holds_back(counted * MIB, missed * MIB, 256 * MIB)), [false, true, true, false, false]);
     }
 
     #[test]

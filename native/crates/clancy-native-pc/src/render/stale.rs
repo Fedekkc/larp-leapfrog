@@ -30,15 +30,15 @@ const WIDE: u64 = 640;
 /// Frames since the start.
 static NOW: AtomicU32 = AtomicU32::new(0);
 
+/// Current frame number.
+pub(super) fn now() -> u32 {
+    NOW.load(Relaxed)
+}
+
 /// A frame ended. Its number, when it is time to look for old ones.
 pub(super) fn frame() -> Option<u32> {
     let now = NOW.fetch_add(1, Relaxed) + 1;
     now.is_multiple_of(EVERY).then_some(now)
-}
-
-/// The frame it is.
-pub(super) fn now() -> u32 {
-    NOW.load(Relaxed)
 }
 
 /// A size as the one it is counted with: the second set of pictures is rounded up to 32, 3840x2176 beside a frame of 3840x2160.
@@ -120,19 +120,30 @@ pub(super) struct Lies {
 /// * nobody wrote it for [`OLD`], and another was written since in the same memory of the engine's, so on the console nothing of it is left;
 /// * nobody wrote it for [`OLD_PICTURE`], it is as large as the pictures a frame is made of ([`rounded`]), and is none of them. (One that is still shown, behind a
 ///   menu, is read once a frame.)
+/// * nobody wrote it for [`OLD`], and it has the shape of the frame's pictures and is larger than any: the map and the menus draw into pictures of the
+///   interface's size (3840x2160 whatever the output has), which otherwise stay on small cards.
 ///
 /// All others may be read without being written: maps of shadows and of the world are.
 pub(super) fn over_with(all: &[Lies], now: u32) -> Vec<bool> {
-    let mut sizes: Vec<([u64; 2], usize)> = Vec::new();
+    let mut sizes: Vec<([u64; 2], [u64; 2], usize)> = Vec::new();
     for l in all.iter().filter(|l| l.size[0] >= WIDE && l.size[0] != l.size[1] && now.saturating_sub(l.last) < LATELY) {
-        match sizes.iter_mut().find(|(size, _)| *size == rounded(l.size)) {
-            Some((_, n)) => *n += 1,
-            None => sizes.push((rounded(l.size), 1)),
+        match sizes.iter_mut().find(|(size, ..)| *size == rounded(l.size)) {
+            Some((.., n)) => *n += 1,
+            None => sizes.push((rounded(l.size), l.size, 1)),
         }
     }
-    let picture = |l: &Lies| l.size[0] != l.size[1] && sizes.iter().any(|&(size, n)| size == rounded(l.size) && n >= PICTURES);
+    let picture = |l: &Lies| l.size[0] != l.size[1] && sizes.iter().any(|&(size, _, n)| size == rounded(l.size) && n >= PICTURES);
+    // (Within a fiftieth: a frame of 1088 lines is one of 1080. Not of the rounded size: 1280x720 is counted as 1280x736, which has another shape.)
+    let shaped = |a: [u64; 2], b: [u64; 2]| (a[0] * b[1]).abs_diff(a[1] * b[0]) * 50 <= a[0] * b[1];
+    // (A screen is wider than high, and no more than four times.)
+    let upright = |[wide, high]: [u64; 2]| wide > high && wide <= 4 * high;
+    // (Of its own shape only: maps of shadows of 2048x128 or 1536x1748 are written in every frame too, and are no pictures.)
+    let larger = |l: &Lies| {
+        let mut frames = sizes.iter().filter(|&&(_, size, n)| n >= PICTURES && upright(size) && shaped(l.size, size)).map(|&(size, ..)| size).peekable();
+        frames.peek().is_some() && frames.all(|frame| rounded(l.size)[0] > frame[0] && rounded(l.size)[1] > frame[1])
+    };
     let over = |l: &Lies| l.at != 0 && all.iter().any(|o| o.last > l.last && o.at != 0 && o.at < l.at.saturating_add(l.bytes) && l.at < o.at.saturating_add(o.bytes));
-    all.iter().map(|l| (now.saturating_sub(l.last) >= OLD_PICTURE && picture(l)) || (is_old(l.last, now) && over(l))).collect()
+    all.iter().map(|l| (now.saturating_sub(l.last) >= OLD_PICTURE && picture(l)) || (is_old(l.last, now) && (over(l) || larger(l)))).collect()
 }
 
 /// These count more than anything else (larp-leapfrog 3, [`super::fork_owner::is_vital`]).
@@ -209,6 +220,16 @@ mod tests {
             all.extend([lies(0, set, OLD_PICTURE), lies(0, set, 1), lies(0, other, OLD_PICTURE)]);
             assert_eq!(over_with(&all, NOW_IS)[PICTURES..], [true, false, false], "{frame:?}");
         }
+    }
+
+    #[test]
+    fn old_larger_ui_pictures_are_over_with() {
+        for frame in [[1920, 1080], [2560, 1440], [1280, 720], [1484, 835], [1129, 635], [960, 540]] {
+            let mut all = vec![lies(0, frame, 1); PICTURES];
+            all.extend([lies(0, [3840, 2160], OLD), lies(0, [3840, 2160], OLD - 1), lies(0, [4096, 4096], 9 * OLD)]);
+            assert_eq!(over_with(&all, NOW_IS)[PICTURES..], [true, false, false], "{frame:?}");
+        }
+        assert_eq!(over_with(&[lies(0, [3840, 2160], 9 * OLD)], NOW_IS), [false]);
     }
 
     #[test]

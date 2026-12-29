@@ -102,6 +102,19 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "right_stick_drag",
         ],
     ),
+    (
+        "clancy_hotkeys",
+        &[
+            "hotkey_menu",
+            "hotkey_overlay",
+            "hotkey_fps",
+            "hotkey_overlay_more",
+            "hotkey_limits",
+            "hotkey_auto_center",
+            "hotkey_mouse_capture",
+            "hotkey_on_foot",
+        ],
+    ),
 ];
 
 /// Keys no action may take, as F10's capture refuses them: Mouse1 and Mouse2
@@ -273,9 +286,6 @@ fn fixed_keys(entries: &HashMap<String, String>) -> Vec<Fixed> {
         fixed("digit_dpad_down", b'2', false),
         fixed("digit_dpad_left", b'3', false),
         fixed("digit_dpad_right", b'4', false),
-        fixed("hotkey_on_foot", 0x74, true),
-        fixed("hotkey_mouse_capture", 0x75, true),
-        fixed("hotkey_auto_center", 0x77, true),
         fixed("hotkey_sensitivity_down", 0xDB, true),
         fixed("hotkey_sensitivity_up", 0xDD, true),
     ]
@@ -408,7 +418,7 @@ fn action(name: &str) -> Option<&'static ControlMeta> {
 }
 
 /// A key text checked and written as the file keeps it, or its code and why not.
-fn key_text(value: &str) -> Result<String, (&'static str, String)> {
+fn key_text(value: &str, allow_menu_keys: bool) -> Result<String, (&'static str, String)> {
     if value.trim().is_empty() {
         return Err((codes::NO_KEY, "no key given (none unbinds)".to_owned()));
     }
@@ -424,7 +434,13 @@ fn key_text(value: &str) -> Result<String, (&'static str, String)> {
     let reserved: Vec<String> = value
         .split(',')
         .filter_map(|part| parse_vk(part.trim()))
-        .filter(|vk| RESERVED.contains(vk))
+        .filter(|vk| {
+            if allow_menu_keys {
+                matches!(*vk, 0x01 | 0x02)
+            } else {
+                RESERVED.contains(vk)
+            }
+        })
         .map(vk_name)
         .collect();
     if !reserved.is_empty() {
@@ -486,7 +502,7 @@ pub fn set(path: &Path, args: &[String]) -> Result<Done, Vec<Failure>> {
             failures.push(Failure::new(name, codes::UNKNOWN_ACTION, "unknown action"));
             continue;
         };
-        match key_text(value) {
+        match key_text(value, meta.key.starts_with("hotkey_")) {
             Ok(text) => {
                 binds.retain(|(m, _)| m.key != meta.key);
                 binds.push((meta, text));
@@ -671,7 +687,6 @@ mod tests {
             ("jump", "pause", b'P'),
             ("reload", "digit_dpad_down", b'2'),
             ("cover", "confirm", 0x0D),
-            ("horn", "hotkey_on_foot", 0x74),
             ("focus", "melee", b'K'),
             ("view", "map", b'M'),
         ] {

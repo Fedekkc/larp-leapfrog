@@ -2,7 +2,8 @@
 //!
 //! On an 8 GB card the game lives right at the budget Windows gives it (a player's RX 6600: 86 MiB free at the median, 384 MiB free in 0.7 % of
 //! the looks). When Windows (VidMM) moves some of our memory into ordinary memory it leaves it there, and upstream's way back
-//! ([`super::files_card::Card::fetch_back`] and [`super::strayed::ask_reclaim`]) waits for 384 MiB of room that such a card never has. This keeps
+//! ([`super::files_card::Card::fetch_back`]) waits for 384 MiB of room that such a card never has (its reclaim did too until 3.1.6, which runs by itself
+//! with 128 MiB of room, or with none when 256 MiB are outside: [`super::strayed::take_reclaim_if_needed`]). This keeps
 //! the room the files' textures may take under the budget by itself:
 //!
 //! * **track** (`CLANCY_FORK_TRACK`): the files' room follows DXGI's budget less a fixed margin and less what Windows moved out, with a dead band
@@ -41,8 +42,9 @@ const SUSTAIN: Duration = Duration::from_secs(15);
 const NEED_PART: u64 = 256 * MIB;
 const NEED_MORE: u64 = 64 * MIB;
 const NEED_LEAST: u64 = 160 * MIB;
-/// Upstream's, when the fork is off.
-const NEED_UPSTREAM: u64 = super::strayed::RECLAIM_ROOM;
+/// Upstream's, when the fork is off: what [`super::files_card::Card::fetch_back`] wants (`ROOM` there). (Its reclaim wanted as much until 3.1.6, which
+/// has 128 MiB for it, [`super::strayed::RECLAIM_ROOM`]: that one is asked through [`super::fork_owner::fits`].)
+const NEED_UPSTREAM: u64 = 384 * MIB;
 /// Dead band of the tracked room: it falls when the target is so far below it, and rises only when so far above.
 const BAND: u64 = 32 * MIB;
 /// It rises by so much at most, so often.

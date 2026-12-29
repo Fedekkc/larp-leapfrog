@@ -1,14 +1,20 @@
 # larp-leapfrog 3.2: instalar, tres pruebas y validar
 
-Nada de esto se probó todavía en el juego. Va sobre la release oficial de **Clancy 3.1.4** (no sobre 3.1.3 ni sobre otra versión del fork).
-Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.4, no sobre la que usás.
+Esta versión (3.2 sobre 3.1.6) no se probó todavía en el juego. Va sobre la release oficial de **Clancy 3.1.6** (no sobre 3.1.4, 3.1.5 ni otra versión
+del fork: el `render.pipelines` y el pack tienen que ser los de la 3.1.6). Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.6, no sobre la que usás.
 
 Prioridad de esta versión: que no pueda colgar la placa ni reiniciar la PC. Por eso **por defecto solo está prendido lo que baja topes o mide**;
 lo que mueve memoria se prueba después, por etapas (PRUEBA 2), y lo que cambia la imagen aparte (PRUEBA 3).
 
+**Una cosa cambió sin que nadie la prenda: el reclaim de upstream.** En 3.1.6 corre solo (hasta una vez por minuto) cuando Windows dejó ≥ 128 MiB
+afuera y hay 128 MiB libres, o ≥ 256 MiB afuera aunque no haya lugar: saca y vuelve a pedir (`Evict` + `MakeResident`) las texturas de render en uso
+y los heaps de rayos, con las colas quietas. Es de upstream, viene prendido en la release oficial, y acá corre con los resguardos del fork (no toca lo
+que muestra la ventana, espera a la ventana y al mapper, y solo cuenta lo que el fork cree que está afuera de verdad). Se apaga con
+`CLANCY_CARD_RECLAIM=0` (receta «PRUEBA 1 quieta», abajo).
+
 ## Qué se reemplaza
 
-Son dos artefactos del CI de la rama `v3-314-int2`. Los dos tienen que decir el mismo `commit` (`LEAPFROG-VERSION.txt` y `LEAPFROG-LAUNCHER.txt`).
+Son dos artefactos del CI de la rama `v3-316-int`. Los dos tienen que decir el mismo `commit` (`LEAPFROG-VERSION.txt` y `LEAPFROG-LAUNCHER.txt`).
 
 | Artefacto | Archivo | Va a |
 |---|---|---|
@@ -19,14 +25,14 @@ Son dos artefactos del CI de la rama `v3-314-int2`. Los dos tienen que decir el 
 
 Lo demás del overlay no lo usa el juego: dejalo en una carpeta aparte. Son los `LEAPFROG3*.md` y los scripts para leer el log
 (`watch.py`, `present.py`, `cost.py`, `pressure_report.py`, `alias_estimate.py`, `upstream_check.py` con su `upstream_watch.tsv`).
-**No** copies ni borres `bin\native\render.pipelines`: es el de la 3.1.4, sin él el launcher no ofrece el motor nativo.
+**No** copies ni borres `bin\native\render.pipelines`: es el de la 3.1.6, sin él el launcher no ofrece el motor nativo.
 
 ## Pasos
 
 1. Cerrá el juego y el launcher.
-2. Copiá la carpeta entera de Clancy 3.1.4 a otro lado (por ejemplo `Clancy-leapfrog`). El original queda como backup.
+2. Copiá la carpeta entera de Clancy 3.1.6 a otro lado (por ejemplo `Clancy-leapfrog`). El original queda como backup.
    Las partidas pueden estar fuera de esa carpeta: hacé también una copia de ellas (página *Partidas*).
-3. En la copia, guardá en `backup-3.1.4\` los tres que se van a reemplazar: `bin\native\clancy_native.dll`, `bin\native\clancy-native.exe` y
+3. En la copia, guardá en `backup-3.1.6\` los tres que se van a reemplazar: `bin\native\clancy_native.dll`, `bin\native\clancy-native.exe` y
    `Clancy Launcher.exe`.
 4. Copiá encima los de los artefactos: el contenido de `bin\native\` del overlay sobre `<Clancy>\bin\native\`, y `Clancy Launcher.exe` sobre el de la raíz.
    (Opcional: comparar con `SHA256SUMS.txt`: `Get-FileHash archivo` en PowerShell.)
@@ -51,7 +57,7 @@ Lo que pusiste vos aparece con `(the player's)` al lado.
 
 ### Volver atrás
 
-Cerrá todo y restaurá los tres archivos de `backup-3.1.4\` (o usá la carpeta original). El launcher vuelve a preparar solo.
+Cerrá todo y restaurá los tres archivos de `backup-3.1.6\` (o usá la carpeta original). El launcher vuelve a preparar solo.
 Una actualización desde el launcher también pisa los archivos del fork.
 
 ## Dónde van las variables
@@ -83,7 +89,15 @@ para ver si algo anda mal; lo que tarda 47 minutos en aparecer se mira después 
 
 Qué hace: baja el tope de las texturas de archivos 300 MiB bajo el budget (`track`), deja 192 MiB libres con ray tracing (`reserve`), suelta heaps
 vacíos de buffers cuando Windows sacó algo (`release`), lleva la cuenta de qué hay afuera (`owner`) y escribe las líneas por minuto.
-**No** hace squeeze, no pide reclaims propios, no muda texturas por frías, no toca el streaming ni el bench de rayos: en eso es upstream 3.1.4.
+**No** hace squeeze, no muda texturas por frías, no toca el streaming ni el bench de rayos: en eso es upstream 3.1.6. El reclaim es el de upstream
+3.1.6, que corre solo (arriba); el fork le dice cuánto hay afuera de verdad y lo corre con sus resguardos.
+
+**PRUEBA 1 quieta** (si querés que **nada** saque y vuelva a pedir memoria, como era la 3.2 sobre 3.1.4 en la práctica):
+
+    CLANCY_FORK_PROFILE=8gb;CLANCY_CARD_RECLAIM=0
+
+Con esa, lo que Windows saque no vuelve salvo por `fetch_back` (pide 384 MiB libres: casi nunca). Sirve de comparación: si los tirones o un problema
+aparecen con PRUEBA 1 y no con la quieta, es el reclaim de 3.1.6.
 
 Qué mirar en el log:
 - `leapfrog3: profile 8gb (CLANCY_FORK_PROFILE): track=1, squeeze=0, …, stream=0, reclaim=0, owner=1, …` y `leapfrog3: card … track on …, squeeze off …`: quedó como se esperaba.
@@ -92,14 +106,20 @@ Qué mirar en el log:
 - `leapfrog3: present: …`: una por minuto; qué frena el cuadro (tope de fps, Present, la placa). `python present.py prueba1.log`.
 - `leapfrog3: owner: … MiB short; outside: … nobody needs, … to bring back; …`: solo si la placa quedó corta; es una cuenta, no una acción.
 - `leapfrog3: track: files' room … MiB (budget …)`: al empezar y cuando el tope se mueve 128 MiB o más.
+- `leapfrog3: owner: asked back: …` y enseguida `PC renderer: N MiB outside the card (U of B MiB used): reclaimed residency for X of Y hot textures … in T ms`:
+  corrió el reclaim de upstream. **`T ms` es el tirón que costó.** Puede salir hasta una vez por minuto mientras quede mucho afuera; si N no baja de
+  una a la otra, no está trayendo nada (probar la receta quieta). `skipped residency reclaim: queues did not drain in time`: no llegó a correr.
+- `leapfrog3: reclaim: A MiB outside by the counter, B believed, C missed: upstream's reclaim for much outside waits`: el contador dice que hay ≥ 256 MiB
+  afuera y el fork no lo cree (la placa no estaba llena cuando apareció) o cree que son texturas muertas: el reclaim **no** corre por eso. Si esa línea
+  coincide con fps por el piso, mandá el log: puede ser que el fork esté frenando algo que hacía falta (se prueba con `;CLANCY_FORK_OWNER=0`).
 - **No** tienen que aparecer `leapfrog3: squeeze:`, `leapfrog3: fetch_back now`, `leapfrog3: bench:`, `leapfrog3: sleep:` ni `leapfrog3: stream:`.
 
 ### PRUEBA 2: memoria (después de una PRUEBA 1 sin problemas)
 
     CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_RECLAIM=1;CLANCY_FORK_SQUEEZE=1;CLANCY_FORK_BENCH_SHARED=1;CLANCY_FORK_COLD=1
 
-Qué agrega: con ≥ 128 MiB afuera durante 15 s baja el tope 256 MiB más hasta que haya lugar, muda texturas a memoria nueva y pide el reclaim
-(`Evict` + `MakeResident` de texturas de render y heaps de rayos, con las colas quietas); un solo bench para los builds de rayos; y elige qué texturas
+Qué agrega: con ≥ 128 MiB afuera durante 15 s baja el tope 256 MiB más hasta que haya lugar y muda texturas a memoria nueva; el reclaim (que desde
+3.1.6 corre solo) pasa a contar el lugar como el fork (neto, y según cuánto hay afuera) en vez de los 128 MiB de upstream; un solo bench para los builds de rayos; y elige qué texturas
 de archivos van al lado por lo que el título pidió hace poco.
 
 Qué mirar en el log, además de lo de PRUEBA 1:
@@ -112,7 +132,8 @@ Qué mirar en el log, además de lo de PRUEBA 1:
 - En `watch:`, comparar con `prueba1.log`: `out_mib`/`out_max` más bajos, `h100` (cuadros de más de 100 ms) no más altos.
 
 Si querés ir más despacio, PRUEBA 2 se puede partir en cuatro sesiones agregando de a una, en este orden: `CLANCY_FORK_COLD=1`,
-`CLANCY_FORK_BENCH_SHARED=1`, `CLANCY_FORK_SQUEEZE=1`, `CLANCY_FORK_RECLAIM=1` (squeeze sin reclaim hace lugar pero trae menos de vuelta).
+`CLANCY_FORK_BENCH_SHARED=1`, `CLANCY_FORK_SQUEEZE=1`, `CLANCY_FORK_RECLAIM=1`. Desde 3.1.6 `RECLAIM=1` cambia poco (el simulador no lo distingue de
+dejarlo en 0): es el último y el menos importante.
 
 ### PRUEBA 3: rendimiento (cambia la imagen; no depende de PRUEBA 2)
 
@@ -141,13 +162,13 @@ Copiá el log antes de reabrir. Después:
 
 | Qué pasó | Primero | Si sigue |
 |---|---|---|
-| **Cuelgue, pantalla congelada, «device removed», reinicio** | volver a PRUEBA 1 (borrar del campo todo menos `CLANCY_FORK_PROFILE=8gb`). Si fue en PRUEBA 2, lo más probable por orden: `BENCH_SHARED`, `RECLAIM`, `SQUEEZE`, `COLD` | `CLANCY_FORK=0`; si con eso también pasa, restaurar el backup: no es del fork |
+| **Cuelgue, pantalla congelada, «device removed», reinicio** | volver a PRUEBA 1 (borrar del campo todo menos `CLANCY_FORK_PROFILE=8gb`). Si fue en PRUEBA 2, lo más probable por orden: `BENCH_SHARED`, `SQUEEZE`, `COLD`, `RECLAIM`. Si fue en PRUEBA 1 y la última línea del log habla de `reclaimed residency` o `asked back`: la receta quieta (`;CLANCY_CARD_RECLAIM=0`) | `CLANCY_FORK=0;CLANCY_CARD_RECLAIM=0`; si con eso también pasa, restaurar el backup: no es del fork |
 | **Imagen negra o texturas negras** | sacar `CLANCY_FORK_RT` y `CLANCY_FORK_PERF`; después `CLANCY_FORK_COLD` y `CLANCY_FORK_RECLAIM` | `CLANCY_FORK=0` |
-| **Tirones nuevos (cada tanto, de 0,1–2 s)** | mirar si coinciden con `reclaimed residency … in N ms` → sacar `CLANCY_FORK_RECLAIM`; con `squeeze:`/`fetch_back now` → sacar `CLANCY_FORK_SQUEEZE`; con `cold:` moviendo mucho (`went_hot_mib`) → sacar `CLANCY_FORK_COLD` | `CLANCY_FORK_RELEASE=0`, después `CLANCY_FORK=0` |
+| **Tirones nuevos (cada tanto, de 0,1–2 s)** | mirar si coinciden con `reclaimed residency … in N ms` → agregar `;CLANCY_CARD_RECLAIM=0` (el reclaim es de upstream 3.1.6; sacar `CLANCY_FORK_RECLAIM` ya no lo apaga); con `squeeze:`/`fetch_back now` → sacar `CLANCY_FORK_SQUEEZE`; con `cold:` moviendo mucho (`went_hot_mib`) → sacar `CLANCY_FORK_COLD` | `CLANCY_FORK_RELEASE=0`, después `CLANCY_FORK=0` |
 | **Texturas borrosas o que tardan en llegar** | bajar el margen: agregar `;CLANCY_FORK_MARGIN_MB=200`; si estaba, sacar `CLANCY_FORK_COLD` | `CLANCY_FORK_TRACK=0` |
-| **Menos fps que con la 3.1.4 oficial en el mismo lugar** | `CLANCY_FORK_WATCH=0;CLANCY_FORK_PRESENT=0` (solo miden) | `CLANCY_FORK=0` y comparar de nuevo |
+| **Menos fps que con la 3.1.6 oficial en el mismo lugar** | `CLANCY_FORK_WATCH=0;CLANCY_FORK_PRESENT=0` (solo miden) | `CLANCY_FORK=0` y comparar de nuevo |
 
-`CLANCY_FORK=0` apaga todo lo de memoria sin desinstalar; qué sigue distinto de upstream aun así está en `LEAPFROG3.md` («Con `CLANCY_FORK=0`»).
+`CLANCY_FORK=0` apaga todo lo de memoria del fork sin desinstalar, pero **no** el reclaim de upstream (eso es `CLANCY_CARD_RECLAIM=0`); qué sigue distinto de upstream aun así está en `LEAPFROG3.md` («Con `CLANCY_FORK=0`»).
 Nunca pongas `CLANCY_FORK_SLEEP`, `CLANCY_FORK_OWNER_BUFFERS`, `CLANCY_FORK_SPARE` ni `CLANCY_FORK_FINAL_BLUR` en estas pruebas: no son parte de ninguna.
 La prueba de presión (`CLANCY_FORK_TEST_PRESSURE_MB`) **no es para la primera sesión**: recién después de PRUEBA 1 y PRUEBA 2 sin problemas (ver abajo).
 
@@ -176,9 +197,9 @@ Provoca a propósito lo que en una partida pasa recién a los 47 minutos.
 | `NO PASA` | no volvió, no volvieron los fps o se perdió la placa. La línea de arriba dice cuál |
 | `NO CONCLUYENTE` | no llegó a probar nada (Windows no sacó memoria, ya había afuera, se cerró antes). Si no sacó nada, repetir con el escalón siguiente: 384 → 768 → 1024 |
 
-El simulador (T10a/T10b de `LEAPFROG3-SIM.md`) espera que con **PRUEBA 2** vuelva en ~140 s, **si** el reclaim alcanza lo que Windows eligió sacar; eso es
-SUPUESTO y es lo que esta prueba contesta. Con **PRUEBA 1** (sin squeeze ni reclaim del fork) lo esperable es `NO PASA` por «no volvió» en el estado típico de
-la placa: PRUEBA 1 previene, no trae de vuelta.
+El simulador (T10a/T10b de `LEAPFROG3-SIM.md`) espera, sobre 3.1.6, que vuelva enseguida con **PRUEBA 1 y con PRUEBA 2** (el reclaim de upstream ya
+corre solo), **si** el reclaim alcanza lo que Windows eligió sacar; eso es SUPUESTO y es lo que esta prueba contesta. Con la receta quieta
+(`CLANCY_CARD_RECLAIM=0`) lo esperable es `NO PASA` por «no volvió».
 Un `NO PASA` por «nunca» es una respuesta útil, no un error tuyo. Si el log dice `owner: a reclaim brought nothing back`, puede que lo que quedó afuera no haga falta.
 
 ### (b) FSR 4 contra FSR 3.1: 3 minutos cada uno

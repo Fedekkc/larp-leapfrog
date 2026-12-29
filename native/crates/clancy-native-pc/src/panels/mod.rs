@@ -209,12 +209,6 @@ pub fn load(settings: std::path::PathBuf) {
 
 /// A message for the game's window. True: it was for a panel, and Windows has nothing more to do with it.
 pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
-    const F1: usize = 0x70;
-    const F2: usize = 0x71;
-    const F3: usize = 0x72;
-    const F4: usize = 0x73;
-    const F9: usize = 0x78;
-    const F10: usize = 0x79;
     const STILL_DOWN: isize = 1 << 30;
     const IN_THE_MAKING: usize = 0xE5;
     if THREAD.get().is_none() {
@@ -228,27 +222,32 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     let key = |down| tell(Event::Key { vk: which(wparam, lparam), down });
     // (While the menu waits for a key, any may be it.)
     let ours = !mnk::capturing_rebind();
+    let limits_vk = usize::from(mnk::hotkey_limits());
+    let overlay_vk = usize::from(mnk::hotkey_overlay());
+    let fps_vk = usize::from(mnk::hotkey_fps());
+    let more_vk = usize::from(mnk::hotkey_overlay_more());
+    let is_menu = mnk::is_menu_key(wparam);
     match message {
-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F2 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && limits_vk != 0 && wparam == limits_vk => {
             if !again {
                 rows::turn_limits();
             }
             true
         }
         // (With Alt it closes the window, which is Windows' affair.)
-        WM_KEYDOWN if ours && wparam == F4 => {
+        WM_KEYDOWN if ours && fps_vk != 0 && wparam == fps_vk => {
             if !again {
                 rows::turn_fps_line();
             }
             true
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F9 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && more_vk != 0 && wparam == more_vk => {
             if !again {
                 more_figures();
             }
             true
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if ours && wparam == F3 => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if ours && overlay_vk != 0 && wparam == overlay_vk => {
             if !again {
                 FIGURES.store(overlay::shown_or_not(FIGURES.load(Relaxed)), Relaxed);
                 tell(Event::Changed);
@@ -261,17 +260,23 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
             }
             true
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN if open() || matches!(wparam, F1 | F10) => {
+        WM_KEYDOWN | WM_SYSKEYDOWN if open() || is_menu => {
             if !again {
                 key(true);
             }
             true
         }
-        WM_KEYUP if wparam == F4 => {
+        WM_KEYUP if fps_vk != 0 && wparam == fps_vk => {
             key(false);
             true
         }
-        WM_KEYUP | WM_SYSKEYUP if open() || matches!(wparam, F1 | F2 | F3 | F9 | F10) => {
+        WM_KEYUP | WM_SYSKEYUP
+            if open()
+                || is_menu
+                || (limits_vk != 0 && wparam == limits_vk)
+                || (overlay_vk != 0 && wparam == overlay_vk)
+                || (more_vk != 0 && wparam == more_vk) =>
+        {
             key(false);
             true
         }
@@ -338,19 +343,23 @@ fn which(wparam: usize, lparam: isize) -> u8 {
 
 /// What the menu is asked by the keys that are held, as Clancy has them.
 fn wanted(keys: &[u8]) -> u32 {
-    let of = |&vk: &u8| match vk {
-        0x70 | 0x79 => f1::TOGGLE,
-        0x26 => f1::UP,
-        0x28 => f1::DOWN,
-        0x25 => f1::LEFT,
-        0x27 => f1::RIGHT,
-        0x0d => f1::CONFIRM,
-        0x1b => f1::BACK,
-        0x21 | b'Q' => f1::PREV_PAGE,
-        0x22 | 0x09 | b'E' => f1::NEXT_PAGE,
-        b' ' => f1::RESET,
-        b'F' => f1::RESET_ALL,
-        _ => 0,
+    let of = |&vk: &u8| {
+        if mnk::is_menu_key(usize::from(vk)) {
+            return f1::TOGGLE;
+        }
+        match vk {
+            0x26 => f1::UP,
+            0x28 => f1::DOWN,
+            0x25 => f1::LEFT,
+            0x27 => f1::RIGHT,
+            0x0d => f1::CONFIRM,
+            0x1b => f1::BACK,
+            0x21 | b'Q' => f1::PREV_PAGE,
+            0x22 | 0x09 | b'E' => f1::NEXT_PAGE,
+            b' ' => f1::RESET,
+            b'F' => f1::RESET_ALL,
+            _ => 0,
+        }
     };
     keys.iter().map(of).fold(0, |all, one| all | one)
 }

@@ -27,7 +27,7 @@ fn trace() -> Trace {
 
 /// The log's chances: how many of them ended in a lasting move out (3: minutes 48, 57 and 71), how many in a passing one (3).
 fn physics(tr: &Trace, over_by: f64) -> (Physics, u32) {
-    let ph = Physics { rate: 16.0, over_by, lasting: 0.0, passing: 0.0, back: 0.5, dead_first: 1.0, may_sleep: 0.5 };
+    let ph = Physics { rate: 16.0, over_by, lasting: 0.0, passing: 0.0, back: 0.5, dead_first: 1.0, may_sleep: 0.5, upstream: Upstream::V316 };
     let chances = play(&tr.ats, |i| tr.budget[i], tr.begins_on_card, None, ph, &Windows::Measured(&[])).chances;
     let each = 3.0 / f64::from(chances);
     (Physics { lasting: each, passing: each, ..ph }, chances)
@@ -142,7 +142,7 @@ fn faster(with: &[Came], without: &[Came]) -> [f64; 3] {
 /// How many are held against each other.
 const N: usize = 4;
 const FORKS: [(&str, Option<Fork>); N] = [
-    ("sin fork (3.1.3)", None),
+    ("sin fork (3.1.6)", None),
     ("fork 3.0 (cuenta vieja)", Some(Fork::BEFORE)),
     ("PRUEBA 1: 3.2 por defecto", Some(Fork::REAL)),
     ("PRUEBA 2: 3.2 + RECLAIM + SQUEEZE", Some(Fork::FULL)),
@@ -188,7 +188,8 @@ fn report(n: usize) -> String {
 
     // 1. The log again.
     let again = |fork, ph| play(&tr.ats, |i| tr.budget[i], tr.begins_on_card, fork, ph, &Windows::Measured(&EVENTS));
-    let base = again(None, ph);
+    // (The log is of an upstream before 3.1.6: its reclaim waited to be asked for, and for 384 MiB.)
+    let base = again(None, Physics { upstream: Upstream::V313, ..ph });
     let off: Vec<f64> = tr
         .said
         .iter()
@@ -334,7 +335,7 @@ fn report(n: usize) -> String {
 /// leapfrog3.1 against the owner and the sleepers, by what Windows takes first and what the reclaim reaches.
 fn owners(tr: &Trace, ph: Physics, n: usize) -> String {
     let forks = [
-        ("sin fork (3.1.3)", None),
+        ("sin fork (3.1.6)", None),
         ("3.1", Some(Fork::V31)),
         ("PRUEBA 2 sin owner", Some(Fork { owner: false, ..Fork::FULL })),
         ("PRUEBA 1 (3.2 por defecto)", Some(Fork::REAL)),
@@ -436,11 +437,14 @@ mod tests {
     #[test]
     fn without_the_fork_the_model_does_what_the_log_says() {
         let tr = trace();
-        let o = again(&tr, None, physics(&tr, 50.0).0);
+        let then = Physics { upstream: Upstream::V313, ..physics(&tr, 50.0).0 };
+        let o = again(&tr, None, then);
         let off: f64 = tr.said.iter().filter_map(|s| o.used.get(((s[0] - BEGINS) / 5.0).round() as usize).map(|u| (u.0 - s[1]).abs())).sum::<f64>() / tr.said.len() as f64;
         assert!(off < 50.0, "{off} MiB off on average");
         assert!(o.first.is_some_and(|f| (f + BEGINS - 2907.0).abs() < 10.0), "{:?}", o.first);
         assert_eq!((o.squeezes, o.reclaims), (0, 0));
+        // 3.1.6 on the same card: its reclaim comes by itself, since more than 256 MiB are outside.
+        assert!(again(&tr, None, Physics { upstream: Upstream::V316, ..then }).reclaims > 0);
     }
 
     #[test]
@@ -459,7 +463,7 @@ mod tests {
     #[test]
     fn what_nobody_needs_is_not_brought_back_and_what_sleeps_makes_room() {
         let ats = |dead_again: f64| -> Vec<At> { (0..(900.0 / STEP) as usize).map(|i| At { exo: 6500.0, files: 100.0, least: if i as f64 * STEP < 300.0 { 400.0 } else { dead_again } }).collect() };
-        let ph = Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 1.0, dead_first: 1.0, may_sleep: 0.5 };
+        let ph = Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 1.0, dead_first: 1.0, may_sleep: 0.5, upstream: Upstream::V316 };
         let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
         let run = |again, fork| play(&ats(again), budget, 0.0, Some(fork), ph, &Windows::Measured(&took));
@@ -484,7 +488,7 @@ mod tests {
     #[test]
     fn what_windows_moved_out_comes_back_only_when_there_is_room_and_the_reclaim_reaches_it() {
         let ats = |exo: f64| vec![At { exo, files: 0.0, least: 0.0 }; (900.0 / STEP) as usize];
-        let ph = Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 1.0, dead_first: 1.0, may_sleep: 0.5 };
+        let ph = Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 1.0, dead_first: 1.0, may_sleep: 0.5, upstream: Upstream::V316 };
         // The budget falls for ten seconds and Windows takes 256 MiB.
         let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
@@ -498,11 +502,23 @@ mod tests {
         let (before, real) = (run(6546.0, 1.0, Some(Fork::BEFORE)), run(6546.0, 1.0, Some(Fork::FULL)));
         assert!(before.reclaims == 0 && before.minutes > 12.0 && before.in_vain > 0);
         assert!(real.reclaims == 1 && real.minutes < 1.0);
-        // As it is unasked (3.2): the fork never squeezes and asks for no reclaim. Upstream's own comes with upstream's room (384 MiB free), or not at all.
-        for exo in [5900.0, 6200.0, 6546.0] {
+        // As it is unasked (3.2): the fork never squeezes and asks for no reclaim. Upstream's own (3.1.6) comes by itself: with 256 MiB outside wherever
+        // the card stands,
+        for exo in [6100.0, 6200.0, 6546.0] {
             let unasked = run(exo, 1.0, Some(Fork::REAL));
             assert!(unasked.squeezes == 0 && unasked.in_vain == 0, "{exo}");
-            assert!(unasked.reclaims <= run(exo, 1.0, None).reclaims.max(1) && (exo < 6262.0 || unasked.reclaims == 0), "{exo}: {}", unasked.reclaims);
+            assert!(unasked.reclaims == 1 && unasked.minutes < 1.5, "{exo}: {} {}", unasked.reclaims, unasked.minutes);
+            assert_eq!(run(exo, 1.0, None).reclaims, 1, "{exo}");
         }
+        // with less than that only where 128 MiB are free by DXGI's count, with the fork or without;
+        let took = [Event { at: BEGINS + 102.0, mib: 200.0, stays: None }];
+        let less = |exo, fork, upstream| play(&ats(exo), budget, 0.0, fork, Physics { back: 1.0, upstream, ..ph }, &Windows::Measured(&took));
+        for fork in [None, Some(Fork::REAL)] {
+            let (roomy, full) = (less(6200.0, fork, Upstream::V316), less(6546.0, fork, Upstream::V316));
+            assert!(roomy.reclaims == 1 && roomy.minutes < 1.5 && full.reclaims == 0 && full.minutes > 12.0, "{} {} {} {}", roomy.reclaims, roomy.minutes, full.reclaims, full.minutes);
+        }
+        // Before 3.1.6 never by itself: asked for once the files' textures had moved, which wanted 384 MiB free.
+        assert_eq!([6200.0, 6546.0].map(|exo| less(exo, None, Upstream::V313).reclaims), [1, 0]);
+        assert_eq!(play(&ats(6546.0), budget, 0.0, None, Physics { back: 1.0, upstream: Upstream::V313, ..ph }, &Windows::Measured(&[Event { at: BEGINS + 102.0, mib: 256.0, stays: None }])).reclaims, 0);
     }
 }

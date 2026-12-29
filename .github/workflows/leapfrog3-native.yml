@@ -1,5 +1,5 @@
 # larp-leapfrog 3: builds the native engine (workspace native/) on Windows, runs the fork's GPU-free tests and uploads an
-# "overlay" zip with the bin\native files that replace those of the upstream release VERSION names (3.1.4). Fork-only workflow: it does not
+# "overlay" zip with the bin\native files that replace those of the upstream release VERSION names (3.1.6). Fork-only workflow: it does not
 # publish releases or tags.
 name: leapfrog3-native
 

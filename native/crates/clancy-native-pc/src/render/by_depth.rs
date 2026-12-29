@@ -9,7 +9,8 @@
 //! where nothing was drawn yet the depth is 0, which *greater or equal* would let pass. A pipeline that only tests and does not write (glass, decals)
 //! stays as it is: there surfaces of one depth lie on each other.
 //!
-//! `CLANCY_NATIVE_KILL_BY_DEPTH=0` does without.
+//! Off by default (`CLANCY_NATIVE_KILL_BY_DEPTH=1` turns it on): with *greater*, a surface that lies exactly on another one (such as body skin
+//! over a depth prepass) fails the depth test and renders black.
 use std::sync::OnceLock;
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -36,7 +37,7 @@ fn fits(g: &Graphics) -> bool {
 /// Takes what the card is spared into `programs` and their state: a word for the change, for the name the pipeline is kept under.
 pub(super) fn spare(pack: &Pack, programs: &mut Programs, state: Option<&mut Graphics>) -> &'static str {
     static BY_DEPTH: OnceLock<bool> = OnceLock::new();
-    let on = *BY_DEPTH.get_or_init(|| super::stays_on("CLANCY_NATIVE_KILL_BY_DEPTH"));
+    let on = *BY_DEPTH.get_or_init(|| std::env::var("CLANCY_NATIVE_KILL_BY_DEPTH").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true")));
     spare_with(pack, programs, state, on)
 }
 

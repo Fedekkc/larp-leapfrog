@@ -1058,16 +1058,19 @@ extern "system" fn frame_ends() -> u64 {
         super::fork_alias_log::frame(&s.r);
         // (larp-leapfrog 3: what is outside is looked at once, for the room and for the rest.)
         // (Of it what is to be believed, and of that what is missed: [`super::fork_room`], [`super::fork_owner`].)
-        let outside = super::fork_room::outside(super::strayed::bytes());
+        let counted = super::strayed::bytes();
+        let outside = super::fork_room::outside(counted);
         let missed = super::fork_owner::to_bring_back(outside);
+        super::fork_owner::held_back(counted, outside, missed);
         super::fork_owner::look_at_idle(|| s.r.rays.counts.bench_bytes.load(Relaxed) + s.r.space.fork_empty_heaps() * super::space::HEAP);
-        if super::strayed::take_reclaim()
-            && let Some([used, room, _]) = super::card::memory()
-            && super::fork_owner::fits(used, outside, room)
-        {
-            if missed >= super::strayed::RECLAIM_OUTSIDE {
-                let (mut items, vital) = s.r.textures.active_pageables();
+        if let Some([used, room, _]) = super::card::memory() {
+            // (larp-leapfrog 3: upstream's rule (3.1.6: by itself, and without headroom when much is outside), told what of the counter is believed and
+            // of that is missed, as before. The headroom is upstream's unless the fork's own reclaim is asked for: [`super::fork_owner::fits`].)
+            if super::strayed::take_reclaim_if_needed(missed, super::fork_owner::fits(used, outside, room)) {
+                // (larp-leapfrog 3: of the hot the first `vital` never go, and nothing the window showed is among them or the cold.)
+                let (mut items, cold, vital) = s.r.textures.split_pageables(super::stale::now(), 300);
                 let tex_count = items.len();
+                let cold_count = cold.len();
                 items.extend(s.r.rays.pageables());
                 // (larp-leapfrog 3: the first come back first: what must not wait, then what rays walk through.)
                 let rays = items.split_off(tex_count);
@@ -1083,14 +1086,15 @@ extern "system" fn frame_ends() -> u64 {
                 let began = std::time::Instant::now();
                 let mut done = (0usize, 0u64);
                 // (larp-leapfrog 3: the engine's queues are not all that may read these: nothing goes to the window meanwhile, and what went is through;
-                // nor is memory being put behind addresses, which names the heaps.)
+                // nor is memory being put behind addresses, which names the heaps. Upstream's lowering of the cold ones waits with it: one call.)
                 let mut rested = false;
                 let ran = s.screen.fork_at_rest(|through| {
                     s.lists.with_idle(std::time::Duration::from_secs(2), || {
                         const SOON: std::time::Duration = std::time::Duration::from_millis(200);
                         rested = through(SOON) && s.r.space.mapper().fork_through(SOON);
                         if rested {
-                            done = super::strayed::reclaim_pageables(&s.r.device, &items);
+                            done = super::strayed::reclaim_pageables(&s.r.device, &items, &cold);
+                            s.r.textures.fork_vital_again();
                         }
                     })
                 }) == Some(true)
@@ -1101,12 +1105,15 @@ extern "system" fn frame_ends() -> u64 {
                         tracing::info!("leapfrog3: {asked}");
                     }
                     tracing::info!(
-                        "PC renderer: {} MiB still outside the card after textures moved: reclaimed residency for {} of {} active textures and {} ray heaps ({} MiB) in {:.1} ms",
+                        "PC renderer: {} MiB outside the card ({} of {} MiB used): reclaimed residency for {} of {} hot textures and {} ray heaps ({} MiB; {} cold lowered) in {:.1} ms",
                         outside >> 20,
+                        used >> 20,
+                        room >> 20,
                         done.0,
                         tex_count,
                         ray_count,
                         done.1 >> 20,
+                        cold_count,
                         began.elapsed().as_secs_f64() * 1000.0
                     );
                 } else {

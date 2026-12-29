@@ -1,12 +1,18 @@
 # Numbers and names of upstream that the fork or its simulator rest on without calling them by path (those are found by upstream_check.py itself).
 # file <TAB> name <TAB> what of ours depends on it. Add a line when a doc of ours quotes a number of upstream.
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_ROOM	384 MiB: what upstream asks free before a reclaim; fork_room::fits replaces it, sim `need(.., None)`
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_ROOM	128 MiB since 3.1.6 (384 before): headroom of the reclaim's normal path; fork_owner::fits replaces it with CLANCY_FORK_RECLAIM=1; sim `used + 128.0` (Upstream::V316)
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_FORCED_OUTSIDE	256 MiB (3.1.6): from there the reclaim runs without headroom; sim `missed >= 256.0`, strayed's own test, docs
+native/crates/clancy-native-pc/src/render/strayed.rs	take_reclaim_if_needed	the fork changed its arguments (outside as believed and missed, headroom as a bool) and added BROKEN: re-do on a change
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_CHUNK	16 pageables put away and brought back at a time (docs)
+native/crates/clancy-native-pc/src/render/textures.rs	split_pageables	the fork adds what never goes (vital) and leaves out what the window showed: re-do on a change; hooks.rs calls it with 300 frames
 native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_OUTSIDE	128 MiB: fork_room TRIGGER is the same number on purpose
 native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_COOLDOWN	60 s: Hold leans on it; sim `last_reclaim`
 native/crates/clancy-native-pc/src/render/strayed.rs	EVERY	3 s between looks at what is outside: sim reads `seen` every 12 steps; ROOM_NET's "3 s late"
 native/crates/clancy-native-pc/src/render/strayed.rs	WORTH_A_WORD	64 MiB: track counts what is outside from there
 native/crates/clancy-native-pc/src/render/files_card.rs	OUTSIDE	192 MiB: fetch_back's threshold, which the fork lowers to 128
-native/crates/clancy-native-pc/src/render/files_card.rs	ROOM	384 MiB: fetch_back's room, which the fork replaces by fits()
+native/crates/clancy-native-pc/src/render/files_card.rs	ROOM	384 MiB: fetch_back's room, which the fork replaces by fits(); fork_room NEED_UPSTREAM is the same number written out
+native/crates/clancy-native-pc/src/render/files_card.rs	SNAPSHOT_CHUNK	4 MiB since 3.1.6 (16 before): what a small snapshot beside the card keeps alive (docs; the trace of the sim is of 16)
+native/crates/clancy-native-pc/src/render/files_card.rs	GIVE_AT_ONCE	16 MiB of empty snapshot chunks go back every 25 ms (docs)
 native/crates/clancy-native-pc/src/render/files_card.rs	STEADY	10 s: fetch_back's patience; sim `Back::Wanted`
 native/crates/clancy-native-pc/src/render/files_card.rs	SHORT	768 MiB: the note "on 8 GB short() is nearly always on"
 native/crates/clancy-native-pc/src/render/files_card.rs	COMFORT	512 MiB: sim, when textures go back on the card

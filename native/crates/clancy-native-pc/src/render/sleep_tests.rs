@@ -215,7 +215,7 @@ fn what_the_processor_writes_meanwhile_is_not_lost() {
             }
             n
         });
-        (0..50).for_each(|_| _ = strayed::reclaim_pageables(&gpu.device, &heaps));
+        (0..50).for_each(|_| _ = strayed::reclaim_pageables(&gpu.device, &heaps, &[]));
         done.store(true, Relaxed);
         writes.join().expect("the writer")
     });

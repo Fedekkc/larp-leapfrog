@@ -1,12 +1,12 @@
-larp-leapfrog 3 - overlay del motor nativo para Clancy 3.1.4
+larp-leapfrog 3 - overlay del motor nativo para Clancy 3.1.6
 =============================================================
 
-Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-314-int2 de
-Fedekkc/larp-leapfrog (Clancy v3.1.4 + cambios de memoria para placas de 8 GB).
+Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-316-int de
+Fedekkc/larp-leapfrog (Clancy v3.1.6 + cambios de memoria para placas de 8 GB).
 Ver LEAPFROG3.md; paso a paso y validacion corta: LEAPFROG3-INSTALAR.md.
 
-Requisito: tener instalada la release oficial de Clancy 3.1.4 (con bin\native\
-render.pipelines). Este overlay NO trae render.pipelines: se usa el de la 3.1.4.
+Requisito: tener instalada la release oficial de Clancy 3.1.6 (con bin\native\
+render.pipelines). Este overlay NO trae render.pipelines: se usa el de la 3.1.6.
 
 Instalar
 1. Cerrar el juego y el launcher.
@@ -22,6 +22,7 @@ al juego. CLANCY_FORK=0 apaga todo lo de memoria.
 
 3.2: por defecto solo esta prendido lo que baja topes o mide. Recetas (LEAPFROG3-INSTALAR.md):
   PRUEBA 1 (segura):      CLANCY_FORK_PROFILE=8gb
+  PRUEBA 1 quieta:        CLANCY_FORK_PROFILE=8gb;CLANCY_CARD_RECLAIM=0   (sin el reclaim automatico de upstream 3.1.6)
   PRUEBA 2 (memoria):     CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_RECLAIM=1;CLANCY_FORK_SQUEEZE=1;CLANCY_FORK_BENCH_SHARED=1;CLANCY_FORK_COLD=1
   PRUEBA 3 (rendimiento): CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1   y/o   ;CLANCY_FORK_RT=min
 Copiar logs\native.log con otro nombre ANTES de volver a abrir el juego: se borra en cada JUGAR.

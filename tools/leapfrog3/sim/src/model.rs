@@ -38,6 +38,17 @@ pub struct Physics {
     pub dead_first: f64,
     /// Part of those that may sleep (`fork_sleep::suits`).
     pub may_sleep: f64,
+    /// Which upstream runs where there is no fork. (With one: [`Fork::upstream`].)
+    pub upstream: Upstream,
+}
+
+/// Upstream's reclaim (`strayed.rs`, `hooks.rs`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Upstream {
+    /// Until 3.1.5: asked for once the files' textures have moved, and run with 384 MiB of room. (The log is of such a one.)
+    V313,
+    /// From 3.1.6: by itself, a minute apart: from 128 MiB outside with 128 MiB of room, from 256 MiB with none (`take_reclaim_if_needed`).
+    V316,
 }
 
 /// What Windows did in the log, to be done again where the simulated card is over its budget at that time too.
@@ -71,15 +82,17 @@ pub struct Fork {
     /// `CLANCY_FORK_SQUEEZE`, `CLANCY_FORK_RECLAIM`: off unless asked for since 3.2.
     pub squeezes: bool,
     pub reclaim: bool,
+    /// The upstream it stands on.
+    pub upstream: Upstream,
 }
 
 impl Fork {
     /// As it is by default (a test holds these to `fork_room.rs`): "PRUEBA 1" of `docs/LEAPFROG3-INSTALAR.md`.
-    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true, owner: true, sleep: false, squeezes: false, reclaim: false };
+    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true, owner: true, sleep: false, squeezes: false, reclaim: false, upstream: Upstream::V316 };
     /// With `CLANCY_FORK_SQUEEZE=1` and `CLANCY_FORK_RECLAIM=1` ("PRUEBA 2"): what 3.1 with the owner did unasked.
     pub const FULL: Fork = Fork { squeezes: true, reclaim: true, ..Fork::REAL };
-    /// leapfrog3.1 (its own `fork_room.rs`), and 3.0 (the same with the old count).
-    pub const V31: Fork = Fork { sustain: 1, owner: false, ..Fork::FULL };
+    /// leapfrog3.1 (its own `fork_room.rs`), and 3.0 (the same with the old count): as they were, on the upstream of their day.
+    pub const V31: Fork = Fork { sustain: 1, owner: false, upstream: Upstream::V313, ..Fork::FULL };
     pub const BEFORE: Fork = Fork { squeeze: 448, net: false, ..Fork::V31 };
 
     fn room(&self) -> Box<dyn Decide> {
@@ -160,6 +173,7 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
     let mut owner = Owner::new(fork.is_some_and(|f| f.owner));
     // (`fork_owner::reclaim_on`: else the fork asks for no reclaim, and upstream's own wants upstream's room.)
     let asks = fork.is_some_and(|f| f.reclaim);
+    let upstream = fork.map_or(ph.upstream, |f| f.upstream);
     let mut slept = 0.0f64;
     let mut card = begins_on_card.min(ats[0].files);
     // `limit::Fullness`.
@@ -268,15 +282,29 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
             }
             b => b,
         };
-        if std::mem::take(&mut wanted) && t - last_reclaim >= 60.0 {
-            // (The engine counts the minute from here even if there is no room after all.)
-            last_reclaim = t;
-            let fits = if asks { counted + need(seen, fork) <= budget } else { used + 384.0 <= budget };
-            if fits && missed >= MUCH {
-                out.reclaims += 1;
-                blocks.iter_mut().for_each(|b| (b.live, b.again) = (if b.back { 0.0 } else { b.live }, 0.0));
-                blocks.retain(|b| b.live + b.dead > 0.0);
+        let reclaims = match upstream {
+            // (The engine counted the minute from here even if there was no room after all.)
+            Upstream::V313 if std::mem::take(&mut wanted) && t - last_reclaim >= 60.0 => {
+                last_reclaim = t;
+                let fits = if asks { counted + need(seen, fork) <= budget } else { used + 384.0 <= budget };
+                fits && missed >= MUCH
             }
+            // By itself, whoever asked: what is missed (the engine tells it that, `hooks.rs`), with upstream's headroom or, asked for, the fork's.
+            Upstream::V316 => {
+                wanted = false;
+                let headroom = if asks { counted + need(seen, fork) <= budget } else { used + 128.0 <= budget };
+                let runs = ((missed >= MUCH && headroom) || missed >= 256.0) && t - last_reclaim >= 60.0;
+                if runs {
+                    last_reclaim = t;
+                }
+                runs
+            }
+            _ => false,
+        };
+        if reclaims {
+            out.reclaims += 1;
+            blocks.iter_mut().for_each(|b| (b.live, b.again) = (if b.back { 0.0 } else { b.live }, 0.0));
+            blocks.retain(|b| b.live + b.dead > 0.0);
         }
         // Windows.
         let taken = |mib: f64, blocks: &[Block]| {

@@ -1,11 +1,16 @@
-# larp-leapfrog 3 (3.1.4-leapfrog3.2)
+# larp-leapfrog 3 (3.1.6-leapfrog3.2)
 
-Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.4**, solo sobre el **motor nativo** (`native/`).
+Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.6**, solo sobre el **motor nativo** (`native/`).
 Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows no deje memoria del juego
 "moved out" en la RAM para siempre, y si lo hace, traerla de vuelta.
 
-Rama `v3-314-int2`: la `v3-314-int` (3.1 sobre upstream v3.1.4; qué cambió y qué supuestos toca: `LEAPFROG3-UPSTREAM.md`) más las seis ramas
-`w2`/`w3` (owner y sleep, bench compartido, registro de alias, línea `present:`, `PERF`, texturas frías).
+Rama `v3-316-int`: la `v3-314-int2` (3.2 sobre upstream v3.1.4, con las seis ramas `w2`/`w3`: owner y sleep, bench compartido, registro de alias,
+línea `present:`, `PERF`, texturas frías) con upstream **v3.1.6** mergeado. Qué trajo cada versión de upstream y qué supuestos toca: `LEAPFROG3-UPSTREAM.md`.
+
+**Lo que cambia con 3.1.6 sin tocar ningún interruptor**: el reclaim de upstream (`Evict` + `MakeResident` de texturas de render «hot» y heaps de rayos)
+ahora **corre solo**, a lo sumo una vez por minuto: con ≥ 128 MiB afuera y 128 MiB libres, o con ≥ 256 MiB afuera aunque la placa esté llena. En 3.1.4
+esperaba 384 MiB libres, que una placa de 8 GB casi nunca tiene. Se dejó prendido como en upstream, con los resguardos del fork encima (abajo);
+`CLANCY_CARD_RECLAIM=0` lo apaga entero.
 
 **Nada de esto se probó todavía en el juego**: compila, pasan los tests sin GPU y el simulador. Para instalar y validar: `LEAPFROG3-INSTALAR.md`.
 
@@ -38,6 +43,7 @@ El interruptor del prepase de vidrios (`CLANCY_FORK_GLASS_PREPASS`) se quitó de
 - Upstream (3.1.2/3.1.3) trae `fetch_back` (texturas de archivos a heaps nuevos) y `reclaim_pageables`
   (Evict+MakeResident de render targets y heaps de rayos), pero ambos piden 384 MiB libres sostenidos:
   en esa placa casi nunca pasa. Además lo expulsado sobre todo **no** son texturas de archivos.
+  (Desde 3.1.6 el reclaim ya no los pide: corre solo con 128 MiB libres, o sin lugar con ≥ 256 MiB afuera. `fetch_back` sigue igual.)
 
 ## Diseño
 
@@ -48,7 +54,7 @@ Todo está en `native/crates/clancy-native-pc/src/render/`.
 | Máquina de estados pura | `fork_room.rs` (`Room::step`) | Calcula el tope del "room" de las texturas de archivos y qué hacer (press/fetch/reclaim). Tests sin GPU. |
 | Integración | `files_card.rs` `Card::budget()` | Cada vez que se mira el budget (≈ cada 250 ms) da un paso: aplica `room = min(budget, tope)` y ejecuta lo pedido. |
 | Traer de vuelta texturas | `files_card.rs` `fetch_now`, `fetch_back` | `fetch_now` pone `fetch_back` en *Moving* ya (mismo camino que upstream). `fetch_back` usa 128 MiB y `fits()` en vez de 192 / 384. |
-| Reclaim de RT y rayos | `hooks.rs` (después de `s.r.frame()`) | Pide `fork_room::fits` (`need(afuera)` y la cuenta neta) en vez de 384 MiB. |
+| Reclaim de RT y rayos | `hooks.rs` (después de `s.r.frame()`) | La regla de upstream 3.1.6 (`take_reclaim_if_needed`), con lo que el fork cree y hace falta de «afuera», y los resguardos (ventana, mapper, `vital`). Con `CLANCY_FORK_RECLAIM=1` el lugar es `fork_room::fits` (`need(afuera)` y la cuenta neta) en vez de los 128 MiB de upstream. |
 | Soltar heaps vacíos | `card.rs` `press()` | Cuenta como "memoria corta" 2 s (como tras un rechazo de memoria): `space`/`field` sueltan sus heaps vacíos ya. `files_card.empties()` (los de archivos, incluido el de repuesto de 3.1.4) solo mientras dura un squeeze (`Act::empties`). |
 | Bench de rayos ocioso | `structures.rs` `bench_tidy`, llamado en `recorder.rs` `begin` | Un bench de builds de rayos > 32 MiB sin uso y sin builds grandes en 20 s se suelta (por `no_longer`, respetando los cuadros en vuelo) aunque ese recorder no vuelva a construir. |
 
@@ -84,8 +90,9 @@ Banda muerta ±32 MiB: baja de una si el objetivo cae > 32 MiB; sube como mucho 
 ### La cuenta del lugar (`CLANCY_FORK_ROOM_NET`)
 MEDIDO: al salir 256 MiB, el uso de DXGI no bajó: sigue contando lo de afuera. 3.0 pedía `uso + need(afuera) ≤ budget`, o sea el mismo lugar dos veces;
 con ~66 MiB libres y 256 afuera no se cumplía nunca. 3.1 resta lo de afuera (`fork_room::fits`; en los tres lugares: `Room::step`, reclaim y `fetch_back`).
-`0` vuelve a la cuenta de 3.0. Con el fork apagado vale la de upstream (384 MiB, sin restar).
-Riesgo: el reclaim corre más seguido (simulador: 2,5 → 5,4 veces en 2 h), y cada vez frena las colas un momento. `afuera` sale de otro contador, con ±64 MiB
+`0` vuelve a la cuenta de 3.0. Con el fork apagado vale la de upstream (384 MiB para `fetch_back`, 128 para el reclaim, sin restar). Para el reclaim la
+cuenta del fork solo vale con `CLANCY_FORK_RECLAIM=1`.
+Riesgo: el reclaim corre seguido (simulador, sobre 3.1.6: ~21 veces en 2 h por defecto), y cada vez frena las colas un momento. `afuera` sale de otro contador, con ±64 MiB
 de error y hasta 3 s de atraso: si dice de más, se puede creer que hay lugar cuando no lo hay, y Windows volvería a sacar algo.
 
 ### c) release (`CLANCY_FORK_RELEASE`)
@@ -121,7 +128,7 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_COLD` | perfil: **0** | qué texturas de archivos van al lado: `1` sale el heap menos pedido y lo caliente vuelve primero a los huecos; `2` además lo frío de la placa hace lugar; `0` = upstream | medio: la señal es "pedido por el título", no "leído por la GPU"; `2` puede mandar al lado lo que se dibuja siempre |
 | `CLANCY_FORK_COLD_MBPS` | perfil: 8 | tope de MiB por segundo que se mudan por eso (1–64) | bajo |
 | `CLANCY_FORK_STREAM` | perfil: **0** | `1`: el streaming del título sigue al budget real (`LEAPFROG3-PREVENCION.md`); `0` = upstream | medio: texturas borrosas si baja de más; en los picos baja más lento que upstream |
-| `CLANCY_FORK_RECLAIM` | perfil: **0** | `0`: el fork no pide reclaims; queda el de upstream, con 384 MiB libres. `1`: los pide el fork (squeeze, prueba del owner) y corren con la cuenta del fork | con 1: un tirón posible por reclaim (Evict + MakeResident con las colas quietas) |
+| `CLANCY_FORK_RECLAIM` | perfil: **0** | `0`: el reclaim es el de upstream 3.1.6, con su lugar (128 MiB libres por la cuenta de DXGI, o ninguno con ≥ 256 MiB afuera). `1`: el lugar lo cuenta el fork (`fork_room::fits`: neto, y según cuánto hay afuera). **Casi redundante desde 3.1.6** (el simulador no los distingue) | con 1: algún reclaim más entre 128 y 256 MiB afuera con la placa llena |
 | `CLANCY_FORK_OWNER` | perfil: 1 | contabilidad y prioridades: qué cuenta como afuera "que hace falta", prioridad máxima a lo que ligan niebla y sondas, orden dentro de un reclaim; `0` = como 3.1. No saca nada de la placa por sí solo (ver abajo) | bajo: hasta 20 s más antes de traer algo |
 | `CLANCY_FORK_OWNER_BUFFERS` | perfil: 0 | `1`: buffers en el reclaim, de a 64 MiB | **medio**: el juego los escribe mientras tanto y Microsoft no lo documenta |
 | `CLANCY_FORK_SLEEP` | perfil: 0 | `1`: texturas de render muertas duermen fuera de la placa | medio: algo negro si se lee sin avisar |
@@ -137,7 +144,7 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_ALIAS_LOG` | 0 | `1`: escribe `logs\leapfrog3-pages.csv` (`LEAPFROG3-ALIAS.md`) | ninguno para la imagen: solo registra |
 | `CLANCY_FORK_ALIAS_EVERY` | 150 | cada cuántos cuadros mira ese registro | – |
 | `CLANCY_FORK_VRAM_WARN` | 600 | **del launcher**: MiB de otros programas desde los que avisa; `0` no avisa | – |
-| `CLANCY_CARD_RECLAIM` | 1 (upstream) | `0` apaga el reclaim de RT y rayos | sin él, casi nada vuelve |
+| `CLANCY_CARD_RECLAIM` | 1 (upstream) | **el interruptor de la promoción de 3.1.6**: `0` apaga el reclaim entero (el automático, el forzado con ≥ 256 MiB afuera y el que pide el fork); también deja de bajarle la prioridad a las texturas «cold» | con `1` (por defecto): un tirón posible por reclaim, hasta uno por minuto mientras quede mucho afuera; con `0`: lo que Windows sacó no vuelve salvo por `fetch_back` |
 
 `CLANCY_FORK_VRAM_WARN` es la excepción: la lee el propio launcher de su entorno. Va con `setx CLANCY_FORK_VRAM_WARN 0` y reabriendo el launcher.
 
@@ -147,17 +154,27 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 Un test (`fork_profile.rs`, `unasked_the_profile_only_lowers_limits_and_measures`) falla si alguien prende otro sin anotarlo ahí.
 
 MEDIDO en el código, **con `RECLAIM=0` y `SQUEEZE=0` `OWNER` no retira nada de la placa**:
-- `Owner::look`/`plans` son cuentas: restan de «afuera» las texturas de render muertas antes de dárselo a `fork_room` y a `fetch_back`, y escriben la línea `owner:`.
-- Su «prueba» (pedir un reclaim para ver si lo de afuera hacía falta) está detrás de `fork_owner::reclaim_on()`: con `RECLAIM=0` no se pide.
+- `Owner::look`/`plans` son cuentas: restan de «afuera» las texturas de render muertas antes de dárselo a `fork_room`, a `fetch_back` y al reclaim, y escriben la línea `owner:`.
+- Su «prueba» (dejar pasar un reclaim aunque crea que lo de afuera son muertas, a los 20 s) ya no necesita pedirlo: desde 3.1.6 el reclaim de upstream
+  corre solo, y la prueba solo le dice cuánto hay afuera de verdad. Si el reclaim no trajo nada, no se repite hasta 20 min después.
 - `is_vital` marca lo que ligan dos programas (niebla, sondas) con prioridad de residencia **máxima** (`SetResidencyPriority`): es un pedido de que *no* salgan.
 - `dead_to_go` solo lo lee `fork_sleep`, que pide `SLEEP=1`.
-- Lo único que saca y vuelve a traer memoria (`Evict` + `MakeResident`) es el reclaim de upstream, que con `RECLAIM=0` corre como en upstream: con 384 MiB libres.
-INFERIDO: al restar las muertas, `fetch_back` y ese reclaim corren *menos* seguido que en upstream, no más.
+- Lo único que saca y vuelve a traer memoria (`Evict` + `MakeResident`) es **el reclaim de upstream**, que desde 3.1.6 corre por su cuenta (arriba).
 
-### Con `CLANCY_FORK=0`: qué sigue distinto de upstream 3.1.4
+**El reclaim de 3.1.6 con el fork encima** (MEDIDO en el código, `hooks.rs`, `strayed.rs`, `textures.rs`):
+- *Cuándo*: la regla es la de upstream (`strayed::take_reclaim_if_needed`), pero «afuera» es lo que el fork **cree** (`fork_room::believes`: solo si la
+  placa estuvo llena en los 30 s anteriores; un contador que se atrasa no dispara nada) y de eso lo que **hace falta** (`fork_owner`: sin las muertas).
+  INFERIDO: corre *menos* seguido que en upstream puro, nunca más (simulador: 21 contra 37 por sesión de 2 h).
+- *Qué*: las «hot» de upstream (escritas en los últimos 300 cuadros y no muertas) más las que nunca salen (`vital`), que van primero; después heaps de
+  rayos y el resto. Lo que mostró la ventana no entra ni en «hot» ni en «cold». A las «cold» upstream les baja la prioridad (`LOW`); a las `vital`
+  nunca, y después del reclaim vuelven a `MAXIMUM` (upstream las deja en `HIGH` con las demás).
+- *Cómo*: igual que en 3.2: con las colas del motor quietas (2 s de tope), la cola de la ventana y el mapper terminados (200 ms; si no, se saltea y
+  se pierde el minuto), `MakeResident` reintentado hasta 200 veces, y ningún reclaim más si algo no volvió.
+
+### Con `CLANCY_FORK=0`: qué sigue distinto de upstream 3.1.6
 
 `CLANCY_FORK=0` (o `CLANCY_FORK_PROFILE=off`, o una placa que no es AMD de menos de 10 GB) apaga todo lo que dice «perfil» en la tabla. MEDIDO en el
-diff contra `v3.1.4` (`git diff be58bbea -- native`), esto **no** depende de ese interruptor:
+diff contra `v3.1.6` (`git diff v3.1.6 -- native`), esto **no** depende de ese interruptor:
 
 | Qué | Dónde | Cómo se apaga |
 |---|---|---|
@@ -168,12 +185,12 @@ diff contra `v3.1.4` (`git diff be58bbea -- native`), esto **no** depende de ese
 | Línea por minuto `leapfrog3: cold:` si hay texturas al lado (solo cuenta) | `fork_cold.rs` | `CLANCY_FORK_WATCH=0` |
 | Líneas al arrancar: `profile …`, `card …`, `XeSS FG goes on …`, `XeSS FG memory …` | – | no se apagan |
 | «Afuera» (`strayed::bytes`) cuenta desde el mínimo que duró 4 miradas, no desde el mínimo de una sola | `strayed.rs` `outside` | no se apaga |
-| El reclaim de upstream: no toca lo que muestra la ventana, espera a que la cola de la ventana y el mapper terminen (200 ms; si no, se saltea), trae primero heaps de rayos, y reintenta `MakeResident` hasta 200 veces cada 5 ms si falla (después no hay más reclaims) | `hooks.rs`, `screen.rs`, `mapper.rs`, `strayed.rs`, `textures.rs` | `CLANCY_CARD_RECLAIM=0` (de upstream) apaga el reclaim entero |
+| El reclaim de upstream (el automático de 3.1.6 incluido): no toca lo que muestra la ventana (ni le baja la prioridad), espera a que la cola de la ventana y el mapper terminen (200 ms; si no, se saltea), trae primero heaps de rayos, y reintenta `MakeResident` hasta 200 veces cada 5 ms si falla (después no hay más reclaims) | `hooks.rs`, `screen.rs`, `mapper.rs`, `strayed.rs`, `textures.rs` | `CLANCY_CARD_RECLAIM=0` (de upstream) apaga el reclaim entero |
 | Las texturas anotan cuándo las pidió alguien (`touch`, `keep`) | `files.rs`, `stale.rs`, `textures.rs` | no se apaga; solo anota |
 | `CLANCY_FORK_RT`, `CLANCY_FORK_PERF`, `CLANCY_FORK_PASS_TIMES`, `CLANCY_FORK_SPARE`, `CLANCY_FORK_ALIAS_LOG`, `CLANCY_FORK_TEST_PRESSURE_MB`, `CLANCY_FORK_XESS_RESUME`, `CLANCY_FORK_FINAL_BLUR` | – | apagados si no se ponen; funcionan con cualquier perfil |
 | Launcher del fork: aviso de memoria de la placa usada por otros programas, y pasa `CLANCY_FORK_FINAL_BLUR` al armar el pack | `apps/clancy-launcher` | `setx CLANCY_FORK_VRAM_WARN 0`; o usar el launcher oficial |
 
-Lo que **vuelve a ser** como upstream con `CLANCY_FORK=0`: el room de archivos, `fetch_back` (192 / 384 MiB), el cuarto del reclaim (384 MiB), la reserva,
+Lo que **vuelve a ser** como upstream con `CLANCY_FORK=0`: el room de archivos, `fetch_back` (192 / 384 MiB), cuándo corre el reclaim (128 MiB afuera con 128 libres, o 256 afuera; todo lo que dice el contador), la reserva,
 el streaming, qué heap sale (`choose`), el bench de rayos por recorder, y `press`/`empties`. El prepase de vidrios es el de upstream con cualquier valor.
 
 ## Qué mirar en el log (`logs\native.log`)
@@ -188,7 +205,10 @@ Todas las líneas del fork empiezan con `leapfrog3:`.
 - `leapfrog3: squeeze: X MiB outside for 15 s, Y MiB free of the Z MiB needed: files' room 256 MiB lower until there is` (con la cuenta neta, el lugar de lo que está afuera cuenta como libre en Y)
 - `leapfrog3: squeeze: room made in N s (…): moving textures into new memory and reclaiming`
 - `leapfrog3: fetch_back now: …` — texturas a heaps nuevos.
-- `PC renderer: N MiB still outside the card after textures moved: reclaimed residency for …` — (upstream) el reclaim corrió.
+- `PC renderer: N MiB outside the card (U of B MiB used): reclaimed residency for X of Y hot textures and Z ray heaps (M MiB; C cold lowered) in T ms` —
+  (upstream 3.1.6) el reclaim corrió: cuánto frenó (`T ms`) y con cuánto lugar (`U of B`). Antes, con el fork activo, `leapfrog3: owner: asked back: …`.
+  Si sale **cada minuto** y N no baja, no está trayendo nada: probar `CLANCY_CARD_RECLAIM=0` y comparar tirones.
+- `PC renderer: skipped residency reclaim: queues did not drain in time` — no corrió (colas, ventana o mapper ocupados); vuelve a probar al minuto.
 - `leapfrog3: squeeze: textures moved (…), X MiB still outside: room rises 64 MiB every 10 s`
 - `leapfrog3: squeeze: over (A MiB outside before, B MiB now): next one in N s at the earliest` — si B < 128, funcionó.
 - `leapfrog3: squeeze: no room after 45 s …` — no alcanzó con bajar el room de archivos (lo que ocupa es otra cosa).
@@ -206,13 +226,21 @@ Todas las líneas del fork empiezan con `leapfrog3:`.
   la prioridad. Liberarlas de verdad mientras el título conserva el objeto exige recrearlas si el título las vuelve
   a leer (los `touch()` no cubren lecturas de shaders, `stale.rs`): un error es page fault / TDR. No implementado.
   Ojo: Windows expulsa primero lo de menor prioridad, así que parte de lo "moved out" pueden ser justamente esas, y
-  `active_pageables()` ya no las re-trae: de eso se ocupa `CLANCY_FORK_OWNER`.
+  `split_pageables()` (3.1.6) no las re-trae y además les baja la prioridad: de contarlas se ocupa `CLANCY_FORK_OWNER`.
 - **Reclaim por tandas de ~64 MiB**: `reclaim_pageables` evicta/re-residentea todo en lotes de 16 objetos sin saber
   cuáles están afuera; no se cambió. En su lugar el umbral bajó a `need()`.
 - **Reserva CLOSEST 64 → 192 MiB con rayos**: hecha en la etapa 2 (`CLANCY_FORK_RESERVE_MB`, `LEAPFROG3-PREVENCION.md`). Con el margen de *track* (300)
   no se suma, manda el mayor: es la red si se apaga *track* o se baja el margen.
 - **SPARE 48 → 16 MiB**: implementado pero apagado: con `LOW` = 32 MiB los heaps se crean por adelantado, y con
   menos spare que eso podrían crearse y soltarse en ciclo.
-- **`strayed::take_reclaim` gasta su minuto de descanso aunque después no haya lugar**: se dejó como en upstream.
+- **`strayed::take_reclaim` gastaba su minuto de descanso aunque después no hubiera lugar**: upstream lo cambió en 3.1.6 (`take_reclaim_if_needed` mira antes
+  si corresponde). Sigue gastándolo cuando el reclaim se saltea porque las colas no se vaciaron.
+- **`believes` puede frenar un reclaim que hacía falta**: lo de afuera solo se cree si la placa estuvo a ≤ 128 MiB del budget en los 30 s anteriores.
+  Era un filtro para el margen; desde 3.1.6 también decide si el reclaim de upstream corre. Si Windows saca algo de verdad con la placa holgada (otro
+  programa, un pico entre dos miradas), el fork no lo trae y upstream puro sí. No se le puso interruptor propio; la línea
+  `leapfrog3: reclaim: … waits` lo deja a la vista, y `CLANCY_FORK=0` lo saca del medio.
+- **Freno a los reclaims que no traen nada**: upstream 3.1.6 repite el reclaim cada minuto mientras queden ≥ 256 MiB afuera, aunque el anterior no
+  haya traído nada. El fork solo lo frena por `owner` (cuando cree que lo de afuera son muertas). No se agregó un freno propio: sin verlo en una placa
+  no se sabe si hace falta. El interruptor es `CLANCY_CARD_RECLAIM=0`.
 - **Doble resta en *track***: su objetivo también resta lo de afuera de un uso que lo incluye. Ahí es a propósito (deja lugar para que vuelva), pero
   hace más estricto a `fetch_back`. No se tocó: cambiaría la prevención, y el simulador no midió eso.
