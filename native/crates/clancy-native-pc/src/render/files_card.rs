@@ -1419,6 +1419,9 @@ impl Card {
         }
         if act.press {
             super::card::press();
+        }
+        // (Only while a squeeze lowers the room: at any other time upstream's spare heap stays, [`Heap::goes`].)
+        if act.empties {
             self.empties();
         }
         if act.fetch {

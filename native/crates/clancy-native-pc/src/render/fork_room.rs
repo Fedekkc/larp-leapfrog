@@ -10,8 +10,10 @@
 //! * **squeeze** (`CLANCY_FORK_SQUEEZE`): with much moved out for a while and no room to bring it back, the room is lowered more until there is;
 //!   then textures move into new memory and render targets and ray heaps are made resident again, and the room rises slowly, with a cool-down
 //!   that grows when it did not help.
-//! * **release** (`CLANCY_FORK_RELEASE`): while Windows has moved something out, or while squeezing, empty heaps go back at once instead of being
-//!   kept for the next one who might want them.
+//! * **release** (`CLANCY_FORK_RELEASE`): while Windows has moved something out, or while squeezing, empty heaps of the buffers go back at once
+//!   instead of being kept for the next one who might want them ([`Act::press`]). The files' own empty heaps go at once only while squeezing
+//!   ([`Act::empties`]): upstream 3.1.4 keeps one of them as a spare on a full card, and a look at the budget with memory outside is no reason to
+//!   undo that.
 //!
 //! Whether there is room to bring it back (`CLANCY_FORK_ROOM_NET`): DXGI's usage still counts what Windows moved out, so it is taken off before the room it
 //! needs is added ([`fits`]). `0` counts it twice, as the first version did.
@@ -164,8 +166,10 @@ impl Settings {
 pub(super) struct Act {
     /// The room for the files' textures is no more than this.
     pub(super) cap: Option<u64>,
-    /// Empty heaps go back at once ([`super::card::press`]).
+    /// Empty heaps of the buffers go back at once ([`super::card::press`]).
     pub(super) press: bool,
+    /// The files' empty heaps go back at once too, the spare one with them ([`super::files_card::Card::empties`]): only while squeezing.
+    pub(super) empties: bool,
     /// The files' textures move into new memory now ([`super::files_card::Card::fetch_now`]).
     pub(super) fetch: bool,
     /// Render targets and ray heaps Windows moved out are made resident again ([`super::strayed::ask_reclaim`]): not only after the textures
@@ -408,6 +412,7 @@ impl Room {
         let squeezing = matches!(self.phase, Phase::Squeeze { .. });
         // (c) Empty heaps go back at once.
         act.press = self.s.release && (outside >= WORTH || squeezing);
+        act.empties = self.s.release && squeezing;
         let cap = tracked.saturating_sub(self.extra).max(floor);
         act.cap = (self.s.track || self.extra > 0).then_some(cap.min(budget));
         act
@@ -524,7 +529,7 @@ mod tests {
         r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, 0));
         let a = r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, 15));
         assert_eq!(r.phase_name(), "squeeze");
-        assert!(a.press && !a.fetch && !a.reclaim);
+        assert!(a.press && a.empties && !a.fetch && !a.reclaim);
         assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 256 - 256);
         // Not yet room: of 6700 the 300 outside do not lie on the card: 6646 - 6400 = 246 < 320 needed.
         let a = r.step(BUDGET, 6700 * MIB, 300 * MIB, false, at(t0, 20));
@@ -537,6 +542,7 @@ mod tests {
         let a = r.step(BUDGET, 6600 * MIB, 300 * MIB, true, at(t0, 32));
         assert_eq!(r.phase_name(), "hold");
         assert!(a.fetch && a.reclaim, "{a:?}");
+        assert!(a.press && !a.empties, "the squeeze is over: the files' spare heap stays, {a:?}");
         assert!(!a.say.is_empty());
         assert_eq!(a.cap.unwrap() / MIB, 6646 - 300 - 256 - 256, "the room stays low while the textures move");
         // Still moving after the least hold: holds on.
@@ -663,6 +669,26 @@ mod tests {
         r.step(BUDGET, 6900 * MIB, 300 * MIB, false, t0);
         let a = r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, 15));
         assert_eq!(a.cap.unwrap() / MIB, 6646 - 256);
-        assert!(!a.press, "release is off");
+        assert!(!a.press && !a.empties, "release is off");
+    }
+
+    #[test]
+    fn without_a_squeeze_nothing_is_lowered_more_moved_or_reclaimed_and_the_spare_heap_stays() {
+        // As it is unasked: track and release, no squeeze. A whole hour with 300 MiB outside and the card over its budget.
+        let (mut r, t0) = (Room::new(Settings { squeeze: false, ..ON }), Instant::now());
+        let mut pressed = 0;
+        for sec in 0..3600 {
+            let a = r.step(BUDGET, 6900 * MIB, 300 * MIB, sec % 7 == 0, at(t0, sec));
+            assert!(!a.fetch && !a.reclaim && !a.empties, "{sec}: {a:?}");
+            assert_eq!(r.phase_name(), "calm");
+            assert!(a.cap.unwrap() >= BUDGET - MARGIN - FALLS_MOST, "the tracked room and no lower: {a:?}");
+            assert!(a.say.iter().all(|line| line.starts_with("track:")), "{:?}", a.say);
+            pressed += u32::from(a.press);
+        }
+        assert_eq!(pressed, 3600, "release: the buffers' empty heaps go, as before");
+        // The files' own go at once only while a squeeze lowers the room.
+        let (mut r, t0) = (Room::new(ON), Instant::now());
+        assert!(!r.step(BUDGET, 6900 * MIB, 300 * MIB, false, t0).empties, "memory outside alone is no reason");
+        assert!(r.step(BUDGET, 6900 * MIB, 300 * MIB, false, at(t0, 15)).empties);
     }
 }
