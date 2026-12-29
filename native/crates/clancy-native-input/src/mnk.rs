@@ -289,19 +289,50 @@ impl PromptMode {
     }
 }
 
+/// Default virtual-key code for cycling vehicle camera auto-center (`VK_F8`).
+const DEFAULT_AUTO_CENTER_KEY: u8 = 0x77;
+
+static VEHICLE_AUTO_CENTER_KEY: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(DEFAULT_AUTO_CENTER_KEY);
+
+fn parse_auto_center_key(input: &str) -> Option<u8> {
+    let trimmed = input.trim();
+    if trimmed.eq_ignore_ascii_case("off")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed == "0"
+    {
+        return Some(0);
+    }
+    primary_key(trimmed)
+}
+
+fn default_auto_center_key() -> u8 {
+    std::env::var("CLANCY_AUTO_CENTER_KEY")
+        .ok()
+        .and_then(|v| parse_auto_center_key(&v))
+        .unwrap_or(DEFAULT_AUTO_CENTER_KEY)
+}
+
 /// Vehicle controls settings (`crate::vehicle`), from `bindings.ini`:
-/// `KeyboardDriving` (default 1) and `VehicleAutoCenter` (`auto` / `off` / `on`, default `auto`).
+/// `KeyboardDriving` (default 1), `VehicleAutoCenter` (`auto` / `off` / `on`, default `auto`),
+/// and `VehicleAutoCenterKey` (default `F8`; `none`/`off` disables the live hotkey).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VehicleSettings {
     pub keyboard_driving: bool,
     pub auto_center: AutoCenterMode,
+    pub auto_center_key: u8,
     /// `GasRiseMs`: milliseconds until a held gas key gives full gas (0: at once).
     pub gas_rise_ms: u16,
 }
 
 impl Default for VehicleSettings {
     fn default() -> Self {
-        Self { keyboard_driving: true, auto_center: AutoCenterMode::Auto, gas_rise_ms: 0 }
+        Self {
+            keyboard_driving: true,
+            auto_center: AutoCenterMode::Auto,
+            auto_center_key: default_auto_center_key(),
+            gas_rise_ms: 0,
+        }
     }
 }
 
@@ -1055,6 +1086,10 @@ fn decode_bindings(file: &str) -> Decoded {
                 b.vehicle.auto_center = AutoCenterMode::parse(input).ok_or_else(err)?;
                 return Ok(());
             }
+            if out.eq_ignore_ascii_case("VehicleAutoCenterKey") || out.eq_ignore_ascii_case("vehicle_auto_center_key") {
+                b.vehicle.auto_center_key = parse_auto_center_key(input).ok_or_else(err)?;
+                return Ok(());
+            }
             if out.eq_ignore_ascii_case("GasRiseMs") || out.eq_ignore_ascii_case("gas_rise_ms") {
                 b.vehicle.gas_rise_ms = input.trim().parse().ok().filter(|ms| *ms <= 5000).ok_or_else(err)?;
                 return Ok(());
@@ -1471,6 +1506,7 @@ impl LiveStore {
         crate::mouselook::set_invert_y(b.aim.invert_y);
         crate::vehicle::set_keyboard_driving(b.vehicle.keyboard_driving);
         crate::vehicle::set_auto_center_mode(b.vehicle.auto_center);
+        VEHICLE_AUTO_CENTER_KEY.store(b.vehicle.auto_center_key, std::sync::atomic::Ordering::Relaxed);
         *snapshot = Arc::new(b);
         CONFIG_REV.fetch_add(1, Release);
     }
@@ -3137,11 +3173,6 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
                         tracing::info!(unlocked, "mouse and keyboard: cursor lock toggled (F6)");
                         crate::tell(if unlocked { "Mouse released" } else { "Mouse captured" });
                     }
-                    0x77 /* VK_F8 */ if crate::vehicle::auto_center_hook_active() => {
-                        let next = crate::vehicle::cycle_auto_center();
-                        let _ = set_vehicle_auto_center_mode(next);
-                        crate::tell(&format!("Vehicle camera auto-center: {}", next.as_str()));
-                    }
                     0xDB | 0xDD if crate::mouselook::captured() => {
                         let factor = if wparam == 0xDB { 1.0 / 1.15 } else { 1.15 };
                         match step_aim_sensitivity(factor) {
@@ -3152,6 +3183,14 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
                             }
                             Err(error) => tracing::warn!(%error, "mouse and keyboard: could not save AimSensitivity"),
                         }
+                    }
+                    k if k != 0
+                        && k == usize::from(VEHICLE_AUTO_CENTER_KEY.load(std::sync::atomic::Ordering::Relaxed))
+                        && crate::vehicle::auto_center_hook_active() =>
+                    {
+                        let next = crate::vehicle::cycle_auto_center();
+                        let _ = set_vehicle_auto_center_mode(next);
+                        crate::tell(&format!("Vehicle camera auto-center: {}", next.as_str()));
                     }
                     _ => {}
                 }
@@ -5441,5 +5480,17 @@ mod tests {
             GameplayControls::default(),
         );
         assert_eq!(off_aim_x.buttons & X, X);
+    }
+
+    #[test]
+    fn vehicle_auto_center_key_can_be_remapped_or_disabled() {
+        let def = decode_bindings("").b;
+        assert_eq!(def.vehicle.auto_center_key, DEFAULT_AUTO_CENTER_KEY);
+        let disabled = decode_bindings("VehicleAutoCenterKey = none\n").b;
+        assert_eq!(disabled.vehicle.auto_center_key, 0);
+        let off = decode_bindings("vehicle_auto_center_key = off\n").b;
+        assert_eq!(off.vehicle.auto_center_key, 0);
+        let remapped = decode_bindings("VehicleAutoCenterKey = F9\n").b;
+        assert_eq!(remapped.vehicle.auto_center_key, 0x78);
     }
 }

@@ -174,6 +174,7 @@ impl AutoCenterMode {
 }
 
 static VEHICLE_AUTO_CENTER_MODE: AtomicU8 = AtomicU8::new(AutoCenterMode::Auto as u8);
+static VEHICLE_AUTO_CENTER_KEY: AtomicU8 = AtomicU8::new(0x77);
 /// `keyboard_driving` / `CLANCY_KEYBOARD_DRIVING` (on by default in Classic PC; `crate::vehicle`).
 static KEYBOARD_DRIVING: AtomicBool = AtomicBool::new(false);
 /// The capture was let go because the world map opened; taken back when it closes.
@@ -713,6 +714,19 @@ const KEY_NAMES: &[(u8, &[&str])] = &[
     (0xDE, &["QUOTE", "'"]),
 ];
 
+fn parse_auto_center_key(input: &str) -> Option<u8> {
+    let s = input.trim();
+    if s.eq_ignore_ascii_case("none")
+        || s.eq_ignore_ascii_case("off")
+        || s.eq_ignore_ascii_case("false")
+        || s.eq_ignore_ascii_case("unbound")
+        || s == "0"
+    {
+        return Some(0);
+    }
+    parse_vk(s)
+}
+
 fn parse_vk(name: &str) -> Option<u8> {
     let s = name.trim().to_ascii_uppercase();
     if s.len() == 1 {
@@ -862,6 +876,7 @@ struct LiveStore {
     invert_y: bool,
     wheel_invert: bool,
     vehicle_auto_center: AutoCenterMode,
+    vehicle_auto_center_key: u8,
     keyboard_driving: bool,
     enabled: bool,
     profile: Profile,
@@ -1225,6 +1240,7 @@ fn sync_atomics(s: &LiveStore) {
     INVERT_Y.store(s.invert_y, Ordering::Relaxed);
     WHEEL_INVERT.store(s.wheel_invert, Ordering::Relaxed);
     VEHICLE_AUTO_CENTER_MODE.store(s.vehicle_auto_center as u8, Ordering::Relaxed);
+    VEHICLE_AUTO_CENTER_KEY.store(s.vehicle_auto_center_key, Ordering::Relaxed);
     crate::vehicle::set_auto_center_mode(s.vehicle_auto_center);
     KEYBOARD_DRIVING.store(s.keyboard_driving, Ordering::Relaxed);
     MNK_LIVE_ENABLED.store(s.enabled, Ordering::Relaxed);
@@ -1248,6 +1264,10 @@ fn store() -> &'static Mutex<LiveStore> {
             .or_else(|_| std::env::var("DARNER_WHEEL_SCROLL_INVERT"))
             .is_ok_and(|v| v.trim() == "1");
         let mut auto_center = default_vehicle_auto_center();
+        let mut auto_center_key = std::env::var("CLANCY_AUTO_CENTER_KEY")
+            .ok()
+            .and_then(|v| parse_auto_center_key(&v))
+            .unwrap_or(0x77);
         let mut enabled = controls_mode() != ControlsMode::Pad;
 
         let mut custom: HashMap<String, String> = HashMap::new();
@@ -1296,6 +1316,11 @@ fn store() -> &'static Mutex<LiveStore> {
             && let Some(mode) = AutoCenterMode::parse(v)
         {
             auto_center = mode;
+        }
+        if let Some(v) = custom.get("vehicle_auto_center_key")
+            && let Some(vk) = parse_auto_center_key(v)
+        {
+            auto_center_key = vk;
         }
         if controls_mode() == ControlsMode::Auto
             && let Some(v) = custom.get("enabled")
@@ -1402,6 +1427,7 @@ fn store() -> &'static Mutex<LiveStore> {
             invert_y,
             wheel_invert: wheel_inv,
             vehicle_auto_center: auto_center,
+            vehicle_auto_center_key: auto_center_key,
             keyboard_driving,
             enabled,
             profile,
@@ -3555,9 +3581,10 @@ fn window_message(
                         MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
                         return true;
                     }
-                } else if wparam == 0x77 /* VK_F8 */
-                    && crate::vehicle::auto_center_hook_active()
-                {
+                } else if {
+                    let ac_key = usize::from(VEHICLE_AUTO_CENTER_KEY.load(Ordering::Relaxed));
+                    ac_key != 0 && wparam == ac_key && crate::vehicle::auto_center_hook_active()
+                } {
                     let next = crate::vehicle::cycle_auto_center();
                     let _ = set_vehicle_auto_center_mode(next);
                     return true;
