@@ -1816,7 +1816,9 @@ impl Files {
     fn trim(&self) {
         let budget = self.card.budget();
         if let Some((room, used)) = budget {
-            self.card.fetch_back(super::strayed::bytes(), used, room);
+            // (larp-leapfrog 3: of what is outside, what is to be believed and is missed.)
+            let outside = super::fork_owner::to_bring_back(super::fork_room::outside(super::strayed::bytes()));
+            self.card.fetch_back(outside, used, room);
         }
         let (_, spare) = self.card.memory();
         // (While some lie beside the card, those nobody shows go first.)
@@ -1850,6 +1852,7 @@ impl Files {
             drop(snap);
         }
         let kept = books.store.kept_bytes;
+        super::fork_owner::set_kept(kept);
         let pressure = budget.is_some_and(|(room, used)| under_pressure(room, used));
         let most = budget.map_or(UNTOLD, |(budget, used)| {
             let others = used.saturating_sub(spare + kept);

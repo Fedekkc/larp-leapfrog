@@ -9,7 +9,7 @@ use super::fork_room::{AMD, SMALL_CARD};
 
 /// The switches and what the profile gives them. (Those a module reads by itself have the same value there by default: a new one of the fork's belongs
 /// here too, so that the log's line has it.) An empty value: not set. From [`ALONE`] on they are read whatever the profile, and are here for that line.
-const RECOMMENDED: [(&str, &str); 18] = [
+const RECOMMENDED: [(&str, &str); 22] = [
     ("CLANCY_FORK_TRACK", "1"),
     ("CLANCY_FORK_SQUEEZE", "1"),
     ("CLANCY_FORK_RELEASE", "1"),
@@ -21,6 +21,10 @@ const RECOMMENDED: [(&str, &str); 18] = [
     ("CLANCY_FORK_RESERVE_MB", "192"),
     ("CLANCY_FORK_RETURN", "1"),
     ("CLANCY_FORK_STREAM", "1"),
+    ("CLANCY_FORK_RECLAIM", "1"),
+    ("CLANCY_FORK_OWNER", "1"),
+    ("CLANCY_FORK_OWNER_BUFFERS", "0"),
+    ("CLANCY_FORK_SLEEP", "0"),
     // ([`ALONE`].)
     ("CLANCY_FORK_WATCH", "1"),
     ("CLANCY_FORK_PASS_TIMES", "0"),
@@ -31,7 +35,7 @@ const RECOMMENDED: [(&str, &str); 18] = [
     ("CLANCY_FORK_TEST_PRESSURE_MB", "0"),
 ];
 /// The first of [`RECOMMENDED`] that does not go by `CLANCY_FORK` and the profile.
-const ALONE: usize = 11;
+const ALONE: usize = 15;
 
 pub(super) fn is_no(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
@@ -151,7 +155,7 @@ mod tests {
         let asked = set(&[("CLANCY_FORK_RT", "min"), ("CLANCY_FORK_TEST_PRESSURE_MB", "768")]);
         let line = Profile::of(set(&[("CLANCY_FORK", "0")]), AMD, 8 * GIB).line(&asked);
         assert!(line.contains("rt=min (the player's)") && line.contains("test_pressure_mb=768 (the player's)") && !line.contains("track="), "{line}");
-        assert_eq!((RECOMMENDED[ALONE - 1].0, RECOMMENDED[ALONE].0), ("CLANCY_FORK_STREAM", "CLANCY_FORK_WATCH"));
+        assert_eq!((RECOMMENDED[ALONE - 1].0, RECOMMENDED[ALONE].0), ("CLANCY_FORK_SLEEP", "CLANCY_FORK_WATCH"));
         let off = Profile::of(set(&[]), 0x10DE, 8 * GIB);
         assert_eq!((off.value(set(&[]), "CLANCY_FORK_STREAM"), off.value(set(&[]), "CLANCY_FORK").as_deref()), (None, Some("0")));
         assert!(off.line(set(&[])).starts_with("profile off (auto)"));

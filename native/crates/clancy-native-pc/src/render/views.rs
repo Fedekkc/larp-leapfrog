@@ -297,7 +297,7 @@ unsafe fn sum(address: u64, size: u32) -> u64 {
 /// What a slot's view shows, alive as long as the slot says so.
 #[derive(Clone)]
 enum Keep {
-    Ours(Arc<Tex>, Option<(u32, u32)>),
+    Ours(Arc<Tex>, Option<(u32, u32)>, Asked),
     File(FileTexture),
 }
 
@@ -321,10 +321,21 @@ const COUNTED: u8 = u8::MAX / CAME + 1;
 struct Unborn {
     slot: u32,
     turn: u32,
-    /// What the view was asked for with ([`Views::own`]).
+    asked: Asked,
+}
+
+/// What a view of a texture of ours was asked for with ([`Views::own`]).
+#[derive(Clone, Copy)]
+struct Asked {
     shape: [u32; 14],
     words: Option<[u32; 10]>,
     unordered: bool,
+}
+
+/// larp-leapfrog 3: slots whose texture sleeps ([`super::fork_sleep`]): a bit for each, and in which turn and of which object.
+struct Naps {
+    bits: Box<[AtomicU64]>,
+    all: Mutex<Map<u32, (u32, usize)>>,
 }
 
 struct Shown {
@@ -418,6 +429,7 @@ pub(crate) struct Views {
     shows: Box<[Mutex<HashMap<u32, Shown>>]>,
     /// Views of textures of ours nothing was done with so far, by the object: their slots show nothing.
     unborn: Mutex<Map<usize, Vec<Unborn>>>,
+    naps: Naps,
     /// Counts each slot's writes: what a thread brings for an older one is let go.
     turns: Box<[AtomicU32]>,
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
@@ -480,6 +492,7 @@ impl Views {
             described: Samplers::new(),
             shows: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             unborn: Mutex::default(),
+            naps: Naps { bits: (0..TITLE.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(), all: Mutex::default() },
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
@@ -1034,7 +1047,7 @@ impl Views {
     /// ([`Self::vacate`]), or it would show a texture whose memory is somebody else's by then. (Whoever calls this has [`Places::making`] of it.)
     fn lets_go(&self, place: u32) {
         let shown = self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&place).map(|k| match k {
-            Keep::Ours(_, uav) => *uav,
+            Keep::Ours(_, uav, _) => *uav,
             Keep::File(_) => None,
         });
         let turn = self.turn(place, None);
@@ -1109,7 +1122,7 @@ impl Views {
         // (Most show buffers, or a file's texture that is gone already.)
         let uav = match self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&place) {
             None => return,
-            Some(Keep::Ours(t, uav)) => {
+            Some(Keep::Ours(t, uav, _)) => {
                 if Arc::strong_count(t) == 1 {
                     self.counts.ended.fetch_add(1, Relaxed);
                     self.counts.ended_bytes.fetch_add(t.bytes, Relaxed);
@@ -1131,14 +1144,14 @@ impl Views {
     pub(crate) fn let_go_of(&self, these: &HashSet<u32>) {
         // Copies of views that were made for a draw may show them too.
         self.went.fetch_add(1, Relaxed);
-        let is = |k: &Keep| matches!(k, Keep::Ours(t, _) if these.contains(&t.id));
+        let is = |k: &Keep| matches!(k, Keep::Ours(t, ..) if these.contains(&t.id));
         let shard = |slot: u32| self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         let slots: Vec<u32> = (0..SHARDS as u32).flat_map(|n| shard(n).iter().filter(|(_, k)| is(k)).map(|(&slot, _)| slot).collect::<Vec<_>>()).collect();
         for slot in slots {
             let _making = self.places.making(slot);
             // (Somebody may have written another view there meanwhile.)
             let uav = match shard(slot).get(&slot) {
-                Some(k @ Keep::Ours(_, uav)) if is(k) => Some(*uav),
+                Some(k @ Keep::Ours(_, uav, _)) if is(k) => Some(*uav),
                 _ => None,
             };
             if let Some(uav) = uav {
@@ -1296,9 +1309,61 @@ impl Views {
                 if self.turns[v.slot as usize].load(Relaxed) != v.turn {
                     continue;
                 }
-                self.own(v.slot, object, &v.shape, v.words.as_ref(), v.unordered);
+                self.own(v.slot, object, &v.asked.shape, v.asked.words.as_ref(), v.asked.unordered);
             }
             self.tell_borrowers(v.slot);
+        }
+    }
+
+    /// larp-leapfrog 3 ([`super::fork_sleep`], step 2): the texture `id` of an object is about to sleep. Every slot that shows it shows nothing from now on,
+    /// as before it was born, and shows it again once it wakes ([`Self::born`]).
+    pub(super) fn doze(&self, object: usize, id: u32) {
+        // Copies of views that were made for a draw are none any more in lists that begin from here on.
+        self.went.fetch_add(1, Relaxed);
+        let is = |k: &Keep| matches!(k, Keep::Ours(t, ..) if t.id == id);
+        let shard = |slot: u32| self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+        let slots: Vec<u32> = (0..SHARDS as u32).flat_map(|n| shard(n).iter().filter(|(_, k)| is(k)).map(|(&slot, _)| slot).collect::<Vec<_>>()).collect();
+        for slot in slots {
+            let _making = self.places.making(slot);
+            // (Somebody may have written another view there meanwhile.)
+            let asked = match shard(slot).get(&slot) {
+                Some(k @ Keep::Ours(_, _, asked)) if is(k) => *asked,
+                _ => continue,
+            };
+            let turn = self.turn(slot, None);
+            self.nothing_as(slot, asked.unordered, asked.words.map_or(4, |w| w[1].clamp(2, 10)), asked.words.map(|w| w[0]));
+            self.naps(slot, turn, object);
+            self.unborn().entry(object).or_default().push(Unborn { slot, turn, asked });
+        }
+        // (And in those that began while this went on: they may have copied one of them before it was gone. The card is waited for behind this.)
+        self.went.fetch_add(1, Relaxed);
+    }
+
+    fn naps(&self, slot: u32, turn: u32, object: usize) {
+        self.naps.all.lock().unwrap_or_else(|e| e.into_inner()).insert(slot, (turn, object));
+        self.naps.bits[slot as usize / 64].fetch_or(1 << (slot % 64), Release);
+    }
+
+    /// larp-leapfrog 3: whether the slot shows nothing because its texture sleeps (or did, a moment ago).
+    #[inline]
+    pub(crate) fn is_napping(&self, slot: u32) -> bool {
+        super::fork_sleep::any() && self.naps.bits.get(slot as usize / 64).is_some_and(|b| b.load(Acquire) & 1 << (slot % 64) != 0)
+    }
+
+    /// larp-leapfrog 3: the slot is about to be read: its texture wakes, and the slot shows it when this returns. (Nobody who calls this has
+    /// [`Places::making`] of any.)
+    pub(crate) fn wake(&self, slot: u32) {
+        let nap = {
+            let mut all = self.naps.all.lock().unwrap_or_else(|e| e.into_inner());
+            self.naps.bits[slot as usize / 64].fetch_and(!(1 << (slot % 64)), Relaxed);
+            all.remove(&slot)
+        };
+        if let Some((turn, object)) = nap
+            && self.turns[slot as usize].load(Relaxed) == turn
+        {
+            // (Its views are written before this returns, or by the thread that woke it first.)
+            let _ = self.textures.get(object);
+            self.born(object);
         }
     }
 
@@ -1450,7 +1515,7 @@ impl Views {
         }
         let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         shard.get(&slot).map(|k| match k {
-            Keep::Ours(t, _) => format!("tex{}", t.id),
+            Keep::Ours(t, ..) => format!("tex{}", t.id),
             Keep::File(t) => super::listing::file(t),
         })
     }
@@ -1557,6 +1622,7 @@ impl Views {
     /// A view of a texture the game draws into.
     pub(super) fn own(&self, slot: u32, object: usize, shape: &[u32; 14], words: Option<&[u32; 10]>, unordered: bool) {
         self.counts.ours.fetch_add(1, Relaxed);
+        let asked = Asked { shape: *shape, words: words.copied(), unordered };
         let mut tex = self.textures.fitting(object, shape);
         if tex.is_none() {
             let nothing = || self.nothing_as(slot, unordered, words.map_or(4, |w| w[1].clamp(2, 10)), words.map(|w| w[0]));
@@ -1571,8 +1637,21 @@ impl Views {
                     if its.len() > 64 {
                         its.retain(|v| self.turns[v.slot as usize].load(Relaxed) == v.turn);
                     }
-                    its.push(Unborn { slot, turn, shape: *shape, words: words.copied(), unordered });
+                    its.push(Unborn { slot, turn, asked });
+                    drop(unborn);
+                    // (larp-leapfrog 3: one that sleeps wakes when the slot is read, or when the frame ends. Not here: its other views are written then, and
+                    // this thread has [`Places::making`] of this one.)
+                    if self.textures.sleeps(object) {
+                        self.naps(slot, turn, object);
+                        self.textures.wakes_soon(object);
+                    }
                     return;
+                }
+            } else if self.textures.sleeps(object) {
+                // (larp-leapfrog 3: the draw this view is for reads or writes it.)
+                tex = self.textures.get(object).filter(|t| t.fits(&Shape::of(shape)));
+                if tex.is_none() {
+                    return nothing();
                 }
             } else if unordered {
                 // (The draw this view is for writes it.)
@@ -1584,7 +1663,7 @@ impl Views {
         match tex.as_ref().and_then(|t| t.view(words, unordered)) {
             Some((words, part)) => {
                 let tex = tex.expect("it has a view");
-                self.turn(slot, Some(Keep::Ours(tex.clone(), unordered.then_some((words[1], words[0])))));
+                self.turn(slot, Some(Keep::Ours(tex.clone(), unordered.then_some((words[1], words[0])), asked)));
                 self.texture(slot, tex.viewed(unordered, part.plane), Some(&words), unordered);
             }
             None => {
@@ -1838,7 +1917,7 @@ impl Views {
         let mut n: Vec<(String, u64)> = self.nulls.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| (k.clone(), *v)).collect();
         n.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
         n.truncate(12);
-        let (unborn, its, written) = self.unborn().values().fold((0, 0, 0), |(n, all, uav), v| (n + 1, all + v.len(), uav + usize::from(v.iter().any(|v| v.unordered))));
+        let (unborn, its, written) = self.unborn().values().fold((0, 0, 0), |(n, all, uav), v| (n + 1, all + v.len(), uav + usize::from(v.iter().any(|v| v.asked.unordered))));
         format!(
             "views: {} textures ({} MiB) ended with a place that was given back; {unborn} textures nothing was done with yet have {its} ({written} have some for shaders to write); {} records written (highest number {}, {} past the title's slots; {} by the emulation, for want of room; {} kinds of placed textures), {} places of ready tables ({} of them another record's, {} given views of their own when that one changed): {} of buffers, {} of constants ({} off 256 bytes; {} copied, {} KiB, {} of some looked at again had changed), {} of our textures, {} of file textures without memory, {} of others ({} shown; {} waited for by the work that reads them, {} of them in vain, {:.1} ms in all, the longest {:.1}), {} samplers, {} for one draw, {} of memory without a buffer, {} constants without a short address; ring: at most {} of {} blocks in a frame, {} too many; showing nothing: {n:?}; {naming} slots name something by a short address, in {named} granules of the second ones",
             c.ended.load(Relaxed),

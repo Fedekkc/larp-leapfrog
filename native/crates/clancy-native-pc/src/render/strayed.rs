@@ -3,6 +3,7 @@
 //! For a moment the programs of a PC want more of the card than it has: Windows puts some of it into ordinary memory, where the card reads it over the
 //! bus, and leaves it there when there is room again. Its answer to a program that asks how much it has (DXGI's) counts that as if it still lay on the card.
 //! The counters Task Manager reads know better: the PC's memory that this process has in use for the card grows by it.
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
@@ -42,6 +43,21 @@ pub(super) fn reclaim_on() -> bool {
     *ON.get_or_init(|| !std::env::var("CLANCY_CARD_RECLAIM").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
 }
 
+/// How often, and how far apart, memory that was put away is asked back before that is given up.
+pub(super) const TRIES: u32 = 200;
+pub(super) const BETWEEN: Duration = Duration::from_millis(5);
+/// Some did not come back.
+static BROKEN: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn until_it_works(tries: u32, between: Duration, mut does: impl FnMut() -> bool) -> bool {
+    (0..tries).any(|n| {
+        if n > 0 {
+            std::thread::sleep(between);
+        }
+        does()
+    })
+}
+
 /// Schedules a one-shot residency reclaim at the next frame boundary.
 pub(super) fn ask_reclaim() {
     if reclaim_on() {
@@ -51,7 +67,7 @@ pub(super) fn ask_reclaim() {
 
 /// Takes a pending reclaim request if cooldown has elapsed.
 pub(super) fn take_reclaim() -> bool {
-    if !reclaim_on() || !RECLAIM_WANTED.swap(false, Relaxed) {
+    if !reclaim_on() || BROKEN.load(Relaxed) || !RECLAIM_WANTED.swap(false, Relaxed) {
         return false;
     }
     let mut last = LAST_RECLAIM.lock().unwrap_or_else(|e| e.into_inner());
@@ -78,8 +94,15 @@ pub(super) fn reclaim_pageables(device: &ID3D12Device, items: &[(ID3D12Pageable,
         if let Err(why) = unsafe { device.MakeResident(&list) } {
             tracing::warn!("PC renderer: residency reclaim MakeResident failed: {why}");
             // Retry individually so nothing stays evicted if a single item cannot fit.
+            // (larp-leapfrog 3: and again for a while: the card must never read one that is not there. Windows counts how often one was
+            // asked for: one that is there already only counts once more, and is not put away by us again.)
             for item in &list {
-                let _ = unsafe { device.MakeResident(std::slice::from_ref(item)) };
+                // SAFETY: as above.
+                let back = || unsafe { device.MakeResident(std::slice::from_ref(item)) }.is_ok();
+                if !until_it_works(TRIES, BETWEEN, back) {
+                    tracing::error!("leapfrog3: reclaim: memory of the card's does not come back after {} tries: there is no reclaim any more", TRIES);
+                    BROKEN.store(true, Relaxed);
+                }
             }
             break;
         }
@@ -100,7 +123,7 @@ pub(super) fn begin(card: LUID) {
 }
 
 fn watch(luid: LUID) {
-    let (mut counter, mut usual) = (None, None);
+    let (mut counter, mut usual) = (None, Usual::default());
     loop {
         std::thread::sleep(EVERY);
         // (By now there is a card.)
@@ -117,12 +140,32 @@ fn watch(luid: LUID) {
     }
 }
 
+/// So many looks in a row have to say that less is always there before it counts as so.
+const IN_A_ROW: usize = 4;
+
+/// What the counter has more than DXGI at all times.
+#[derive(Default)]
+struct Usual {
+    least: Option<u64>,
+    lately: VecDeque<u64>,
+}
+
 /// The counter has `shared`, DXGI `beside`. A little more is always there, for what is none of ours to place: the least there ever was.
-fn outside(shared: u64, beside: u64, usual: &mut Option<u64>) -> u64 {
+///
+/// (larp-leapfrog 3: the least that lasted for [`IN_A_ROW`] looks. The two answers are not from the same moment: the counter had not heard yet of what DXGI
+/// already counted, once, and as the least only ever falls, all that was missing in that moment counted as outside the card for the rest of the session. It
+/// does not grow again with time: what Windows really moved out stays there for half an hour, and would become what is always there.)
+fn outside(shared: u64, beside: u64, usual: &mut Usual) -> u64 {
     let more = shared.saturating_sub(beside);
-    let least = usual.map_or(more, |u| u.min(more));
-    *usual = Some(least);
-    more - least
+    if usual.lately.len() == IN_A_ROW {
+        usual.lately.pop_front();
+    }
+    usual.lately.push_back(more);
+    let lasted = usual.lately.iter().copied().max().unwrap_or(more);
+    if usual.least.is_none() || usual.lately.len() == IN_A_ROW {
+        usual.least = Some(usual.least.map_or(lasted, |u| u.min(lasted)));
+    }
+    more.saturating_sub(usual.least.unwrap_or(more))
 }
 
 /// `\GPU Process Memory(..)\Shared Usage` of this process. Its query is closed with it.
@@ -179,9 +222,32 @@ mod tests {
 
     #[test]
     fn what_is_always_there_does_not_count() {
-        let mut usual = None;
+        let mut usual = Usual::default();
         let seen = [(1748, 1720), (1717, 1689), (2607, 1745), (1773, 1745)].map(|(shared, beside)| outside(shared, beside, &mut usual));
         assert_eq!(seen, [0, 0, 834, 0]);
+    }
+
+    #[test]
+    fn a_counter_that_lags_for_a_moment_leaves_nothing_behind() {
+        let mut usual = Usual::default();
+        let mut look = |shared: u64, beside: u64| outside(shared, beside, &mut usual);
+        (0..5).for_each(|_| assert_eq!(look(1100, 1000), 0));
+        // DXGI counts 100 more beside the card, and the counter hears of it two looks later.
+        assert_eq!([look(1100, 1100), look(1120, 1100), look(1200, 1100), look(1200, 1100)], [0; 4]);
+        // What is outside for half an hour goes on being outside.
+        assert!((0..600).all(|_| look(1456, 1100) == 256));
+        // Less for long enough: that is what is always there.
+        (0..4).for_each(|_| assert_eq!(look(1130, 1100), 0));
+        assert_eq!(look(1230, 1100), 100);
+    }
+
+    #[test]
+    fn what_cannot_come_back_at_once_is_tried_again() {
+        let mut left = 3;
+        assert!(until_it_works(5, Duration::ZERO, || { left -= 1; left == 0 }));
+        let mut tried = 0;
+        assert!(!until_it_works(5, Duration::ZERO, || { tried += 1; false }));
+        assert_eq!(tried, 5);
     }
 
     #[test]

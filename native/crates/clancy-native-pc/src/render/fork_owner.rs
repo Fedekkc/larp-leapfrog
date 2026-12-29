@@ -1,0 +1,323 @@
+//! larp-leapfrog 3 (`docs/LEAPFROG3-OWNER.md`): one owner of the card's budget (`CLANCY_FORK_OWNER`; `0`: as leapfrog3.1).
+//!
+//! * **Who goes first** when the card is short ([`plan`]): render textures that are surely over with ([`super::stale`]), textures of the files kept for
+//!   later, textures of the files that lie on the card, a bench for ray builds that nobody uses. Never a target that is drawn into, nor structures rays
+//!   walk through: there is no class for those.
+//! * **What need not come back** ([`Owner::look`]): Windows puts away what counts least first, and those are the render textures nobody writes any more. So
+//!   as much of what is outside as there are such textures is taken off before anybody makes room to bring it back. Windows does not say which it took:
+//!   that is a guess, held to the least there was of them since something went out, and it is put to the test once in a while (the reclaim runs all the
+//!   same: if memory comes back, the guess was wrong, and it is not made again).
+//! * **What was asked back**, by class, for the log ([`asked_back`]).
+//!
+//! All of it is logic; [`super::files_card::Card::budget`] steps it, before [`super::fork_room`]. (The simulator, `tools/leapfrog3/sim`, runs this file too.)
+use std::time::{Duration, Instant};
+
+const MIB: u64 = 1 << 20;
+/// As in [`super::fork_room`]: less outside is not spoken of, and from so much on it is brought back.
+const WORTH: u64 = 64 * MIB;
+const MUCH: u64 = 128 * MIB;
+/// All of what is outside was taken for textures nobody needs for so long: the guess is tested.
+const TESTS_AFTER: Duration = Duration::from_secs(120);
+/// The reclaim has so long to run (it rests for a minute after each, and waits for room), and then the counters have so long to say what came of it.
+const RUNS_WITHIN: Duration = Duration::from_secs(90);
+const TELLS_AFTER: Duration = Duration::from_secs(10);
+/// Until the next test.
+const TESTS_AGAIN: Duration = Duration::from_secs(1200);
+/// The log hears of the plan so often at the most.
+const SAYS_EVERY: Duration = Duration::from_secs(60);
+
+/// What goes, in this order.
+pub(super) const CLASSES: [&str; 4] = ["dead render textures", "files' textures kept for later", "files' textures", "idle benches and empty heaps"];
+pub(super) const DEAD: usize = 0;
+
+/// How much of each class goes for `want` bytes, of what there is `on_card`: the next one only when the one before has no more.
+pub(super) fn plan(on_card: [u64; 4], want: u64) -> [u64; 4] {
+    let mut left = want;
+    on_card.map(|there| {
+        let goes = there.min(left);
+        left -= goes;
+        goes
+    })
+}
+
+/// What [`super::fork_room::Room::step`] is to be told.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Seen {
+    /// In use, and outside, without the textures nobody needs that lie out there.
+    pub(super) used: u64,
+    pub(super) outside: u64,
+    /// Those.
+    pub(super) dead: u64,
+    /// The reclaim is to run whatever [`Self::outside`] says.
+    pub(super) tests: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Test {
+    /// Not before then.
+    Rests(Option<Instant>),
+    /// Asked for, with so much outside, after so many reclaims.
+    Asked { since: Instant, outside: u64, reclaims: u64 },
+    /// It ran.
+    Ran { since: Instant, outside: u64 },
+}
+
+/// See the module.
+#[derive(Debug)]
+pub(super) struct Owner {
+    on: bool,
+    /// The guess holds as far as anybody knows.
+    trusts: bool,
+    /// The least there was of textures nobody needs since something is outside.
+    least: Option<u64>,
+    /// Since when all that is outside has been taken for those.
+    hides: Option<Instant>,
+    test: Test,
+    said: Option<Instant>,
+    pub(super) say: Vec<String>,
+}
+
+impl Owner {
+    pub(super) fn new(on: bool) -> Owner {
+        Owner { on, trusts: true, least: None, hides: None, test: Test::Rests(None), said: None, say: Vec::new() }
+    }
+
+    /// `used` bytes by DXGI's count, `outside` of them in ordinary memory, `dead` bytes of render textures that count least, `reclaims` so far.
+    pub(super) fn look(&mut self, used: u64, outside: u64, dead: u64, reclaims: u64, now: Instant) -> Seen {
+        let all = Seen { used, outside, dead: 0, tests: false };
+        if !self.on {
+            return all;
+        }
+        if outside < WORTH {
+            (self.least, self.hides, self.test) = (None, None, if let Test::Rests(until) = self.test { Test::Rests(until) } else { Test::Rests(Some(now + TESTS_AGAIN)) });
+            return all;
+        }
+        // (One that somebody writes again comes back with him, or stays outside: then it is one that is missed.)
+        let least = self.least.map_or(dead, |l| l.min(dead));
+        self.least = Some(least);
+        self.tested(outside, reclaims, now);
+        if !self.trusts {
+            return all;
+        }
+        let dead = least.min(outside);
+        let lives = outside - dead;
+        if outside >= MUCH && lives < MUCH {
+            let since = *self.hides.get_or_insert(now);
+            let rested = matches!(self.test, Test::Rests(until) if until.is_none_or(|u| now >= u));
+            if rested && now.saturating_duration_since(since) >= TESTS_AFTER {
+                self.test = Test::Asked { since: now, outside, reclaims };
+                self.say.push(format!("owner: {} MiB outside are taken for textures nobody needs: put to the test by a reclaim", outside / MIB));
+            }
+        } else {
+            self.hides = None;
+        }
+        Seen { used: used.saturating_sub(dead), outside: lives, dead, tests: matches!(self.test, Test::Asked { .. }) }
+    }
+
+    fn tested(&mut self, outside: u64, reclaims: u64, now: Instant) {
+        match self.test {
+            Test::Asked { outside: before, reclaims: were, .. } if reclaims > were => self.test = Test::Ran { since: now, outside: before },
+            Test::Asked { since, .. } if now.saturating_duration_since(since) >= RUNS_WITHIN => self.test = Test::Rests(Some(now + TESTS_AFTER)),
+            Test::Ran { since, outside: before } if now.saturating_duration_since(since) >= TELLS_AFTER => {
+                self.test = Test::Rests(Some(now + TESTS_AGAIN));
+                self.trusts = outside + WORTH > before;
+                self.say.push(if self.trusts {
+                    format!("owner: a reclaim brought nothing back ({} MiB outside before, {} now): it is not what the picture needs", before / MIB, outside / MIB)
+                } else {
+                    format!("owner: a reclaim brought memory back ({} MiB outside before, {} now): from here on all that is outside counts", before / MIB, outside / MIB)
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Who goes for `want` bytes. (Now and then a line for the log.)
+    pub(super) fn plans(&mut self, on_card: [u64; 4], want: u64, seen: &Seen, now: Instant) -> [u64; 4] {
+        if !self.on {
+            return [0; 4];
+        }
+        let goes = plan(on_card, want);
+        if want >= WORTH && self.said.is_none_or(|s| now.saturating_duration_since(s) >= SAYS_EVERY) {
+            self.said = Some(now);
+            let each: Vec<String> = CLASSES.iter().zip(goes.iter().zip(on_card)).map(|(name, (goes, there))| format!("{} of {} MiB of {name}", goes / MIB, there / MIB)).collect();
+            self.say.push(format!("owner: {} MiB short; outside: {} MiB nobody needs, {} MiB to bring back; goes first: {}", want / MIB, seen.dead / MIB, seen.outside / MIB, each.join(", then ")));
+        }
+        goes
+    }
+}
+
+// ENGINE: what is below is not the simulator's.
+
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+/// How many reclaims ran, and what of the plan waits for who does it.
+static RECLAIMS: AtomicU64 = AtomicU64::new(0);
+static TESTS: AtomicBool = AtomicBool::new(false);
+static OUTSIDE: AtomicU64 = AtomicU64::new(u64::MAX);
+static DEAD_TO_GO: AtomicU64 = AtomicU64::new(0);
+/// Bytes of textures kept for later, and of benches and heaps with nothing in them: who has them says so.
+static KEPT: AtomicU64 = AtomicU64::new(0);
+static IDLE: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn reclaims() -> u64 {
+    RECLAIMS.load(Relaxed)
+}
+
+/// What a look came to, for [`super::hooks`], [`super::files_card::Card::fetch_back`] and [`super::fork_sleep`].
+pub(super) fn found(seen: &Seen, dead_to_go: u64) {
+    OUTSIDE.store(seen.outside, Relaxed);
+    TESTS.store(seen.tests, Relaxed);
+    DEAD_TO_GO.store(dead_to_go, Relaxed);
+}
+
+/// What of `believed` bytes outside is to come back.
+pub(super) fn to_bring_back(believed: u64) -> u64 {
+    if TESTS.load(Relaxed) { believed } else { OUTSIDE.load(Relaxed).min(believed) }
+}
+
+/// How many bytes of dead render textures are to go now.
+pub(super) fn dead_to_go() -> u64 {
+    DEAD_TO_GO.load(Relaxed)
+}
+
+pub(super) fn set_kept(bytes: u64) {
+    KEPT.store(bytes, Relaxed);
+}
+
+pub(super) fn set_idle(bytes: u64) {
+    IDLE.store(bytes, Relaxed);
+}
+
+/// Every so many frames `bytes` is asked.
+pub(super) fn look_at_idle(bytes: impl FnOnce() -> u64) {
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    if super::fork_room::active() && FRAMES.fetch_add(1, Relaxed).is_multiple_of(60) {
+        set_idle(bytes());
+    }
+}
+
+/// `CLANCY_FORK_RECLAIM=0`: the fork never asks for a reclaim, and upstream's own runs with as much room as upstream wants for it.
+pub(super) fn reclaim_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| super::fork_profile::var("CLANCY_FORK_RECLAIM").is_none_or(|v| !super::fork_profile::is_no(&v)))
+}
+
+/// Whether there is room for a reclaim of `outside` bytes.
+pub(super) fn fits(used: u64, outside: u64, room: u64) -> bool {
+    if reclaim_on() { super::fork_room::fits(used, outside, room) } else { used.saturating_add(super::strayed::RECLAIM_ROOM) <= room }
+}
+
+/// So much of the buffers' heaps goes with each reclaim.
+pub(super) const BUFFERS: u64 = 64 * MIB;
+
+/// `CLANCY_FORK_OWNER_BUFFERS=1`, off by default: the reclaim has buffers' heaps too. The processor writes those in place at any time, whatever the card's
+/// queues do, and nothing Microsoft says promises that this is allowed while a heap is put away.
+pub(super) fn buffers_too() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| super::fork_profile::var("CLANCY_FORK_OWNER_BUFFERS").is_some_and(|v| !super::fork_profile::is_no(&v)))
+}
+
+/// The bytes of each class, `dead` and those of the files' textures on the card given.
+pub(super) fn stock(dead: u64, files: u64) -> [u64; 4] {
+    let kept = KEPT.load(Relaxed).min(files);
+    [dead, kept, files - kept, IDLE.load(Relaxed)]
+}
+
+/// A reclaim ran: what was asked back of each class (how many, bytes), for the log.
+pub(super) fn asked_back(classes: &[(&str, usize, u64)]) -> String {
+    RECLAIMS.fetch_add(1, Relaxed);
+    let each: Vec<String> = classes.iter().map(|(name, count, bytes)| format!("{name} {} MiB in {count}", bytes / MIB)).collect();
+    format!("owner: asked back: {}", each.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(t0: Instant, sec: u64) -> Instant {
+        t0 + Duration::from_secs(sec)
+    }
+
+    #[test]
+    fn the_next_class_goes_only_when_the_one_before_has_no_more() {
+        let there = [100, 50, 300, 20];
+        assert_eq!(plan(there, 0), [0; 4]);
+        assert_eq!(plan(there, 80), [80, 0, 0, 0]);
+        assert_eq!(plan(there, 130), [100, 30, 0, 0]);
+        assert_eq!(plan(there, 460), [100, 50, 300, 10]);
+        assert_eq!(plan(there, u64::MAX), there, "and there is no class for what is in use");
+    }
+
+    #[test]
+    fn what_nobody_needs_does_not_have_to_come_back() {
+        let (mut o, t0) = (Owner::new(true), Instant::now());
+        let mut look = |outside: u64, dead: u64, sec: u64| {
+            let s = o.look(6600 * MIB, outside * MIB, dead * MIB, 0, at(t0, sec));
+            (s.used / MIB, s.outside / MIB, s.dead / MIB)
+        };
+        assert_eq!(look(0, 400, 0), (6600, 0, 0));
+        assert_eq!(look(256, 408, 1), (6344, 0, 256));
+        assert_eq!(look(256, 120, 2), (6480, 136, 120), "somebody writes some of them again: they are missed out there");
+        assert_eq!(look(256, 400, 3), (6480, 136, 120), "others that are over with by now were not what went");
+        assert_eq!(look(30, 400, 4), (6600, 30, 0));
+        assert_eq!(look(300, 200, 5), (6400, 100, 200), "counted anew");
+    }
+
+    #[test]
+    fn off_it_changes_nothing() {
+        let (mut o, now) = (Owner::new(false), Instant::now());
+        assert_eq!(o.look(6600, 256 * MIB, 400 * MIB, 0, now), Seen { used: 6600, outside: 256 * MIB, dead: 0, tests: false });
+        assert_eq!((o.plans([1; 4], 1000 * MIB, &Seen::default(), now), o.say.len()), ([0; 4], 0));
+    }
+
+    /// Up to the test; then the reclaim runs, and so much is outside after it.
+    fn put_to_the_test(after: u64) -> (Owner, Seen) {
+        let (mut o, t0) = (Owner::new(true), Instant::now());
+        let look = |o: &mut Owner, outside: u64, reclaims: u64, sec: u64| o.look(6600 * MIB, outside * MIB, 400 * MIB, reclaims, at(t0, sec));
+        assert!(!look(&mut o, 256, 0, 0).tests && !look(&mut o, 256, 0, 119).tests);
+        assert!(look(&mut o, 256, 0, 120).tests);
+        assert!(look(&mut o, 256, 0, 150).tests, "until it runs");
+        assert!(!look(&mut o, 256, 1, 151).tests);
+        look(&mut o, after, 1, 162);
+        let seen = look(&mut o, 256, 1, 163);
+        assert!(!look(&mut o, 256, 1, 700).tests, "not again so soon");
+        (o, seen)
+    }
+
+    #[test]
+    fn a_guess_that_was_wrong_is_not_made_again() {
+        let (o, seen) = put_to_the_test(256);
+        assert!(o.trusts && seen.outside == 0, "nothing came back: it was right");
+        let (o, seen) = put_to_the_test(100);
+        assert!(!o.trusts && seen.outside == 256 * MIB, "something did");
+        assert_eq!(o.say.len(), 2, "{:?}", o.say);
+    }
+
+    #[test]
+    fn a_test_nobody_could_run_says_nothing() {
+        let (mut o, t0) = (Owner::new(true), Instant::now());
+        let mut look = |sec: u64| o.look(6600 * MIB, 256 * MIB, 400 * MIB, 0, at(t0, sec)).tests;
+        assert_eq!([0, 120, 209, 210, 300, 330].map(&mut look), [false, true, true, false, false, true]);
+        assert!(o.trusts);
+    }
+
+    #[test]
+    fn the_log_hears_of_the_plan_once_a_minute() {
+        let (mut o, t0) = (Owner::new(true), Instant::now());
+        let seen = Seen { outside: 40 * MIB, dead: 216 * MIB, ..Seen::default() };
+        for sec in 0..120 {
+            assert_eq!(o.plans([200 * MIB, 0, 164 * MIB, 32 * MIB], 300 * MIB, &seen, at(t0, sec)), [200 * MIB, 0, 100 * MIB, 0]);
+        }
+        assert_eq!(o.say.len(), 2);
+        assert!(o.say[0].starts_with("owner: 300 MiB short; outside: 216 MiB nobody needs, 40 MiB to bring back; goes first: 200 of 200 MiB of dead render textures, then 0 of 0 MiB of files' textures kept for later, then 100 of 164"), "{}", o.say[0]);
+    }
+
+    #[test]
+    fn what_is_kept_is_part_of_the_files() {
+        set_kept(50);
+        set_idle(7);
+        assert_eq!([stock(3, 200), stock(3, 20)], [[3, 50, 150, 7], [3, 20, 0, 7]]);
+        (set_kept(0), set_idle(0));
+    }
+}

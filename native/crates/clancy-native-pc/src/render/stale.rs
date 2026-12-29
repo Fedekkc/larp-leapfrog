@@ -36,6 +36,11 @@ pub(super) fn frame() -> Option<u32> {
     now.is_multiple_of(EVERY).then_some(now)
 }
 
+/// The frame it is.
+pub(super) fn now() -> u32 {
+    NOW.load(Relaxed)
+}
+
 /// A size as the one it is counted with: the second set of pictures is rounded up to 32, 3840x2176 beside a frame of 3840x2160.
 fn rounded(size: [u64; 2]) -> [u64; 2] {
     size.map(|n| n.next_multiple_of(32))
@@ -46,11 +51,13 @@ pub(super) struct Used {
     last: AtomicU32,
     /// It counts least.
     least: AtomicBool,
+    /// larp-leapfrog 3: when somebody asked the books for it last, for whatever ([`super::fork_sleep`]).
+    asked: AtomicU32,
 }
 
 impl Used {
     pub(super) fn now() -> Used {
-        Used { last: AtomicU32::new(NOW.load(Relaxed)), least: AtomicBool::new(false) }
+        Used { last: AtomicU32::new(NOW.load(Relaxed)), least: AtomicBool::new(false), asked: AtomicU32::new(NOW.load(Relaxed)) }
     }
 
     /// Something is written into it, or copied out of it. `true`: it counted least until now.
@@ -61,6 +68,19 @@ impl Used {
             self.last.store(now, Relaxed);
         }
         self.least.load(Relaxed) && self.least.swap(false, Relaxed)
+    }
+
+    /// Somebody asks the books for it.
+    #[inline]
+    pub(super) fn is_asked_for(&self) {
+        let now = NOW.load(Relaxed);
+        if self.asked.load(Relaxed) != now {
+            self.asked.store(now, Relaxed);
+        }
+    }
+
+    pub(super) fn asked(&self) -> u32 {
+        self.asked.load(Relaxed)
     }
 
     pub(super) fn last(&self) -> u32 {

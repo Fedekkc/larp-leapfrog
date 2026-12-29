@@ -169,6 +169,31 @@ impl Screen {
         }
     }
 
+    /// larp-leapfrog 3: `f` runs while nothing goes to the card from here, and is told whether what went by the window's own queue is done after so long at
+    /// the most. (The engine's queue, which takes the rest, is the caller's to wait for.) `None`: somebody is at it, and it did not run.
+    pub(crate) fn fork_at_rest<T>(&self, f: impl FnOnce(&dyn Fn(std::time::Duration) -> bool) -> T) -> Option<T> {
+        // (Not waited for: who shows a picture may wait for the thread that asks.)
+        let mut s = self.0.try_lock().ok()?;
+        let last = match &mut s.front {
+            Some(front) => Some((front.air.fence.clone(), front.air.mark(&front.queue).ok()?)),
+            None => None,
+        };
+        Some(f(&|most| {
+            let began = Instant::now();
+            // SAFETY: a plain query.
+            last.as_ref().is_none_or(|(fence, n)| loop {
+                let done = unsafe { fence.GetCompletedValue() };
+                if done >= *n {
+                    break done != u64::MAX;
+                }
+                if began.elapsed() >= most {
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            })
+        }))
+    }
+
     pub(crate) fn line(&self) -> String {
         let s = lock(&self.0);
         let chain = s.chain.as_ref().map_or("no window yet".into(), |c| {
@@ -231,6 +256,8 @@ impl State {
             // SAFETY: the engine's array of as many resources.
             let object = unsafe { get::<usize>(p.resources as usize) };
             let tex = self.textures.get(object).ok_or("nothing was drawn into its picture")?;
+            // (larp-leapfrog 3: read by the window's queue from here on.)
+            tex.shown.store(true, std::sync::atomic::Ordering::Relaxed);
             let format = shown_as(tex.format).ok_or_else(|| format!("no window shows format {}", tex.format))?;
             Ok((tex, format))
         };
