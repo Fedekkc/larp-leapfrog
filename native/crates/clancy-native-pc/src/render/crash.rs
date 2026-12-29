@@ -72,8 +72,22 @@ fn wanted(said: Option<&str>, after_loss: bool) -> [bool; 2] {
     }
 }
 
+/// What a list of ours is called where the runtime keeps names: with Streamline between, the runtime knows a list by another address than we do.
+fn title(list: usize) -> String {
+    format!("Clancy's list {list:x}")
+}
+
+/// The address in such a name.
+fn titled(name: &str) -> Option<usize> {
+    usize::from_str_radix(name.strip_prefix("Clancy's list ")?, 16).ok()
+}
+
 /// What follows in the list is this.
 pub(super) fn mark(open: &mut Open, name: String) {
+    if open.crumbs.is_empty() {
+        // SAFETY: a live list; the text is copied. (Without a name the report says less, no more.)
+        let _ = unsafe { open.list.SetName(&windows::core::HSTRING::from(title(open.list.as_raw() as usize))) };
+    }
     // (A text nobody reads, as the runtime wants one: two letters of 16 bits, the second its end.)
     const TEXT: [u16; 2] = [b'.' as u16, 0];
     // SAFETY: a list that is being recorded; the text is copied.
@@ -314,12 +328,13 @@ fn lists_of(device: &ID3D12Device) -> String {
                 continue;
             }
             let history = std::slice::from_raw_parts(n.pCommandHistory, n.BreadcrumbCount as usize);
-            let names = n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize)));
             let called = |wide: PCWSTR, narrow: *const u8| match () {
                 () if !wide.is_null() => wide.to_string().unwrap_or_default(),
                 () if !narrow.is_null() => PCSTR(narrow).to_string().unwrap_or_default(),
                 () => String::new(),
             };
+            let by_name = || titled(&called(n.pCommandListDebugNameW, n.pCommandListDebugNameA)).and_then(|l| lists.get(&l));
+            let names = n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize))).or_else(by_name);
             let _ = match names {
                 Some(crumbs) => {
                     let names: Vec<String> = crumbs.iter().map(Crumb::says).collect();
@@ -366,6 +381,12 @@ fn at(history: &[D3D12_AUTO_BREADCRUMB_OP], names: &[String], done: usize) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_is_found_again_by_its_name() {
+        assert_eq!([0x1ef_78d8_9ff0, 1].map(|l| titled(&title(l))), [Some(0x1ef_78d8_9ff0), Some(1)]);
+        assert_eq!(["", "sl.dlssg.list", "Clancy's list "].map(titled), [None; 3]);
+    }
 
     #[test]
     fn the_record_is_on_when_asked_for_and_after_a_loss() {
