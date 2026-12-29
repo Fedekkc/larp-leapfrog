@@ -14,6 +14,7 @@ Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows n
 | `LEAPFROG3-SIM.md` | simulador, probabilidades, prueba de presión |
 | `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
+| `LEAPFROG3-BENCH.md` | el bench compartido de los builds de rayos |
 | `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
 
 ## Problema (medido en el log 3.1.1 de un jugador)
@@ -93,7 +94,9 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_SQUEEZE_MB` | perfil: 256 | cuánto baja (b); máx 1024 | bajo |
 | `CLANCY_FORK_ROOM_NET` | perfil: 1 | cuenta neta del lugar; `0` = la de 3.0 | medio: más reclaims, cada uno un posible tirón |
 | `CLANCY_FORK_RELEASE` | perfil: 1 | soltar heaps vacíos (c) | bajo |
-| `CLANCY_FORK_BENCH` | perfil: 1 | soltar benches de rayos ociosos | bajo |
+| `CLANCY_FORK_BENCH` | perfil: 1 | soltar benches de rayos ociosos (solo cuenta con `BENCH_SHARED=0`) | bajo |
+| `CLANCY_FORK_BENCH_SHARED` | perfil: 1 | un bench de rayos para todos (`LEAPFROG3-BENCH.md`); `0` = uno por recorder | medio: sin probar en el juego |
+| `CLANCY_FORK_BENCH_MB` | perfil: 128 | cuánto puede quedar del bench compartido; 32 a 1024 | bajo: chico, más bloques temporales |
 | `CLANCY_FORK_SPARE` | perfil: 0 | `1`: 16 MiB de heaps vacíos en vez de 48 | medio: crear y soltar heaps en ciclo |
 | `CLANCY_FORK_RESERVE_MB` | perfil: 192 | mínimo libre con ray tracing; `0` = upstream (64); máx 1024 | bajo |
 | `CLANCY_FORK_RETURN` | perfil: 1 | `0`: margen y línea de upstream se suman | bajo |

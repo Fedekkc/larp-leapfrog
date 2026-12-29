@@ -88,6 +88,7 @@ pub(crate) mod light;
 mod layouts;
 pub(crate) mod libraries;
 pub(crate) mod limit;
+mod fork_bench;
 mod fork_pass_names;
 mod fork_pass_window;
 mod fork_passes;
