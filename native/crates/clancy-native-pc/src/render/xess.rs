@@ -526,6 +526,8 @@ impl Proxy {
                 return Err(format!("its depth or movements are of another kind ({:#x}, not {:#x})", flags(said), self.flags));
             }
             if now.count != work.each {
+                // Pause before changing the interpolated frame count so the next tagged frame resets history cleanly.
+                self.switch(now, false)?;
                 // SAFETY: a context of ours.
                 well("so many pictures", unsafe { (self.api.set_count)(self.fg.0, work.each) })?;
                 now.count = work.each;
