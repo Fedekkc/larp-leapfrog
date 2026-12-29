@@ -162,6 +162,13 @@ impl Bound {
     pub(crate) fn says(&self) -> String {
         format!("tex{}:{:?}", self.tex.id, self.layout)
     }
+
+    /// larp-leapfrog 3: what it is, for a pass's name ([`super::fork_passes::draws`]).
+    pub(super) fn fork_shape(&self) -> super::fork_passes::Into {
+        let (t, mip) = (&self.tex.title, self.range.mips[0].min(31));
+        let side = |n: u32| (n >> mip).max(1);
+        ([side(t.width as u32), side(t.height), t.depth.max(1)], t.format, t.flags & super::textures::DEPTH != 0, t.volume())
+    }
 }
 
 /// One texture barrier to come. Of a depth texture whose twins shaders write ([`Tex::twins`]), [`Layout::Written`] is the twins': the texture

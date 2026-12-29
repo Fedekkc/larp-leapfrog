@@ -2160,6 +2160,11 @@ impl Space {
         Ok(())
     }
 
+    /// larp-leapfrog 3 ([`super::fork_watch`]): how many of the heaps that are dealt out in pieces have nothing in them.
+    pub(super) fn fork_empty_heaps(&self) -> u64 {
+        self.lock().heaps.iter().filter(|t| t.heap.is_some() && !t.shows.is_empty() && t.used == 0).count() as u64
+    }
+
     /// Bytes of the heaps, without what of the frames' data lies in ordinary memory.
     pub(super) fn bytes_on_card(&self) -> u64 {
         self.counts.heaps.load(Relaxed).saturating_sub(self.arena.get().map_or(0, |b| b.len - b.on_card) + self.counts.beside.load(Relaxed))

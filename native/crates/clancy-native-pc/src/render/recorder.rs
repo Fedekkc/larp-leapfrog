@@ -27,6 +27,7 @@ use windows::core::Interface;
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
 use super::fast::{Map, Rows};
+use super::fork_passes;
 use super::kept::Kept;
 use super::clock;
 use super::crash;
@@ -1392,12 +1393,15 @@ impl Recorder {
             && let Some(open) = &mut self.open
         {
             let mut kind = DefaultHasher::new();
-            let by_program = clock::wanted() > 1;
+            let by_program = clock::wanted() > 1 || fork_passes::level() > 1;
             (self.targets_of, by_program.then_some(self.object)).hash(&mut kind);
             let (bound, program) = (&self.bound, &self.program);
             clock.mark(open, kind.finish() | 1 << 63, || {
                 let to: Vec<String> = bound.iter().map(|b| b.says()).collect();
                 let names = program.as_ref().filter(|_| by_program).map(|(_, p)| p.names()).unwrap_or_default();
+                if fork_passes::on() {
+                    return fork_passes::draws(&bound.iter().map(Bound::fork_shape).collect::<Vec<_>>(), &names);
+                }
                 format!("draws {names} to [{}]", to.join(" "))
             });
         }

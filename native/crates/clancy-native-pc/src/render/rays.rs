@@ -884,6 +884,11 @@ impl Rays {
     }
 
     /// The counters in one line.
+    /// larp-leapfrog 3 ([`super::fork_watch`]): bytes of memory behind the structures, and behind the triangles beside them.
+    pub(super) fn fork_memory(&self) -> (u64, u64) {
+        (self.structures.bytes().1, self.pool.bytes().1)
+    }
+
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);

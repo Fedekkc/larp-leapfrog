@@ -217,6 +217,13 @@ fn fork_settings(adapter: Option<&IDXGIAdapter3>) -> fork_room::Settings {
     s
 }
 
+/// larp-leapfrog 3 ([`super::fork_watch`]): bytes of the files' heaps on the card, free in those, and of heaps beside it; and the snapshots' bytes.
+pub(super) fn fork_memory() -> Option<([u64; 3], u64)> {
+    let card = THE_FILES.get().and_then(Weak::upgrade)?;
+    let (all, free) = card.memory();
+    Some(([all, free, card.memory_beside().0], card.snapshot_stats().0))
+}
+
 /// The files' heaps with nothing in them go back to the card at once: memory was refused to somebody.
 pub(super) fn empties() {
     if let Some(card) = THE_FILES.get().and_then(Weak::upgrade) {
