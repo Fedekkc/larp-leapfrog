@@ -2183,9 +2183,15 @@ impl Space {
         (0..n).filter_map(|i| all[(from + i) % all.len()].cast().ok()).map(|p| (p, HEAP)).collect()
     }
 
-    /// larp-leapfrog 3 ([`super::fork_watch`]): how many of the heaps that are dealt out in pieces have nothing in them.
+    /// larp-leapfrog 3 ([`super::fork_watch`], [`super::fork_owner::look_at_idle`]): how many of the heaps that are dealt out in pieces have nothing in
+    /// them. Asked by the thread that ends the frame, so it never waits for the books: while somebody else has them, it is what it was the last
+    /// time. (One look at each heap's count, a few hundred of them: microseconds, once a minute and every sixty frames.)
     pub(super) fn fork_empty_heaps(&self) -> u64 {
-        self.lock().heaps.iter().filter(|t| t.heap.is_some() && !t.shows.is_empty() && t.used == 0).count() as u64
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        if let Ok(b) = self.backing.try_lock() {
+            LAST.store(b.heaps.iter().filter(|t| t.heap.is_some() && !t.shows.is_empty() && t.used == 0).count() as u64, Relaxed);
+        }
+        LAST.load(Relaxed)
     }
 
     /// Bytes of the heaps, without what of the frames' data lies in ordinary memory.

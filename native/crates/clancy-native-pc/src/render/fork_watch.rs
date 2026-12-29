@@ -260,6 +260,10 @@ pub(super) fn frame(r: &Renderer) {
     }
 }
 
+/// What the minute's line costs the thread that ends the frame (larp-leapfrog 3.2): nothing here waits for the books of the engine's buffers
+/// ([`super::space::Space::fork_empty_heaps`] gives its last answer while somebody else has them). The textures are counted with their list locked for
+/// reading, as the debug view does: one pass over a few hundred of them, and whoever makes or drops a texture meanwhile waits for that pass. The
+/// files' heaps are locked for one sum. All of it is counted as [`super::slow::On::Report`], so a frame it made long says so in the line itself.
 fn memory(r: &Renderer) -> Memory {
     let [used, budget] = card::memory_used().unwrap_or_default();
     let (textures, over_with) = r.textures.all().iter().fold((0, 0), |(all, over), (_, t)| (all + t.bytes, over + if t.used.is_least() { t.bytes } else { 0 }));
