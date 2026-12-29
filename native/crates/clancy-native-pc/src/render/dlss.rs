@@ -414,12 +414,20 @@ fn halton(mut index: i32, base: i32) -> f32 {
     sum
 }
 
+const PHASES_WITH_DLSS: i32 = 16;
 const PHASES_WITH_RAYS: i32 = 32;
 
 /// How many such places there are for a width drawn and a width shown.
-fn phases(render: u32, output: u32, rays: bool) -> i32 {
+/// NVIDIA's guides ask for at least 16 with DLSS and 32 with Ray Reconstruction; FSR and XeSS keep the ratio's.
+fn phases(render: u32, output: u32, dlss: bool, rays: bool) -> i32 {
     let by_size = (8 * u128::from(output).pow(2)).div_ceil(u128::from(render.max(1)).pow(2)).min(i32::MAX as u128) as i32;
-    if rays { by_size.max(PHASES_WITH_RAYS) } else { by_size }
+    if rays {
+        by_size.max(PHASES_WITH_RAYS)
+    } else if dlss {
+        by_size.max(PHASES_WITH_DLSS)
+    } else {
+        by_size
+    }
 }
 
 extern "system" fn query(context: *mut usize, desc: *mut u8) -> u32 {
@@ -427,14 +435,18 @@ extern "system" fn query(context: *mut usize, desc: *mut u8) -> u32 {
         return WRONG;
     }
     let desc = desc.cast_const();
+    let mut is_dlss = true;
     if !context.is_null() {
         // SAFETY: the engine's place for what `create` gave it.
         let name = unsafe { context.read() };
         let mut all = held(&CONTEXTS);
-        // SAFETY: a description of the engine's.
-        let said = all.as_mut().and_then(|all| unsafe { all.get_mut(&name)?.fsr.as_mut()?.query(desc) });
-        if let Some(DONE) = said {
-            return DONE;
+        if let Some(c) = all.as_mut().and_then(|all| all.get_mut(&name)) {
+            is_dlss = c.fsr.is_none() && c.xess.is_none();
+            // SAFETY: a description of the engine's.
+            let said = unsafe { c.fsr.as_mut().and_then(|fsr| fsr.query(desc)) };
+            if let Some(DONE) = said {
+                return DONE;
+            }
         }
     }
     // SAFETY: a description of the engine's, by its kind, with places for the answers.
@@ -445,7 +457,7 @@ extern "system" fn query(context: *mut usize, desc: *mut u8) -> u32 {
                 if out.is_null() {
                     return WRONG;
                 }
-                out.write(phases(field(desc, 0x10), field(desc, 0x14), rr::on()));
+                out.write(phases(field(desc, 0x10), field(desc, 0x14), is_dlss, is_dlss && rr::on()));
             }
             0x1_0005 => {
                 let (index, count) = (field::<i32>(desc, 0x10), field::<i32>(desc, 0x14));
@@ -951,8 +963,9 @@ mod tests {
 
     #[test]
     fn places_within_a_pixel_are_as_many_as_the_guide_says() {
-        assert_eq!([2560, 1280, 1707].map(|render| phases(render, 2560, false)), [8, 32, 18]);
-        assert_eq!([2560, 1280, 1707, 853].map(|render| phases(render, 2560, true)), [32, 32, 32, 73], "Ray Reconstruction wants no fewer than 32");
+        assert_eq!([2560, 1280, 1707].map(|render| phases(render, 2560, false, false)), [8, 32, 18]);
+        assert_eq!([2560, 1280, 1707].map(|render| phases(render, 2560, true, false)), [16, 32, 18], "DLSS wants no fewer than 16");
+        assert_eq!([2560, 1280, 1707, 853].map(|render| phases(render, 2560, true, true)), [32, 32, 32, 73], "Ray Reconstruction wants no fewer than 32");
         let all: Vec<[f32; 2]> = (1..=8).map(|i| [halton(i, 2) - 0.5, halton(i, 3) - 0.5]).collect();
         assert!(all.iter().flatten().all(|v| (-0.5..0.5).contains(v)));
         assert_eq!(all[0][0], 0.0);
