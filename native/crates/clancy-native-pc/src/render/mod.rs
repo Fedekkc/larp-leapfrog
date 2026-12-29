@@ -26,6 +26,7 @@ pub mod bindings;
 pub(crate) mod beside;
 mod broken;
 pub(crate) mod buffers;
+mod by_depth;
 mod cached;
 mod carry;
 pub(crate) mod canvas;

@@ -1030,6 +1030,31 @@ const LANES_OWN_VIEWS: u64 = 0xc1ee_e35d_bc50_a9ef;
 const TEXTURED_EIGHT: u64 = 0xc5d4_ff74_b695_d1f2;
 
 thread_local! {
+    /// See [`with_kills_by_depth`].
+    static BY_DEPTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the last pixel program finished on this thread is one of those.
+    static MADE_BY_DEPTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many times the last pixel program finished on this thread leaves pixels out.
+    static KILLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs `f`, a translation of a pixel program, so that the program leaves no pixel out by `discard`: those pixels get the depth 0, and the test
+/// against the depth that is there throws them away. Every other pixel writes its own depth. Only for a pipeline that tests for *greater* and has no
+/// use for a pixel that fails (`render/by_depth.rs` of the native renderer). `None`: this program cannot be made so.
+pub fn with_kills_by_depth(f: impl FnOnce() -> Result<HostShader, ShaderError>) -> Option<Result<HostShader, ShaderError>> {
+    let before = BY_DEPTH.replace(true);
+    MADE_BY_DEPTH.set(false);
+    let out = f();
+    BY_DEPTH.set(before);
+    (out.is_err() || MADE_BY_DEPTH.get()).then_some(out)
+}
+
+/// How many times the last pixel program translated on this thread leaves pixels out.
+pub fn kills() -> usize {
+    KILLS.get()
+}
+
+thread_local! {
     /// Why the last [`translate_built`] on this thread left its killed lanes leaving at the
     /// kill, if it did ([`live_quads_fell_back`]).
     static FELL_BACK: std::cell::Cell<Option<ShaderError>> = const { std::cell::Cell::new(None) };

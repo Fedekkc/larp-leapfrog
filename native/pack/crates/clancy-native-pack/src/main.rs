@@ -46,7 +46,7 @@ fn validator() -> Option<PathBuf> {
 fn run() -> Result<(), String> {
     let (mut files, mut check, mut against, mut threads) = (Vec::new(), false, None, std::thread::available_parallelism().map_or(4, |n| n.get()));
     let (mut raw, mut before) = (false, None);
-    let mut card = Card { nvidia: true, amd: false, rdna2: false, lanes: 32, rays: true };
+    let mut card = Card { nvidia: true, amd: false, rdna2: false, rdna3: false, lanes: 32, rays: true };
     let mut arguments = std::env::args().skip(1);
     while let Some(a) = arguments.next() {
         match a.as_str() {
@@ -56,9 +56,10 @@ fn run() -> Result<(), String> {
             // (The pack of the version before, for the same card: what has not changed comes from it.)
             "--before" => before = arguments.next().map(PathBuf::from),
             "--threads" => threads = arguments.next().and_then(|n| n.parse().ok()).ok_or("--threads wants a number")?,
-            "--amd" => card = Card { nvidia: false, amd: true, lanes: 64, ..card },
-            "--rdna2" => card = Card { nvidia: false, amd: true, rdna2: true, lanes: 64, ..card },
-            "--other" => card = Card { nvidia: false, amd: false, lanes: 32, ..card },
+            "--amd" => card = Card { nvidia: false, amd: true, rdna2: false, rdna3: false, lanes: 64, ..card },
+            "--rdna2" => card = Card { nvidia: false, amd: true, rdna2: true, rdna3: false, lanes: 64, ..card },
+            "--rdna3" => card = Card { nvidia: false, amd: true, rdna2: false, rdna3: true, lanes: 64, ..card },
+            "--other" => card = Card { nvidia: false, amd: false, rdna2: false, rdna3: false, lanes: 32, ..card },
             "--no-rays" => card.rays = false,
             _ => files.push(a),
         }
@@ -100,7 +101,7 @@ fn run() -> Result<(), String> {
         make(&containers, card, before.as_deref(), &work, out, threads, &looked_at, &tell)?
     };
     std::fs::remove_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    println!("{} containers in {:.0} s: quad {}, vertex {}, pixel {}, compute {}, mesh {} made ({} ours), {} joined, {} kept from a stopped start, {} taken from the pack before", containers.len(), began.elapsed().as_secs_f64(), went.made[0], went.made[1], went.made[2], went.made[3], went.made[4], went.ours, went.joined, went.kept, went.taken);
+    println!("{} containers in {:.0} s: quad {}, vertex {}, pixel {}, compute {}, mesh {} made ({} ours), {} joined, {} by their depth, {} kept from a stopped start, {} taken from the pack before", containers.len(), began.elapsed().as_secs_f64(), went.made[0], went.made[1], went.made[2], went.made[3], went.made[4], went.ours, went.joined, went.by_depth, went.kept, went.taken);
     let mut why: BTreeMap<&str, usize> = BTreeMap::new();
     went.missing.iter().for_each(|m| *why.entry(&m.why).or_default() += 1);
     println!("{} not made", went.missing.len());
