@@ -1245,7 +1245,9 @@ impl Card {
         let mut textures: [Vec<Weak<Tex>>; 2] = [Vec::new(), Vec::new()];
         {
             let heaps = lock(&self.heaps);
-            for (kind, heaps) in heaps.iter().enumerate() {
+            // (With the switch off and nothing beside the card there is nothing to say: a card with room is not looked through.)
+            let idle = s.level == 0 && !heaps.iter().flatten().flatten().any(|h| h.beside);
+            for (kind, heaps) in heaps.iter().enumerate().filter(|_| !idle) {
                 for h in heaps.iter().flatten() {
                     let open = h.closing.is_none();
                     if kind == 1 && !h.beside && open && h.bytes == HEAP[1] {
