@@ -419,6 +419,10 @@ pub(crate) struct Views {
     shows: Box<[Mutex<HashMap<u32, Shown>>]>,
     /// Views of textures of ours nothing was done with so far, by the object: their slots show nothing.
     unborn: Mutex<Map<usize, Vec<Unborn>>>,
+    /// Persistent views currently showing one of our textures, by the object: rebuilt when a texture sleeps in RAM ([`Self::rests`]).
+    seen_in: Mutex<Map<usize, Vec<Unborn>>>,
+    /// Stand-in textures in system RAM for evicted render targets, by the object.
+    empty: Mutex<Map<usize, Arc<Tex>>>,
     /// Counts each slot's writes: what a thread brings for an older one is let go.
     turns: Box<[AtomicU32]>,
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
@@ -481,6 +485,8 @@ impl Views {
             described: Samplers::new(),
             shows: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             unborn: Mutex::default(),
+            seen_in: Mutex::default(),
+            empty: Mutex::default(),
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
@@ -1288,8 +1294,9 @@ impl Views {
         n
     }
 
-    /// Something is done with the texture of an object for the first time: the slots that were to show it do from now on.
+    /// Something is done with the texture of an object for the first time (or after waking from RAM): the slots that were to show it do from now on.
     pub(crate) fn born(&self, object: usize) {
+        self.no_stand_in(object);
         let Some(all) = self.unborn().remove(&object) else { return };
         for v in all {
             {
@@ -1305,6 +1312,44 @@ impl Views {
 
     fn unborn(&self) -> MutexGuard<'_, Map<usize, Vec<Unborn>>> {
         self.unborn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn seen_in(&self) -> MutexGuard<'_, Map<usize, Vec<Unborn>>> {
+        self.seen_in.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn empty_ones(&self) -> MutexGuard<'_, Map<usize, Arc<Tex>>> {
+        self.empty.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Stand-in texture in system RAM for an evicted render target, for read-only copies out of it.
+    pub(crate) fn stand_in_for(&self, object: usize) -> Option<Arc<Tex>> {
+        self.empty_ones().get(&object).cloned()
+    }
+
+    /// Retires the system-RAM stand-in for `object` once the real texture wakes up or is released.
+    fn no_stand_in(&self, object: usize) {
+        let stood = self.empty_ones().remove(&object);
+        if let Some(t) = stood {
+            self.past(Keep::Ours(t, None));
+        }
+    }
+
+    /// Redirects all persistent SRV slots for `object` to `stand_in` in system RAM before the VRAM texture is evicted.
+    pub(crate) fn rests(&self, object: usize, stand_in: Arc<Tex>) {
+        self.empty_ones().insert(object, stand_in);
+        let all = self.seen_in().remove(&object).unwrap_or_default();
+        for v in all {
+            {
+                let _making = self.places.making(v.slot);
+                if self.turns[v.slot as usize].load(Relaxed) != v.turn {
+                    continue;
+                }
+                self.own(v.slot, object, &v.shape, v.words.as_ref(), v.unordered);
+            }
+            self.tell_borrowers(v.slot);
+        }
+        self.went.fetch_add(1, Relaxed);
     }
 
     /// The engine wrote a view for one draw at `record`: into `slot` of the ring. `false`: the slot shows nothing.
@@ -1560,9 +1605,22 @@ impl Views {
         self.counts.ours.fetch_add(1, Relaxed);
         let mut tex = self.textures.fitting(object, shape);
         if tex.is_none() {
-            let nothing = || self.nothing_as(slot, unordered, words.map_or(4, |w| w[1].clamp(2, 10)), words.map(|w| w[0]));
+            // (Nothing was done with it yet; or it sleeps in system RAM, and SRVs read the stand-in.)
+            let empty = self
+                .empty_ones()
+                .get(&object)
+                .filter(|t| !unordered && t.fits(&Shape::of(shape)) && t.view(words, false).is_some())
+                .cloned();
+            let nothing = || match &empty {
+                Some(t) => {
+                    if let Some((w, part)) = t.view(words, false) {
+                        self.texture(slot, t.viewed(false, part.plane), Some(&w), false);
+                    }
+                }
+                None => self.nothing_as(slot, unordered, words.map_or(4, |w| w[1].clamp(2, 10)), words.map(|w| w[0])),
+            };
             if !Self::of_ring(slot) {
-                let turn = self.turn(slot, None);
+                let turn = self.turn(slot, empty.clone().map(|t| Keep::Ours(t, None)));
                 nothing();
                 let mut unborn = self.unborn();
                 // (Whoever makes it now puts it into the books first and looks here after that.)
@@ -1579,14 +1637,29 @@ impl Views {
                 // (The draw this view is for writes it.)
                 tex = self.textures.of(object, shape);
             } else {
+                if let Some(t) = &empty {
+                    if let Some((w, part)) = t.view(words, false) {
+                        self.texture(slot, t.viewed(false, part.plane), Some(&w), false);
+                        self.past(Keep::Ours(t.clone(), None));
+                        return;
+                    }
+                }
                 return nothing();
             }
         }
         match tex.as_ref().and_then(|t| t.view(words, unordered)) {
-            Some((words, part)) => {
+            Some((view_words, part)) => {
                 let tex = tex.expect("it has a view");
-                self.turn(slot, Some(Keep::Ours(tex.clone(), unordered.then_some((words[1], words[0])))));
-                self.texture(slot, tex.viewed(unordered, part.plane), Some(&words), unordered);
+                let turn = self.turn(slot, Some(Keep::Ours(tex.clone(), unordered.then_some((view_words[1], view_words[0])))));
+                if !Self::of_ring(slot) {
+                    let mut seen = self.seen_in();
+                    let its = seen.entry(object).or_default();
+                    if its.len() > 64 {
+                        its.retain(|v| self.turns[v.slot as usize].load(Relaxed) == v.turn);
+                    }
+                    its.push(Unborn { slot, turn, shape: *shape, words: words.copied(), unordered });
+                }
+                self.texture(slot, tex.viewed(unordered, part.plane), Some(&view_words), unordered);
             }
             None => {
                 self.turn(slot, None);
@@ -1939,6 +2012,8 @@ impl Hears for Views {
 
     fn gone(&self, object: usize, address: u64, _: bool) {
         self.unborn().remove(&object);
+        self.seen_in().remove(&object);
+        self.no_stand_in(object);
         self.textures.let_go(object, address);
         if files::is_handle(address) {
             self.files.object_gone(address);

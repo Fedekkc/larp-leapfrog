@@ -46,6 +46,7 @@ pub mod desc;
 pub(crate) mod dlss;
 pub(crate) mod neural;
 mod neural_direct;
+mod asleep;
 mod dlssg;
 mod many;
 pub(crate) mod mfg;

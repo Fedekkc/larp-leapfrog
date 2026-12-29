@@ -186,10 +186,15 @@ impl App {
         // without it each frame takes longer to prepare.
         // Off in use but on in the card (or unknown): this Windows or driver gives no way to map
         // it, not the BIOS (1.7.5: the card was said off when it was on).
+        let is_arc = self.hw.as_ref().is_some_and(|h| {
+            let g = h.gpu.to_ascii_lowercase();
+            g.contains("intel") && g.contains("arc")
+        });
         match self.hw.as_ref().map(|h| (h.rebar, h.bar)) {
             // A card with no Resizable BAR at all: nothing to turn on, said plainly.
             _ if self.hw.as_ref().is_some_and(|h| h.bar_none) => push("st_rebar", Dot::Warn, self.t("rebar_none").to_owned(), self.t("rebar_none_tip").to_owned(), None),
             Some((Some(true), _)) => push("st_rebar", Dot::Good, self.t("rebar_on").to_owned(), self.t("rebar_tip").to_owned(), None),
+            Some((Some(false), Some(false))) if is_arc => push("st_rebar", Dot::Bad, self.t("rebar_off_arc").to_owned(), self.t("rebar_tip").to_owned(), None),
             Some((Some(false), Some(false))) => push("st_rebar", Dot::Warn, self.t("rebar_off").to_owned(), self.t("rebar_tip").to_owned(), None),
             Some((Some(false), _)) => push("st_rebar", Dot::Warn, self.t("rebar_unused").to_owned(), self.t("rebar_unused_tip").to_owned(), None),
             _ => {}

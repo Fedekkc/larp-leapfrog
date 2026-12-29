@@ -28,6 +28,7 @@ use super::pool::{MORE, Pool};
 use super::present::FrameEnd;
 use super::screen::Screen;
 use super::recorder::{Inbox, Recorder, Renderer, Said, Work, waiting};
+use super::asleep::Beds;
 use super::sheet::Sheets;
 use super::stock::Stock;
 use super::submit::Submission;
@@ -115,6 +116,7 @@ struct State {
     /// What the last turn of the frame heaps found that the engine had not said ([`Stock::unsaid`]).
     unsaid: Mutex<String>,
     sheets: Mutex<Sheets>,
+    beds: Mutex<Beds>,
     panics: AtomicU64,
     report: Report,
     spreads: bool,
@@ -1051,6 +1053,7 @@ extern "system" fn frame_ends() -> u64 {
                 }
             }
             s.sheets.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
+            s.beds.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
         });
         s.r.frame();
         if let Some([used, room, _]) = super::card::memory() {
@@ -1376,7 +1379,7 @@ pub(super) unsafe fn install(base: usize, r: Arc<Renderer>, lists: Arc<Submissio
     }
     let moved = |address, len| listening("a buffer's views", |s| s.r.views.moved(address, len));
     let buffers = Buffers::new(r.space.clone(), Box::new(|record| listening("constants' record", |s| s.view(record, 0))), Box::new(moved));
-    let state = State { base, r, lists, screen, device, buffers, pool: Pool::default(), left: Left::new(base), given_back: GivenBack::new(base + rva::VIEW_POOL), stock: Stock::new(base), turns: Turns::new(base), contexts: RwLock::default(), frame_end: FrameEnd::new(), unsaid: Mutex::default(), sheets: Mutex::default(), panics: AtomicU64::new(0), report: Report::default(), spreads: super::stays_on("CLANCY_NATIVE_REPORT_SPREAD") };
+    let state = State { base, r, lists, screen, device, buffers, pool: Pool::default(), left: Left::new(base), given_back: GivenBack::new(base + rva::VIEW_POOL), stock: Stock::new(base), turns: Turns::new(base), contexts: RwLock::default(), frame_end: FrameEnd::new(), unsaid: Mutex::default(), sheets: Mutex::default(), beds: Mutex::default(), panics: AtomicU64::new(0), report: Report::default(), spreads: super::stays_on("CLANCY_NATIVE_REPORT_SPREAD") };
     if STATE.set(state).is_err() {
         return Err("the PC renderer is installed already".into());
     }

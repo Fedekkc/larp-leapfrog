@@ -770,6 +770,7 @@ ready = Oynamaya hazır
 rebar_none = bu kartta yok (BIOS'ta açılacak bir şey yok)
 rebar_none_tip = Bu kartta Resizable BAR yok: NVIDIA onu GeForce RTX 30 serisiyle getirdi; RTX 20, GTX 16 ve daha eski kartlar BIOS veya sürücü ne olursa olsun hiç almadı. Açılacak bir şey yok. Oyun onsuz da çalışır; işlemcinin her kareyi hazırlaması sadece daha uzun sürer.
 rebar_off = kapalı: daha düzgün kareler için BIOS'ta açın (nasıl olduğunu görmek için üzerine gelin)
+rebar_off_arc = kapalı: Intel Arc kartlar BIOS'ta Resizable BAR gerektirir (nasıl yapılacağı için üzerine gelin)
 rebar_on = açık: işlemci doğrudan ekran kartının belleğine yazar
 rebar_tip = Resizable BAR (AMD'de Smart Access Memory), işlemcinin doğrudan ekran kartının belleğine yazmasını sağlar. Clancy bunu oyunun arabellekleri için kullanır; o olmadan her karenin hazırlanması daha uzun sürer (bir oyuncu yaklaşık 10 ms'den 3-6 ms'ye düşüş ölçtü). Açmak için: yeniden başlatıp BIOS'a girin (açılışta Del veya F2), "Above 4G Decoding" ve "Re-Size BAR Support" seçeneklerini açın (genellikle Advanced > PCI Subsystem Settings altında), CSM'i kapatın, kaydedip yeniden başlatın. Windows'u ve ekran kartı sürücüsünü güncel tutun.
 rebar_unused = kartta açık, ama kullanılmıyor: Windows 11 24H2 veya üstü gerekir (nedenini görmek için üzerine gelin)

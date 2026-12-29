@@ -267,6 +267,12 @@ impl Renderer {
                 views.born(object);
             }
         }));
+        let of = Arc::downgrade(&views);
+        textures.on_rest(Box::new(move |object, stand_in| {
+            if let Some(views) = of.upgrade() {
+                views.rests(object, stand_in);
+            }
+        }));
         let of = Arc::downgrade(&space);
         textures.on_leaving(Box::new(move |address, len| {
             if let Some(space) = of.upgrade() {

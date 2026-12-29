@@ -25,14 +25,17 @@ pub(super) const RECLAIM_OUTSIDE: u64 = 128 << 20;
 pub(super) const RECLAIM_FORCED_OUTSIDE: u64 = 256 << 20;
 /// Room required under the card's budget to reclaim demoted allocations on the normal path.
 pub(super) const RECLAIM_ROOM: u64 = 128 << 20;
-/// Minimum interval between reclaim passes.
+/// Minimum interval between routine reclaim passes.
 const RECLAIM_COOLDOWN: Duration = Duration::from_secs(60);
+/// Shorter cooldown when Windows just evicted another >= 32 MiB since the last reclaim pass.
+const RECLAIM_SPIKE_COOLDOWN: Duration = Duration::from_secs(10);
+const RECLAIM_SPIKE_BYTES: u64 = 32 << 20;
 /// Pageables evicted and made resident together per batch.
 const RECLAIM_CHUNK: usize = 16;
 
 static BYTES: AtomicU64 = AtomicU64::new(0);
 static RECLAIM_WANTED: AtomicBool = AtomicBool::new(false);
-static LAST_RECLAIM: Mutex<Option<Instant>> = Mutex::new(None);
+static LAST_RECLAIM: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
 
 /// Bytes of ours that count as the card's and lie outside, when that was looked at last.
 pub(crate) fn bytes() -> u64 {
@@ -68,10 +71,14 @@ pub(super) fn take_reclaim_if_needed(outside: u64, used: u64, room: u64) -> bool
         return false;
     }
     let mut last = LAST_RECLAIM.lock().unwrap_or_else(|e| e.into_inner());
-    if last.is_some_and(|t| t.elapsed() < RECLAIM_COOLDOWN) {
-        return false;
+    if let Some((when, prev_outside)) = *last {
+        let spiked = outside >= prev_outside.saturating_add(RECLAIM_SPIKE_BYTES);
+        let wait = if spiked { RECLAIM_SPIKE_COOLDOWN } else { RECLAIM_COOLDOWN };
+        if when.elapsed() < wait {
+            return false;
+        }
     }
-    *last = Some(Instant::now());
+    *last = Some((Instant::now(), outside));
     true
 }
 

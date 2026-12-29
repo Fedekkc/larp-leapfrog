@@ -288,11 +288,15 @@ pub(super) fn short() -> bool {
     IS_SHORT.load(Relaxed)
 }
 
+/// Whether this is a small-VRAM card (<= 9 GiB, e.g. 8 GB GPUs).
+pub(super) fn small() -> bool {
+    get().is_some_and(|c| c.memory <= 9 << 30)
+}
+
 /// Whether empty heaps for buffers are too much to keep. A card with little memory gives them back as soon as it is [`short`];
 /// a larger card keeps them until it is all but full.
 pub(super) fn no_stock() -> bool {
-    let small = get().is_some_and(|c| c.memory <= 9 << 30);
-    no_stock_with(small, short(), IS_FULL.load(Relaxed))
+    no_stock_with(small(), short(), IS_FULL.load(Relaxed))
 }
 
 fn no_stock_with(small: bool, short: bool, full: bool) -> bool {
