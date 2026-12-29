@@ -18,6 +18,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::decode::Part;
 use super::fast::Map;
+use super::fork_alias_log::{Heard, did};
 use super::textures::Tex;
 
 /// A layout a texture of ours can have.
@@ -331,6 +332,8 @@ pub(crate) struct Tracker {
     before: Vec<D3D12_TEXTURE_BARRIER>,
     after: Vec<D3D12_TEXTURE_BARRIER>,
     pub(crate) counts: Counts,
+    /// larp-leapfrog 3: what the list did with textures, while that is written down.
+    pub(super) heard: Heard,
 }
 
 impl Tracker {
@@ -375,6 +378,7 @@ impl Tracker {
     /// being recorded, and it is no target the part becomes, which binding it sees to).
     pub(crate) fn state(&mut self, tex: &Arc<Tex>, range: Range, written: bool, now: bool) {
         let to = if written && tex.written() { Layout::Written } else { Layout::Home };
+        self.heard.hears(tex.id, if written { did::WRITTEN } else { did::READ });
         if to == Layout::Home && !self.states.contains_key(&tex.id) {
             return;
         }
@@ -410,6 +414,7 @@ impl Tracker {
             self.bound = targets.to_vec();
         }
         for b in targets {
+            self.heard.hears(b.tex.id, if b.layout == Layout::Target { did::TARGET } else { did::DEPTH });
             self.entry(&b.tex);
             let state = self.states.get_mut(&b.tex.id).expect("just there");
             Self::turn(&mut self.pending, &mut self.memory, state, b.range, |_, _| b.layout);
@@ -435,6 +440,7 @@ impl Tracker {
     /// A command of ours (a copy) takes the part at home; [`Self::after_visit`] says that it is over.
     pub(crate) fn visit(&mut self, tex: &Arc<Tex>, range: Range) {
         tex.touch();
+        self.heard.hears(tex.id, did::COPIED);
         if let Some(state) = self.states.get_mut(&tex.id) {
             Self::turn(&mut self.pending, &mut self.memory, state, range, |_, _| Layout::Home);
         }
@@ -452,6 +458,7 @@ impl Tracker {
 
     /// The list being recorded copies something into the texture.
     pub(crate) fn wrote(&mut self, tex: &Arc<Tex>) {
+        self.heard.hears(tex.id, did::COPIED_INTO);
         if tex.in_place.is_some() {
             self.entry(tex).wrote = true;
         }
@@ -507,6 +514,7 @@ impl Tracker {
     pub(crate) fn segment(&mut self) {
         debug_assert!(self.states.values().all(|s| s.now.iter().all(|l| *l == Layout::Home)));
         self.states.clear();
+        self.heard.segment();
     }
 
     /// Whether a texture is written by shaders as far as the engine said (for the log).

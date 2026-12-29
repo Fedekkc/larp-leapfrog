@@ -313,6 +313,7 @@ static POOL_RANGES: RwLock<Vec<[usize; 2]>> = RwLock::new(Vec::new());
 pub(crate) extern "system" fn pool_range(bytes: usize) -> usize {
     let Some(at) = range(bytes, 0, false) else { return 0 };
     POOL_RANGES.write().unwrap_or_else(PoisonError::into_inner).push([at, at + bytes]);
+    crate::render::fork_alias_log::range(bytes);
     at
 }
 
@@ -320,7 +321,10 @@ pub(crate) extern "system" fn pool_range(bytes: usize) -> usize {
 pub(crate) fn in_pool(at: u64) -> bool {
     POOL_RANGES.read().unwrap_or_else(PoisonError::into_inner).iter().any(|[from, to]| (*from as u64..*to as u64).contains(&at))
 }
-extern "system" fn pool_page(_at: usize, _number: u64) {}
+/// (Nobody needs it; larp-leapfrog 3 writes it down when it is asked to.)
+extern "system" fn pool_page(at: usize, number: u64) {
+    crate::render::fork_alias_log::page(at, number, POOL_TABLE.load(Relaxed));
+}
 
 // ---- The block of the frames' data ---------------------------------------------------------------------------------------------------------
 
