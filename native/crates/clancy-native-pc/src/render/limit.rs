@@ -48,10 +48,10 @@ const LASTS: Duration = Duration::from_secs(3);
 const ROOMY: u64 = 1 << 30;
 const ROOMY_LASTS: Duration = Duration::from_secs(20);
 /// So much is left free under the limit meanwhile: less than with [`set_beside`], for every texture out there costs time too.
-const CLOSE: u64 = 256 << 20;
+pub(super) const CLOSE: u64 = 256 << 20;
 /// What counts least on the card ([`super::stale`]) goes before anything of the picture does, so it is as good as free: that much less than [`CLOSE`] has to be.
 /// So much stays free all the same, for what comes between two looks.
-const CLOSEST: u64 = 64 << 20;
+pub(super) const CLOSEST: u64 = 64 << 20;
 static BEHIND: AtomicU64 = AtomicU64::new(0);
 /// Unasked, textures come back as soon as there is room for them and so much more. (A card of 8 GB never has the gigabyte free that those wait for who
 /// asked to have them there. A player's had 276 MiB of them beside it with 500 free, for the rest of the session, 672 later, and drew 11 to 20 fps.)
@@ -60,6 +60,14 @@ const COMFORT_CLOSE: i64 = 128 << 20;
 /// So many bytes on the card count least.
 pub(super) fn set_behind(bytes: u64) {
     BEHIND.store(bytes, Relaxed);
+}
+
+/// The same, and whether textures go beside the card without having been asked to (larp-leapfrog 3, [`super::fork_reserve`]).
+pub(super) fn behind() -> u64 {
+    BEHIND.load(Relaxed)
+}
+pub(super) fn unasked() -> bool {
+    OVER.load(Relaxed) && !BESIDE.load(Relaxed)
 }
 
 /// How much room there has to be besides for textures to come back to the card, if `asked` is what those want who chose it.

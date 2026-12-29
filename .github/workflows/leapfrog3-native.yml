@@ -50,7 +50,7 @@ jobs:
       - name: Tests without a GPU (fork logic + memory limits)
         shell: pwsh
         run: |
-          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::fork_ render::slow render::limit render::strayed::tests::what_is_always_there_does_not_count render::fsr::the_version_asked_for_is_the_newest_that_begins_with_it what_the_upscaler_draws_unasked_is_what_f1_names
+          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::fork_ system::fork_stream system::aim render::slow render::limit render::strayed::tests::what_is_always_there_does_not_count render::fsr::the_version_asked_for_is_the_newest_that_begins_with_it what_the_upscaler_draws_unasked_is_what_f1_names
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 
       - name: Log reader's tests (tools/leapfrog3)
@@ -78,8 +78,6 @@ jobs:
           Copy-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe -Destination $nat
           Copy-Item native/NOTICE.md, native/THIRD-PARTY-NOTICES.md -Destination $nat
           Copy-Item docs/LEAPFROG3.md -Destination (Join-Path $out 'LEAPFROG3.md')
-          Copy-Item docs/LEAPFROG3-MEDICION.md, tools/leapfrog3/watch.py -Destination $out
-          Copy-Item docs/LEAPFROG3-OVERLAY-README.txt -Destination (Join-Path $out 'README-overlay.txt')
           Copy-Item LICENSE -Destination $out
           $sha = git rev-parse HEAD
           "leapfrog $ver`r`ncommit $sha`r`nbase upstream v3.1.3 (ka1qux/clancy-larp)" | Out-File -Encoding ascii (Join-Path $out 'LEAPFROG-VERSION.txt')
