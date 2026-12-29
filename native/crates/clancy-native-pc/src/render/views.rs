@@ -532,7 +532,7 @@ impl Views {
         debug_assert_eq!(at, 0);
         let shows = ARENA_BYTES;
         #[cfg(test)]
-        let shows = super::space::SMALL_WINDOWS.get().unwrap_or(shows);
+        let shows = super::space::SMALL_WINDOWS.get().map_or(shows, |bytes| bytes.min(shows));
         v.raw(ARENA, window, 0, (shows / 4) as u32);
         for (n, m) in [(0, &*v.tables), (1, &v.shifts), (3, &v.strides)] {
             v.raw(SYSTEM + n, &m.resource, 0, (m.bytes / 4) as u32);

@@ -95,7 +95,7 @@ fn what_is_put_away_leaves_the_card_and_comes_back_as_it_was() {
 fn a_texture_sleeps_when_nobody_can_name_it_and_wakes_for_who_does() {
     // (Without a device nothing would be tested, and nobody would know.)
     let gpu = Gpu::get().expect("a device, Windows' own at the least");
-    SMALL_WINDOWS.set(Some(256 << 20));
+    SMALL_WINDOWS.set(Some(super::space::STEP));
     let space = Arc::new(Space::new(&gpu.device).expect("space"));
     // (SAFETY: a plain question.) Where the card goes, if it does.
     let alive = |after: &str| unsafe { gpu.device.GetDeviceRemovedReason() }.unwrap_or_else(|why| panic!("the card is gone after {after}: {why}"));
@@ -196,7 +196,7 @@ fn one_that_stays_in_use_does_not_sleep() {
 fn what_the_processor_writes_meanwhile_is_not_lost() {
     // (Without a device nothing would be tested, and nobody would know.)
     let gpu = Gpu::get().expect("a device, Windows' own at the least");
-    SMALL_WINDOWS.set(Some(256 << 20));
+    SMALL_WINDOWS.set(Some(super::space::STEP));
     let space = Space::new(&gpu.device).expect("space");
     const AT: u64 = 0x5_0000_0000;
     const LEN: usize = 1 << 20;
