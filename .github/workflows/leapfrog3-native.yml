@@ -16,6 +16,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  sim:
+    # The memory simulator (docs/LEAPFROG3-SIM.md): no card, no Windows. It runs the engine's own fork_room.rs; the tables of the report have to be its.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Tests of the simulator, with fork_room's own
+        run: cargo test --release --manifest-path tools/leapfrog3/sim/Cargo.toml
+      - name: The report's tables again (same seed, same numbers)
+        run: cargo run --release --manifest-path tools/leapfrog3/sim/Cargo.toml -- --check docs/LEAPFROG3-SIM.md
+      - name: Tests of pressure_report.py
+        run: python3 -m unittest discover -s tools/leapfrog3 -p 'test_pressure*.py' -v
+
   native:
     runs-on: windows-latest
     timeout-minutes: 180
@@ -89,7 +104,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $nat | Out-Null
           Copy-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe -Destination $nat
           Copy-Item native/NOTICE.md, native/THIRD-PARTY-NOTICES.md -Destination $nat
-          Copy-Item docs/LEAPFROG3*.md, tools/leapfrog3/watch.py -Destination $out
+          Copy-Item docs/LEAPFROG3*.md, tools/leapfrog3/watch.py, tools/leapfrog3/pressure_report.py -Destination $out
           Copy-Item docs/LEAPFROG3-OVERLAY-README.txt -Destination (Join-Path $out 'README-overlay.txt')
           Copy-Item LICENSE -Destination $out
           $sha = git rev-parse HEAD

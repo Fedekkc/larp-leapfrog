@@ -1,0 +1,9 @@
+# Simulador de memoria de larp-leapfrog 3 (docs/LEAPFROG3-SIM.md). Sin dependencias y sin GPU: usa el fork_room.rs real del motor.
+[package]
+name = "leapfrog3-sim"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-only"
+
+[workspace]
