@@ -687,10 +687,12 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Home, Is::Read));
             let [a, b, c, d, e, f] = textures.map(|t| t.map(|t| &t.resource));
             let (a, c) = (clean[0].as_ref().or(a), clean[1].as_ref().or(c));
+            clock::part("FSR");
             // SAFETY: the engine's description; an open list of ours, which keeps the textures.
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength(), old) };
             read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
+            clock::part("copies for pictures in between");
             if done.is_ok() {
                 inputs = super::generate::copied(list, &depth, &vectors, said);
             }

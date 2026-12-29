@@ -671,6 +671,9 @@ pub(super) fn follow() {
     let mut aim = AIM.lock().unwrap_or_else(PoisonError::into_inner);
     let Some((aim, last)) = aim.as_mut().filter(|(_, last)| last.elapsed() >= Duration::from_secs(1)) else { return };
     *last = Instant::now();
+    let bytes = |rva| of_kinds(rva).map(|bytes| bytes.load(Relaxed));
+    let used = bytes(place::OF_KINDS);
+    crate::render::fork_watch::streamed([used.iter().sum(), used[TEXTURES], bytes(place::SHARES)[TEXTURES]]);
     let stands = world_stands(crate::render::frames::world_drawn(), Instant::now());
     let (left, more) = crate::render::card_memory_left().map_or((None, false), |([left, beside_kept], spare)| (Some(left), stands && spare && beside_kept >= aim::ROOM));
     let before = aim.end();

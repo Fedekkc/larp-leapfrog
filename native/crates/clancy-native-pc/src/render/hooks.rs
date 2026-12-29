@@ -1046,6 +1046,7 @@ extern "system" fn frame_ends() -> u64 {
             s.sheets.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
         });
         s.r.frame();
+        super::fork_watch::frame(&s.r);
         if super::strayed::take_reclaim()
             && let Some([used, room, _]) = super::card::memory()
             && used + super::fork_room::need(super::strayed::bytes()) <= room

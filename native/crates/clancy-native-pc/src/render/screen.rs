@@ -835,6 +835,7 @@ impl Air {
             f.allocator.Reset().map_err(err("the present's list again"))?;
             f.list.Reset(&f.allocator, None).map_err(err("the present's list again"))?;
         }
+        super::fork_pass_window::begins(device, &f.list);
         Ok(i)
     }
 
@@ -843,6 +844,7 @@ impl Air {
         let f = &mut self.all[i];
         self.n += 1;
         f.until = self.n;
+        super::fork_pass_window::ends(&f.list);
         // SAFETY: a list of ours, closed here; what it uses is kept with it.
         unsafe {
             f.list.Close().map_err(err("the present's list closes"))?;

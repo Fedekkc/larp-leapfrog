@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
+use super::fork_passes;
 use super::recorder::Open;
 use crate::d3d::err;
 
@@ -115,6 +116,9 @@ impl Clock {
     /// What is recorded from here on is work of this kind; `name` says what that is, the first time.
     pub(crate) fn mark(&self, open: &mut Open, kind: u64, name: impl FnOnce() -> String) {
         if open.number >= self.lists || open.marks.len() >= self.marks - 1 || open.marks.last() == Some(&kind) {
+            if fork_passes::on() && open.marks.last() != Some(&kind) {
+                fork_passes::lost();
+            }
             return;
         }
         // SAFETY: a list that is open; a place of its own in the heap.
@@ -146,6 +150,9 @@ impl Clock {
         }
         // SAFETY: the answers of this list, which the card has written: its list is through, and is not used again before this call is.
         let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(number * self.marks), marks.len() + 1) };
+        if fork_passes::on() {
+            return fork_passes::landed(queue, marks, at);
+        }
         for (i, &kind) in marks.iter().enumerate() {
             let k = s.kinds.entry((queue, kind)).or_default();
             k.0 += at[i + 1].saturating_sub(at[i]);
@@ -255,6 +262,7 @@ pub(crate) fn wanted() -> u32 {
 pub(crate) fn start(device: &ID3D12Device) {
     CLOCK.get_or_init(|| {
         let size = match variable() {
+            None if fork_passes::level() > 1 => (MARKS, LISTS, NAMED_THEN),
             None => (MARKS_THEN, LISTS_THEN, NAMED_THEN),
             Some(0) => return None,
             Some(_) => {
@@ -350,12 +358,31 @@ impl Looks {
     }
 }
 
+/// larp-leapfrog 3: [`fork_passes`] says which frames are looked at, and what comes of it.
+fn fork_frame(clock: &Clock) {
+    match fork_passes::frame() {
+        fork_passes::Then::Nothing => {}
+        fork_passes::Then::Begins => ON.store(true, Relaxed),
+        fork_passes::Then::Ends => ON.store(false, Relaxed),
+        fork_passes::Then::Says => {
+            // (Nobody marks now: the names begin anew, for textures and programs get others' numbers.)
+            let mut names = std::mem::take(&mut *lock(&clock.names));
+            super::fork_pass_window::name(&mut names);
+            fork_passes::say(clock.rate, &names);
+        }
+    }
+}
+
 /// A frame is over. A line for the log, if frames were looked at and the card is through with them.
 pub(crate) fn frame() -> Option<String> {
     static LOOKS: Mutex<(Looks, Option<Instant>)> = Mutex::new((Looks::NEW, None));
     let clock = there()?;
     if wanted() > 0 {
         clock.frame();
+        return None;
+    }
+    if fork_passes::on() {
+        fork_frame(clock);
         return None;
     }
     let then = {
