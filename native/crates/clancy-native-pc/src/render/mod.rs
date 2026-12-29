@@ -94,6 +94,7 @@ pub(crate) mod libraries;
 pub(crate) mod limit;
 mod fork_owner;
 mod fork_bench;
+pub(crate) mod fork_alias_log;
 mod fork_pass_names;
 mod fork_pass_window;
 mod fork_passes;

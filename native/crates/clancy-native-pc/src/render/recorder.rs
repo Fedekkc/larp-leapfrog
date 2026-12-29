@@ -28,6 +28,7 @@ use super::apart::Apart;
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
 use super::fast::{Map, Rows};
+use super::fork_alias_log::{self, did};
 use super::fork_passes;
 use super::kept::Kept;
 use super::clock;
@@ -128,6 +129,7 @@ pub(crate) unsafe fn waiting(b: usize, said: &mut Vec<Said>) {
             }
             said.extend((0..count as usize).map(|i| {
                 let record = records + 64 * i;
+                fork_alias_log::barrier(get(record + 16), || get(record + 56));
                 Said::Texture { layouts: get(record + 16), object: get(record + 24), sub: get(record + 32) }
             }));
         }
@@ -974,6 +976,7 @@ impl Recorder {
             }
             self.tally.lists += 1;
             crash::sent(&mut open);
+            self.tracker.heard.ends(self.number, self.compute_queue);
             r.lists.send(open, self.token);
         } else {
             self.tracker.forget();
@@ -996,6 +999,7 @@ impl Recorder {
             return false;
         }
         textures.iter().for_each(|t| self.tracker.open(t));
+        textures.iter().for_each(|t| self.tracker.heard.hears(t.id, did::OURS));
         self.mark(clock::ASIDE, || "lists of our own".into());
         let list = self.list();
         self.tracker.emit(&list);
@@ -1105,6 +1109,9 @@ impl Recorder {
         if let Some(tex) = self.r.texture(object, after == WRITTEN) {
             // (Targets become ones when they are bound.)
             let target = matches!(after, 2 | 4);
+            if before == fork_alias_log::UNDEFINED {
+                self.tracker.heard.hears(tex.id, did::TAKEN);
+            }
             self.tracker.state(&tex, Range::of_barrier(sub, &tex), after == WRITTEN, self.open.is_some() && !target);
         }
     }

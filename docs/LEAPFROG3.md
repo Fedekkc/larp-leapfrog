@@ -18,6 +18,7 @@ Rama `v3-314-int`: la `v3-313-int` mergeada sobre upstream v3.1.4 (qué cambió 
 | `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
 | `LEAPFROG3-BENCH.md` | el bench compartido de los builds de rayos |
+| `LEAPFROG3-ALIAS.md` | si conviene que las texturas de render compartan memoria: registro y estimador |
 | `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
 | `LEAPFROG3-UPSTREAM.md` | seguir a upstream: `upstream_check.py`, rebase paso a paso, qué cambió en cada versión, aportes candidatos |
 
@@ -117,6 +118,8 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_XESS_RESUME` | 1 | `0`: XeSS FG vuelve de una pausa como en 3.1.3 | bajo |
 | `CLANCY_FORK_TEST_PRESSURE_MB` | 0 | prueba de presión: MiB a tomar; máx 2048 | baja los fps mientras dura; **sacarla después** |
 | `CLANCY_FORK_TEST_PRESSURE_AFTER_S`, `_HOLD_S` | 60, 90 | cuándo empieza y cuánto dura | – |
+| `CLANCY_FORK_ALIAS_LOG` | 0 | `1`: escribe `logs\leapfrog3-pages.csv` (`LEAPFROG3-ALIAS.md`) | ninguno para la imagen: solo registra |
+| `CLANCY_FORK_ALIAS_EVERY` | 150 | cada cuántos cuadros mira ese registro | – |
 | `CLANCY_FORK_VRAM_WARN` | 600 | **del launcher**: MiB de otros programas desde los que avisa; `0` no avisa | – |
 | `CLANCY_CARD_RECLAIM` | 1 (upstream) | `0` apaga el reclaim de RT y rayos | sin él, casi nada vuelve |
 

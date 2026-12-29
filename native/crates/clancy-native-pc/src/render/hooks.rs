@@ -1044,6 +1044,7 @@ extern "system" fn frame_ends() -> u64 {
         // SAFETY: the engine's thread at the end of its frame, with the context it goes on to use itself.
         with(ctx, false, "the frame's end", |r| unsafe {
             r.rows_in_place();
+            super::fork_alias_log::ends_in(r.last());
             if super::listing::on() {
                 super::listing::lay("-buffers.txt".into(), s.buffers.all().into_bytes());
                 if labels::on() {
@@ -1054,6 +1055,7 @@ extern "system" fn frame_ends() -> u64 {
         });
         s.r.frame();
         super::fork_watch::frame(&s.r);
+        super::fork_alias_log::frame(&s.r);
         // (larp-leapfrog 3: what is outside is looked at once, for the room and for the rest.)
         // (Of it what is to be believed, and of that what is missed: [`super::fork_room`], [`super::fork_owner`].)
         let outside = super::fork_room::outside(super::strayed::bytes());
