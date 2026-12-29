@@ -786,3 +786,7 @@ switches are those of today).
 
 `pack/crates/clancy-native-shader/src/emit/{thirds.rs,lens.rs,strands.rs}`, `pack/shaders/replace/thirds.hlsli` and `crates/clancy-native-pc/src/render/hair.rs` (exact 4K reflection ray indexing, ultrawide scope lens fix, and finer hair strands with DLSS after LarpSandwich Native by MochaMishu):
 - From TrustNo1/Darner (GPL-3.0-or-later; `1dd25551`, `4bf45591`, `9b25fa7a`).
+
+
+`crates/clancy-native-pc/src/render/written.rs`, `buffers.rs`, `hooks.rs` (partial buffer unlock copies, saving ~12 MiB/frame), and `pipelines.rs` (null/empty driver pipeline blob guard):
+- From Mandy by OreoFR, Tweek and underlight3d (GPL-3.0-or-later; `6ef00b432`, `b3a922bbf`).

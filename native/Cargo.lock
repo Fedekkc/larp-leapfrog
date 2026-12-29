@@ -185,6 +185,7 @@ dependencies = [
  "memchr",
  "tracing",
  "windows",
+ "windows-core",
  "windows-sys",
  "zlib-rs",
 ]

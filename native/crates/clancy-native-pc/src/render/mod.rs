@@ -148,6 +148,7 @@ mod usual;
 mod tick;
 mod turns;
 pub(crate) mod views;
+mod written;
 pub(crate) mod warp;
 pub(crate) mod xess;
 mod work;
