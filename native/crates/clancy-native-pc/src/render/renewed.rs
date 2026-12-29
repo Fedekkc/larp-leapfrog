@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use super::desc::Stage;
 use super::driver_profile::NVIDIA;
+use super::mfg::{Arch, classify_adapter_description};
 
 const AMD: u32 = 0x1002;
 
@@ -44,6 +45,9 @@ static ROUNDS_ON_RADV: (u64, &[&[u8]]) = (0x0aa7_9340_9479_4dbf, &[include_bytes
 
 /// For RTX 50 cards with NVIDIA's drivers 616 to 620 alone: the pack's, compiled with `-Od`.
 static TILED_SHADOWS: Program = (0x191e_caed_66ee_a3b1, &[include_bytes!("../../shaders/programs/191ecaed66eea3b1.plain.dxil")]);
+
+/// For NVIDIA's cards on Windows alone, and not where the driver makes it wrong ([`sun_holds`]).
+static SUN_ON_NVIDIA: Program = (0xab54_55fc_6abb_804f, &[include_bytes!("../../shaders/programs/ab5455fc6abb804f.dxil")]);
 
 macro_rules! lamps {
     ($($hash:literal $name:literal: $one:literal, $other:literal);* $(;)?) => {
@@ -85,6 +89,8 @@ fn is_off(value: Option<&str>) -> bool {
 static RADV: AtomicBool = AtomicBool::new(false);
 /// It is an RTX 50 with one of the drivers [`TILED_SHADOWS`] is for.
 static SHORT_OF_MEMORY: AtomicBool = AtomicBool::new(false);
+/// The renderer's card and its driver are such that [`SUN_ON_NVIDIA`] runs.
+static SUN: AtomicBool = AtomicBool::new(false);
 
 /// Says what the renderer draws with: the maker of its card, its name and driver (as Windows counts them), and whether this is Wine. Before the first
 /// program is asked for.
@@ -98,6 +104,7 @@ pub(super) fn drawn_with(vendor: u32, name: &str, driver: u64, wine: bool) {
     if is_radv(vendor, wine) {
         tracing::info!("PC renderer: an AMD card under Wine: the animation graphs' program is our own");
     }
+    SUN.store(sun_holds(vendor, name, driver, wine), Relaxed);
 }
 
 /// Whether an NVIDIA driver is one of 616.00 to 620.99 (32.0.16.1692 is 616.92).
@@ -108,6 +115,15 @@ fn runs_out(driver: u64) -> bool {
 
 fn is_radv(vendor: u32, wine: bool) -> bool {
     vendor == AMD && wine
+}
+
+/// NVIDIA's compiler of the drivers 616 to 620 makes this program wrong for Blackwell cards.
+/// Under Wine another compiler makes it, and nobody has looked.
+fn sun_holds(vendor: u32, name: &str, driver: u64, wine: bool) -> bool {
+    // (32.0.16.2147 is NVIDIA's 621.47.)
+    let (build, revision) = (driver >> 16 & 0xffff, driver & 0xffff);
+    let wrong = driver == 0 || (61600..62100).contains(&(build % 10 * 10_000 + revision));
+    vendor == NVIDIA && !wine && !(wrong && classify_adapter_description(name) == Arch::Blackwell)
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
@@ -160,7 +176,9 @@ type Program = (u64, &'static [&'static [u8]]);
 
 /// Those for this PC.
 fn here() -> impl Iterator<Item = &'static Program> {
-    all(RADV.load(Relaxed), plain_lamps()).chain(SHORT_OF_MEMORY.load(Relaxed).then_some(&TILED_SHADOWS))
+    all(RADV.load(Relaxed), plain_lamps())
+        .chain(SHORT_OF_MEMORY.load(Relaxed).then_some(&TILED_SHADOWS))
+        .chain(SUN.load(Relaxed).then_some(&SUN_ON_NVIDIA))
 }
 
 /// Those that run in the place of the pack's.
@@ -192,6 +210,8 @@ mod nearby;
 mod rounds;
 #[cfg(test)]
 mod skin;
+#[cfg(test)]
+mod sun;
 #[cfg(test)]
 mod tiles;
 
@@ -260,6 +280,35 @@ mod tests {
     #[test]
     fn the_graphs_program_binds_what_the_packs_does() {
         assert_eq!(declared(ROUNDS_ON_RADV.1[0]).unwrap(), [[2, 0, 0, 0], [2, 1, 128, 128], [4, 1, 252, 252]]);
+    }
+
+    /// On NVIDIA's Blackwell cards the drivers 616 to 620 are said to make it wrong: there, and wherever nobody has seen it, the pack's runs.
+    #[test]
+    fn the_suns_program_is_ours_on_nvidias_cards_with_a_driver_that_makes_it_right() {
+        let of = |n: u64| 32 << 48 | (10 + n / 10_000) << 16 | n % 10_000;
+        for (vendor, name, driver, wine, ours) in [
+            (NVIDIA, "NVIDIA GeForce RTX 3060 Ti", of(62147), false, true),
+            (NVIDIA, "NVIDIA GeForce RTX 3060 Ti", of(61742), false, true),
+            (NVIDIA, "NVIDIA GeForce RTX 4070 Ti", of(61742), false, true),
+            (NVIDIA, "NVIDIA RTX 5000 Ada Generation", of(61742), false, true),
+            (NVIDIA, "NVIDIA GeForce RTX 5070", of(61599), false, true),
+            (NVIDIA, "NVIDIA GeForce RTX 5070", of(61600), false, false),
+            (NVIDIA, "NVIDIA GeForce RTX 5090 Laptop GPU", of(61742), false, false),
+            (NVIDIA, "NVIDIA RTX PRO 6000 Blackwell Workstation Edition", of(62099), false, false),
+            (NVIDIA, "NVIDIA GeForce RTX 5070", of(62100), false, true),
+            // (A driver that does not say which it is.)
+            (NVIDIA, "NVIDIA GeForce RTX 5070", 0, false, false),
+            (NVIDIA, "NVIDIA GeForce RTX 3060 Ti", of(62147), true, false),
+            (AMD, "AMD Radeon RX 9070 XT", of(62147), false, false),
+            (0x8086, "Intel(R) Arc(TM) B580 Graphics", of(62147), false, false),
+        ] {
+            assert_eq!(sun_holds(vendor, name, driver, wine), ours, "{name} {driver:#x} {wine}");
+        }
+        let (hash, forms) = SUN_ON_NVIDIA;
+        assert_eq!(on(std::iter::once(&SUN_ON_NVIDIA), hash, Stage::Compute, forms[0]).map(<[u8]>::as_ptr), Some(forms[0].as_ptr()));
+        assert!(on(all(true, false), hash, Stage::Compute, forms[0]).is_none());
+        // Nobody has said which card it is (and none of these tests does): the pack's.
+        assert!(super::of(hash, Stage::Compute, forms[0]).is_none());
     }
 
     #[test]

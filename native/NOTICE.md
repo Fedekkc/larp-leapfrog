@@ -770,3 +770,7 @@ switches are those of today).
 
 `crates/clancy-native-loader/src/crash.rs` (auto step-over slow-frames breakpoint `+0x227_9daa`), and `crates/clancy-native-pc/src/render/card.rs` and `space.rs` (`no_stock`, keeping empty buffer heaps on larger cards until nearly full):
 - From Mandy by OreoFR (GPL-3.0-or-later; `96d843980`, PR #4151).
+
+
+`crates/clancy-native-pc/shaders/programs/ab5455fc6abb804f.{compute.hlsl,dxil}`, `render/renewed.rs` (`SUN_ON_NVIDIA`) and `render/renewed/sun.rs` (sun's shadow through coloured casters in a third of the time on NVIDIA):
+- From TrustNo1/Darner (GPL-3.0-or-later; `8dae3574`, PR #1283 by relaymlg, after Tequila 0.7.2).
