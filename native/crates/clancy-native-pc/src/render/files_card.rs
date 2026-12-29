@@ -23,7 +23,7 @@ use windows::core::Interface;
 use super::decode::{self, family, members, pc_format, typeless};
 use super::files::Name;
 use super::files_tiles::{self as tiles, Key, Read, Rows};
-use super::fork_room;
+use super::{fork_profile, fork_reserve, fork_room};
 use super::limit;
 use super::slow::{self, On};
 use super::space::buffer_desc;
@@ -208,7 +208,9 @@ fn fork_settings(adapter: Option<&IDXGIAdapter3>) -> fork_room::Settings {
     // SAFETY: a plain question.
     let desc = adapter.and_then(|a| unsafe { a.GetDesc1() }.ok());
     let (vendor, dedicated) = desc.map_or((0, 0), |d| (d.VendorId, d.DedicatedVideoMemory as u64));
-    let s = fork_room::Settings::from_env(|name| std::env::var(name).ok(), vendor, dedicated);
+    let profile = fork_profile::begin(vendor, dedicated);
+    fork_reserve::begin();
+    let s = fork_room::Settings::from_env(|name| profile.value(|name| std::env::var(name).ok(), name), vendor, dedicated);
     tracing::info!(
         "leapfrog3: card {vendor:#06x} with {} MiB: {}",
         dedicated >> 20,
@@ -1075,6 +1077,7 @@ impl Card {
         // SAFETY: a plain query into our own structure.
         unsafe { self.adapter.as_ref()?.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
         let (mut room, used) = (limit::of(info.Budget), info.CurrentUsage);
+        let given = room;
         // larp-leapfrog 3 ([`fork_room`]): the room of the files' textures, and making room.
         let outside = super::strayed::bytes();
         let fetching = self.fetching();
@@ -1096,8 +1099,10 @@ impl Card {
             super::strayed::ask_reclaim();
         }
         self.short.store(used + SHORT > room, Relaxed);
-        lock(&self.fullness).look([used, room]);
-        self.left.store(limit::left_for_files([used, room]), Relaxed);
+        // (larp-leapfrog 3: how much stays free of what is given, [`fork_reserve`].)
+        lock(&self.fullness).look([used, fork_reserve::full(given, room)]);
+        let (beside, holes) = self.memory_beside();
+        self.left.store(fork_reserve::left(given, [used, room], beside - holes), Relaxed);
         Some((room, used))
     }
 

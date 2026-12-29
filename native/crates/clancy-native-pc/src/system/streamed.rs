@@ -12,6 +12,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::aim::{self, Aim, KINDS, TEXTURES};
+use super::fork_stream;
 use super::memory::{self, PAGE};
 
 const SLOT: usize = 4 << 10;
@@ -674,13 +675,38 @@ pub(super) fn follow() {
     let stands = world_stands(crate::render::frames::world_drawn(), Instant::now());
     let (left, more) = crate::render::card_memory_left().map_or((None, false), |([left, beside_kept], spare)| (Some(left), stands && spare && beside_kept >= aim::ROOM));
     let before = aim.end();
-    if aim.step(of_kinds(place::OF_KINDS).map(|used| used.load(Relaxed)), left, more) {
+    let used = of_kinds(place::OF_KINDS).map(|used| used.load(Relaxed));
+    let (left, more) = small_card_left(aim, used, stands).unwrap_or((left, more));
+    if aim.step(used, left, more) {
         of_kinds(place::SHARES).iter().zip(aim.now).for_each(|(share, now)| share.store(now, Relaxed));
         if let Some(most) = aim.end().filter(|_| before != aim.end()) {
             let what = if most { "the card has room: the engine aims for as much as on the console" } else { "the card is full: the engine aims for less again" };
             tracing::debug!("streamed memory: {what}");
         }
     }
+}
+
+/// larp-leapfrog 3 ([`fork_stream`]): the same by what a small card really gives us; nothing where that is off.
+fn small_card_left(aim: &Aim, used: [u64; KINDS], stands: bool) -> Option<(Option<i64>, bool)> {
+    static STREAM: Mutex<fork_stream::Stream> = Mutex::new(fork_stream::Stream::new());
+    let card = crate::render::fork_reserve::stand()?;
+    let look = fork_stream::Look {
+        used: card.used,
+        budget: card.budget,
+        cushion: card.cushion,
+        later: card.later,
+        beside: card.beside,
+        outside: card.outside,
+        streamed: used.iter().sum(),
+        shares: aim.now.iter().sum(),
+        more: stands && card.spare,
+        at_least: aim.end() == Some(false),
+    };
+    let (left, says) = STREAM.lock().unwrap_or_else(PoisonError::into_inner).step(&look, Instant::now());
+    if let Some(line) = says {
+        tracing::info!("leapfrog3: {line}");
+    }
+    Some((Some(left), left > 0))
 }
 
 /// How it stands with textures, and which other kinds are over their budget.
