@@ -55,6 +55,7 @@ mod small;
 mod tables;
 mod textures;
 pub mod threads;
+mod tree_fade;
 mod tree_keys;
 mod tree_quality;
 mod uploads;
@@ -193,6 +194,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     unsafe { child_guard::install(crate::title::BUILD, base) };
     // SAFETY: by contract.
     unsafe { tree_quality::install(crate::title::BUILD, base) }?;
+    // SAFETY: image mapped at `base` and idle.
+    unsafe { tree_fade::install(crate::title::BUILD, base) };
     instance_list::install(crate::title::BUILD, base);
     // SAFETY: all engine sites are still idle. Abort startup on a partial installation.
     unsafe { fast_sim::install(base)? };

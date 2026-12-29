@@ -752,3 +752,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/engine/series_s_pool.rs`:
 - From Ravana by iamsandakelum (GPL-3.0-or-later; `c29bb994`).
+
+`crates/clancy-native-pc/src/engine/tree_fade.rs`:
+- From recompdev/tequila (GPL-3.0-or-later; `ab869c2b`).
