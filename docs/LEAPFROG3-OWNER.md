@@ -34,8 +34,8 @@ las texturas de render de las entradas que nombra quedan marcadas (`Tex::vital`)
 el tamaño y formato de cada una. **No cubre**: buffers sueltos, texturas de archivos ni lo que el programa busque por número. Las estructuras de rayos ya tenían
 prioridad máxima (`field.rs:190`) y van segundas en el reclaim.
 
-**Otra explicación, a mirar primero (INFERIDO).** `PERF_PLAN.md:69-81` dice que esos dos programas no entran en los registros y vuelcan a *scratch* (3,6 y
-2,3 KB por hilo; uno espera 500–950 ciclos en cada una de 9831 lecturas). El scratch lo reserva el **driver**, no Direct3D: si Windows lo saca, son
+**Otra explicación, a mirar primero (INFERIDO).** `PERF_PLAN.md:69-81` dice que esos dos programas no entran en los registros y vuelcan a *scratch* (2,3 KB
+por hilo la niebla, 3,6 las sondas; las sondas esperan 500–950 ciclos en cada una de 9831 lecturas). El scratch lo reserva el **driver**, no Direct3D: si Windows lo saca, son
 justo ellos los que se frenan, y nada nuestro puede darle prioridad ni traerlo. Esos datos son de una RX 7000: falta verlos en RDNA2. Si es eso, sirven
 no llegar a 431 MiB afuera, o una variante de esos programas que no vuelque.
 
@@ -76,6 +76,10 @@ Topes: 128 MiB por minuto, 2 por vez; con más de 6 despertares en un minuto se 
 | El título suelta el objeto | `Textures::let_go` | se libera sin despertar |
 | Punteros crudos (`layouts.rs` `Change`, `transfer.rs` `Spot`) | dentro de una lista | los cubren `Arc` y `through()` |
 
+MEDIDO en el CI (WARP, `render/sleep_tests.rs`): `Evict` baja `CurrentUsage` de 64 a 0 MiB y `MakeResident` devuelve los bytes intactos; el ciclo entero (anular vistas,
+esperar, sacar, despertar por slot, por `of`, soltar dormida) funciona con vistas de verdad. WARP no es un driver de AMD: en la RX 6600 falta correrlo. Los enganches de
+`recorder.rs` (`bring`, `words`) se compilan pero ninguna prueba del CI pasa por ellos.
+
 No encontré un camino de lectura que se escape de las dos redes para las texturas que cumplen `suits`. Es lectura de código, no una prueba.
 
 ## 3. Hallazgos de la auditoría de `v3-313-int`
@@ -87,7 +91,7 @@ No encontré un camino de lectura que se escape de las dos redes para las textur
 | 2 | **Cierto** (`strayed.rs`, `outside`) | El mínimo tiene que durar 4 lecturas (12 s). **No decae con el tiempo**, a propósito: una democión real dura media hora y desaparecería. «Afuera» se cree solo si la placa estaba a ≤ 128 MiB del budget en los 30 s anteriores (`Room::believes`). La resta en el tope: ≤ 256 MiB y tras 5 s |
 | 3 | **Cierto** | Lugar sostenido 5 s; `fetch_now` ya no pisa `Over`; ≤ 256 MiB por vez (`FETCHES`). Toca `files_card.rs` (`budget`, `fetch_now`, `next_moves`, `fetched`), no `choose` |
 | 4 | **Cierto** | `saturating_mul`; `fits_if`/`need_if` se prueban con el fork activo |
-| 5 | **Cierto**, con un matiz | Las que WARP puede correr (`files_card`, `textures`, `strayed`, `submit`, `mapper`, `field`, copias y 3 de `hooks`) ahora son obligatorias, una por vez. **La mayoría de `recorder`, `structures` y `views` no**: WARP no hace buffers de 4 GiB. MEDIDO: con un hilo fallan ~32; en paralelo «pasan». INFERIDO: porque se quedan sin dispositivo y salen sin probar nada. Hacen falta en una placa real |
+| 5 | **Cierto**, con un matiz | Las que WARP puede correr (`files_card`, `textures`, `strayed`, `submit`, `mapper`, `field`, copias y 3 de `hooks`) ahora son obligatorias, una por vez. **La mayoría de `recorder`, `structures` y `views` no**: WARP no hace buffers de 4 GiB. MEDIDO: con un hilo fallan ~32; en paralelo «pasan». MEDIDO también: en esa corrida ya no hay dispositivo (las de `sleep_tests`, que lo exigen, fallan ahí), así que salen sin probar nada. Hacen falta en una placa real |
 
 ## Log
 
@@ -101,7 +105,7 @@ No encontré un camino de lectura que se escape de las dos redes para las textur
 ## Probarlo en la placa real
 
 1. Tests (Windows, Rust, el repo): `cargo test --manifest-path native/Cargo.toml -p clancy-native-pc --lib -- render::sleep_tests --test-threads=1 --nocapture`.
-   `what_is_put_away_leaves_the_card_and_comes_back_as_it_was` exige ahí que `Evict` baje `CurrentUsage`; en el CI (WARP) solo lo imprime.
+   `what_is_put_away_leaves_the_card_and_comes_back_as_it_was` comprueba que `Evict` baja `CurrentUsage` y que `MakeResident` conserva el contenido.
 2. La prueba de presión de 7 minutos, sin `sleep`. **Ojo**: `pressure_report.py` pide afuera < 64 MiB; si lo que quedó afuera son muertas dirá `NO PASA` sin que
    falte nada. La línea `owner:` lo aclara.
 3. Recién después, la misma con `CLANCY_FORK_SLEEP=1`. Mirar si algo se ve negro.
