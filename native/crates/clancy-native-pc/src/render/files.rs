@@ -594,6 +594,8 @@ impl Store {
         if s.users == 0 {
             self.kept.remove(&s.since);
             self.kept_bytes -= s.bytes;
+            // (larp-leapfrog 3, [`super::fork_cold`]: somebody has it again.)
+            s.tex.keep(false);
         }
         s.users += 1;
         Some(s.tex.clone())
@@ -650,6 +652,8 @@ impl Store {
         }
         self.kept.insert(self.times, name);
         self.kept_bytes += bytes;
+        // (larp-leapfrog 3, [`super::fork_cold`]: nobody can read it now, so it is the first to lie beside the card.)
+        tex.keep(true);
     }
 
     /// Lets go of those nobody has, but for so many bytes. The textures that left VRAM.
@@ -1211,6 +1215,10 @@ impl Files {
         let cacheable = name.is_some() && matches!(r.kind, Kind::Whole | Kind::InPlace) && !r.cpu_read && !r.shifted && r.layout.is_some();
         let found = name.and_then(|n| store.find(n, &r.key));
         let tex = found.clone().or_else(|| r.layout.as_ref().map(|l| Tex::new(&self.card, &r.key, l, first)));
+        // (larp-leapfrog 3, [`super::fork_cold`]: the title asks for it now. A new one says so by itself.)
+        if let Some(t) = &found {
+            t.touch();
+        }
         let host = if found.is_none() && cacheable && !(r.latest.is_some() && first > r.target) {
             match (name, tex.as_ref(), r.layout.as_ref()) {
                 (Some(n), Some(_), Some(l)) => match store.host.find(n, &r.key) {
@@ -1962,6 +1970,10 @@ impl Files {
                 r.look_at = (2 * r.slots.len()).max(64);
             }
             r.slots.insert(slot, (turn, words.copied()));
+            // (larp-leapfrog 3, [`super::fork_cold`]: the title wrote a view of it.)
+            if let Some(t) = &r.shown {
+                t.touch();
+            }
         }
         self.seen(handle, words)
     }
@@ -2012,6 +2024,8 @@ impl Files {
             self.wait(limit, &For::Handle(handle), ready);
         }
         let tex = self.books().get(handle)?.shown.clone()?;
+        // (larp-leapfrog 3, [`super::fork_cold`]: a draw is about to read it.)
+        tex.touch();
         shown(&tex, words)
     }
 

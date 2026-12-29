@@ -90,6 +90,7 @@ pub(crate) mod libraries;
 pub(crate) mod limit;
 mod fork_pass_names;
 mod fork_pass_window;
+mod fork_cold;
 mod fork_passes;
 mod fork_profile;
 pub(crate) mod fork_reserve;
