@@ -1723,6 +1723,8 @@ impl Files {
     pub(crate) fn work(&self) {
         self.ranks.join();
         super::strayed::begin(self.card.luid());
+        // (larp-leapfrog 3: only if CLANCY_FORK_TEST_PRESSURE_MB asks for it.)
+        super::fork_pressure::begin();
         if let Some(card) = super::figures::card_ids() {
             super::itself::begin(card);
         }

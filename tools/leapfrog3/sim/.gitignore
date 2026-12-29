@@ -1,0 +1,3 @@
+/target/
+# Numeros propios (segundos y MiB) de un log; nada del juego.
+!trace_rx6600.csv
