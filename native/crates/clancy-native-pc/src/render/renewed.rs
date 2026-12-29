@@ -122,7 +122,7 @@ fn part<'a>(code: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
 }
 
 /// Whether a program wants a card that traces rays out of it (`D3D_SHADER_REQUIRES_RAYTRACING_TIER_1_1`). A pack for a card without has none.
-fn traces(code: &[u8]) -> bool {
+pub(super) fn traces(code: &[u8]) -> bool {
     part(code, b"SFI0").and_then(|wants| word(wants, 0)).is_some_and(|wants| wants & 0x10_0000 != 0)
 }
 

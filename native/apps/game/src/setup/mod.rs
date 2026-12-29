@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use clancy_native_pc::title;
 
 mod card;
+pub mod fork_no_rays;
 
 /// The game's program. (The driver keeps what it compiles under a program's name alone, and many games have a `game.exe`.)
 const PROGRAM: &str = "clancy-game.exe";

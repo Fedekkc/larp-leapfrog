@@ -159,6 +159,8 @@ pub struct Pack {
     raw: Option<Box<Pack>>,
     /// See [`Self::with_more`].
     more: Option<Box<Pack>>,
+    /// See [`Self::without_rays`].
+    no_rays: Option<Box<Pack>>,
     /// It is such a pack of raw forms.
     is_raw: bool,
     file: PathBuf,
@@ -189,7 +191,7 @@ impl Pack {
     pub fn open(path: &Path) -> Result<Self, String> {
         let map = Map::of(path)?;
         let programs = index(map.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { map: Arc::new(map), programs, others: None, raw: None, more: None, is_raw: false, file: path.to_owned(), damaged: AtomicBool::new(false) })
+        Ok(Self { map: Arc::new(map), programs, others: None, raw: None, more: None, no_rays: None, is_raw: false, file: path.to_owned(), damaged: AtomicBool::new(false) })
     }
 
     /// With the programs of `file` as the raw forms of its own ([`raw_of`]), if it is there: `clancy.exe` makes one for players who want raw
@@ -223,6 +225,15 @@ impl Pack {
                 self
             }
         }
+    }
+
+    /// larp-leapfrog 3 ([`super::fork_rt`]): with the programs of `file` before all others, those that trace rays made so that they do not. One that
+    /// still traces is none from here on.
+    pub(crate) fn without_rays(self, file: &Path) -> Result<Self, String> {
+        // (The pack of a card that traces nothing has them itself.)
+        let no_rays = if file.is_file() { Self::open(file)? } else { Self { map: self.map.clone(), programs: Vec::new(), others: None, raw: None, more: None, no_rays: None, is_raw: false, file: file.to_owned(), damaged: AtomicBool::new(false) } };
+        tracing::info!("leapfrog3: rt: {} programs without rays", no_rays.programs().count());
+        Ok(Self { no_rays: Some(Box::new(no_rays)), ..self })
     }
 
     /// The other pack, where this one does not have the program.
@@ -269,6 +280,17 @@ impl Pack {
 
     /// [`Self::find`] with the reason.
     pub fn program(&self, hash: u64, stage: Stage) -> Result<Program, String> {
+        let Some(no_rays) = &self.no_rays else { return self.as_it_is(hash, stage) };
+        if no_rays.has(hash, stage) {
+            return no_rays.program(hash, stage);
+        }
+        match self.as_it_is(hash, stage) {
+            Ok(program) if super::renewed::traces(&program.code) => Err(format!("{} program {hash:016x} traces rays, which are off", name(stage))),
+            program => program,
+        }
+    }
+
+    fn as_it_is(&self, hash: u64, stage: Stage) -> Result<Program, String> {
         if let Some(raw) = self.raw.as_ref().filter(|raw| raw.has(raw_of(hash), stage)) {
             return raw.program(raw_of(hash), stage);
         }
@@ -446,6 +468,28 @@ pub(crate) mod tests {
         // (Mapped, it may not go. It is a small one.)
         let _ = std::fs::remove_file(&path);
         pack
+    }
+
+    /// With rays off a program that traces is the second pack's or none; the others are as they were.
+    #[test]
+    fn without_rays_no_program_traces() {
+        const TRACES: &[u8] = include_bytes!("../../shaders/programs/07c93bfb77fecebb.dxil");
+        const DOES_NOT: &[u8] = include_bytes!("../../shaders/programs/07c93bfb77fecebb.no-rays.dxil");
+        assert!(super::super::renewed::traces(TRACES) && !super::super::renewed::traces(DOES_NOT));
+        let of = |hash, code: &[u8]| (hash, Stage::Compute as u8, 0, Data::of(COMPUTE).written(), code.to_vec());
+        let whole = || pack("rays", &[of(1, TRACES), of(2, TRACES), of(3, b"another")]);
+        let usual = whole();
+        assert_eq!(&usual.find(1, Stage::Compute).unwrap().code[..], TRACES);
+        let file = std::env::temp_dir().join(format!("clancy-no-rays-{}.pack", std::process::id()));
+        std::fs::write(&file, written(&[of(1, DOES_NOT)])).unwrap();
+        let off = whole().without_rays(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(&off.find(1, Stage::Compute).unwrap().code[..], DOES_NOT);
+        assert!(off.program(2, Stage::Compute).err().is_some_and(|why| why.contains("traces rays")));
+        assert_eq!(&off.find(3, Stage::Compute).unwrap().code[..], b"another");
+        // Without a second pack nothing that traces is left either.
+        let none = whole().without_rays(Path::new("nowhere")).unwrap();
+        assert!(none.find(1, Stage::Compute).is_none() && none.find(3, Stage::Compute).is_some());
     }
 
     #[test]

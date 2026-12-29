@@ -171,6 +171,11 @@ pub fn of_game_raw(game: &Path, threads: usize) -> std::io::Result<Vec<(u64, Vec
     of_game_where(game, threads, has_raw)
 }
 
+/// larp-leapfrog 3: those of [`of_game`] whose programs trace rays, all of which have one of ours without.
+pub fn of_game_tracing(game: &Path, threads: usize) -> std::io::Result<Vec<(u64, Vec<u8>)>> {
+    of_game_where(game, threads, ours::has_no_rays)
+}
+
 fn of_game_where(game: &Path, threads: usize, wanted: impl Fn(u64) -> bool + Sync) -> std::io::Result<Vec<(u64, Vec<u8>)>> {
     let all = Mutex::new(Vec::new());
     clancy_native_archive::each(&clancy_native_archive::files(game)?, threads, |s| {
