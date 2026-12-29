@@ -2755,6 +2755,13 @@
         "waiting.unknown": "odhaduje se čas",
         "waiting.why": "Děje se to při prvním spuštění a po novém ovladači grafiky. Brání zasekávání při hře.",
         "notice.card.full": "Grafická karta je plná",
-        "notice.card.full.text": "Vzdálené textury jsou o něco hrubší, aby karta stíhala. Více místa získáš snížením detailu textur nebo velikosti obrazu v F1."
+        "notice.card.full.text": "Vzdálené textury jsou o něco hrubší, aby karta stíhala. Více místa získáš snížením detailu textur nebo velikosti obrazu v F1.",
+        "setting.fsr_ray_regen.label": "FSR Ray Regeneration (experimental)",
+        "setting.fsr_ray_regen.about": "Experimental, off by default: AMD's Ray Regeneration denoiser (amd_fidelityfx_denoiser_dx12.dll, beside FSR's files) cleans the picture before FSR upscales it, guided by the game's G-buffer, depth, motion and camera. Costs card time and card memory. AMD's library runs it on RX 9000 cards only, while FSR is the upscaler; dimmed elsewhere, with the reason. AMD cards.",
+        "status.fsr_ray_regen_card": "Only on AMD RX 9000 cards (RDNA 4): AMD's library does not run Ray Regeneration on older cards.",
+        "status.fsr_ray_regen_library": "amd_fidelityfx_denoiser_dx12.dll is not in the FSR folder; get FSR's files again in the launcher.",
+        "status.fsr_ray_regen_refused": "AMD's library did not start Ray Regeneration on this card this run; the picture is left as it was.",
+        "status.fsr_ray_regen_upscaler": "Only used while FSR is the upscaler.",
+        "status.fsr_ray_regen_waiting": "The last frame was left as it was: an input of the game's (G-buffer pass or camera) was missing."
     }
 }

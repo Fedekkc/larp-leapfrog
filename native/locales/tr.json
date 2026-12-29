@@ -2756,6 +2756,13 @@
         "waiting.unknown": "süre hesaplanıyor",
         "waiting.why": "İlk açılışta ve yeni ekran kartı sürücüsünden sonra olur. Oynarken takılmaları önler.",
         "notice.card.full": "Ekran kartı dolu",
-        "notice.card.full.text": "Kartın yetişebilmesi için uzaktaki dokular biraz daha kaba gösteriliyor. Daha fazla yer için F1’da doku ayrıntısını veya görüntü boyutunu düşür."
+        "notice.card.full.text": "Kartın yetişebilmesi için uzaktaki dokular biraz daha kaba gösteriliyor. Daha fazla yer için F1’da doku ayrıntısını veya görüntü boyutunu düşür.",
+        "setting.fsr_ray_regen.label": "FSR Ray Regeneration (Deneysel)",
+        "setting.fsr_ray_regen.about": "Deneysel, varsayılan olarak kapalı: AMD'nin Ray Regeneration gürültü gidericisi (amd_fidelityfx_denoiser_dx12.dll, FSR dosyalarının yanında) görüntüyü FSR ölçeklemeden önce oyunun G-buffer, derinlik, hareket ve kamera verileriyle temizler. Ekran kartı süresi ve belleği harcar. AMD'nin kütüphanesi bunu yalnızca RX 9000 kartlarda, ölçekleyici FSR iken çalıştırır; diğer durumlarda gerekçesiyle soluk gösterilir. AMD kartlar.",
+        "status.fsr_ray_regen_card": "Yalnızca AMD RX 9000 kartlarda (RDNA 4): AMD'nin kütüphanesi Ray Regeneration'ı daha eski kartlarda çalıştırmaz.",
+        "status.fsr_ray_regen_library": "FSR klasöründe amd_fidelityfx_denoiser_dx12.dll yok; FSR dosyalarını başlatıcıdan yeniden indirin.",
+        "status.fsr_ray_regen_refused": "AMD'nin kütüphanesi bu oturumda bu kartta Ray Regeneration'ı başlatmadı; görüntü olduğu gibi kalır.",
+        "status.fsr_ray_regen_upscaler": "Yalnızca ölçekleyici FSR iken kullanılır.",
+        "status.fsr_ray_regen_waiting": "Son kare olduğu gibi bırakıldı: oyunun bir girdisi (G-buffer geçişi ya da kamera) eksikti."
     }
 }

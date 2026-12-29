@@ -2755,6 +2755,13 @@
         "waiting.unknown": "obliczanie czasu",
         "waiting.why": "Dzieje się to przy pierwszym uruchomieniu i po zmianie sterownika. Zapobiega przycięciom podczas gry.",
         "notice.card.full": "Karta graficzna jest pełna",
-        "notice.card.full.text": "Odległe tekstury są nieco mniej dokładne, żeby karta nadążała. Więcej miejsca da niższa szczegółowość tekstur lub mniejszy obraz w F1."
+        "notice.card.full.text": "Odległe tekstury są nieco mniej dokładne, żeby karta nadążała. Więcej miejsca da niższa szczegółowość tekstur lub mniejszy obraz w F1.",
+        "setting.fsr_ray_regen.label": "FSR Ray Regeneration (Eksperymentalne)",
+        "setting.fsr_ray_regen.about": "Eksperymentalne, domyślnie wyłączone: odszumiacz Ray Regeneration firmy AMD (amd_fidelityfx_denoiser_dx12.dll, obok plików FSR) oczyszcza obraz, zanim FSR go przeskaluje, korzystając z G-buffera, głębi, ruchu i kamery gry. Kosztuje czas i pamięć karty. Biblioteka AMD uruchamia go tylko na kartach RX 9000, gdy skalerem jest FSR; w innych przypadkach jest wyszarzone, z podaniem powodu. Karty AMD.",
+        "status.fsr_ray_regen_card": "Tylko na kartach AMD RX 9000 (RDNA 4): biblioteka AMD nie uruchamia Ray Regeneration na starszych kartach.",
+        "status.fsr_ray_regen_library": "Brak amd_fidelityfx_denoiser_dx12.dll w folderze FSR; pobierz ponownie pliki FSR w launcherze.",
+        "status.fsr_ray_regen_refused": "Biblioteka AMD nie uruchomiła Ray Regeneration na tej karcie w tej sesji; obraz pozostaje bez zmian.",
+        "status.fsr_ray_regen_upscaler": "Używane tylko wtedy, gdy skalerem jest FSR.",
+        "status.fsr_ray_regen_waiting": "Ostatnia klatka pozostała bez zmian: brakowało danych wejściowych gry (przebiegu G-buffera lub kamery)."
     }
 }

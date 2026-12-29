@@ -2759,6 +2759,13 @@
         "waiting.unknown": "calcul de la durée",
         "waiting.why": "Cela arrive au premier lancement et après un nouveau pilote graphique. Cela évite les saccades en jeu.",
         "notice.card.full": "La carte graphique est pleine",
-        "notice.card.full.text": "Les textures lointaines sont un peu moins fines pour qu’elle suive. Baissez le détail des textures ou la taille de l’image dans F1 pour libérer de la place."
+        "notice.card.full.text": "Les textures lointaines sont un peu moins fines pour qu’elle suive. Baissez le détail des textures ou la taille de l’image dans F1 pour libérer de la place.",
+        "setting.fsr_ray_regen.label": "FSR Ray Regeneration (Expérimental)",
+        "setting.fsr_ray_regen.about": "Expérimental, désactivé par défaut : le débruiteur Ray Regeneration d'AMD (amd_fidelityfx_denoiser_dx12.dll, à côté des fichiers de FSR) nettoie l'image avant que FSR la mette à l'échelle, guidé par le G-buffer, la profondeur, le mouvement et la caméra du jeu. Coûte du temps et de la mémoire de carte. La bibliothèque d'AMD ne l'exécute que sur les cartes RX 9000, quand FSR est l'upscaler ; grisé ailleurs, avec la raison. Cartes AMD.",
+        "status.fsr_ray_regen_card": "Uniquement sur les cartes AMD RX 9000 (RDNA 4) : la bibliothèque d'AMD n'exécute pas Ray Regeneration sur les cartes plus anciennes.",
+        "status.fsr_ray_regen_library": "amd_fidelityfx_denoiser_dx12.dll manque dans le dossier de FSR ; récupérez à nouveau les fichiers de FSR dans le lanceur.",
+        "status.fsr_ray_regen_refused": "La bibliothèque d'AMD n'a pas démarré Ray Regeneration sur cette carte pendant cette session ; l'image reste telle quelle.",
+        "status.fsr_ray_regen_upscaler": "Utilisé seulement quand FSR est l'upscaler.",
+        "status.fsr_ray_regen_waiting": "La dernière image est restée telle quelle : une entrée du jeu (passe du G-buffer ou caméra) manquait."
     }
 }

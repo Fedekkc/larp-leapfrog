@@ -243,8 +243,8 @@ pub fn command(s: &Settings, layer: &Layer, mut env: Vec<(String, String)>, budg
 }
 
 /// Options of the normal engine's catalogue that this one has nothing for.
-pub const NOT_THERE: [&str; 8] =
-    ["dlss_stabilise", "flight_mouse", "fsr_ray_regen", "gi_after_ultra", "haptics_gain", "perf_warnings", "title_denoisers", "ultrawide_menus"];
+pub const NOT_THERE: [&str; 7] =
+    ["dlss_stabilise", "flight_mouse", "gi_after_ultra", "haptics_gain", "perf_warnings", "title_denoisers", "ultrawide_menus"];
 
 /// What it reads from `settings.ini` and the normal engine from elsewhere: HDR and the window, each with the value it has by itself.
 pub fn choices(s: &Settings) -> [(&'static str, &'static str, &'static str); 2] {

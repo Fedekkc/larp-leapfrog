@@ -2759,6 +2759,13 @@
         "waiting.unknown": "Dauer wird ermittelt",
         "waiting.why": "Das passiert beim ersten Start und nach einem neuen Grafiktreiber. Es verhindert Ruckler beim Spielen.",
         "notice.card.full": "Die Grafikkarte ist voll",
-        "notice.card.full.text": "Texturen in der Ferne sind etwas gröber, damit sie mithält. Mehr Platz gibt es mit weniger Texturdetails oder einem kleineren Bild in F1."
+        "notice.card.full.text": "Texturen in der Ferne sind etwas gröber, damit sie mithält. Mehr Platz gibt es mit weniger Texturdetails oder einem kleineren Bild in F1.",
+        "setting.fsr_ray_regen.label": "FSR Ray Regeneration (Experimentell)",
+        "setting.fsr_ray_regen.about": "Experimentell, standardmäßig aus: AMDs Entrauscher Ray Regeneration (amd_fidelityfx_denoiser_dx12.dll, neben den FSR-Dateien) bereinigt das Bild, bevor FSR es hochskaliert, gestützt auf G-Buffer, Tiefe, Bewegung und Kamera des Spiels. Kostet Grafikkartenzeit und Grafikspeicher. AMDs Bibliothek führt es nur auf RX-9000-Karten aus, solange FSR der Upscaler ist; sonst ausgegraut, mit Begründung. AMD-Karten.",
+        "status.fsr_ray_regen_card": "Nur auf AMD-RX-9000-Karten (RDNA 4): AMDs Bibliothek führt Ray Regeneration auf älteren Karten nicht aus.",
+        "status.fsr_ray_regen_library": "amd_fidelityfx_denoiser_dx12.dll fehlt im FSR-Ordner; lade die FSR-Dateien im Launcher erneut.",
+        "status.fsr_ray_regen_refused": "AMDs Bibliothek hat Ray Regeneration auf dieser Karte in dieser Sitzung nicht gestartet; das Bild bleibt unverändert.",
+        "status.fsr_ray_regen_upscaler": "Wird nur verwendet, wenn FSR der Upscaler ist.",
+        "status.fsr_ray_regen_waiting": "Das letzte Bild blieb unverändert: Eine Eingabe des Spiels (G-Buffer-Pass oder Kamera) fehlte."
     }
 }

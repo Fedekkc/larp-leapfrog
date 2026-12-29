@@ -97,6 +97,7 @@ impl Intel {
 
 static INTEL: OnceLock<Option<Intel>> = OnceLock::new();
 static BLACKWELL: OnceLock<bool> = OnceLock::new();
+static RDNA4: OnceLock<bool> = OnceLock::new();
 
 #[cfg(test)]
 thread_local! {
@@ -118,6 +119,11 @@ pub(super) fn radeon() -> Option<Radeon> {
 /// Whether the renderer's card is an NVIDIA RTX 50 (Blackwell) card.
 pub(super) fn blackwell() -> bool {
     BLACKWELL.get().copied().unwrap_or(false)
+}
+
+/// Whether the renderer's card is an AMD RX 9000 (RDNA 4) card.
+pub(super) fn rdna4() -> bool {
+    RDNA4.get().copied().unwrap_or(false)
 }
 
 /// Which of Intel's cards the renderer's is, if it is one with Intel's own driver: not under Wine. (Nobody's until there is one.)
@@ -560,6 +566,7 @@ pub(super) fn make() -> Result<(), String> {
         if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
             tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
         }
+        let _ = RDNA4.get_or_init(|| said.VendorId == 0x1002 && matches!(said.DeviceId, 0x7500..=0x75ff));
         if let Some(kind) = *INTEL.get_or_init(|| Intel::of(said.VendorId, said.DeviceId).filter(|_| !crate::panels::on_wine())) {
             tracing::info!("PC renderer: one of Intel's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
         }

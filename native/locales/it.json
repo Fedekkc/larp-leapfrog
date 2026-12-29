@@ -2756,6 +2756,13 @@
         "waiting.unknown": "calcolo del tempo",
         "waiting.why": "Succede al primo avvio e dopo un nuovo driver grafico. Evita scatti mentre giochi.",
         "notice.card.full": "La scheda grafica è piena",
-        "notice.card.full.text": "Le texture lontane sono un po’ meno definite perché la scheda regga. Per avere più spazio abbassa il dettaglio delle texture o la dimensione dell’immagine in F1."
+        "notice.card.full.text": "Le texture lontane sono un po’ meno definite perché la scheda regga. Per avere più spazio abbassa il dettaglio delle texture o la dimensione dell’immagine in F1.",
+        "setting.fsr_ray_regen.label": "FSR Ray Regeneration (Sperimentale)",
+        "setting.fsr_ray_regen.about": "Sperimentale, disattivato per impostazione predefinita: il denoiser Ray Regeneration di AMD (amd_fidelityfx_denoiser_dx12.dll, accanto ai file di FSR) pulisce l'immagine prima che FSR la scali, guidato da G-buffer, profondità, movimento e camera del gioco. Costa tempo e memoria della scheda. La libreria di AMD lo esegue solo sulle schede RX 9000, mentre FSR è l'upscaler; altrove è attenuato, con il motivo. Schede AMD.",
+        "status.fsr_ray_regen_card": "Solo sulle schede AMD RX 9000 (RDNA 4): la libreria di AMD non esegue Ray Regeneration sulle schede precedenti.",
+        "status.fsr_ray_regen_library": "amd_fidelityfx_denoiser_dx12.dll manca nella cartella di FSR; scarica di nuovo i file di FSR nel launcher.",
+        "status.fsr_ray_regen_refused": "La libreria di AMD non ha avviato Ray Regeneration su questa scheda in questa sessione; l'immagine resta com'era.",
+        "status.fsr_ray_regen_upscaler": "Usato solo quando l'upscaler è FSR.",
+        "status.fsr_ray_regen_waiting": "L'ultimo fotogramma è rimasto com'era: mancava un input del gioco (passaggio del G-buffer o camera)."
     }
 }

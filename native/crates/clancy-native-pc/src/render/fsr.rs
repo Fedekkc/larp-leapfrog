@@ -80,26 +80,26 @@ fn with_own(home: &Path, amd: &Path) -> Result<PathBuf, String> {
 
 const VERSIONS: u64 = 4;
 const PROVIDER: u64 = 6;
-const BACKEND: u64 = 2;
+pub(super) const BACKEND: u64 = 2;
 const CREATE: u64 = 0x1_0000;
 const VERSION: u64 = 0x1_000B;
 
 /// Every description begins with its kind and the next one of its chain.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Header {
-    kind: u64,
-    next: *mut Header,
+pub(super) struct Header {
+    pub(super) kind: u64,
+    pub(super) next: *mut Header,
 }
 
-const fn alone(kind: u64) -> Header {
+pub(super) const fn alone(kind: u64) -> Header {
     Header { kind, next: std::ptr::null_mut() }
 }
 
 #[repr(C)]
-struct Backend {
-    header: Header,
-    device: *mut c_void,
+pub(super) struct Backend {
+    pub(super) header: Header,
+    pub(super) device: *mut c_void,
 }
 
 #[repr(C)]
@@ -140,7 +140,7 @@ struct Create {
 /// A texture in a description.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Named {
+pub(super) struct Named {
     resource: *mut c_void,
     kind: u32,
     format: u32,
@@ -153,7 +153,7 @@ struct Named {
     state: u32,
 }
 
-const NONE: Named = Named { resource: std::ptr::null_mut(), kind: 0, format: 0, width: 0, height: 0, depth: 0, levels: 0, flags: 0, usage: 0, state: 0 };
+pub(super) const NONE: Named = Named { resource: std::ptr::null_mut(), kind: 0, format: 0, width: 0, height: 0, depth: 0, levels: 0, flags: 0, usage: 0, state: 0 };
 /// What a texture is at around the call.
 const WRITTEN: u32 = 1 << 1;
 const READ: u32 = 1 << 2;
@@ -189,19 +189,36 @@ const _: () = {
 pub(super) const OUT: usize = 6;
 
 /// The library's functions. A context is for one thread at a time.
-struct Library {
-    create: unsafe extern "C" fn(*mut *mut c_void, *mut Header, *const c_void) -> u32,
-    destroy: unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> u32,
-    query: unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u32,
-    dispatch: unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32,
-    configure: unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32,
+pub(super) struct Library {
+    pub(super) create: unsafe extern "C" fn(*mut *mut c_void, *mut Header, *const c_void) -> u32,
+    pub(super) destroy: unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> u32,
+    pub(super) query: unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> u32,
+    pub(super) dispatch: unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32,
+    pub(super) configure: unsafe extern "C" fn(*mut *mut c_void, *const Header) -> u32,
 }
 
 static FSR: OnceLock<Library> = OnceLock::new();
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 /// Whether FSR is to be had.
 pub(super) fn there() -> bool {
     FSR.get().is_some()
+}
+
+pub(super) fn loader() -> Option<&'static Library> {
+    FSR.get()
+}
+
+pub(super) fn folder() -> Option<&'static Path> {
+    FOLDER.get().map(PathBuf::as_path)
+}
+
+pub(super) fn versions_of(device: &ID3D12Device, of: u64) -> Vec<String> {
+    FSR.get().map_or_else(Vec::new, |fsr| versions(fsr, device, of))
+}
+
+pub(super) fn resource(texture: &ID3D12Resource, state: u32) -> Named {
+    describe(texture, state)
 }
 
 /// Loads the library of `folder`: what it can be called by, and its file.
@@ -315,6 +332,7 @@ pub(super) fn install(device: &ID3D12Device) {
             Err(why) => tracing::warn!("FSR: AMD's own upscaler, not the FSR 4 INT8 model: {why}"),
         }
     }
+    let _ = FOLDER.set(folder.clone());
     match prepare(device, &folder) {
         Ok(what) => {
             tracing::info!("FSR: ready ({what})");

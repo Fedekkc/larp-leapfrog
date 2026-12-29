@@ -672,7 +672,12 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
     } else {
         None
     };
-    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(&bias).chain(found.iter().flat_map(|f| f.textures())).cloned().collect();
+    let regen = if asked.fsr.is_some() && super::rayregen::tracking() {
+        rr::find_surfaces_and_camera(&renderer, render, &depth, jitter)
+    } else {
+        None
+    };
+    let used: Vec<_> = [&color, &depth, &vectors, &out].into_iter().chain(&exposure).chain(masks.iter().flatten()).chain(&bias).chain(found.iter().flat_map(|f| f.textures())).chain(regen.iter().flat_map(|(s, _)| s.iter())).cloned().collect();
     let mut done = Err("no list to be had".to_owned());
     let mut neural = None;
     let mut inputs = None;
@@ -696,12 +701,37 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
             read.sort_by_key(|t| t.id);
             read.dedup_by_key(|t| t.id);
             let clean = super::clean::clean(&renderer.device, list, [(&color, render), (&vectors, area)]);
-            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Home, Is::Read));
+            let denoised = regen.as_ref().and_then(|(surfaces, view)| {
+                let color_tex = clean[0].as_ref().unwrap_or(&color.resource);
+                let vec_tex = clean[1].as_ref().unwrap_or(&vectors.resource);
+                let color_fmt = super::passes::plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(color.format as i32));
+                let vec_fmt = super::passes::plain(windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(vectors.format as i32));
+                super::rayregen::run(
+                    &renderer.device,
+                    list,
+                    &super::rayregen::Inputs {
+                        color: (color_tex, color_fmt),
+                        depth: &depth,
+                        vectors: (vec_tex, vec_fmt),
+                        surfaces,
+                        view: *view,
+                        render,
+                        upscale: output,
+                        vectors_scale: said.vectors_scale,
+                        vectors_at_output,
+                        vectors_jittered: said.vectors_jittered,
+                        jitter,
+                        planes: said.planes,
+                        reset,
+                    },
+                )
+            });
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).chain(&denoised).for_each(|t| turn(list, t, Is::Home, Is::Read));
             let [a, b, c, d, e, f] = textures.map(|t| t.map(|t| &t.resource));
-            let (a, c) = (clean[0].as_ref().or(a), clean[1].as_ref().or(c));
+            let (a, c) = (denoised.as_ref().or(clean[0].as_ref()).or(a), clean[1].as_ref().or(c));
             // SAFETY: the engine's description; an open list of ours, which keeps the textures.
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength(), old) };
-            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).for_each(|t| turn(list, t, Is::Read, Is::Home));
+            read.iter().map(|t| &t.resource).chain(clean.iter().flatten()).chain(&denoised).for_each(|t| turn(list, t, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
             if done.is_ok() {
                 inputs = super::generate::copied(list, &depth, &vectors, said);

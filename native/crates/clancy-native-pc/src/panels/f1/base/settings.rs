@@ -37,6 +37,7 @@ pub enum Target {
     AntiLag,
     /// Which of FSR 4's models runs.
     Fsr4Model,
+    FsrRayRegen,
     /// A filter of the finished picture.
     Filter(clancy_native_game::settings::Filter),
     /// The pause menu and the map at 60 frames a second under a lower limit: 0 off, 1 on.
@@ -119,7 +120,7 @@ impl Target {
             Target::HudScale => Some("100%"),
             Target::Reflex | Target::AntiLag => Some("on"),
             Target::Fsr4Model => Some("AMD's own pick"),
-            Target::FullReflections | Target::ReflectionSparkles | Target::FastMenus => Some("off"),
+            Target::FullReflections | Target::ReflectionSparkles | Target::FastMenus | Target::FsrRayRegen => Some("off"),
             Target::Filter(of) => Some(of.usual()),
             Target::FrameGeneration => Some("off"),
             // (No other generator is in this program.)
@@ -145,6 +146,7 @@ impl Target {
             | Target::Reflex
             | Target::AntiLag
             | Target::Fsr4Model
+            | Target::FsrRayRegen
             | Target::FullReflections
             | Target::FastMenus
             | Target::ReflectionSparkles
@@ -804,6 +806,16 @@ const CLANCYS: &[Setting] = &[
         choices: &[c("int8", 1.0), c("int8-rdna2", 2.0), c("lite", 3.0)],
         when: When::Start("AMD's library is given the model once, when FSR is made ready at start"),
         env: Some("CLANCY_FSR4_MODEL"),
+    },
+    Setting {
+        key: "fsr_ray_regen",
+        page: Page::Picture,
+        label: "FSR Ray Regeneration (experimental)",
+        about: "Experimental, off by default: AMD's Ray Regeneration denoiser (amd_fidelityfx_denoiser_dx12.dll, beside FSR's files) cleans the picture before FSR upscales it, guided by the game's G-buffer, depth, motion and camera. Costs card time and card memory. AMD's library runs it on RX 9000 cards only, while FSR is the upscaler; dimmed elsewhere, with the reason. AMD cards.",
+        target: Target::FsrRayRegen,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("CLANCY_FSR_RAY_REGEN"),
     },
     Setting {
         key: "antilag2",

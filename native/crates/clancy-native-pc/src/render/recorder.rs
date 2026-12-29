@@ -1211,7 +1211,7 @@ impl Recorder {
             }
             self.worked = true;
             self.tally.draws += 1;
-            if rr::makes() {
+            if rr::makes() || super::rayregen::tracking() {
                 self.tell_of_rays(Pipe::Graphics);
             }
             if role == Some(Role::MirrorColours) {
@@ -1368,7 +1368,7 @@ impl Recorder {
             }
             self.worked = true;
             self.tally.dispatches += 1;
-            if rr::makes() {
+            if rr::makes() || super::rayregen::tracking() {
                 self.tell_of_rays(pipe);
             }
             if let Some(role) = role {
@@ -1711,7 +1711,7 @@ impl Recorder {
                 list.OMSetRenderTargets(colours, (colours != 0).then_some(handles.as_ptr()), false, depth.as_ref().map(std::ptr::from_ref));
             }
             self.targets_of = Some((views, colours));
-            if rr::makes() {
+            if rr::makes() || super::rayregen::tracking() {
                 rr::targets(&formats[..colours as usize], &self.bound, r.space.frames());
             }
         }

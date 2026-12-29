@@ -264,6 +264,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGeneration | Target::FrameGenerator => crate::render::generate::status(),
         Target::AntiLag => crate::render::antilag::status(),
         Target::Fsr4Model => crate::render::fsr::model::status(),
+        Target::FsrRayRegen => crate::render::rayregen::status(),
         _ => String::new(),
     }
 }

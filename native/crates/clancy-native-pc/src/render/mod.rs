@@ -58,6 +58,7 @@ pub mod pipelines;
 pub mod plan;
 pub(crate) mod pool;
 pub mod rootsig;
+pub(crate) mod rayregen;
 pub(crate) mod rr;
 pub mod values;
 pub(crate) mod decode;

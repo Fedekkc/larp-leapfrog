@@ -2758,6 +2758,13 @@
         "waiting.unknown": "正在估算時間",
         "waiting.why": "僅在首次啟動和更新顯示卡驅動程式後進行，可避免遊戲過程中卡頓。",
         "notice.card.full": "顯示卡記憶體已滿",
-        "notice.card.full.text": "為了讓顯示卡跟得上，遠處的紋理會稍微粗糙一些。想騰出更多空間，請在 F1 中降低紋理細節或畫面尺寸。"
+        "notice.card.full.text": "為了讓顯示卡跟得上，遠處的紋理會稍微粗糙一些。想騰出更多空間，請在 F1 中降低紋理細節或畫面尺寸。",
+        "setting.fsr_ray_regen.label": "FSR Ray Regeneration（實驗性）",
+        "setting.fsr_ray_regen.about": "實驗性，預設關閉：AMD 的 Ray Regeneration 降噪器（amd_fidelityfx_denoiser_dx12.dll，放在 FSR 檔案旁）在 FSR 縮放之前清理畫面，依據遊戲的 G-buffer、深度、運動與攝影機。會占用顯示卡時間與顯示記憶體。AMD 的程式庫只在 RX 9000 顯示卡上、且 FSR 為縮放器時執行它；其他情況下此項變灰並說明原因。AMD 顯示卡。",
+        "status.fsr_ray_regen_card": "僅限 AMD RX 9000 顯示卡（RDNA 4）：AMD 的程式庫不會在較舊的顯示卡上執行 Ray Regeneration。",
+        "status.fsr_ray_regen_library": "FSR 資料夾中缺少 amd_fidelityfx_denoiser_dx12.dll；請在啟動器中重新取得 FSR 檔案。",
+        "status.fsr_ray_regen_refused": "本次執行中 AMD 的程式庫未在此顯示卡上啟動 Ray Regeneration；畫面維持原樣。",
+        "status.fsr_ray_regen_upscaler": "僅在使用 FSR 超解析度時有效。",
+        "status.fsr_ray_regen_waiting": "上一幀維持原樣：缺少遊戲的輸入（G-buffer 階段或攝影機）。"
     }
 }
