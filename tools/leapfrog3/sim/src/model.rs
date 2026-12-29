@@ -68,19 +68,26 @@ pub struct Fork {
     /// `CLANCY_FORK_OWNER`, `CLANCY_FORK_SLEEP`.
     pub owner: bool,
     pub sleep: bool,
+    /// `CLANCY_FORK_SQUEEZE`, `CLANCY_FORK_RECLAIM`: off unless asked for since 3.2.
+    pub squeezes: bool,
+    pub reclaim: bool,
 }
 
 impl Fork {
-    /// As it is by default (a test holds these to `fork_room.rs`), and as leapfrog3.0 was.
-    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true, owner: true, sleep: false };
+    /// As it is by default (a test holds these to `fork_room.rs`): "PRUEBA 1" of `docs/LEAPFROG3-INSTALAR.md`.
+    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true, owner: true, sleep: false, squeezes: false, reclaim: false };
+    /// With `CLANCY_FORK_SQUEEZE=1` and `CLANCY_FORK_RECLAIM=1` ("PRUEBA 2"): what 3.1 with the owner did unasked.
+    pub const FULL: Fork = Fork { squeezes: true, reclaim: true, ..Fork::REAL };
     /// leapfrog3.1 (its own `fork_room.rs`), and 3.0 (the same with the old count).
-    pub const V31: Fork = Fork { sustain: 1, owner: false, ..Fork::REAL };
+    pub const V31: Fork = Fork { sustain: 1, owner: false, ..Fork::FULL };
     pub const BEFORE: Fork = Fork { squeeze: 448, net: false, ..Fork::V31 };
 
     fn room(&self) -> Box<dyn Decide> {
         let (margin, squeeze) = (self.margin.to_string(), self.squeeze.to_string());
         let net = if self.net { "1" } else { "0" };
+        let squeezes = if self.squeezes { "1" } else { "0" };
         room(self.trigger, self.sustain, move |name| match name {
+            "CLANCY_FORK_SQUEEZE" => Some(squeezes.to_owned()),
             "CLANCY_FORK_MARGIN_MB" => Some(margin.clone()),
             "CLANCY_FORK_SQUEEZE_MB" => Some(squeeze.clone()),
             "CLANCY_FORK_ROOM_NET" => Some(net.to_owned()),
@@ -151,6 +158,8 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
     let (mut out, clock) = (Out::default(), Instant::now());
     let mut decider = fork.map(|f| f.room());
     let mut owner = Owner::new(fork.is_some_and(|f| f.owner));
+    // (`fork_owner::reclaim_on`: else the fork asks for no reclaim, and upstream's own wants upstream's room.)
+    let asks = fork.is_some_and(|f| f.reclaim);
     let mut slept = 0.0f64;
     let mut card = begins_on_card.min(ats[0].files);
     // `limit::Fullness`.
@@ -201,13 +210,13 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
             let believed = d.believed(bytes(budget), bytes(used), bytes(seen), now);
             let looks = owner.look(bytes(used), believed, bytes(least), out.reclaims.into(), now);
             missed = if looks.tests { seen } else { looks.outside as f64 / MIB as f64 };
-            wanted |= looks.tests;
+            wanted |= looks.tests && asks;
             let did = d.step(bytes(budget), looks.used, looks.outside, matches!(back, Back::Moving(_) | Back::Wanted(_)), now);
             room = did.cap.map_or(room, |c| room.min(c as f64 / MIB as f64));
             if did.fetch && !matches!(back, Back::Moving(_)) {
                 back = Back::Moving(t + card / ph.rate);
             }
-            wanted |= did.reclaim;
+            wanted |= did.reclaim && asks;
             for s in &did.say {
                 if s.contains("lower until there is") {
                     out.squeezes += 1;
@@ -262,7 +271,8 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         if std::mem::take(&mut wanted) && t - last_reclaim >= 60.0 {
             // (The engine counts the minute from here even if there is no room after all.)
             last_reclaim = t;
-            if counted + need(seen, fork) <= budget && missed >= MUCH {
+            let fits = if asks { counted + need(seen, fork) <= budget } else { used + 384.0 <= budget };
+            if fits && missed >= MUCH {
                 out.reclaims += 1;
                 blocks.iter_mut().for_each(|b| (b.live, b.again) = (if b.back { 0.0 } else { b.live }, 0.0));
                 blocks.retain(|b| b.live + b.dead > 0.0);

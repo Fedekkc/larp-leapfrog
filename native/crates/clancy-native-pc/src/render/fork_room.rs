@@ -7,7 +7,7 @@
 //!
 //! * **track** (`CLANCY_FORK_TRACK`): the files' room follows DXGI's budget less a fixed margin and less what Windows moved out, with a dead band
 //!   and a slow rise, so that upstream's own relief (textures beside the card, textures kept for later let go) begins before Windows has to act.
-//! * **squeeze** (`CLANCY_FORK_SQUEEZE`): with much moved out for a while and no room to bring it back, the room is lowered more until there is;
+//! * **squeeze** (`CLANCY_FORK_SQUEEZE=1`; off unless asked for, until it has been seen on a card): with much moved out for a while and no room to bring it back, the room is lowered more until there is;
 //!   then textures move into new memory and render targets and ray heaps are made resident again, and the room rises slowly, with a cool-down
 //!   that grows when it did not help.
 //! * **release** (`CLANCY_FORK_RELEASE`): while Windows has moved something out, or while squeezing, empty heaps of the buffers go back at once
@@ -130,7 +130,8 @@ impl Settings {
     }
 
     /// `CLANCY_FORK=0` turns all of it off, `=1` on whatever the card; else it is on for AMD cards under 10 GB. `CLANCY_FORK_TRACK`,
-    /// `CLANCY_FORK_SQUEEZE`, `CLANCY_FORK_RELEASE`, `CLANCY_FORK_ROOM_NET` `=0` turn one off; `CLANCY_FORK_MARGIN_MB`, `CLANCY_FORK_SQUEEZE_MB` change those.
+    /// `CLANCY_FORK_RELEASE`, `CLANCY_FORK_ROOM_NET` `=0` turn one off; `CLANCY_FORK_SQUEEZE=1` turns that one on (it is off unless asked for: it lowers
+    /// the room a great deal and moves textures, and nobody has seen it on a card yet); `CLANCY_FORK_MARGIN_MB`, `CLANCY_FORK_SQUEEZE_MB` change those.
     pub(super) fn from_env(get: impl Fn(&str) -> Option<String>, vendor: u32, dedicated: u64) -> Settings {
         let said = |name: &str| get(name).map(|v| v.trim().to_ascii_lowercase());
         let no = |v: &str| matches!(v, "0" | "off" | "false" | "no");
@@ -147,7 +148,7 @@ impl Settings {
         let mib = |name: &str, default: u64, most: u64| said(name).and_then(|v| v.parse::<u64>().ok()).map_or(default, |m| m.saturating_mul(MIB).min(most));
         Settings {
             track: part("CLANCY_FORK_TRACK"),
-            squeeze: part("CLANCY_FORK_SQUEEZE"),
+            squeeze: said("CLANCY_FORK_SQUEEZE").is_some_and(|v| yes(&v)),
             release: part("CLANCY_FORK_RELEASE"),
             net: part("CLANCY_FORK_ROOM_NET"),
             margin: mib("CLANCY_FORK_MARGIN_MB", MARGIN, GIB),
@@ -458,12 +459,16 @@ mod tests {
     #[test]
     fn on_by_default_for_small_amd_cards_only_and_zero_turns_it_off() {
         let none = env(&[]);
-        assert_eq!(Settings::from_env(&none, AMD, 8 * GIB), ON);
+        // (The squeeze only when asked for.)
+        const USUAL: Settings = Settings { squeeze: false, ..ON };
+        assert_eq!(Settings::from_env(&none, AMD, 8 * GIB), USUAL);
+        assert_eq!(Settings::from_env(env(&[("CLANCY_FORK_SQUEEZE", "1")]), AMD, 8 * GIB), ON);
+        assert_eq!(Settings::from_env(env(&[("CLANCY_FORK_SQUEEZE", " ")]), AMD, 8 * GIB), USUAL, "an empty one asks for nothing");
         assert_eq!(Settings::from_env(&none, AMD, 16 * GIB), Settings::OFF);
         assert_eq!(Settings::from_env(&none, 0x10DE, 8 * GIB), Settings::OFF);
         assert_eq!(Settings::from_env(&none, AMD, 0), Settings::OFF, "a card that says nothing");
         assert_eq!(Settings::from_env(env(&[("CLANCY_FORK", "0")]), AMD, 8 * GIB), Settings::OFF);
-        assert_eq!(Settings::from_env(env(&[("CLANCY_FORK", "1")]), 0x10DE, 24 * GIB), ON);
+        assert_eq!(Settings::from_env(env(&[("CLANCY_FORK", "1")]), 0x10DE, 24 * GIB), USUAL);
         let s = Settings::from_env(env(&[("CLANCY_FORK_SQUEEZE", "0"), ("CLANCY_FORK_MARGIN_MB", "200"), ("CLANCY_FORK_SQUEEZE_MB", "99999")]), AMD, 8 * GIB);
         assert_eq!((s.track, s.squeeze, s.release, s.margin, s.squeeze_bytes), (true, false, true, 200 * MIB, GIB));
         assert!(!Settings::OFF.any());

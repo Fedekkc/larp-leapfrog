@@ -408,14 +408,15 @@ pub(super) struct Work<'a> {
     pub(super) each: u32,
 }
 
-/// larp-leapfrog 3: `0` has it go on after a rest as Clancy 3.1.3 did: at the first frame there is something to make pictures of, and switched on only
-/// behind what is told of that frame. Else it goes as in Clancy's other engine since its 2.0 (`CLANCY_XESS_FG_STEADY=resume`, `xefg.rs`): from the second
+/// larp-leapfrog 3: unasked it goes on after a rest as upstream's does: at the first frame there is something to make pictures of, and switched on only
+/// behind what is told of that frame. `1` has it go as in Clancy's other engine since its 2.0 (`CLANCY_XESS_FG_STEADY=resume`, `xefg.rs`): from the second
 /// such frame on (a menu or a film ends with one or two of another kind), and switched on before anything is told of it. Intel's library takes what it
-/// is told of a frame while it is off for nothing; with it went the word that the frame has nothing before it.
+/// is told of a frame while it is off for nothing; with it went the word that the frame has nothing before it. (Off unless asked for: nobody has seen it
+/// on a card yet.)
 const RESUMES: &str = "CLANCY_FORK_XESS_RESUME";
 
 fn is_steady(asked: Option<&str>) -> bool {
-    !asked.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)))
+    asked.is_some_and(|v| ["1", "on", "true", "yes"].iter().any(|yes| v.trim().eq_ignore_ascii_case(yes)))
 }
 
 fn steady() -> bool {

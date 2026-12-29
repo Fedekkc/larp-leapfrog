@@ -23,9 +23,9 @@ pub trait Decide {
 
 include!(concat!(env!("OUT_DIR"), "/rooms.rs"));
 
-/// Margin and squeeze (MiB) the engine takes unasked on a small AMD card, and whether it counts what is outside once.
+/// Margin and squeeze (MiB) the engine takes unasked on a small AMD card, whether it counts what is outside once, and whether it squeezes.
 #[cfg(test)]
-pub fn usual() -> (u64, u64, bool) {
+pub fn usual() -> (u64, u64, bool, bool) {
     let s = real::Settings::from_env(|_| None, 0x1002, 8 << 30);
-    (s.margin >> 20, s.squeeze_bytes >> 20, s.net)
+    (s.margin >> 20, s.squeeze_bytes >> 20, s.net, s.squeeze)
 }

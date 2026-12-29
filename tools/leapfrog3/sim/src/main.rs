@@ -139,7 +139,14 @@ fn faster(with: &[Came], without: &[Came]) -> [f64; 3] {
     [0, 1, 2].map(|i| 100.0 * ((SLOWER_OUTSIDE[i] * out - SLOWER_BESIDE[2 - i] * beside).exp() - 1.0))
 }
 
-const FORKS: [(&str, Option<Fork>); 3] = [("sin fork (3.1.3)", None), ("fork 3.0 (cuenta vieja)", Some(Fork::BEFORE)), ("fork actual (con owner)", Some(Fork::REAL))];
+/// How many are held against each other.
+const N: usize = 4;
+const FORKS: [(&str, Option<Fork>); N] = [
+    ("sin fork (3.1.3)", None),
+    ("fork 3.0 (cuenta vieja)", Some(Fork::BEFORE)),
+    ("PRUEBA 1: 3.2 por defecto", Some(Fork::REAL)),
+    ("PRUEBA 2: 3.2 + RECLAIM + SQUEEZE", Some(Fork::FULL)),
+];
 
 fn table(out: &mut String, first: &str, rows: &[(String, &[Came], &[Came])]) {
     writeln!(out, "| {first} | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |").unwrap();
@@ -205,21 +212,25 @@ fn report(n: usize) -> String {
     w.push('\n');
 
     let case = |fork| Case { fork, ph, budget: None, more: 0.0 };
-    let three = |ph: Physics, budget, more| FORKS.map(|(_, fork)| Case { fork, ph, budget, more });
+    let each = |ph: Physics, budget, more| FORKS.map(|(_, fork)| Case { fork, ph, budget, more });
     writeln!(w, "### T3. La misma traza ({:.0} min), {n} veces con la suerte de Windows al azar\n", tr.ats.len() as f64 * STEP / 60.0).unwrap();
     let r = sessions(&tr, n, true, &FORKS.map(|(_, f)| case(f)));
-    table(w, "", &[0, 1, 2].map(|i| (FORKS[i].0.to_owned(), &r[i][..], &r[0][..])));
+    table(w, "", &std::array::from_fn::<_, N, _>(|i| (FORKS[i].0.to_owned(), &r[i][..], &r[0][..])));
 
     // 2. Sessions.
     let mut cases = FORKS.map(|(_, f)| case(f)).to_vec();
     let mut names: Vec<(usize, String, usize)> = Vec::new();
     for b in BUDGETS {
-        for (c, (name, _)) in three(ph, Some(b), 0.0).into_iter().zip(FORKS) {
-            names.push((4, format!("budget {b:.0}, {name}"), cases.len() / 3 * 3));
+        for (c, (name, _)) in each(ph, Some(b), 0.0).into_iter().zip(FORKS) {
+            names.push((4, format!("budget {b:.0}, {name}"), cases.len() / N * N));
             cases.push(c);
         }
     }
-    for (t, fork) in [(5, Fork::REAL), (6, Fork { net: false, ..Fork::REAL })] {
+    for m in [0, 200, 250, 300, 350, 400, 500] {
+        names.push((9, format!("MARGIN {m}"), 0));
+        cases.push(case(Some(Fork { margin: m, ..Fork::REAL })));
+    }
+    for (t, fork) in [(5, Fork::FULL), (6, Fork { net: false, ..Fork::FULL })] {
         let with = Fork { trigger: 128, sustain: 15, ..fork };
         let mut add = |name: String, f: Fork| {
             names.push((t, name, 0));
@@ -239,7 +250,7 @@ fn report(n: usize) -> String {
         }
         add("MARGIN 0".into(), Fork { margin: 0, ..with });
     }
-    while cases.len() % 3 != 0 {
+    while cases.len() % N != 0 {
         names.push((0, String::new(), 0));
         cases.push(case(None));
     }
@@ -263,7 +274,7 @@ fn report(n: usize) -> String {
     }
     for (k, (name, ph, more)) in doubts.into_iter().enumerate() {
         let at = cases.len();
-        for (c, (which, _)) in three(ph, None, more).into_iter().zip(FORKS) {
+        for (c, (which, _)) in each(ph, None, more).into_iter().zip(FORKS) {
             names.push((if k < less { 7 } else { 8 }, format!("{name}: {which}"), at));
             cases.push(c);
         }
@@ -271,12 +282,13 @@ fn report(n: usize) -> String {
     let r = sessions(&tr, n, false, &cases);
 
     writeln!(w, "### T4. Monte Carlo: {n} sesiones de {:.0} min, budget 6278/6646/7071 por tercios, semilla {SEED}\n", SESSION / 60.0).unwrap();
-    let mut rows: Vec<(String, &[Came], &[Came])> = (0..3).map(|i| (FORKS[i].0.to_owned(), &r[i][..], &r[0][..])).collect();
-    let of = |t: usize| names.iter().enumerate().filter(move |(_, n)| n.0 == t).map(|(i, (_, name, base))| (name.clone(), &r[i + 3][..], &r[*base][..]));
+    let mut rows: Vec<(String, &[Came], &[Came])> = (0..N).map(|i| (FORKS[i].0.to_owned(), &r[i][..], &r[0][..])).collect();
+    let of = |t: usize| names.iter().enumerate().filter(move |(_, n)| n.0 == t).map(|(i, (_, name, base))| (name.clone(), &r[i + N][..], &r[*base][..]));
     rows.extend(of(4));
     table(w, "", &rows);
     for (t, head) in [
-        (5, "T5. Barrido con la lógica actual (un parámetro por vez; el resto, por defecto: 300 / 256 / 128 / 15)"),
+        (9, "T5a. PRUEBA 1 (por defecto: sin squeeze ni reclaim del fork): solo el margen"),
+        (5, "T5. Barrido con PRUEBA 2 (`CLANCY_FORK_SQUEEZE=1`, `CLANCY_FORK_RECLAIM=1`; un parámetro por vez; el resto: 300 / 256 / 128 / 15)"),
         (6, "T6. El mismo barrido con la cuenta vieja (`CLANCY_FORK_ROOM_NET=0`)"),
         (7, "T7. Sensibilidad a lo que se supone"),
         (8, "T8. Cuánto cambia si otra cosa (RT, streaming, reserva) hace que el juego pida menos (fps: solo por memoria)"),
@@ -305,11 +317,14 @@ fn report(n: usize) -> String {
     writeln!(w, "| margen p5/p50/p95 (MiB) | {} | {} |\n| salto en 5 s p95/p99 (MiB) | {} | {} |\n| tiempo sobre el budget | {} | {} |", a.0, b.0, a.1, b.1, a.2, b.2).unwrap();
 
     // 4. The test in the game (`render/fork_pressure.rs`), in advance.
-    writeln!(w, "\n### T10. La prueba de presión por adelantado: segundos desde que se sueltan {PRESS:.0} MiB hasta que afuera < 64 MiB (256 MiB sacados; budget 6646; 15 min)\n").unwrap();
-    writeln!(w, "| uso sin texturas de archivos (MiB) | sin fork | fork 3.0 (cuenta vieja) | fork actual (con owner) | cualquiera, si el reclaim no alcanza lo sacado |\n|---|---|---|---|---|").unwrap();
-    for exo in [6150.0, 6250.0, 6350.0, 6450.0, 6550.0] {
-        let row = [(None, 1.0), (Some(Fork::BEFORE), 1.0), (Some(Fork::REAL), 1.0), (Some(Fork::REAL), 0.0)].map(|(fork, back)| pressed(exo, fork, Physics { back, ..ph }));
-        writeln!(w, "| {exo:.0} | {} |", row.map(|s| s.map_or("no vuelve".into(), |s| format!("{s:.0} s"))).join(" | ")).unwrap();
+    for (n, (press, took)) in PRESSES.into_iter().enumerate() {
+        let which = ["a", "b"][n];
+        writeln!(w, "\n### T10{which}. La prueba de presión por adelantado, con {press:.0} MiB: segundos desde que se sueltan hasta que afuera < 64 MiB ({took:.0} MiB sacados; budget 6646; 15 min)\n").unwrap();
+        writeln!(w, "| uso sin texturas de archivos (MiB) | sin fork | fork 3.0 (cuenta vieja) | PRUEBA 1 | PRUEBA 2 | cualquiera, si el reclaim no alcanza lo sacado |\n|---|---|---|---|---|---|").unwrap();
+        for exo in [6150.0, 6250.0, 6350.0, 6450.0, 6550.0] {
+            let row = [(None, 1.0), (Some(Fork::BEFORE), 1.0), (Some(Fork::REAL), 1.0), (Some(Fork::FULL), 1.0), (Some(Fork::FULL), 0.0)].map(|(fork, back)| pressed(press, took, exo, fork, Physics { back, ..ph }));
+            writeln!(w, "| {exo:.0} | {} |", row.join(" | ")).unwrap();
+        }
     }
     writeln!(w, "\n### T11. Un solo dueño y texturas que duermen: las sesiones de T4, según qué saca Windows primero y qué alcanza el reclaim\n").unwrap();
     out.push_str(&owners(&tr, ph, n));
@@ -321,9 +336,10 @@ fn owners(tr: &Trace, ph: Physics, n: usize) -> String {
     let forks = [
         ("sin fork (3.1.3)", None),
         ("3.1", Some(Fork::V31)),
-        ("3.1 + auditoría, sin owner", Some(Fork { owner: false, ..Fork::REAL })),
-        ("3.1 + owner", Some(Fork::REAL)),
-        ("3.1 + owner + sleep", Some(Fork { sleep: true, ..Fork::REAL })),
+        ("PRUEBA 2 sin owner", Some(Fork { owner: false, ..Fork::FULL })),
+        ("PRUEBA 1 (3.2 por defecto)", Some(Fork::REAL)),
+        ("PRUEBA 2", Some(Fork::FULL)),
+        ("PRUEBA 2 + sleep", Some(Fork { sleep: true, ..Fork::FULL })),
     ];
     let worlds = [
         ("primero las muertas, reclaim 50 %", ph),
@@ -366,24 +382,26 @@ fn owners(tr: &Trace, ph: Physics, n: usize) -> String {
     w
 }
 
-const PRESS: f64 = 768.0;
+/// MiB the test takes, and MiB Windows is supposed to move out for it: the first time (`docs/LEAPFROG3-SIM.md`), and the whole of it.
+const PRESSES: [(f64, f64); 2] = [(384.0, 128.0), (768.0, 256.0)];
 
-/// The test's usual course: a minute, then 64 MiB more each second, held for 90 s, and gone. Seconds until what Windows took is back.
-fn pressed(exo: f64, fork: Option<Fork>, ph: Physics) -> Option<f64> {
-    let full = 60.0 + PRESS / 64.0;
+/// The test's usual course: a minute, then 64 MiB more each second up to `press`, held for 90 s, and gone. Seconds until what Windows took is back.
+fn pressed(press: f64, took: f64, exo: f64, fork: Option<Fork>, ph: Physics) -> String {
+    let full = 60.0 + press / 64.0;
     let gone = full + 90.0;
     let ats: Vec<At> = (0..(900.0 / STEP) as usize)
         .map(|i| {
             let t = i as f64 * STEP;
-            let press = if t < 60.0 || t >= gone { 0.0 } else { ((t - 60.0).floor() * 64.0 + 64.0).min(PRESS) };
-            At { exo: exo + press, files: 1100.0, least: 223.0 }
+            let held = if t < 60.0 || t >= gone { 0.0 } else { ((t - 60.0).floor() * 64.0 + 64.0).min(press) };
+            At { exo: exo + held, files: 1100.0, least: 223.0 }
         })
         .collect();
-    let took = [Event { at: BEGINS + full, mib: 256.0, stays: None }];
+    let took = [Event { at: BEGINS + full, mib: took, stays: None }];
     // (All of it is missed, or nobody could say when it is back.)
     let ph = Physics { dead_first: 0.0, ..ph };
-    let last = play(&ats, |_| 6646.0, 6570.0 - exo, fork, ph, &Windows::Measured(&took)).last.expect("Windows took it");
-    (last < 890.0).then_some((last - gone).max(0.0))
+    // (With so little pressed the card may never be over its budget: then Windows takes nothing, and there is nothing to wait for.)
+    let Some(last) = play(&ats, |_| 6646.0, 6570.0 - exo, fork, ph, &Windows::Measured(&took)).last else { return "no saca nada".into() };
+    if last < 890.0 { format!("{:.0} s", (last - gone).max(0.0)) } else { "no vuelve".into() }
 }
 
 const MARKS: [&str; 2] = ["<!-- tablas: tools/leapfrog3/sim -->\n", "<!-- fin de las tablas -->\n"];
@@ -429,12 +447,13 @@ mod tests {
     fn the_variant_with_the_usual_numbers_is_the_real_module() {
         let tr = trace();
         let ph = Physics { back: 1.0, ..physics(&tr, 50.0).0 };
-        for margin in [0, 300] {
-            let real = Fork { margin, ..Fork::REAL };
+        for (margin, fork) in [(0, Fork::FULL), (300, Fork::FULL), (300, Fork::REAL)] {
+            let real = Fork { margin, ..fork };
             assert_eq!(format!("{:?}", again(&tr, Some(real), ph)), format!("{:?}", again(&tr, Some(Fork { trigger: 128, sustain: 15, ..real }), ph)));
         }
-        // What the tables call the fork as it is, is what the engine does unasked on such a card.
-        assert_eq!(rooms::usual(), (Fork::REAL.margin, Fork::REAL.squeeze, Fork::REAL.net));
+        // What the tables call the fork as it is by default, is what the engine does unasked on such a card.
+        assert_eq!(rooms::usual(), (Fork::REAL.margin, Fork::REAL.squeeze, Fork::REAL.net, Fork::REAL.squeezes));
+        assert!(!Fork::REAL.squeezes && !Fork::REAL.reclaim && Fork::FULL.squeezes && Fork::FULL.reclaim);
     }
 
     #[test]
@@ -444,13 +463,13 @@ mod tests {
         let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
         let run = |again, fork| play(&ats(again), budget, 0.0, Some(fork), ph, &Windows::Measured(&took));
-        let (before, owner) = (run(400.0, Fork::V31), run(400.0, Fork::REAL));
+        let (before, owner) = (run(400.0, Fork::V31), run(400.0, Fork::FULL));
         assert!(before.reclaims + before.squeezes > 0 && before.live == 0.0, "for nothing");
         assert!(owner.squeezes == 0 && owner.reclaims <= 1, "but for the test: {} {}", owner.squeezes, owner.reclaims);
         // The picture needs them again: they come back.
-        let again = run(0.0, Fork::REAL);
+        let again = run(0.0, Fork::FULL);
         assert!(again.reclaims >= 1 && again.live_minutes < 4.0, "{} {}", again.reclaims, again.live_minutes);
-        assert!(run(400.0, Fork { sleep: true, ..Fork::REAL }).asleep > 100.0);
+        assert!(run(400.0, Fork { sleep: true, ..Fork::FULL }).asleep > 100.0);
     }
 
     #[test]
@@ -470,14 +489,20 @@ mod tests {
         let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
         let run = |exo, back, fork| play(&ats(exo), budget, 0.0, fork, Physics { back, ..ph }, &Windows::Measured(&took));
-        for fork in [Fork::BEFORE, Fork::REAL] {
+        for fork in [Fork::BEFORE, Fork::FULL] {
             let o = run(6200.0, 1.0, Some(fork));
             assert!(o.reclaims == 1 && o.minutes < 1.0, "{} {}", o.reclaims, o.minutes);
         }
-        assert!(run(6200.0, 0.0, Some(Fork::REAL)).minutes > 12.0, "out of the reclaim's reach");
+        assert!(run(6200.0, 0.0, Some(Fork::FULL)).minutes > 12.0, "out of the reclaim's reach");
         // 100 MiB free by DXGI's count, which still counts the 256: enough for them to come back, but not by leapfrog3.0's count.
-        let (before, real) = (run(6546.0, 1.0, Some(Fork::BEFORE)), run(6546.0, 1.0, Some(Fork::REAL)));
+        let (before, real) = (run(6546.0, 1.0, Some(Fork::BEFORE)), run(6546.0, 1.0, Some(Fork::FULL)));
         assert!(before.reclaims == 0 && before.minutes > 12.0 && before.in_vain > 0);
         assert!(real.reclaims == 1 && real.minutes < 1.0);
+        // As it is unasked (3.2): the fork never squeezes and asks for no reclaim. Upstream's own comes with upstream's room (384 MiB free), or not at all.
+        for exo in [5900.0, 6200.0, 6546.0] {
+            let unasked = run(exo, 1.0, Some(Fork::REAL));
+            assert!(unasked.squeezes == 0 && unasked.in_vain == 0, "{exo}");
+            assert!(unasked.reclaims <= run(exo, 1.0, None).reclaims.max(1) && (exo < 6262.0 || unasked.reclaims == 0), "{exo}: {}", unasked.reclaims);
+        }
     }
 }

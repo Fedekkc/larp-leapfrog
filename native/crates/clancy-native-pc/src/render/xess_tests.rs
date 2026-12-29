@@ -14,7 +14,8 @@ fn what_a_present_says_is_counted() {
 #[test]
 fn it_goes_on_from_the_second_frame_with_inputs() {
     assert_eq!([(false, 0), (false, 1), (false, 2), (false, 9), (true, 1)].map(|(on, streak)| resumes(on, streak)), [false, false, true, true, true]);
-    assert_eq!([None, Some(""), Some("1"), Some("resume"), Some("0"), Some(" Off ")].map(is_steady), [true, true, true, true, false, false]);
+    // (larp-leapfrog 3.2: only when asked for; unasked it goes on as upstream's does.)
+    assert_eq!([None, Some(""), Some("1"), Some(" ON "), Some("resume"), Some("0"), Some(" Off ")].map(is_steady), [false, false, true, true, false, false, false]);
 }
 
 #[test]

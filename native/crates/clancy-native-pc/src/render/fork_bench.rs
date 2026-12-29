@@ -1,4 +1,5 @@
-//! larp-leapfrog 3 (`docs/LEAPFROG3-BENCH.md`): one bench for all recorders' builds of structures for rays (`CLANCY_FORK_BENCH_SHARED`).
+//! larp-leapfrog 3 (`docs/LEAPFROG3-BENCH.md`): one bench for all recorders' builds of structures for rays (`CLANCY_FORK_BENCH_SHARED=1`;
+//! the profile has `0` since 3.2, until it has been seen on a card).
 //!
 //! Upstream gives each recorder a buffer of its own for builds to work in, of 32 MiB and up, and keeps it. Here a list of ours takes a piece of a
 //! few buffers that all share, and gives it back when the card is through with that list. What matters is one thing: **two lists the card may run at

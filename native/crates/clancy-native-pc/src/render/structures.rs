@@ -478,14 +478,14 @@ impl Recorder {
         (space.room(space.title_address(address)) + u64::from(at)).min(0xffff_fff0) as u32 & !3
     }
 
-    /// larp-leapfrog 3 (`CLANCY_FORK_BENCH`, on with the fork): a bench larger than [`BENCH`] that nothing lies on and no large build asked for
+    /// larp-leapfrog 3 (`CLANCY_FORK_BENCH=1`; the profile has `0` until it has been seen on a card): a bench larger than [`BENCH`] that nothing lies on and no large build asked for
     /// in [`LARGE_FOR`] goes while the card's memory is short, even if this recorder builds nothing more (upstream lets it go only at its next
     /// build). It goes the way a replaced one does ([`rays::Rays::no_longer`]): after the frames that may still use it.
     pub(super) fn bench_tidy(&mut self) {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let idle = self.bench.as_ref().is_some_and(|b| b.piece.is_none() && b.used == 0 && b.bytes > BENCH && b.large.elapsed() >= LARGE_FOR);
-        if !idle || !super::super::card::short() || !*ON.get_or_init(|| super::super::fork_room::active() && super::super::stays_on("CLANCY_FORK_BENCH")) {
+        if !idle || !super::super::card::short() || !*ON.get_or_init(|| super::super::fork_room::active() && super::super::fork_profile::var("CLANCY_FORK_BENCH").is_some_and(|v| !v.trim().is_empty() && !super::super::fork_profile::is_no(&v))) {
             return;
         }
         let Some(old) = self.bench.take() else { return };

@@ -199,10 +199,15 @@ pub(super) fn look_at_idle(bytes: impl FnOnce() -> u64) {
     }
 }
 
-/// `CLANCY_FORK_RECLAIM=0`: the fork never asks for a reclaim, and upstream's own runs with as much room as upstream wants for it.
+/// `CLANCY_FORK_RECLAIM=1`: the fork asks for reclaims of its own, and they run with the room the fork counts. Unasked (the profile has `0`, until it
+/// has been seen on a card) the fork never asks for one, and upstream's own runs with as much room as upstream wants for it.
 pub(super) fn reclaim_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| super::fork_profile::var("CLANCY_FORK_RECLAIM").is_none_or(|v| !super::fork_profile::is_no(&v)))
+    *ON.get_or_init(|| reclaim_asked(super::fork_profile::var("CLANCY_FORK_RECLAIM").as_deref()))
+}
+
+fn reclaim_asked(said: Option<&str>) -> bool {
+    said.is_some_and(|v| !v.trim().is_empty() && !super::fork_profile::is_no(v))
 }
 
 /// Whether there is room for a reclaim of `outside` bytes.
@@ -343,6 +348,11 @@ mod tests {
         }
         assert_eq!(o.say.len(), 2);
         assert!(o.say[0].starts_with("owner: 300 MiB short; outside: 216 MiB nobody needs, 40 MiB to bring back; goes first: 200 of 200 MiB of dead render textures, then 0 of 0 MiB of files' textures kept for later, then 100 of 164"), "{}", o.say[0]);
+    }
+
+    #[test]
+    fn the_fork_asks_for_reclaims_only_when_told_to() {
+        assert_eq!([None, Some(""), Some("0"), Some(" off "), Some("1"), Some("on")].map(reclaim_asked), [false, false, false, false, true, true]);
     }
 
     #[test]

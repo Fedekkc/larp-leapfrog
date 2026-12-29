@@ -6,7 +6,7 @@
 //! ([`Mark::keep`]): a texture is *hot* for [`HOT`] seconds after that, *cold* after [`COLD`], and in between neither, so that none goes to and fro.
 //! That is a guess at what is read ([`Sum::read`]): a texture the title asked for once and draws all the time (the player's own) looks cold.
 //!
-//! * `CLANCY_FORK_COLD=1` (the profile's): of the heaps that may leave the card, the one the card is likely to read least of goes ([`out_key`]), what
+//! * `CLANCY_FORK_COLD=1` (asked for by name: the profile has `0` since 3.2, until it has been seen on a card): of the heaps that may leave the card, the one the card is likely to read least of goes ([`out_key`]), what
 //!   the title asked for last moves first, and finds the places that are free on the card; the one it reads most of comes back first ([`back_key`]);
 //!   and hot textures beside the card move into places that are free on it, the hottest first ([`Exchange::plan`]).
 //! * `=2`: cold textures on the card make room for hot ones beside it as well, one for one.

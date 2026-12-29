@@ -8,7 +8,7 @@
 //! * they rise by a sixteenth every five seconds after ten with room, only while nothing of ours lies beside the card, and not again for a
 //!   minute after they fell (two, four, eight, where that did not last).
 //!
-//! Never under what upstream begins with nor over the console's: [`super::aim::Aim`] sees to that. `CLANCY_FORK_STREAM=0`: upstream's way. With
+//! Never under what upstream begins with nor over the console's: [`super::aim::Aim`] sees to that. `CLANCY_FORK_STREAM=0` (the profile's since 3.2; `=1` asks for this): upstream's way. With
 //! `CLANCY_STREAM_BUDGET_MB` nothing of this runs.
 use std::time::{Duration, Instant};
 
