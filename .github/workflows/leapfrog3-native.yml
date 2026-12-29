@@ -62,6 +62,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
           Get-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe | Format-Table Name, Length
 
+      - name: CLANCY_FORK_RT=off (each program that traces has a form without rays; without a pack its maker says no)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pack --lib -- each_of_ours_that_traces_has_a_form_that_does_not
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+          $empty = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'no pack')
+          $said = & target/native/release/clancy-native.exe no-rays $empty $empty 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 1 -or $said -notmatch 'no render.pack') { throw "no-rays: $LASTEXITCODE $said" }
+          $global:LASTEXITCODE = 0
+
       - name: Overlay zip
         shell: pwsh
         run: |
