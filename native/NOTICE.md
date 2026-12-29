@@ -782,3 +782,7 @@ switches are those of today).
 
 `crates/clancy-native-input/src/sony_gyro.rs` (DualSense / DualShock 4 gyro aiming while L2 is held) and `crates/clancy-native-pc/src/player/photos.rs` (phone photos exported as JPEGs):
 - From TrustNo1/Darner (GPL-3.0-or-later; `070c3f55`, `00bb19cf`).
+
+
+`pack/crates/clancy-native-shader/src/emit/{thirds.rs,lens.rs,strands.rs}`, `pack/shaders/replace/thirds.hlsli` and `crates/clancy-native-pc/src/render/hair.rs` (exact 4K reflection ray indexing, ultrawide scope lens fix, and finer hair strands with DLSS after LarpSandwich Native by MochaMishu):
+- From TrustNo1/Darner (GPL-3.0-or-later; `1dd25551`, `4bf45591`, `9b25fa7a`).

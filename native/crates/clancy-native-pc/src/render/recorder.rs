@@ -2527,6 +2527,7 @@ impl Recorder {
                     Source::QuadMask => quad,
                     Source::RawShifts => shifts,
                     Source::Frames => r.space.frames() as u32,
+                    Source::Strands => super::hair::strands(),
                     Source::Other(what) => {
                         r.why(&format!("a program wants a word of kind {what:#x}"));
                         0
