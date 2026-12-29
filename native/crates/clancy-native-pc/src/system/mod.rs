@@ -47,6 +47,7 @@ use windows::core::HRESULT;
 pub use alone::alone;
 pub use ending::{after_the_one_before, end};
 pub(crate) use ending::{again, card_is_gone, gone, log_beside, lost};
+pub(crate) use files::storage;
 pub(crate) use imports::Ours;
 pub(crate) use saves::free_on_disk as free_on;
 pub(crate) use memory::{Allocate, Free, allocator};

@@ -28,12 +28,14 @@ mod imports;
 mod memory;
 mod opus;
 mod program;
+mod quiet;
 mod record;
 mod reverb;
 mod xma;
 
 pub use imports::imports;
 pub use memory::stays;
+pub use quiet::quiet_behind;
 
 pub use reverb::set_echo;
 

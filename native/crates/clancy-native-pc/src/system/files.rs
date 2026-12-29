@@ -50,6 +50,11 @@ fn kept() -> &'static str {
     KEPT.get().map_or("", |kept| kept)
 }
 
+/// The same for others of ours; none before the start has said it.
+pub(crate) fn storage() -> Option<&'static Path> {
+    Some(kept()).filter(|kept| !kept.is_empty()).map(Path::new)
+}
+
 /// Whether a path is that folder's (`kept`) or of something in it.
 fn is_kept(kept: &str, path: &str) -> bool {
     let rest = path.get(..kept.len()).filter(|start| !kept.is_empty() && start.eq_ignore_ascii_case(kept)).map(|_| &path[kept.len()..]);

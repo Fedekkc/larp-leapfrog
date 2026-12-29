@@ -2407,6 +2407,7 @@ mod host {
             })
         };
         let mut touchpad = super::super::touchpad::TouchpadTracker::new();
+        let mut gyro = crate::sony_gyro::Gyro::new();
         // SAFETY: unnamed manual-reset events; no security attributes.
         let (event, wrote) = unsafe {
             (
@@ -2635,6 +2636,19 @@ mod host {
                     Some(state)
                 })
             };
+            // (Asked for once, when the player wants it: its answer comes from the pad.)
+            let gain = crate::options::chosen(crate::options::ControllerOption::SonyGyroAim).unwrap_or(0.0);
+            crate::sdl::gyro::note(crate::sdl::gyro::SONY, gain != 0.0);
+            match state.flatten() {
+                Some(state) if gain != 0.0 => {
+                    if gyro.is_new() {
+                        let said = full_reports(handle, kind, &mut reports.feature);
+                        gyro.calibrate(if said { &reports.feature } else { &[] });
+                    }
+                    gyro.read(kind, report, bluetooth, state.left_trigger, gain);
+                }
+                _ => gyro.off(),
+            }
             if let Some(state) = state
                 && let Some(asked) = set(state, pulse_update)
             {

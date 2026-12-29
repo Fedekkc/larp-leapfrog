@@ -1883,9 +1883,9 @@ pub const SETTINGS: &[Setting] = &[
     ours(
         "pace",
         "Frame pacing",
-        "Each frame stays for the same number of screen refreshes. Auto: for as few as the PC keeps up with.",
+        "Each frame stays for the same number of screen refreshes. Auto: for as few as the PC keeps up with. Even: at even distances by the clock.",
         Ours::Pace,
-        &[c("off", 0.0), c("auto", -1.0), c("1", 1.0), c("2", 2.0), c("4", 4.0)],
+        &[c("off", 0.0), c("auto", -1.0), c("even", -2.0), c("1", 1.0), c("2", 2.0), c("4", 4.0)],
         When::Now,
         Some("CLANCY_PACE"),
     ),

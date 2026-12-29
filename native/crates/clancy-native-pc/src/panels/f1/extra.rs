@@ -69,6 +69,12 @@ const GYRO_AIMS: &[(&str, &str)] = &[
     ("300", "300%"),
 ];
 
+/// The same for a PlayStation pad, where nobody had it before: off.
+const SONY_GYRO_AIMS: &[(&str, &str)] = &[
+    ("off", "menu.choice.off"), ("25", "25%"), ("50", "50%"), ("75", "75%"), ("100", "100%"), ("125", "125%"), ("150", "150%"), ("200", "200%"), ("250", "250%"),
+    ("300", "300%"),
+];
+
 /// The light bar's colour while one of the two people is played.
 const OWN_LIGHTBARS: &[(&str, &str)] = &[
     ("same", "look.lightbar.follows"),
@@ -407,6 +413,7 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "ds_swipe_right_hold", store: Store::Menu, values: &swipes("off"), first: None },
     Start { key: "sc_haptics", store: Store::Menu, values: ON_OFF, first: None },
     Start { key: "sc_gyro", store: Store::Menu, values: GYRO_AIMS, first: None },
+    Start { key: "ds_gyro", store: Store::Menu, values: SONY_GYRO_AIMS, first: None },
     Start { key: "mfg_unlocker", store: Store::Menu, values: OFF_ON, first: Some("CLANCY_MFG_UNLOCKER") },
     // Automatic (nothing kept): `crate::panels::f1::base::gpu::slfg` picks, Streamline on Windows when its files
     // are complete, else Clancy's own path. Clancy's path is kept as `clancy`, not as the
@@ -629,6 +636,8 @@ pub(super) const STARTS: &[Start] = &[
     Start { key: "view_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "view_key", store: Store::Menu, values: ON_OFF, first: None },
     // The small window while the picture waits for shaders (`crate::panels::building`).
+    // The game is silent while another window is in front (`clancy_native_sound::quiet_behind`).
+    Start { key: "quiet_behind", store: Store::Menu, values: OFF_ON, first: None },
     Start { key: "building_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("CLANCY_CUTSCENE_GATE") },
     Start { key: "force_mfg_rtx40", store: Store::Menu, values: OFF_ON, first: Some("CLANCY_FORCE_MFG_RTX40") },
@@ -646,7 +655,7 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "pace",
         store: Store::Menu,
-        values: &[("0", "menu.choice.off"), ("auto", "menu.choice.auto"), ("1", "look.pace.1"), ("2", "look.pace.2"), ("4", "look.pace.4")],
+        values: &[("0", "menu.choice.off"), ("auto", "menu.choice.auto"), ("even", "look.pace.even"), ("1", "look.pace.1"), ("2", "look.pace.2"), ("4", "look.pace.4")],
         first: Some("CLANCY_PACE"),
     },
     Start { key: "keep_awake", store: Store::Menu, values: ON_OFF, first: Some("CLANCY_KEEP_AWAKE") },
@@ -1152,6 +1161,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "cutscene_gate",
     "view_notice",
     "view_key",
+    "quiet_behind",
     "building_notice",
     "pace",
     "screenshot_folder",
@@ -1370,6 +1380,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     }
     if o.key == "view_key" {
         crate::settings::let_f7(value == "1");
+        return;
+    }
+    if o.key == "quiet_behind" {
+        super::look::quiet_behind(value == "1");
         return;
     }
     if o.key == "cutscene_gate" {

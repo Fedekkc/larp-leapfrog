@@ -21,6 +21,7 @@ mod frame;
 mod generic;
 mod endpoint;
 mod haptics;
+mod sony_gyro;
 mod speaker;
 pub mod hotkeys;
 pub mod impulse;

@@ -774,3 +774,11 @@ switches are those of today).
 
 `crates/clancy-native-pc/shaders/programs/ab5455fc6abb804f.{compute.hlsl,dxil}`, `render/renewed.rs` (`SUN_ON_NVIDIA`) and `render/renewed/sun.rs` (sun's shadow through coloured casters in a third of the time on NVIDIA):
 - From TrustNo1/Darner (GPL-3.0-or-later; `8dae3574`, PR #1283 by relaymlg, after Tequila 0.7.2).
+
+
+`crates/clancy-native-sound/src/quiet.rs` (mute in background), and `crates/clancy-native-pc/src/render/by_clock.rs`, `pace.rs`, `refresh.rs` (Frame pacing `Even`, after Vodka by LarpedChimera and MiB119):
+- From TrustNo1/Darner (GPL-3.0-or-later; `f71cb430`, `3470b72d`).
+
+
+`crates/clancy-native-input/src/sony_gyro.rs` (DualSense / DualShock 4 gyro aiming while L2 is held) and `crates/clancy-native-pc/src/player/photos.rs` (phone photos exported as JPEGs):
+- From TrustNo1/Darner (GPL-3.0-or-later; `070c3f55`, `00bb19cf`).

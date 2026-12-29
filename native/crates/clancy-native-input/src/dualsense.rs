@@ -48,6 +48,7 @@ const ROWS: &[Row] = &[
     row("ds_swipe_right_hold", None, O::SwipeHoldRight, button),
     row("sc_haptics", None, O::GripHaptics, switch),
     row("sc_gyro", None, O::GyroAim, percent),
+    row("ds_gyro", None, O::SonyGyroAim, percent),
 ];
 
 fn is_one_of(word: &str, words: &[&str]) -> bool {

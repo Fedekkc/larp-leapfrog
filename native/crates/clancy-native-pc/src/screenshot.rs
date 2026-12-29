@@ -10,7 +10,7 @@ use std::time::Duration;
 use clancy_native_core::i18n;
 use windows::Win32::Foundation::{E_FAIL, S_OK};
 use windows::core::HRESULT;
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 
 use crate::panels;
 use crate::render::pictures;
@@ -49,6 +49,31 @@ fn time() -> String {
         t
     };
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// How many seconds the clock on the wall is ahead of the world's.
+fn ahead() -> i64 {
+    // SAFETY: plain numbers, filled in by plain questions.
+    let [here, world] = unsafe {
+        let mut both = [std::mem::zeroed(); 2];
+        GetLocalTime(&mut both[0]);
+        GetSystemTime(&mut both[1]);
+        both
+    };
+    let within = |t: &windows_sys::Win32::Foundation::SYSTEMTIME| i64::from(t.wHour) * 60 + i64::from(t.wMinute);
+    // (To the quarter of an hour, which is as fine as they are, and at most a day apart.)
+    let days = i64::from(here.wDayOfWeek) - i64::from(world.wDayOfWeek);
+    let days = if days.abs() > 1 { -days.signum() } else { days };
+    ((within(&here) - within(&world) + days * 1440) as f64 / 15.0).round() as i64 * 900
+}
+
+/// Writes the photos taken with the game's phone into a folder beside the screenshots: which one, and what came of it.
+pub(crate) fn phone_photos() -> std::io::Result<(PathBuf, crate::player::photos::Written)> {
+    let no = |why| std::io::Error::other(why);
+    let from = crate::system::storage().ok_or_else(|| no("the game's folder is not known"))?;
+    let to = folder().ok_or_else(|| no("no folder for screenshots"))?.join("phone");
+    let done = crate::player::photos::write_out(from, &to, ahead())?;
+    Ok((to, done))
 }
 
 /// Whether this key is the one for it.
