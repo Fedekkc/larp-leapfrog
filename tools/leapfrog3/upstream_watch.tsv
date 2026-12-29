@@ -1,0 +1,37 @@
+# Numbers and names of upstream that the fork or its simulator rest on without calling them by path (those are found by upstream_check.py itself).
+# file <TAB> name <TAB> what of ours depends on it. Add a line when a doc of ours quotes a number of upstream.
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_ROOM	384 MiB: what upstream asks free before a reclaim; fork_room::fits replaces it, sim `need(.., None)`
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_OUTSIDE	128 MiB: fork_room TRIGGER is the same number on purpose
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_COOLDOWN	60 s: Hold leans on it; sim `last_reclaim`
+native/crates/clancy-native-pc/src/render/strayed.rs	EVERY	3 s between looks at what is outside: sim reads `seen` every 12 steps; ROOM_NET's "3 s late"
+native/crates/clancy-native-pc/src/render/strayed.rs	WORTH_A_WORD	64 MiB: track counts what is outside from there
+native/crates/clancy-native-pc/src/render/files_card.rs	OUTSIDE	192 MiB: fetch_back's threshold, which the fork lowers to 128
+native/crates/clancy-native-pc/src/render/files_card.rs	ROOM	384 MiB: fetch_back's room, which the fork replaces by fits()
+native/crates/clancy-native-pc/src/render/files_card.rs	STEADY	10 s: fetch_back's patience; sim `Back::Wanted`
+native/crates/clancy-native-pc/src/render/files_card.rs	SHORT	768 MiB: the note "on 8 GB short() is nearly always on"
+native/crates/clancy-native-pc/src/render/files_card.rs	COMFORT	512 MiB: sim, when textures go back on the card
+native/crates/clancy-native-pc/src/render/files_card.rs	TIDY	250 ms: one Room::step per look; sim STEP
+native/crates/clancy-native-pc/src/render/files_card.rs	REST	20 s: rest after a stubborn move
+native/crates/clancy-native-pc/src/render/files_card.rs	fetch_back	the fork changes its numbers in place
+native/crates/clancy-native-pc/src/render/files_card.rs	choose	"the least full heap goes first, not LRU" (docs)
+native/crates/clancy-native-pc/src/render/card.rs	SHORT	768 MiB: card::short(); press() counts as short for 2 s
+native/crates/clancy-native-pc/src/render/card.rs	NOT_SHORT	SHORT + 256 MiB
+native/crates/clancy-native-pc/src/render/card.rs	short	release (c) and the reserve lean on it
+native/crates/clancy-native-pc/src/render/limit.rs	CLOSE	256 MiB: sim `left`
+native/crates/clancy-native-pc/src/render/limit.rs	CLOSEST	64 MiB: "upstream's line is budget - 64"; fork_reserve raises it to 192
+native/crates/clancy-native-pc/src/render/limit.rs	FREE	512 MiB: sim `left` while not too full
+native/crates/clancy-native-pc/src/render/limit.rs	ROOMY	1 GiB under the room ends "too full": sim `turns`
+native/crates/clancy-native-pc/src/render/limit.rs	ROOMY_LASTS	20 s: sim `turns`
+native/crates/clancy-native-pc/src/render/limit.rs	LASTS	3 s: sim `turns`
+native/crates/clancy-native-pc/src/render/limit.rs	COMFORT_CLOSE	128 MiB: sim, back on the card while too full
+native/crates/clancy-native-pc/src/render/limit.rs	left_for_files	the fork's room goes through it
+native/crates/clancy-native-pc/src/render/limit.rs	set_behind	"N MiB go first" are render textures (docs)
+native/crates/clancy-native-pc/src/render/space.rs	SPARE	48 MiB of empty heaps kept; CLANCY_FORK_SPARE makes it 16
+native/crates/clancy-native-pc/src/render/space.rs	KEPT	300 frames an empty heap is kept
+native/crates/clancy-native-pc/src/render/structures.rs	BENCH	32 MiB: bench_tidy's threshold
+native/crates/clancy-native-pc/src/render/structures.rs	LARGE_FOR	20 s: bench_tidy's idle time
+native/crates/clancy-native-pc/src/render/stale.rs	OLD	3600 frames: when a render texture is "surely over with"
+native/crates/clancy-native-pc/src/render/sharpen.rs	USUAL	0.2 upstream, 0.5 ours: if upstream changes it, drop our commit cf3300a4
+native/crates/clancy-native-pc/src/render/xess.rs	switch	XeSS FG resume (CLANCY_FORK_XESS_RESUME) calls it earlier than upstream
+native/crates/clancy-native-pc/src/render/fsr.rs	versions	CLANCY_FSR_VERSION splits it into versions_with_ids
+native/crates/clancy-native-pc/src/system/streamed.rs	STANDS	12 s: fork_stream's budget follows it
