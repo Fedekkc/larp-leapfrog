@@ -755,3 +755,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/engine/tree_fade.rs`:
 - From recompdev/tequila (GPL-3.0-or-later; `ab869c2b`).
+
+`crates/clancy-native-pc/src/render/files.rs`, `files_card.rs`, `host_cache.rs`, `slow.rs` and `space.rs` (lock-free snapshot allocation/trimming and paced heap freeing):
+- From Mandy by OreoFR (GPL-3.0-or-later; `ca8f8990`).
