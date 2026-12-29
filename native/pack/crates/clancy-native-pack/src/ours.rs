@@ -42,7 +42,7 @@ pub(crate) struct Ours {
 /// the heap: on NVIDIA's cards the pack takes the translation as well. (Those that trace rays: the translator puts
 /// the queries in the place of the walks itself.) Not here: what the ready pack has by hand
 /// too; the two programs of the shadow atlas, whose layout five more of ours share; and the water's two with guards against broken values.
-const TRANSLATED: [u64; 23] = [
+const TRANSLATED: [u64; 24] = [
     0x07fb_4c72_3c42_41ed,
     0x0873_f80d_d84a_3c5c, // rays
     0x0908_c3a8_5098_c08c,
@@ -52,6 +52,7 @@ const TRANSLATED: [u64; 23] = [
     0x32ed_072b_9f84_5048, // rays
     0x3592_426e_3e91_42d8, // rays
     0x36f0_4a4e_d0ad_1d9b, // rays
+    FINAL_BLUR,
     0x7c14_19b5_888b_6d38,
     0x7c64_9c42_2f62_08e4,
     0x926c_46ba_b3b8_6bd6,
@@ -67,6 +68,30 @@ const TRANSLATED: [u64; 23] = [
     0xf22a_76fc_b967_ee59, // rays
     0xf607_780a_a8e5_02d0, // rays
 ];
+
+/// The final picture's program with the title's motion blur on, its default; `7c649c422f6208e4` is the one with it off. (larp-leapfrog 3: Clancy's
+/// other engine has replaced both since 3.1.2. The translation draws the blur too: ours is the same picture by a shorter program.)
+const FINAL_BLUR: u64 = 0x6318_f669_e4f1_7d65;
+/// `1` as a pack is made: it gets ours of [`FINAL_BLUR`]. Off: nobody has seen it in a pack of this engine's, and a final picture that went wrong is
+/// a black screen. A pack that is there does not change by it.
+const FINAL_BLUR_SWITCH: &str = "CLANCY_FORK_FINAL_BLUR";
+
+/// Whether [`FINAL_BLUR`] is taken, by what [`FINAL_BLUR_SWITCH`] says.
+fn takes_final(asked: Option<&str>) -> bool {
+    asked.is_some_and(|v| ["1", "on", "true", "yes"].iter().any(|yes| v.trim().eq_ignore_ascii_case(yes)))
+}
+
+/// Whether ours of program `hash` is left aside whatever the card is.
+fn held_back(hash: u64) -> bool {
+    static TAKES: LazyLock<bool> = LazyLock::new(|| {
+        let takes = takes_final(std::env::var(FINAL_BLUR_SWITCH).ok().as_deref());
+        if takes {
+            println!("leapfrog3: the final picture with motion blur (6318f669e4f17d65) is our own in this pack ({FINAL_BLUR_SWITCH}=1)");
+        }
+        takes
+    });
+    hash == FINAL_BLUR && !*TAKES
+}
 
 fn name(stage: HwStage) -> &'static str {
     match stage {
@@ -97,7 +122,7 @@ const RAY_WALKS: [u64; 7] = [
 
 /// Whether one of ours stands for program `hash` in this card's pack.
 pub(crate) fn has(hash: u64) -> bool {
-    OURS.iter().any(|o| o.hash == hash) && !(emit::lean() && TRANSLATED.contains(&hash)) && !(emit::host_amd() && RAY_WALKS.contains(&hash))
+    OURS.iter().any(|o| o.hash == hash) && !held_back(hash) && !(emit::lean() && TRANSLATED.contains(&hash)) && !(emit::host_amd() && RAY_WALKS.contains(&hash))
 }
 
 /// Whether a compiled program asks for a card that traces rays out of it.
@@ -358,4 +383,39 @@ pub(crate) fn tracing() -> (usize, bool) {
     let all: Vec<_> = OURS.iter().filter(|o| traces(o.code)).collect();
     let fits = |o: &Ours| o.no_rays.is_some_and(|c| !traces(c) && declared(c).is_ok_and(|own| own.iter().all(|d| declared(o.code).is_ok_and(|usual| usual.contains(d)))));
     (all.len(), all.iter().all(|o| fits(o)) && OURS.iter().filter(|o| !traces(o.code)).all(|o| o.no_rays.is_none()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ON: &str = include_str!("../../../shaders/replace/6318f669e4f17d65.pixel.hlsl");
+    const OFF: &str = include_str!("../../../shaders/replace/7c649c422f6208e4.pixel.hlsl");
+
+    /// The lines of a source without what is said in them.
+    fn code(text: &str) -> Vec<&str> {
+        text.lines().map(|l| l.split("//").next().unwrap_or_default().trim()).filter(|l| !l.is_empty()).collect()
+    }
+
+    /// What is changed in one file is changed in the other. (Clancy's `shader_replace.rs` holds its own two to the same.)
+    #[test]
+    fn the_two_final_pictures_differ_only_where_their_programs_do() {
+        let (on, off) = (code(ON), code(OFF));
+        let first = on.iter().zip(&off).position(|(a, b)| a != b).expect("the stretch");
+        assert!(on[first].starts_with("uint t140 ="), "{}", on[first]);
+        assert_eq!(off[first..first + 3], ["float _761 = _760.x;", "float _762 = _760.y;", "float _763 = _760.z;"]);
+        assert_eq!(on[first + 5], "float _763 = mad(rest140, _760.z, c140.z);");
+        assert_eq!(on[first + 6..], off[first + 3..]);
+    }
+
+    /// It is compiled in and binds what its sibling does, and no pack takes it unasked.
+    #[test]
+    fn the_final_picture_with_blur_is_taken_only_when_asked_for() {
+        assert_eq!([None, Some(""), Some("0"), Some("1"), Some(" On ")].map(takes_final), [false, false, false, true, true]);
+        let of = |hash| OURS.iter().find(|o| o.hash == hash && o.stage == "pixel").expect("one of ours");
+        assert_eq!(declared(of(FINAL_BLUR).code).unwrap(), declared(of(0x7c64_9c42_2f62_08e4).code).unwrap());
+        if std::env::var_os(FINAL_BLUR_SWITCH).is_none() {
+            assert!(held_back(FINAL_BLUR) && !has(FINAL_BLUR) && !held_back(0x7c64_9c42_2f62_08e4));
+        }
+    }
 }

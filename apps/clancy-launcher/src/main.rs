@@ -43,6 +43,7 @@ mod texts;
 mod transfer;
 mod ui;
 mod update;
+mod vramusers;
 
 /// A panic of the launcher written to `logs\launcher-crash.log` (what and where in the source,
 /// the version and when), before the default report: the window closing with no word otherwise

@@ -371,6 +371,8 @@ struct Now {
     last: u32,
     count: u32,
     on: bool,
+    /// Frames one after the other that pictures can be made of, since it last rested ([`resumes`]).
+    streak: u32,
     troubles: u32,
     trouble: String,
     first: bool,
@@ -404,6 +406,31 @@ pub(super) struct Work<'a> {
     /// Where the picture lies in both: what is beside it is shown as it is.
     pub(super) canvas: Canvas,
     pub(super) each: u32,
+}
+
+/// larp-leapfrog 3: `0` has it go on after a rest as Clancy 3.1.3 did: at the first frame there is something to make pictures of, and switched on only
+/// behind what is told of that frame. Else it goes as in Clancy's other engine since its 2.0 (`CLANCY_XESS_FG_STEADY=resume`, `xefg.rs`): from the second
+/// such frame on (a menu or a film ends with one or two of another kind), and switched on before anything is told of it. Intel's library takes what it
+/// is told of a frame while it is off for nothing; with it went the word that the frame has nothing before it.
+const RESUMES: &str = "CLANCY_FORK_XESS_RESUME";
+
+fn is_steady(asked: Option<&str>) -> bool {
+    !asked.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)))
+}
+
+fn steady() -> bool {
+    static IS: OnceLock<bool> = OnceLock::new();
+    *IS.get_or_init(|| {
+        let is = is_steady(std::env::var(RESUMES).ok().as_deref());
+        let how = if is { "from the second frame with inputs, switched on before it is told of it" } else { "from the first frame with inputs, as upstream" };
+        tracing::info!("leapfrog3: XeSS FG goes on after a rest {how} ({RESUMES})");
+        is
+    })
+}
+
+/// Whether pictures are made to a frame that has all they need, the `streak`-th in a row: at once while it runs, after a rest from the second on.
+fn resumes(on: bool, streak: u32) -> bool {
+    on || streak >= 2
 }
 
 /// What of a frame's textures the swap chain has to be made for.
@@ -476,7 +503,7 @@ impl Proxy {
             HERE.store(most.min(generate::MOST), Relaxed);
             let paces = paces && pace::in_place();
             tracing::info!("frame generation: the window's buffers are XeSS's, which makes up to {most} to a frame here and shows them {}", if paces { "at times of ours" } else { "itself" });
-            let now = Now { id: 0, last: 0, count: 0, on: false, troubles: 0, trouble: String::new(), first: true, told: None, figures: Default::default(), rhythm: pace::Rhythm::default() };
+            let now = Now { id: 0, last: 0, count: 0, on: false, streak: 0, troubles: 0, trouble: String::new(), first: true, told: None, figures: Default::default(), rhythm: pace::Rhythm::default() };
             Ok((swap.cast().map_err(crate::d3d::err("XeSS's swap chain"))?, Proxy { api, flags, paces, now: RefCell::new(now), fg, xell }))
         }
     }
@@ -497,6 +524,7 @@ impl Proxy {
 
     fn has_trouble(&self, now: &mut Now, why: String) {
         let _ = self.switch(now, false);
+        now.streak = 0;
         now.troubles += 1;
         if now.trouble != why {
             tracing::warn!("frame generation: XeSS: a frame without generated pictures: {why}");
@@ -520,6 +548,7 @@ impl Proxy {
         now.last = now.last.max(now.id);
         let of = work.and_then(|work| work.inputs.view.filter(|_| work.each > 0).map(|view| (work, view)));
         let Some((work, view)) = of else {
+            now.streak = 0;
             if let Err(why) = self.switch(now, false) {
                 self.has_trouble(now, why);
             }
@@ -540,6 +569,15 @@ impl Proxy {
                 well("so many pictures", unsafe { (self.api.set_count)(self.fg.0, work.each) })?;
                 now.count = work.each;
             }
+            now.streak = now.streak.saturating_add(1);
+            // (Whether it ran into this frame: what it had before a pause is of another time.)
+            let ran = now.on;
+            if steady() {
+                if !resumes(now.on, now.streak) {
+                    return Ok(());
+                }
+                self.switch(now, true)?;
+            }
             let copies = &work.inputs.copies;
             let Canvas { at, picture, .. } = work.canvas;
             for (what, kind, resource, at, size) in [
@@ -557,8 +595,7 @@ impl Proxy {
                 projection: single(&view.to_clip),
                 jitter: said.jitter,
                 vectors_scale: said.vectors_scale.map(|v| if v == 0.0 { 1.0 } else { v }),
-                // (What it had before a pause is of another time.)
-                reset: (said.reset || !now.on).into(),
+                reset: (said.reset || !ran).into(),
                 milliseconds,
             };
             // SAFETY: a context of ours, a description that is there for the call.
