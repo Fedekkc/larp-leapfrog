@@ -163,6 +163,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The real thing on a copy of the game: the release fetched and checked, set up, and said to be there.
+    #[test]
+    #[ignore = "downloads the release and changes the game's folder in CLANCY_TEST_KEYS_GAME (a copy); its files go to CLANCY_TEST_KEYS_BIN"]
+    fn the_release_is_set_up_in_a_copy_of_the_game() {
+        let (bin, game) = (std::env::var_os("CLANCY_TEST_KEYS_BIN").unwrap(), std::env::var_os("CLANCY_TEST_KEYS_GAME").unwrap());
+        let (bin, game) = (Path::new(&bin), Path::new(&game));
+        for line in install(bin, game, &Progress::default()).unwrap() {
+            println!("{line}");
+        }
+        assert!(fetched(bin) && installed(game));
+    }
+
     #[test]
     fn the_members_are_named_as_the_zip_has_them() {
         assert!(URL.ends_with(&format!("{ZIP_DIR}-windows.zip")));
