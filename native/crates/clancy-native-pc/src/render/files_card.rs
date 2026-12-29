@@ -961,6 +961,9 @@ impl Card {
             }
             Back::Over(at, before) if at.elapsed() >= STEADY => {
                 tracing::info!("PC renderer: of {} MiB outside the card {} are left", before >> 20, outside >> 20);
+                if outside >= super::strayed::RECLAIM_OUTSIDE && used + ROOM <= room {
+                    super::strayed::ask_reclaim();
+                }
                 (Back::No, outside)
             }
             _ => return,

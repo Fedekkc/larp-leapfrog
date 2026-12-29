@@ -3,11 +3,12 @@
 //! For a moment the programs of a PC want more of the card than it has: Windows puts some of it into ordinary memory, where the card reads it over the
 //! bus, and leaves it there when there is room again. Its answer to a program that asks how much it has (DXGI's) counts that as if it still lay on the card.
 //! The counters Task Manager reads know better: the PC's memory that this process has in use for the card grows by it.
-use std::sync::Once;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::LUID;
+use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Pageable};
 use windows_sys::Win32::System::Performance::*;
 
 use super::card;
@@ -17,12 +18,75 @@ const EVERY: Duration = Duration::from_secs(3);
 
 /// Less than this is not spoken of: the two answers it is the difference of are not from the same moment.
 pub(crate) const WORTH_A_WORD: u64 = 64 << 20;
+/// Still outside the card after file textures moved: reclaim active render targets and ray heaps.
+pub(super) const RECLAIM_OUTSIDE: u64 = 128 << 20;
+/// Room required under the card's budget to reclaim demoted allocations.
+pub(super) const RECLAIM_ROOM: u64 = 384 << 20;
+/// Minimum interval between reclaim passes.
+const RECLAIM_COOLDOWN: Duration = Duration::from_secs(60);
+/// Pageables evicted and made resident together per batch.
+const RECLAIM_CHUNK: usize = 16;
 
 static BYTES: AtomicU64 = AtomicU64::new(0);
+static RECLAIM_WANTED: AtomicBool = AtomicBool::new(false);
+static LAST_RECLAIM: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Bytes of ours that count as the card's and lie outside, when that was looked at last.
 pub(crate) fn bytes() -> u64 {
     BYTES.load(Relaxed)
+}
+
+/// `CLANCY_CARD_RECLAIM=0`: never evict and re-make-resident active render targets/ray heaps.
+pub(super) fn reclaim_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("CLANCY_CARD_RECLAIM").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+}
+
+/// Schedules a one-shot residency reclaim at the next frame boundary.
+pub(super) fn ask_reclaim() {
+    if reclaim_on() {
+        RECLAIM_WANTED.store(true, Relaxed);
+    }
+}
+
+/// Takes a pending reclaim request if cooldown has elapsed.
+pub(super) fn take_reclaim() -> bool {
+    if !reclaim_on() || !RECLAIM_WANTED.swap(false, Relaxed) {
+        return false;
+    }
+    let mut last = LAST_RECLAIM.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|t| t.elapsed() < RECLAIM_COOLDOWN) {
+        return false;
+    }
+    *last = Some(Instant::now());
+    true
+}
+
+/// Evicts and immediately makes resident `items` in small batches while the GPU is idle,
+/// prompting WDDM to promote allocations that were demoted to system RAM back into local VRAM.
+/// Returns `(reclaimed_count, reclaimed_bytes)`.
+pub(super) fn reclaim_pageables(device: &ID3D12Device, items: &[(ID3D12Pageable, u64)]) -> (usize, u64) {
+    let (mut count, mut bytes) = (0usize, 0u64);
+    for chunk in items.chunks(RECLAIM_CHUNK) {
+        let list: Vec<Option<ID3D12Pageable>> = chunk.iter().map(|(p, _)| Some(p.clone())).collect();
+        // SAFETY: caller holds all queues idle; every pageable in `list` is live for the call.
+        // Evict + MakeResident preserves contents and GPU VAs.
+        if let Err(why) = unsafe { device.Evict(&list) } {
+            tracing::warn!("PC renderer: residency reclaim Evict failed: {why}");
+            break;
+        }
+        if let Err(why) = unsafe { device.MakeResident(&list) } {
+            tracing::warn!("PC renderer: residency reclaim MakeResident failed: {why}");
+            // Retry individually so nothing stays evicted if a single item cannot fit.
+            for item in &list {
+                let _ = unsafe { device.MakeResident(std::slice::from_ref(item)) };
+            }
+            break;
+        }
+        count += chunk.len();
+        bytes += chunk.iter().map(|(_, b)| *b).sum::<u64>();
+    }
+    (count, bytes)
 }
 
 /// Looks at it from now on, on a thread of its own: Windows takes its time with its counters. (Wine has none of them.)
@@ -127,5 +191,32 @@ mod tests {
         let luid = unsafe { gpu.device.GetAdapterLuid() };
         let counter = Counter::of(luid).expect("the counter of this process");
         println!("{} MiB of the PC's memory for the card", counter.read().expect("its value") >> 20);
+    }
+
+    #[test]
+    fn evict_and_make_resident_keeps_contents_and_address() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::core::Interface;
+        let Some(gpu) = Gpu::get() else { return };
+        let props = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: 65536,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let mut res: Option<ID3D12Resource> = None;
+        unsafe { gpu.device.CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut res) }.unwrap();
+        let res = res.unwrap();
+        let va_before = unsafe { res.GetGPUVirtualAddress() };
+        let pageable: ID3D12Pageable = res.cast().unwrap();
+        let (n, b) = reclaim_pageables(&gpu.device, &[(pageable, 65536)]);
+        assert_eq!((n, b), (1, 65536));
+        assert_eq!(unsafe { res.GetGPUVirtualAddress() }, va_before);
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
     }
 }

@@ -1046,6 +1046,36 @@ extern "system" fn frame_ends() -> u64 {
             s.sheets.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
         });
         s.r.frame();
+        if super::strayed::take_reclaim()
+            && let Some([used, room, _]) = super::card::memory()
+            && used + super::strayed::RECLAIM_ROOM <= room
+        {
+            let outside = super::strayed::bytes();
+            if outside >= super::strayed::RECLAIM_OUTSIDE {
+                let mut items = s.r.textures.active_pageables();
+                let tex_count = items.len();
+                items.extend(s.r.rays.pageables());
+                let ray_count = items.len() - tex_count;
+                let began = std::time::Instant::now();
+                let mut done = (0usize, 0u64);
+                let ran = s.lists.with_idle(std::time::Duration::from_secs(2), || {
+                    done = super::strayed::reclaim_pageables(&s.r.device, &items);
+                });
+                if ran {
+                    tracing::info!(
+                        "PC renderer: {} MiB still outside the card after textures moved: reclaimed residency for {} of {} active textures and {} ray heaps ({} MiB) in {:.1} ms",
+                        outside >> 20,
+                        done.0,
+                        tex_count,
+                        ray_count,
+                        done.1 >> 20,
+                        began.elapsed().as_secs_f64() * 1000.0
+                    );
+                } else {
+                    tracing::warn!("PC renderer: skipped residency reclaim: queues did not drain in time");
+                }
+            }
+        }
         super::frames::ends(s.r.counts.draws.load(Relaxed));
         super::many::OURS.frame(s.r.counts.dispatches.load(Relaxed));
         super::lead::ended();

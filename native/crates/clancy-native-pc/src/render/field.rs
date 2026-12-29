@@ -261,6 +261,16 @@ impl Field {
         (b.taken, b.backed * BLOCK)
     }
 
+    /// Backed heaps of this field, to reclaim residency when Windows leaves them outside the card.
+    pub(super) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
+        use windows::core::Interface;
+        self.lock()
+            .blocks
+            .iter()
+            .filter_map(|b| b.heap.as_ref().and_then(|h| h.cast::<ID3D12Pageable>().ok()).map(|p| (p, BLOCK)))
+            .collect()
+    }
+
     /// The buffer itself, for copies.
     pub(super) fn resource(&self) -> &ID3D12Resource {
         &self.resource
