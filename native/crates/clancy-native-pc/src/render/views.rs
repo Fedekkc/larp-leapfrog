@@ -297,7 +297,7 @@ unsafe fn sum(address: u64, size: u32) -> u64 {
 /// What a slot's view shows, alive as long as the slot says so.
 #[derive(Clone)]
 enum Keep {
-    Ours(Arc<Tex>),
+    Ours(Arc<Tex>, Option<(u32, u32)>),
     File(FileTexture),
 }
 
@@ -425,8 +425,8 @@ pub(crate) struct Views {
     keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
-    /// Places that borrow another's slot while their own still shows a texture, which lists may read yet: since which frame, and the slot's turn then.
-    vacant: Mutex<HashMap<u32, (u64, u32)>>,
+    /// Places that borrow another's slot while their own still shows a texture, which lists may read yet: since which frame, the slot's turn then, and any UAV `(dimension, format)`.
+    vacant: Mutex<HashMap<u32, (u64, u32, Option<(u32, u32)>)>>,
     frame: AtomicU64,
     /// [`Views::let_go_of`].
     went: AtomicU64,
@@ -609,6 +609,15 @@ impl Views {
         for h in [&self.plain, &self.seen] {
             // SAFETY: a view of nothing in our own heap.
             unsafe { self.device.CreateUnorderedAccessView(None, None, Some(&as_desc::<D3D12_UNORDERED_ACCESS_VIEW_DESC, 10>(&w)), h.at(slot)) };
+        }
+    }
+
+    /// Empties a slot that previously held a texture: keeps a typed null UAV when the slot held a UAV,
+    /// so bindless shaders doing atomics on vacated slots never see an SRV or wrong format.
+    fn clear_slot(&self, slot: u32, uav: Option<(u32, u32)>) {
+        match uav {
+            Some((dim, fmt)) => self.nothing_as(slot, true, dim, Some(fmt)),
+            None => self.null(slot, 4),
         }
     }
 
@@ -1024,12 +1033,15 @@ impl Views {
     /// `place` borrows another's slot from now on. Programs may find its own by the number all the same: so it is emptied when no list reads it
     /// ([`Self::vacate`]), or it would show a texture whose memory is somebody else's by then. (Whoever calls this has [`Places::making`] of it.)
     fn lets_go(&self, place: u32) {
-        let shown = self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).contains_key(&place);
+        let shown = self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&place).map(|k| match k {
+            Keep::Ours(_, uav) => *uav,
+            Keep::File(_) => None,
+        });
         let turn = self.turn(place, None);
         let mut vacant = self.vacant.lock().unwrap_or_else(|e| e.into_inner());
-        if shown {
-            vacant.insert(place, (self.frame.load(Relaxed), turn));
-        } else if let Some((_, was)) = vacant.get_mut(&place) {
+        if let Some(uav) = shown {
+            vacant.insert(place, (self.frame.load(Relaxed), turn, uav));
+        } else if let Some((_, was, _)) = vacant.get_mut(&place) {
             if *was == turn.wrapping_sub(1) {
                 // (From one lender to the next: no list was given its own since the first of them.)
                 *was = turn;
@@ -1042,18 +1054,18 @@ impl Views {
     /// The own slots of places that have borrowed another's for [`FRAMES`] show nothing from now on, before what they showed goes.
     fn vacate(&self, now: u64) {
         let mut done = Vec::new();
-        self.vacant.lock().unwrap_or_else(|e| e.into_inner()).retain(|&place, &mut (since, turn)| {
+        self.vacant.lock().unwrap_or_else(|e| e.into_inner()).retain(|&place, &mut (since, turn, uav)| {
             let is = since + FRAMES <= now;
             if is {
-                done.push((place, turn));
+                done.push((place, turn, uav));
             }
             !is
         });
-        for (place, turn) in done {
+        for (place, turn, uav) in done {
             let _making = self.places.making(place);
             // (Written in between: it shows something else.)
             if self.turns.get(place as usize).is_some_and(|t| t.load(Relaxed) == turn) {
-                self.null(place, 4);
+                self.clear_slot(place, uav);
                 self.counts.vacated.fetch_add(1, Relaxed);
             }
         }
@@ -1095,20 +1107,23 @@ impl Views {
     /// As [`Self::read`], for every record of the heap.
     pub(crate) unsafe fn given_back(&self, place: u32, record: u64) {
         // (Most show buffers, or a file's texture that is gone already.)
-        match self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&place) {
+        let uav = match self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&place) {
             None => return,
-            Some(Keep::Ours(t)) if Arc::strong_count(t) == 1 => {
-                self.counts.ended.fetch_add(1, Relaxed);
-                self.counts.ended_bytes.fetch_add(t.bytes, Relaxed);
+            Some(Keep::Ours(t, uav)) => {
+                if Arc::strong_count(t) == 1 {
+                    self.counts.ended.fetch_add(1, Relaxed);
+                    self.counts.ended_bytes.fetch_add(t.bytes, Relaxed);
+                }
+                *uav
             }
-            Some(_) => {}
-        }
+            Some(Keep::File(_)) => None,
+        };
         // (A ready table with a copy of the record goes on showing what that says.)
         // SAFETY: the caller's.
         unsafe { self.give_views(place, 0, record) };
         let _making = self.places.making(place);
         self.turn(place, None);
-        self.null(place, 4);
+        self.clear_slot(place, uav);
     }
 
     /// These textures of ours (by their numbers) go now: what still shows one, a place whose record speaks of an object that is gone, shows nothing.
@@ -1116,15 +1131,19 @@ impl Views {
     pub(crate) fn let_go_of(&self, these: &HashSet<u32>) {
         // Copies of views that were made for a draw may show them too.
         self.went.fetch_add(1, Relaxed);
-        let is = |k: &Keep| matches!(k, Keep::Ours(t) if these.contains(&t.id));
+        let is = |k: &Keep| matches!(k, Keep::Ours(t, _) if these.contains(&t.id));
         let shard = |slot: u32| self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         let slots: Vec<u32> = (0..SHARDS as u32).flat_map(|n| shard(n).iter().filter(|(_, k)| is(k)).map(|(&slot, _)| slot).collect::<Vec<_>>()).collect();
         for slot in slots {
             let _making = self.places.making(slot);
             // (Somebody may have written another view there meanwhile.)
-            if shard(slot).get(&slot).is_some_and(is) {
+            let uav = match shard(slot).get(&slot) {
+                Some(k @ Keep::Ours(_, uav)) if is(k) => Some(*uav),
+                _ => None,
+            };
+            if let Some(uav) = uav {
                 self.turn(slot, None);
-                self.null(slot, 4);
+                self.clear_slot(slot, uav);
             }
         }
         let gone: VecDeque<_> = {
@@ -1431,7 +1450,7 @@ impl Views {
         }
         let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         shard.get(&slot).map(|k| match k {
-            Keep::Ours(t) => format!("tex{}", t.id),
+            Keep::Ours(t, _) => format!("tex{}", t.id),
             Keep::File(t) => super::listing::file(t),
         })
     }
@@ -1565,7 +1584,7 @@ impl Views {
         match tex.as_ref().and_then(|t| t.view(words, unordered)) {
             Some((words, part)) => {
                 let tex = tex.expect("it has a view");
-                self.turn(slot, Some(Keep::Ours(tex.clone())));
+                self.turn(slot, Some(Keep::Ours(tex.clone(), unordered.then_some((words[1], words[0])))));
                 self.texture(slot, tex.viewed(unordered, part.plane), Some(&words), unordered);
             }
             None => {
