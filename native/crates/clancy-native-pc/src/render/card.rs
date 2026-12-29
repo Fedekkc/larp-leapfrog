@@ -96,6 +96,7 @@ impl Intel {
 }
 
 static INTEL: OnceLock<Option<Intel>> = OnceLock::new();
+static BLACKWELL: OnceLock<bool> = OnceLock::new();
 
 #[cfg(test)]
 thread_local! {
@@ -112,6 +113,11 @@ pub(super) fn radeon() -> Option<Radeon> {
         return Some(kind);
     }
     RADEON.get().copied().flatten()
+}
+
+/// Whether the renderer's card is an NVIDIA RTX 50 (Blackwell) card.
+pub(super) fn blackwell() -> bool {
+    BLACKWELL.get().copied().unwrap_or(false)
 }
 
 /// Which of Intel's cards the renderer's is, if it is one with Intel's own driver: not under Wine. (Nobody's until there is one.)
@@ -556,6 +562,9 @@ pub(super) fn make() -> Result<(), String> {
         }
         if let Some(kind) = *INTEL.get_or_init(|| Intel::of(said.VendorId, said.DeviceId).filter(|_| !crate::panels::on_wine())) {
             tracing::info!("PC renderer: one of Intel's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
+        }
+        if *BLACKWELL.get_or_init(|| said.VendorId == 0x10DE && super::mfg::classify_adapter_description(&name) == super::mfg::Arch::Blackwell) {
+            tracing::info!("PC renderer: NVIDIA Blackwell (RTX 50) detected: glass pass aad44729dfb5ab59 left out by default (CLANCY_RTX50_SKIP_GLASS=0 keeps it)");
         }
         // SAFETY: a plain query with the structure it is for.
         let shares = unsafe { asked::<D3D12_FEATURE_DATA_ARCHITECTURE>(&device, D3D12_FEATURE_ARCHITECTURE) }.UMA.as_bool();

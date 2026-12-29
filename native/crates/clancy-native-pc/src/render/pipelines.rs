@@ -1063,7 +1063,13 @@ const LAMP_LENS: u64 = 0x3f1c_61d9_54b4_6f31;
 /// `0` keeps [`LAMP_LENS`].
 const SKIPS_LENS: &str = "CLANCY_AMD_SKIP_LENS_PREPASS";
 
-/// Whether [`LAMP_LENS`] is drawn all the same, by what [`SKIPS_LENS`] says.
+/// The breakable-glass pass that hangs NVIDIA RTX 50 (Blackwell) cards (`0x887A0006`) on car crashes and shattered glass.
+/// Left out on Blackwell by default; `CLANCY_RTX50_SKIP_GLASS=0` keeps it.
+const BLACKWELL_GLASS: u64 = 0xaad4_4729_dfb5_ab59;
+/// `0` keeps [`BLACKWELL_GLASS`].
+const SKIPS_BLACKWELL_GLASS: &str = "CLANCY_RTX50_SKIP_GLASS";
+
+/// Whether a skipped pass is kept all the same, by what its environment variable says.
 fn keeps_lens(asked: Option<&str>) -> bool {
     asked.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|no| v.trim().eq_ignore_ascii_case(no)))
 }
@@ -1095,11 +1101,13 @@ fn skipped_by_user(hash: u64) -> bool {
 }
 
 /// Whether the renderer's card goes without the pixel program `hash`.
-fn left_out(hash: u64, card: Option<Radeon>) -> bool {
+fn left_out(hash: u64, card: Option<Radeon>, blackwell: bool) -> bool {
     static KEPT: OnceLock<bool> = OnceLock::new();
+    static KEPT_BLACKWELL_GLASS: OnceLock<bool> = OnceLock::new();
     match hash {
         GLASS => matches!(card, Some(Radeon::Rdna2 | Radeon::Later)),
         LAMP_LENS => card.is_some() && !*KEPT.get_or_init(|| keeps_lens(std::env::var(SKIPS_LENS).ok().as_deref())),
+        BLACKWELL_GLASS => blackwell && !*KEPT_BLACKWELL_GLASS.get_or_init(|| keeps_lens(std::env::var(SKIPS_BLACKWELL_GLASS).ok().as_deref())),
         _ => false,
     }
 }
@@ -1227,7 +1235,7 @@ impl Recipe {
         let own = Cell::new(false);
         let make = || {
             if self.is_left_out() {
-                return Err("this card goes without it: AMD's driver does not come back from it, or draws it wrong".into());
+                return Err("this card goes without it: the driver does not come back from it, or draws it wrong".into());
             }
             let (first, pixel, name, is) = self.code(pack, broken)?;
             own.set(is);
@@ -1280,7 +1288,7 @@ impl Recipe {
     /// See [`left_out`] and [`skipped_by_user`].
     fn is_left_out(&self) -> bool {
         skipped_by_user(self.programs.first.hash)
-            || matches!(&self.programs.pixel, Pixel::Of(p) if skipped_by_user(p.hash) || left_out(p.hash, card::radeon()))
+            || matches!(&self.programs.pixel, Pixel::Of(p) if skipped_by_user(p.hash) || left_out(p.hash, card::radeon(), card::blackwell()))
     }
 
     /// Whether it would be that other form now.
@@ -1684,16 +1692,24 @@ pub(crate) mod tests {
 
     #[test]
     fn some_of_amds_cards_go_without_the_pass_for_glass() {
-        let of = |card| left_out(GLASS, card);
+        let of = |card| left_out(GLASS, card, false);
         assert_eq!([Some(Radeon::Rdna2), Some(Radeon::Later), Some(Radeon::Rdna3), None].map(of), [true, true, false, false]);
-        assert!(!left_out(GLASS + 1, Some(Radeon::Rdna2)));
+        assert!(!left_out(GLASS + 1, Some(Radeon::Rdna2), false));
     }
 
     #[test]
     fn all_of_amds_cards_go_without_the_depth_of_a_lamps_lens() {
-        let of = |card| left_out(LAMP_LENS, card);
+        let of = |card| left_out(LAMP_LENS, card, false);
         assert_eq!([Some(Radeon::Rdna2), Some(Radeon::Later), Some(Radeon::Rdna3), None].map(of), [true, true, true, false]);
         assert_eq!([None, Some(""), Some("1"), Some("0"), Some(" off ")].map(keeps_lens), [false, false, false, true, true]);
+    }
+
+    #[test]
+    fn blackwell_cards_go_without_the_hanging_glass_pass() {
+        assert!(left_out(BLACKWELL_GLASS, None, true));
+        assert!(!left_out(BLACKWELL_GLASS, None, false));
+        assert!(!left_out(BLACKWELL_GLASS, Some(Radeon::Rdna3), false));
+        assert!(!left_out(BLACKWELL_GLASS + 1, None, true));
     }
 
     #[test]
