@@ -9,7 +9,7 @@ use super::fork_room::{AMD, SMALL_CARD};
 
 /// The switches and what the profile gives them. (Those a module reads by itself have the same value there by default: a new one of the fork's belongs
 /// here too, so that the log's line has it.) An empty value: not set. From [`ALONE`] on they are read whatever the profile, and are here for that line.
-const RECOMMENDED: [(&str, &str); 24] = [
+const RECOMMENDED: [(&str, &str); 26] = [
     ("CLANCY_FORK_TRACK", "1"),
     ("CLANCY_FORK_SQUEEZE", "1"),
     ("CLANCY_FORK_RELEASE", "1"),
@@ -22,6 +22,8 @@ const RECOMMENDED: [(&str, &str); 24] = [
     ("CLANCY_FORK_SPARE", "0"),
     ("CLANCY_FORK_RESERVE_MB", "192"),
     ("CLANCY_FORK_RETURN", "1"),
+    ("CLANCY_FORK_COLD", "1"),
+    ("CLANCY_FORK_COLD_MBPS", "8"),
     ("CLANCY_FORK_STREAM", "1"),
     ("CLANCY_FORK_RECLAIM", "1"),
     ("CLANCY_FORK_OWNER", "1"),
@@ -37,7 +39,7 @@ const RECOMMENDED: [(&str, &str); 24] = [
     ("CLANCY_FORK_TEST_PRESSURE_MB", "0"),
 ];
 /// The first of [`RECOMMENDED`] that does not go by `CLANCY_FORK` and the profile.
-const ALONE: usize = 17;
+const ALONE: usize = 19;
 
 pub(super) fn is_no(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
@@ -152,7 +154,7 @@ mod tests {
         assert_eq!(p.value(&get, "CLANCY_FORK_NOBODY"), None);
         let line = p.line(&get);
         assert!(line.starts_with("profile 8gb (auto): track=1, ") && line.contains("margin_mb=200 (the player's)") && line.contains("stream=1"), "{line}");
-        assert!(line.contains("room_net=1") && line.contains("; whatever the profile: watch=1, pass_times=0, rt=(not set), ") && line.ends_with("test_pressure_mb=0"), "{line}");
+        assert!(line.contains("room_net=1") && line.contains("return=1, cold=1, cold_mbps=8, stream=1; ") && line.contains("; whatever the profile: watch=1, pass_times=0, rt=(not set), ") && line.ends_with("test_pressure_mb=0"), "{line}");
         assert_eq!(p.value(&get, "CLANCY_FORK_RT"), None, "no value of the profile's");
         let asked = set(&[("CLANCY_FORK_RT", "min"), ("CLANCY_FORK_TEST_PRESSURE_MB", "768")]);
         let line = Profile::of(set(&[("CLANCY_FORK", "0")]), AMD, 8 * GIB).line(&asked);

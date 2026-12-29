@@ -6,6 +6,7 @@
 //! others. A stretch is looked for from the first heap on, so that the last ones run empty and can go. When much of the heaps is free and none is
 //! empty, the textures of the emptiest move into the others ([`Card::choose`]): a texture is the same one wherever it lies ([`Tex`], [`Made`]).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -23,7 +24,7 @@ use windows::core::Interface;
 use super::decode::{self, family, members, pc_format, typeless};
 use super::files::Name;
 use super::files_tiles::{self as tiles, Key, Read, Rows};
-use super::{fork_owner, fork_profile, fork_reserve, fork_room};
+use super::{fork_cold, fork_owner, fork_profile, fork_reserve, fork_room};
 use super::limit;
 use super::slow::{self, On};
 use super::space::buffer_desc;
@@ -138,7 +139,6 @@ impl Stretches {
         Some(len)
     }
 
-    #[cfg(test)]
     fn longest(&self) -> u64 {
         self.by_length.last().map_or(0, |&(len, _)| len)
     }
@@ -185,7 +185,7 @@ struct Heap {
     used: u64,
     stretches: Stretches,
     /// What lies in it, by where it begins.
-    of: BTreeMap<u64, Weak<Tex>>,
+    of: BTreeMap<u64, Lies>,
     /// Nobody has anything of it since then.
     empty: Option<Instant>,
     /// It is to become empty, since then: nothing new goes into it.
@@ -216,6 +216,55 @@ impl Heap {
     }
 }
 
+/// A texture in a heap: its bytes there, and (larp-leapfrog 3) what is known of its use ([`fork_cold`]). (Read with the heaps locked, where nobody may
+/// wait for a texture's own lock: whoever makes one has that and waits for the heaps.)
+struct Lies {
+    tex: Weak<Tex>,
+    bytes: u64,
+    mark: Arc<fork_cold::Mark>,
+}
+
+impl Heap {
+    /// larp-leapfrog 3: bytes of what lies in it, by how lately the title asked for it.
+    fn sum(&self, now: u32) -> fork_cold::Sum {
+        let mut sum = fork_cold::Sum::default();
+        self.of.values().for_each(|l| sum.add(now, &l.mark.seen(l.bytes)));
+        sum
+    }
+
+    /// What lies in it, to move out of it: in the order it lies there, or (larp-leapfrog 3, `hot_first`) what the title asked for last first, for
+    /// the first ones find the places that are free on the card.
+    fn leaving(&self, hot_first: bool) -> Vec<Weak<Tex>> {
+        let mut all: Vec<&Lies> = self.of.values().collect();
+        if hot_first {
+            all.sort_by_key(|l| Reverse(l.mark.touched()));
+        }
+        all.into_iter().map(|l| l.tex.clone()).collect()
+    }
+}
+
+/// Which of the heaps that `fit` is to become empty: the emptiest; or (larp-leapfrog 3, `cold`: the second it is and the bytes that may move for it,
+/// [`fork_cold`]) of those on the card the one it reads least of, and of those `beside` it the one it reads most of, if the bytes that one has more
+/// are paid for.
+fn pick<'a>(heaps: &'a mut [Option<Heap>], fit: impl Fn(&Heap) -> bool, beside: bool, cold: Option<(u32, &AtomicU64)>) -> Option<&'a mut Heap> {
+    let these = || heaps.iter().enumerate().filter_map(|(n, h)| h.as_ref().filter(|h| fit(h)).map(|h| (n, h)));
+    let least = these().min_by_key(|(_, h)| h.used).map(|(n, h)| (n, h.used))?;
+    let n = match cold {
+        None => least.0,
+        Some((now, tokens)) => {
+            let chosen = if beside {
+                these().max_by_key(|(_, h)| fork_cold::back_key(&h.sum(now), h.used))
+            } else {
+                these().min_by_key(|(_, h)| fork_cold::out_key(&h.sum(now), h.used))
+            };
+            let (n, spent) = fork_cold::afforded(least, chosen.map_or(least, |(n, h)| (n, h.used)), tokens.load(Relaxed));
+            let _ = tokens.fetch_update(Relaxed, Relaxed, |t| Some(t.saturating_sub(spent)));
+            n
+        }
+    };
+    heaps[n].as_mut()
+}
+
 /// The heaps nobody has anything of any more.
 fn without_empty(heaps: &mut [Vec<Option<Heap>>]) -> Vec<Heap> {
     heaps.iter_mut().flatten().filter_map(|h| h.take_if(|h| h.empty.is_some())).collect()
@@ -230,6 +279,10 @@ fn fork_settings(adapter: Option<&IDXGIAdapter3>) -> fork_room::Settings {
     let (vendor, dedicated) = desc.map_or((0, 0), |d| (d.VendorId, d.DedicatedVideoMemory as u64));
     let profile = fork_profile::begin(vendor, dedicated);
     fork_reserve::begin();
+    let cold = fork_cold::begin();
+    if cold.level > 0 || cold.watch {
+        tracing::info!("leapfrog3: cold: {}", cold.line());
+    }
     let s = fork_room::Settings::from_env(|name| profile.value(|name| std::env::var(name).ok(), name), vendor, dedicated);
     tracing::info!(
         "leapfrog3: card {vendor:#06x} with {} MiB: {}",
@@ -273,6 +326,17 @@ struct Place {
     heap: usize,
     at: u64,
     bytes: u64,
+    /// The heap is ordinary memory.
+    beside: bool,
+}
+
+/// Where a texture that moves is to lie: wherever a new one would, or (larp-leapfrog 3, [`fork_cold`]) in a place that is free on the card already, or
+/// beside the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Aim {
+    Any,
+    Card,
+    Beside,
 }
 
 /// Where a texture lies. Its memory goes back when the last who holds this lets go: whoever shows the resource, or has it in a list, does.
@@ -315,6 +379,8 @@ pub(super) struct Tex {
     failed: AtomicBool,
     /// Handles that have shown it. (Some do not any more.)
     pub(super) by: Mutex<Vec<u64>>,
+    /// larp-leapfrog 3 ([`fork_cold`]): when the title last asked for it, and whether anybody has it.
+    cold: Arc<fork_cold::Mark>,
 }
 
 impl Tex {
@@ -354,7 +420,18 @@ impl Tex {
             filled: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             by: Mutex::default(),
+            cold: Arc::new(fork_cold::Mark::new()),
         })
+    }
+
+    /// larp-leapfrog 3 ([`fork_cold`]): the title asked for it just now, or wrote a view of it.
+    pub(super) fn touch(&self) {
+        self.cold.touch();
+    }
+
+    /// larp-leapfrog 3 ([`fork_cold`]): nobody has it any more, or somebody has it again.
+    pub(super) fn keep(&self, kept: bool) {
+        self.cold.keep(kept);
     }
 
     pub(super) fn failed(&self) -> bool {
@@ -376,6 +453,12 @@ impl Tex {
         }
         if let Stand::New = *made {
             *made = self.make(None).map_or(Stand::Failed, Stand::There);
+            // (larp-leapfrog 3: what is new and has to be read over the bus from the first frame on.)
+            if let Stand::There(m) = &*made
+                && m.place.beside
+            {
+                self.card.counts.born_beside.fetch_add(m.place.bytes, Relaxed);
+            }
         }
         if let Stand::There(m) = &*made { Some(m.clone()) } else { None }
     }
@@ -390,9 +473,24 @@ impl Tex {
 
     /// (`since`: in a heap that is no older.)
     fn make(&self, since: Option<Instant>) -> Option<Arc<Made>> {
+        self.make_at(since, Aim::Any)
+    }
+
+    /// (larp-leapfrog 3: one that was only to lie elsewhere, and finds no place there, stays where it is; that is no failure.)
+    fn make_at(&self, since: Option<Instant>, aim: Aim) -> Option<Arc<Made>> {
         let began = Instant::now();
-        let made = self.placed(since).map_err(|why| self.card.failed(&format!("a texture of a file's: {why}"))).ok();
         let c = &self.card.counts;
+        let made = match self.placed(since, aim) {
+            Ok(made) => Some(made),
+            Err(_) if aim != Aim::Any => {
+                c.cold_missed.fetch_add(1, Relaxed);
+                None
+            }
+            Err(why) => {
+                self.card.failed(&format!("a texture of a file's: {why}"));
+                None
+            }
+        };
         c.making.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         slow::spent(On::Making, began.elapsed());
         if let Some(m) = &made {
@@ -403,7 +501,7 @@ impl Tex {
         made.map(Arc::new)
     }
 
-    fn placed(&self, since: Option<Instant>) -> Result<Made, String> {
+    fn placed(&self, since: Option<Instant>, aim: Aim) -> Result<Made, String> {
         let device = &self.card.device;
         let ask = |alignment: u64| {
             let desc = D3D12_RESOURCE_DESC1 { Alignment: alignment, ..self.desc };
@@ -416,7 +514,7 @@ impl Tex {
         if info.SizeInBytes == u64::MAX {
             return Err(format!("{:?}: no texture of a card's", self.desc));
         }
-        let (heap, place) = self.card.take(kind, info.SizeInBytes, &self.me, since)?;
+        let (heap, place) = self.card.take(kind, info.SizeInBytes, self, since, aim)?;
         let mut made: Option<ID3D12Resource> = None;
         let casts = (!self.casts.is_empty()).then_some(&self.casts[..]);
         // SAFETY: a stretch of a heap of ours that nobody else has; the description and the list live for the call.
@@ -752,6 +850,25 @@ pub(super) struct Counts {
     moved_bytes: AtomicU64,
     emptied: AtomicU64,
     stubborn: AtomicU64,
+    /// larp-leapfrog 3 ([`fork_cold::Counts`]): textures (how many, their bytes) that went beside the card, whoever sent them, and of the bytes those
+    /// the title had asked for lately; that came back; bytes of new ones made beside it.
+    went: [AtomicU64; 2],
+    went_hot: AtomicU64,
+    came: [AtomicU64; 2],
+    born_beside: AtomicU64,
+    /// Those [`fork_cold`] sent beside the card, and brought back; that found no place; that went to and fro.
+    cold_out: [AtomicU64; 2],
+    cold_back: [AtomicU64; 2],
+    cold_missed: AtomicU64,
+    cold_fro: AtomicU64,
+}
+
+/// larp-leapfrog 3: what [`fork_cold`] keeps between two looks.
+#[derive(Default)]
+struct Cold {
+    looked: u32,
+    exchange: fork_cold::Exchange,
+    minute: fork_cold::Minute,
 }
 
 /// See the module.
@@ -767,6 +884,11 @@ pub(super) struct Card {
     graves: Mutex<Vec<(ID3D12Resource, Place)>>,
     /// Textures that are to lie elsewhere.
     moves: Mutex<VecDeque<Weak<Tex>>>,
+    /// larp-leapfrog 3 ([`fork_cold`]): textures that are to lie on the card, or beside it, and their bytes; what is kept between two looks at them.
+    aimed: Mutex<VecDeque<(Weak<Tex>, Aim, u64)>>,
+    cold: Mutex<Cold>,
+    /// Bytes that may move because a heap was chosen by what the title asked for, and not the emptiest.
+    cold_tokens: AtomicU64,
     /// Windows lets us have little more than we have.
     short: AtomicBool,
     /// Wine/vkd3d-proton: keep empty texture heaps allocated for stretch reuse and skip heap compaction moves.
@@ -827,6 +949,9 @@ impl Card {
                 heaps: Mutex::default(),
                 graves: Mutex::default(),
                 moves: Mutex::default(),
+                aimed: Mutex::default(),
+                cold: Mutex::default(),
+                cold_tokens: AtomicU64::new(0),
                 short: AtomicBool::new(false),
                 keep_heaps: AtomicBool::new(crate::panels::on_wine()),
                 back: Mutex::default(),
@@ -872,13 +997,22 @@ impl Card {
     }
 
     /// A stretch of a heap of this kind for a texture, and the heap. (`since`: one on the card that is no older.)
-    fn take(&self, kind: usize, bytes: u64, of: &Weak<Tex>, since: Option<Instant>) -> Result<(ID3D12Heap, Place), String> {
+    ///
+    /// larp-leapfrog 3 (`aim`, [`fork_cold`]): for one that is to lie on the card only a stretch that is free there already, so that the card has no
+    /// more to hold for it; for one that is to lie beside it nothing of the card's.
+    fn take(&self, kind: usize, bytes: u64, of: &Tex, since: Option<Instant>, aim: Aim) -> Result<(ID3D12Heap, Place), String> {
         let bytes = bytes.max(1).next_multiple_of(STEP[kind]);
         let size = HEAP[kind].max(bytes);
         let mut heaps = lock(&self.heaps);
         // (What is free on the card costs nothing more. What is beside it is for when no more is to be had there.)
         let full = since.is_none() && limit::beside() && self.left.load(Relaxed) < size as i64;
-        for beside in [false, true].into_iter().take(1 + usize::from(full)) {
+        let lies = || Lies { tex: of.me.clone(), bytes, mark: of.cold.clone() };
+        let (first, passes) = match aim {
+            Aim::Any => (false, 1 + usize::from(full)),
+            Aim::Card => (false, 1),
+            Aim::Beside => (true, 1),
+        };
+        for beside in [first, !first].into_iter().take(passes) {
             for (n, h) in heaps[kind].iter_mut().enumerate() {
                 if let Some(h) = h
                     && h.beside == beside
@@ -888,10 +1022,13 @@ impl Card {
                 {
                     h.empty = None;
                     h.used += bytes;
-                    h.of.insert(at, of.clone());
-                    return Ok((h.heap.clone(), Place { kind, heap: n, at, bytes }));
+                    h.of.insert(at, lies());
+                    return Ok((h.heap.clone(), Place { kind, heap: n, at, bytes, beside }));
                 }
             }
+        }
+        if aim == Aim::Card {
+            return Err("no place that is free on the card".into());
         }
         let make = |properties: D3D12_HEAP_PROPERTIES| {
             let desc = D3D12_HEAP_DESC {
@@ -904,8 +1041,11 @@ impl Card {
             // SAFETY: a plain creation.
             unsafe { self.device.CreateHeap(&desc, &mut heap) }.map(|()| heap)
         };
-        let ordinary = (full && limit::ordinary_has(size)).then(|| make(limit::ordinary()).ok().flatten()).flatten();
+        let ordinary = ((full || aim == Aim::Beside) && limit::ordinary_has(size)).then(|| make(limit::ordinary()).ok().flatten()).flatten();
         let beside = ordinary.is_some();
+        if aim == Aim::Beside && !beside {
+            return Err("no memory beside the card".into());
+        }
         let heap = match ordinary {
             Some(heap) => Some(heap),
             None => {
@@ -918,7 +1058,7 @@ impl Card {
         let heap = heap.ok_or("no heap for textures")?;
         let mut stretches = Stretches::of(size);
         let at = stretches.take(bytes).ok_or("a heap too short")?;
-        let of = BTreeMap::from([(at, of.clone())]);
+        let of = BTreeMap::from([(at, lies())]);
         let new = Some(Heap { heap: heap.clone(), bytes: size, used: bytes, stretches, of, empty: None, closing: None, rests: None, beside, born: Instant::now() });
         let n = match heaps[kind].iter().position(Option::is_none) {
             Some(n) => {
@@ -930,7 +1070,7 @@ impl Card {
                 heaps[kind].len() - 1
             }
         };
-        Ok((heap, Place { kind, heap: n, at, bytes }))
+        Ok((heap, Place { kind, heap: n, at, bytes, beside }))
     }
 
     fn empties(&self) {
@@ -959,6 +1099,8 @@ impl Card {
         }
         let short = self.short.load(Relaxed);
         let since = self.moving();
+        // (larp-leapfrog 3, [`fork_cold`]: which heap leaves the card, and which comes back, goes by what the title asked for lately.)
+        let cold = (fork_cold::settings().level > 0).then(|| (fork_cold::now(), &self.cold_tokens));
         let (mut moves, mut busy) = (Vec::new(), false);
         for (kind, heaps) in lock(&self.heaps).iter_mut().enumerate() {
             let (mut all, mut free, mut closing) = (0, 0, 0);
@@ -980,18 +1122,21 @@ impl Card {
                 {
                     h.closing = Some(Instant::now());
                     closing = 1;
-                    moves.extend(h.of.values().cloned());
+                    moves.extend(h.leaving(false));
                 }
                 busy |= closing > 0;
                 continue;
             }
+            let (left, comfort) = (self.left.load(Relaxed), limit::comfort(COMFORT));
+            // (larp-leapfrog 3: a texture with a heap of its own that was made beside the card comes back too, when there is room for all of it.)
+            let whole = |h: &Heap| h.bytes == HEAP[kind] || cold.is_some() && h.beside && left >= comfort.saturating_add(h.bytes as i64);
             if closing == 0
-                && let Some(from) = turns(limit::beside(), self.left.load(Relaxed), limit::comfort(COMFORT), HEAP[kind])
+                && let Some(from) = turns(limit::beside(), left, comfort, HEAP[kind])
                 && (from || limit::ordinary_has(HEAP[kind]))
-                && let Some(h) = heaps.iter_mut().flatten().filter(|h| h.beside == from && rested(h) && h.bytes == HEAP[kind]).min_by_key(|h| h.used)
+                && let Some(h) = pick(heaps, |h| h.beside == from && rested(h) && whole(h), from, cold)
             {
                 h.closing = Some(Instant::now());
-                moves.extend(h.of.values().cloned());
+                moves.extend(h.leaving(cold.is_some() && !from));
                 continue;
             }
             if closing >= if short { 3 } else { 1 } || free < (2 * HEAP[kind]).max(all / if short { 16 } else { 8 }) {
@@ -1001,7 +1146,7 @@ impl Card {
             let fits = |h: &Heap| h.used <= h.bytes / 4 * 3 && h.used + h.used / 4 <= free - (h.bytes - h.used);
             if let Some(h) = heaps.iter_mut().flatten().filter(|h| !h.beside && fits(h) && rested(h)).min_by_key(|h| h.used) {
                 h.closing = Some(Instant::now());
-                moves.extend(h.of.values().cloned());
+                moves.extend(h.leaving(false));
             }
         }
         lock(&self.moves).extend(moves);
@@ -1102,6 +1247,123 @@ impl Card {
         drop(moves);
         self.fetched(some.iter().map(|t| t.bytes()).sum());
         some
+    }
+
+    /// larp-leapfrog 3 ([`fork_cold`]): some of the textures that are to lie on the card, or beside it.
+    fn next_aimed(&self) -> Vec<(Arc<Tex>, Aim)> {
+        let (most, mut left) = MOVES[0];
+        let mut aimed = lock(&self.aimed);
+        let mut some = Vec::new();
+        while some.len() < most
+            && left > 0
+            && let Some((t, aim, bytes)) = aimed.pop_front()
+        {
+            if let Some(t) = t.upgrade() {
+                left = left.saturating_sub(bytes);
+                some.push((t, aim));
+            }
+        }
+        some
+    }
+
+    /// larp-leapfrog 3 ([`fork_cold`], `docs/LEAPFROG3-CACHE.md`): every few seconds it is looked at how lately the title asked for what lies on the
+    /// card and beside it. Hot textures beside it are to move into places that are free on it, and (`CLANCY_FORK_COLD=2`) cold ones on it make room for
+    /// them; once a minute a line says how it stands, whatever the switch says. (Only the marks are read while the heaps are locked.)
+    fn cold_turn(&self) {
+        let s = fork_cold::settings();
+        let now = fork_cold::look();
+        if s.level == 0 && !s.watch {
+            return;
+        }
+        let mut cold = lock(&self.cold);
+        if now < cold.looked.saturating_add(if s.level > 0 { 2 } else { 5 }) {
+            return;
+        }
+        let passed = now.saturating_sub(cold.looked);
+        cold.looked = now;
+        if s.level > 0 {
+            let _ = self.cold_tokens.fetch_update(Relaxed, Relaxed, |t| Some(fork_cold::refill(t, s.rate, passed)));
+        }
+        // (Not while all of them move into new heaps, nor before the last ones are on their way.)
+        let acts = s.level > 0 && self.moving().is_none() && lock(&self.moves).is_empty() && lock(&self.aimed).is_empty();
+        let mut stand = fork_cold::Stand::default();
+        let (mut free, mut longest) = (0, 0);
+        let mut ones: [Vec<fork_cold::One>; 2] = [Vec::new(), Vec::new()];
+        let mut textures: [Vec<Weak<Tex>>; 2] = [Vec::new(), Vec::new()];
+        {
+            let heaps = lock(&self.heaps);
+            // (With the switch off and nothing beside the card there is nothing to say: a card with room is not looked through.)
+            let idle = s.level == 0 && !heaps.iter().flatten().flatten().any(|h| h.beside);
+            for (kind, heaps) in heaps.iter().enumerate().filter(|_| !idle) {
+                for h in heaps.iter().flatten() {
+                    let open = h.closing.is_none();
+                    if kind == 1 && !h.beside && open && h.bytes == HEAP[1] {
+                        free += h.bytes - h.used;
+                        longest = longest.max(h.stretches.longest());
+                    }
+                    for l in h.of.values() {
+                        let one = l.mark.seen(l.bytes);
+                        stand.add(now, &one, h.beside);
+                        // (Small ones stay: there are tens of thousands, and each costs more to move than to read.)
+                        if acts && kind == 1 && open && l.bytes >= fork_cold::LEAST && fork_cold::wanted(s.level, fork_cold::heat(now, &one), h.beside) {
+                            ones[usize::from(h.beside)].push(one);
+                            textures[usize::from(h.beside)].push(l.tex.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if acts {
+            let plan = cold.exchange.plan(&s, now, &ones[0], &ones[1], free, longest);
+            if !plan.back.is_empty() || !plan.out.is_empty() {
+                let mut aimed = lock(&self.aimed);
+                aimed.extend(plan.back.iter().map(|&i| (textures[1][i].clone(), Aim::Card, ones[1][i].bytes)));
+                aimed.extend(plan.out.iter().map(|&i| (textures[0][i].clone(), Aim::Beside, ones[0][i].bytes)));
+                self.counts.cold_fro.fetch_add(u64::from(plan.fro), Relaxed);
+            }
+        }
+        if s.watch {
+            let c = &self.counts;
+            let n = |v: &AtomicU64| v.load(Relaxed);
+            let two = |v: &[AtomicU64; 2]| [n(&v[0]), n(&v[1])];
+            let counts = fork_cold::Counts {
+                went: two(&c.went),
+                went_hot: n(&c.went_hot),
+                came: two(&c.came),
+                born: n(&c.born_beside),
+                out: two(&c.cold_out),
+                back: two(&c.cold_back),
+                missed: n(&c.cold_missed),
+                fro: n(&c.cold_fro),
+            };
+            if let Some(line) = cold.minute.look(now, s.level, &stand, &counts) {
+                tracing::info!("leapfrog3: cold: {line}");
+            }
+        }
+    }
+
+    /// larp-leapfrog 3 ([`fork_cold`]): a texture lies elsewhere now; counted if it went beside the card or came back.
+    fn cold_landed(&self, tex: &Tex, from_beside: bool, to: &Place, aim: Aim) {
+        if to.beside == from_beside {
+            return;
+        }
+        let c = &self.counts;
+        let count = |n: &[AtomicU64; 2]| {
+            n[0].fetch_add(1, Relaxed);
+            n[1].fetch_add(to.bytes, Relaxed);
+        };
+        if to.beside {
+            count(&c.went);
+            if fork_cold::heat(fork_cold::now(), &tex.cold.seen(to.bytes)) == fork_cold::Heat::Hot {
+                c.went_hot.fetch_add(to.bytes, Relaxed);
+            }
+        } else {
+            count(&c.came);
+        }
+        if aim != Aim::Any {
+            count(if to.beside { &c.cold_out } else { &c.cold_back });
+            tex.cold.went(to.beside);
+        }
     }
 
     /// Which card it is.
@@ -1774,6 +2036,9 @@ struct Move {
     tex: Arc<Tex>,
     to: Arc<Made>,
     copied: bool,
+    /// larp-leapfrog 3 ([`fork_cold`]): it lay beside the card, and where it was to lie.
+    from_beside: bool,
+    aim: Aim,
 }
 
 /// Records the copies of some jobs; `held`: what lists that name it need to live.
@@ -1996,14 +2261,23 @@ impl Worker {
     /// Sends some textures to other places.
     fn moves(&mut self, card: &Card) {
         let some = card.next_moves();
-        if some.is_empty() {
+        let since = card.moving();
+        // (larp-leapfrog 3, [`fork_cold`]: those that are to lie on the card, or beside it, come when no others wait, and not while all move into new
+        // heaps.)
+        let aimed = if some.is_empty() && since.is_none() { card.next_aimed() } else { Vec::new() };
+        if some.is_empty() && aimed.is_empty() {
             return;
         }
-        let since = card.moving();
         // (Copies of whole textures nobody writes. What was in their places before is of no interest.)
-        let (mut moves, mut held) = (Vec::with_capacity(some.len()), Vec::with_capacity(some.len()));
-        for t in some {
-            if let Some((old, new)) = t.there().zip(t.make(since)) {
+        let (mut moves, mut held) = (Vec::with_capacity(some.len() + aimed.len()), Vec::with_capacity(some.len() + aimed.len()));
+        for (t, aim) in some.into_iter().map(|t| (t, Aim::Any)).chain(aimed) {
+            let Some(old) = t.there() else { continue };
+            let from_beside = old.place.beside;
+            // (One that lies there already stays.)
+            if aim != Aim::Any && from_beside == (aim == Aim::Beside) {
+                continue;
+            }
+            if let Some(new) = t.make_at(since, aim) {
                 let copied = t.filled.load(Relaxed);
                 if !copied {
                     // There is nothing to copy yet. What fills it may come before the card is through with this, and would go to the old place, behind
@@ -2011,7 +2285,7 @@ impl Worker {
                     *lock(&t.made) = Stand::There(new.clone());
                 }
                 held.push(old);
-                moves.push(Move { tex: t, to: new, copied });
+                moves.push(Move { tex: t, to: new, copied, from_beside, aim });
             }
         }
         // SAFETY: two textures of one description each; both are held until the list has run.
@@ -2082,9 +2356,10 @@ impl Worker {
             for c in captures {
                 done(Done::Captured(c));
             }
-            for Move { tex, to, copied } in moves {
+            for Move { tex, to, copied, from_beside, aim } in moves {
                 card.counts.moved.fetch_add(1, Relaxed);
                 card.counts.moved_bytes.fetch_add(to.place.bytes, Relaxed);
+                card.cold_landed(&tex, from_beside, &to.place, aim);
                 if copied {
                     *lock(&tex.made) = Stand::There(to);
                 }
@@ -2145,6 +2420,7 @@ impl Worker {
                 }
             }
             card.choose();
+            card.cold_turn();
         }
         let chunks = lock(&card.room).too_many(Instant::now());
         card.snapshot_trim();
@@ -2889,6 +3165,46 @@ mod tests {
             let same = (0..l.desc.mips).all(|level| card.read(&t, &l, level).expect("read") == pieces[&(level, 0)]);
             assert!(same, "filled before it moved: {filled_before}, moved {times} times");
         }
+        assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
+    }
+
+    /// larp-leapfrog 3 ([`fork_cold`]): a texture that is to lie beside the card goes there, and comes back into a place that is free on the card. It is
+    /// the same everywhere, and one that lies there already stays.
+    #[test]
+    fn one_that_is_to_lie_beside_the_card_goes_there_and_comes_back_into_a_free_place() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("a card");
+        let mut worker = Worker::default();
+        let k = described(3, 1024, 1024, 1, 11, 98);
+        let l = tiles::layout(&k).expect("a layout");
+        let (tiled, pieces) = painted(&l, 13);
+        let read = Read { bytes: &tiled, offset: 0, image: &l, shift: 0 };
+        let fill = |handle: u64| {
+            let t = Tex::new(&card, &k, &l, 0);
+            let upload = card.lay(&t, &read, &read.pieces((0, l.desc.mips)).0).expect("room").0;
+            card.send(Job { handle, into: t.clone(), uploads: vec![upload], kept: None, since: Instant::now() });
+            t
+        };
+        let (t, other) = (fill(1), fill(2));
+        settle(&card, &mut worker);
+        let was = t.there().expect("a texture").place;
+        assert!(!was.beside, "{was:?}");
+        lock(&card.aimed).push_back((Arc::downgrade(&t), Aim::Beside, was.bytes));
+        worker.moves(&card);
+        settle(&card, &mut worker);
+        let there = t.there().expect("a texture").place;
+        assert!(there.beside && there != was, "{there:?}");
+        // (Its place on the card is free once nobody holds it.)
+        settle(&card, &mut worker);
+        lock(&card.aimed).extend([(Arc::downgrade(&t), Aim::Card, there.bytes), (Arc::downgrade(&other), Aim::Card, there.bytes)]);
+        worker.moves(&card);
+        settle(&card, &mut worker);
+        let back = t.there().expect("a texture").place;
+        assert!(!back.beside, "{back:?}");
+        let same = (0..l.desc.mips).all(|level| card.read(&t, &l, level).expect("read") == pieces[&(level, 0)]);
+        assert!(same, "it is the same after both moves");
+        let (c, n) = (&card.counts, |v: &AtomicU64| v.load(Relaxed));
+        assert_eq!([n(&c.cold_out[0]), n(&c.cold_back[0]), n(&c.went[1]), n(&c.came[1]), n(&c.cold_missed), n(&c.moved)], [1, 1, was.bytes, was.bytes, 0, 2]);
         assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
     }
 

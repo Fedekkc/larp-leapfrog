@@ -97,6 +97,7 @@ mod fork_bench;
 pub(crate) mod fork_alias_log;
 mod fork_pass_names;
 mod fork_pass_window;
+mod fork_cold;
 mod fork_passes;
 mod fork_profile;
 pub(crate) mod fork_reserve;
