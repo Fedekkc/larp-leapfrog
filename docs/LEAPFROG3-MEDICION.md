@@ -13,7 +13,9 @@ No dependen de `CLANCY_FORK`: miden también con el fork apagado, para comparar 
 
 ## Uso
 
-    set CLANCY_FORK_PASS_TIMES=1        (antes de abrir el juego, solo si se quieren los pases)
+En el launcher, *Soporte* > *Más variables* > «Variables de entorno»: `CLANCY_FORK_PASS_TIMES=1` (solo si se quieren los pases; con `set`, `setx` o un .bat
+no llega al juego, ver `LEAPFROG3-INSTALAR.md`). Después de jugar, y **antes de volver a abrir el juego**, que borra el log:
+
     python tools\leapfrog3\watch.py logs\native.log
     python tools\leapfrog3\watch.py logs\native.log --json > sesion.json
 

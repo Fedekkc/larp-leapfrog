@@ -1,4 +1,4 @@
-# larp-leapfrog 3: imagen y launcher (rama `v3-313-imagen`)
+# larp-leapfrog 3: imagen y launcher
 
 Marcas: **MEDIDO** (visto en el código, el historial o el CI), **INFERIDO** (se deduce), **SUPUESTO** (sin comprobar).
 Nada de esto se probó todavía en el juego.
@@ -8,7 +8,7 @@ Nada de esto se probó todavía en el juego.
 | `CLANCY_FORK_GLASS_PREPASS` | **off** | `1`: el nativo dibuja el prepase de vidrios rompibles en RX 6000 |
 | `CLANCY_FORK_FINAL_BLUR` | **off** | `1` *mientras se hace el pack*: usa nuestro shader final con motion blur |
 | `CLANCY_FORK_XESS_RESUME` | on | `0`: XeSS FG vuelve de una pausa como en la 3.1.3 original |
-| `CLANCY_FORK_VRAM_WARN` | on (600 MiB) | launcher: `0` no avisa; un número es otro límite en MiB |
+| `CLANCY_FORK_VRAM_WARN` | on (600 MiB) | launcher: `0` no avisa; un número es otro límite en MiB. Es la única que se pone como variable de Windows (`setx`): el launcher la lee de su propio entorno, no de su campo de variables |
 
 ## 1. Vidrios rompibles (`cad3ecfdcdcf2a7d`)
 
@@ -38,7 +38,9 @@ Nada de esto se probó todavía en el juego.
 - No se subió `PACK_VERSION`: obligaría a todos a rehacer el pack por algo sin probar.
 - El atajo de `render/renewed.rs` (cambiar un shader sin rehacer el pack) hoy es solo para compute y exige que los
   recursos declarados coincidan. INFERIDO: acá no coincidirían, porque la traducción toma sus vistas por registros.
-- Para probarlo: cerrar todo, definir `CLANCY_FORK_FINAL_BLUR=1`, borrar `bin\native\render.pack.from` y
+- MEDIDO en la integración (`apps/clancy-launcher/src/engine.rs`, `setup`): el launcher prepara el pack **sin ninguna** `CLANCY_*`, tampoco las del campo
+  de variables, así que con el launcher oficial este interruptor no hace nada. El launcher del fork le pasa esta sola (`pack_choices`).
+- Para probarlo (hace falta el launcher del fork): cerrar el juego, poner `CLANCY_FORK_FINAL_BLUR=1` en *Soporte* > *Más variables*, borrar `bin\native\render.pack.from` y
   `bin\native\ready.txt`, y jugar desde el launcher: rehace el pack (minutos). Para volver, sacar la variable y borrar los
   mismos dos archivos. Riesgo: si el shader fallara, la imagen final sale negra.
 

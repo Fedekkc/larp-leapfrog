@@ -1,8 +1,20 @@
-# larp-leapfrog 3 (3.1.3-leapfrog3.0)
+# larp-leapfrog 3 (3.1.3-leapfrog3.1)
 
 Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.3**, solo sobre el **motor nativo** (`native/`).
 Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows no deje memoria del juego
 "moved out" en la RAM para siempre, y si lo hace, traerla de vuelta.
+
+**Nada de esto se probó todavía en el juego**: compila, pasan los tests sin GPU y el simulador. Para instalar y validar: `LEAPFROG3-INSTALAR.md`.
+
+| Documento | Qué tiene |
+|---|---|
+| `LEAPFROG3-INSTALAR.md` | instalar, volver atrás, dónde van las variables, validación corta |
+| este | hacer lugar y traer de vuelta (`fork_room`), y la tabla de **todos** los interruptores |
+| `LEAPFROG3-PREVENCION.md` | reserva, vuelta de las texturas, streaming por budget, perfil |
+| `LEAPFROG3-SIM.md` | simulador, probabilidades, prueba de presión |
+| `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
+| `LEAPFROG3-RT.md` | ray tracing barato o apagado |
+| `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
 
 ## Problema (medido en el log 3.1.1 de un jugador)
 
@@ -20,8 +32,8 @@ Todo está en `native/crates/clancy-native-pc/src/render/`.
 |---|---|---|
 | Máquina de estados pura | `fork_room.rs` (`Room::step`) | Calcula el tope del "room" de las texturas de archivos y qué hacer (press/fetch/reclaim). Tests sin GPU. |
 | Integración | `files_card.rs` `Card::budget()` | Cada vez que se mira el budget (≈ cada 250 ms) da un paso: aplica `room = min(budget, tope)` y ejecuta lo pedido. |
-| Traer de vuelta texturas | `files_card.rs` `fetch_now`, `fetch_back` | `fetch_now` pone `fetch_back` en *Moving* ya (mismo camino que upstream). `fetch_back` usa 128 MiB / `need()` en vez de 192 / 384. |
-| Reclaim de RT y rayos | `hooks.rs` (después de `s.r.frame()`) | Exige `need(outside)` libres en vez de 384 MiB. |
+| Traer de vuelta texturas | `files_card.rs` `fetch_now`, `fetch_back` | `fetch_now` pone `fetch_back` en *Moving* ya (mismo camino que upstream). `fetch_back` usa 128 MiB y `fits()` en vez de 192 / 384. |
+| Reclaim de RT y rayos | `hooks.rs` (después de `s.r.frame()`) | Pide `fork_room::fits` (`need(afuera)` y la cuenta neta) en vez de 384 MiB. |
 | Soltar heaps vacíos | `card.rs` `press()` | Cuenta como "memoria corta" 2 s (como tras un rechazo de memoria): `space`/`field` sueltan sus heaps vacíos ya; `files_card.empties()` también. |
 | Bench de rayos ocioso | `structures.rs` `bench_tidy`, llamado en `recorder.rs` `begin` | Un bench de builds de rayos > 32 MiB sin uso y sin builds grandes en 20 s se suelta (por `no_longer`, respetando los cuadros en vuelo) aunque ese recorder no vuelva a construir. |
 
@@ -31,10 +43,14 @@ En el motor viejo bajar los budgets del **título** colgaba el menú de pausa. A
 el room es el de Clancy para *sus* texturas de archivos (`Card::budget()` → `left_for_files`, `Fullness`,
 `short`, y el `most` de `Files::trim()` para las "kept for later"). Es el mismo valor que ya baja upstream con
 la opción del jugador `card_budget` (`limit::set_most`), que se aplica en caliente. Con el room más bajo:
-1. `Files::trim()` suelta primero las texturas "kept for later" (las menos usadas, LRU),
-2. `Fullness` pasa a *too full* antes y las texturas nuevas/menos usadas van "beside" (RAM, a propósito, elegidas por Clancy y no por Windows),
+1. `Files::trim()` suelta primero las texturas "kept for later" (las que hace más que nadie muestra),
+2. `Fullness` pasa a *too full* antes: las texturas nuevas van "beside" (RAM, a propósito, elegidas por Clancy y no por Windows) y de las que ya están
+   se muda un heap por vez. **No es LRU**: `Card::choose` elige el heap **menos lleno** (`min_by_key(used)`), sin mirar cuándo se usó cada textura,
 3. con margen, `fetch_back`/reclaim traen lo que Windows sacó.
-El reclaim de `hooks.rs` y la decisión de `need()` usan el budget **real** (`card::memory()`), no el tope.
+El reclaim de `hooks.rs` y `Room::step` comparan con el budget **real**, no con el tope; `fetch_back`, con el tope.
+
+«N MiB go first when the card is full» en el log **no** son texturas de archivos: son texturas de **render** a las que `stale.rs` bajó la prioridad al
+mínimo porque ya no son parte de la imagen (`limit::behind`).
 
 ### a) track — prevención (`CLANCY_FORK_TRACK`)
 `objetivo = budget − margen(300 MiB) − afuera` (afuera solo si ≥ 64 MiB), piso `max(budget − 1280 MiB, budget/2)`.
@@ -44,28 +60,56 @@ Banda muerta ±32 MiB: baja de una si el objetivo cae > 32 MiB; sube como mucho 
 - `need(afuera) = max(min(afuera, 256) + 64, 160)` MiB (175 → 239, 320 → 320).
 - Calm → si afuera ≥ 128 MiB **sostenido 15 s** (las demociones de 80–112 MiB vuelven solas) y pasó el cooldown:
   - si ya hay `need` libres: fetch + reclaim directo (Hold);
-  - si no: tope −448 MiB (Squeeze).
-- Squeeze → cuando `uso + need ≤ budget`: fetch_back ya + ask_reclaim (Hold). Si en 45 s no hay lugar: se rinde (Rise).
+  - si no: tope −256 MiB (Squeeze; 448 en 3.0: el simulador da lo mismo con un ciclo más corto).
+- Squeeze → cuando `uso − afuera + need ≤ budget`: fetch_back ya + ask_reclaim (Hold). Si en 45 s no hay lugar: se rinde (Rise).
 - Hold → espera ≥ 10 s y que termine de mover (máx 60 s); al salir pide reclaim otra vez si hace falta (el cooldown propio de 60 s del reclaim decide).
 - Rise → devuelve 64 MiB cada 10 s; al llegar a 0, Calm con cooldown 60 s, que se duplica (hasta 16 min) si no bajó lo de afuera de 128 MiB.
+
+### La cuenta del lugar (`CLANCY_FORK_ROOM_NET`)
+MEDIDO: al salir 256 MiB, el uso de DXGI no bajó: sigue contando lo de afuera. 3.0 pedía `uso + need(afuera) ≤ budget`, o sea el mismo lugar dos veces;
+con ~66 MiB libres y 256 afuera no se cumplía nunca. 3.1 resta lo de afuera (`fork_room::fits`; en los tres lugares: `Room::step`, reclaim y `fetch_back`).
+`0` vuelve a la cuenta de 3.0. Con el fork apagado vale la de upstream (384 MiB, sin restar).
+Riesgo: el reclaim corre más seguido (simulador: 2,5 → 5,4 veces en 2 h), y cada vez frena las colas un momento. `afuera` sale de otro contador, con ±64 MiB
+de error y hasta 3 s de atraso: si dice de más, se puede creer que hay lugar cuando no lo hay, y Windows volvería a sacar algo.
 
 ### c) release (`CLANCY_FORK_RELEASE`)
 Mientras afuera ≥ 64 MiB o durante el squeeze: `card::press()` + `files_card.empties()`.
 Nota: en 8 GB `card::short()` ya está casi siempre activo (< 768 MiB libres), así que esto rinde poco por sí solo.
 
-## Interruptores (variables de entorno)
+## Todos los interruptores
 
-| Variable | Por defecto | Efecto |
-|---|---|---|
-| `CLANCY_FORK` | auto: on en AMD (0x1002) con < 10 GB dedicados | `0` apaga todo; `1` lo prende en cualquier placa |
-| `CLANCY_FORK_TRACK` | on | `0` apaga (a) |
-| `CLANCY_FORK_SQUEEZE` | on | `0` apaga (b) |
-| `CLANCY_FORK_RELEASE` | on | `0` apaga (c) |
-| `CLANCY_FORK_MARGIN_MB` | 300 | margen de (a), máx 1024 |
-| `CLANCY_FORK_SQUEEZE_MB` | 448 | cuánto baja (b), máx 1024 |
-| `CLANCY_FORK_BENCH` | on (si el fork está activo) | `0` no suelta benches de rayos ociosos |
-| `CLANCY_FORK_SPARE` | **off** | `1`: 16 MiB de heaps vacíos de buffers en vez de 48 cuando la memoria está corta (riesgo de crear/soltar heaps en ciclo, ver abajo) |
-| `CLANCY_CARD_RECLAIM` | (upstream) on | `0` apaga el reclaim de RT/rayos |
+Van en el launcher: **Soporte > Más variables > «Variables de entorno»** (clave `extra` de `launcher.ini`), como `NOMBRE=valor`, separados por `;`.
+Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANCY_*` de su entorno (`play.rs`, `with_environment`). Cuentan desde el próximo inicio.
+
+«Perfil»: el valor lo da `CLANCY_FORK_PROFILE` y con el fork apagado no hacen nada. Los demás funcionan siempre, también en placas grandes.
+
+| Variable | Por defecto | Efecto | Riesgo |
+|---|---|---|---|
+| `CLANCY_FORK` | sin poner (manda el perfil) | `0` apaga todo lo de memoria; `1` lo prende en cualquier placa | – |
+| `CLANCY_FORK_PROFILE` | `auto`: `8gb` en AMD con < 10 GB, si no `off` | `8gb`, `off`, `auto` | – |
+| `CLANCY_FORK_TRACK` | perfil: 1 | margen bajo el budget (a) | bajo: más texturas leídas por el bus |
+| `CLANCY_FORK_MARGIN_MB` | perfil: 300 | cuánto margen; máx 1024 | más alto, más texturas al lado |
+| `CLANCY_FORK_SQUEEZE` | perfil: 1 | hacer lugar (b) | bajo |
+| `CLANCY_FORK_SQUEEZE_MB` | perfil: 256 | cuánto baja (b); máx 1024 | bajo |
+| `CLANCY_FORK_ROOM_NET` | perfil: 1 | cuenta neta del lugar; `0` = la de 3.0 | medio: más reclaims, cada uno un posible tirón |
+| `CLANCY_FORK_RELEASE` | perfil: 1 | soltar heaps vacíos (c) | bajo |
+| `CLANCY_FORK_BENCH` | perfil: 1 | soltar benches de rayos ociosos | bajo |
+| `CLANCY_FORK_SPARE` | perfil: 0 | `1`: 16 MiB de heaps vacíos en vez de 48 | medio: crear y soltar heaps en ciclo |
+| `CLANCY_FORK_RESERVE_MB` | perfil: 192 | mínimo libre con ray tracing; `0` = upstream (64); máx 1024 | bajo |
+| `CLANCY_FORK_RETURN` | perfil: 1 | `0`: margen y línea de upstream se suman | bajo |
+| `CLANCY_FORK_STREAM` | perfil: 1 | `0`: streaming como upstream | medio: texturas borrosas si baja de más |
+| `CLANCY_FORK_WATCH` | 1 | línea por minuto en el log | – |
+| `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
+| `CLANCY_FORK_RT` | sin poner = como upstream | `min`: menos trabajo de rayos; `off`: sin trazas | medio: imagen; `off` arma otro pack la primera vez |
+| `CLANCY_FORK_GLASS_PREPASS` | 0 | `1`: prepase de vidrios en RX 6000 | **alto**: cuelgue del driver (TDR) |
+| `CLANCY_FORK_FINAL_BLUR` | 0 | `1` *al hacer el pack*: shader final propio con blur | **alto**: imagen negra si falla; pide el launcher del fork y rehacer el pack |
+| `CLANCY_FORK_XESS_RESUME` | 1 | `0`: XeSS FG vuelve de una pausa como en 3.1.3 | bajo |
+| `CLANCY_FORK_TEST_PRESSURE_MB` | 0 | prueba de presión: MiB a tomar; máx 2048 | baja los fps mientras dura; **sacarla después** |
+| `CLANCY_FORK_TEST_PRESSURE_AFTER_S`, `_HOLD_S` | 60, 90 | cuándo empieza y cuánto dura | – |
+| `CLANCY_FORK_VRAM_WARN` | 600 | **del launcher**: MiB de otros programas desde los que avisa; `0` no avisa | – |
+| `CLANCY_CARD_RECLAIM` | 1 (upstream) | `0` apaga el reclaim de RT y rayos | sin él, casi nada vuelve |
+
+`CLANCY_FORK_VRAM_WARN` es la excepción: la lee el propio launcher de su entorno. Va con `setx CLANCY_FORK_VRAM_WARN 0` y reabriendo el launcher.
 
 Otros cambios (commits aparte):
 - `CLANCY_FSR_VERSION` (la manda el launcher) ahora se respeta en el nativo (`fsr.rs` `Context::of`, `asked_version`): `3` elige la 3.x más nueva.
@@ -75,9 +119,11 @@ Otros cambios (commits aparte):
 
 Todas las líneas del fork empiezan con `leapfrog3:`.
 
-- `leapfrog3: card 0x1002 with 8176 MiB: track on (margin 300 MiB), squeeze on (448 MiB), release on` — al arrancar; dice si está activo.
+- `leapfrog3: profile 8gb (auto): track=1, …; whatever the profile: watch=1, …, rt=(not set), …` — al arrancar: todos los valores, y `(the player's)` en
+  lo que puso el jugador.
+- `leapfrog3: card 0x1002 with 8176 MiB: track on (margin 300 MiB), squeeze on (256 MiB), release on, net room on` — al arrancar; dice si está activo.
 - `leapfrog3: track: files' room N MiB (budget …, margin …, outside …, used …)` — al empezar y cada vez que el tope se mueve ≥ 128 MiB.
-- `leapfrog3: squeeze: X MiB outside for 15 s, Y MiB free of the Z MiB needed: files' room 448 MiB lower until there is`
+- `leapfrog3: squeeze: X MiB outside for 15 s, Y MiB free of the Z MiB needed: files' room 256 MiB lower until there is` (con la cuenta neta, el lugar de lo que está afuera cuenta como libre en Y)
 - `leapfrog3: squeeze: room made in N s (…): moving textures into new memory and reclaiming`
 - `leapfrog3: fetch_back now: …` — texturas a heaps nuevos.
 - `PC renderer: N MiB still outside the card after textures moved: reclaimed residency for …` — (upstream) el reclaim corrió.
@@ -98,7 +144,10 @@ Todas las líneas del fork empiezan con `leapfrog3:`.
   `active_pageables()` ya no las re-trae.
 - **Reclaim por tandas de ~64 MiB**: `reclaim_pageables` evicta/re-residentea todo en lotes de 16 objetos sin saber
   cuáles están afuera; no se cambió. En su lugar el umbral bajó a `need()`.
-- **Reserva CLOSEST 64 → 192 MiB con rayos**: no se cambió; el margen de *track* (300 MiB) cumple ese rol.
+- **Reserva CLOSEST 64 → 192 MiB con rayos**: hecha en la etapa 2 (`CLANCY_FORK_RESERVE_MB`, `LEAPFROG3-PREVENCION.md`). Con el margen de *track* (300)
+  no se suma, manda el mayor: es la red si se apaga *track* o se baja el margen.
 - **SPARE 48 → 16 MiB**: implementado pero apagado: con `LOW` = 32 MiB los heaps se crean por adelantado, y con
   menos spare que eso podrían crearse y soltarse en ciclo.
-- Fila de versión de FSR en el launcher (`page_quality.rs`): no se compila el launcher en este fork.
+- **`strayed::take_reclaim` gasta su minuto de descanso aunque después no haya lugar**: se dejó como en upstream.
+- **Doble resta en *track***: su objetivo también resta lo de afuera de un uso que lo incluye. Ahí es a propósito (deja lugar para que vuelva), pero
+  hace más estricto a `fetch_back`. No se tocó: cambiaría la prevención, y el simulador no midió eso.

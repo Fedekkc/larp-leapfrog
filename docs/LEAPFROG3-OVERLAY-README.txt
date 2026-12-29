@@ -1,9 +1,9 @@
 larp-leapfrog 3 - overlay del motor nativo para Clancy 3.1.3
 =============================================================
 
-Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-313 de
+Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-313-int de
 Fedekkc/larp-leapfrog (Clancy v3.1.3 + cambios de memoria para placas de 8 GB).
-Ver LEAPFROG3.md.
+Ver LEAPFROG3.md; paso a paso y validacion corta: LEAPFROG3-INSTALAR.md.
 
 Requisito: tener instalada la release oficial de Clancy 3.1.3 (con bin\native\
 render.pipelines). Este overlay NO trae render.pipelines: se usa el de la 3.1.3.
@@ -16,8 +16,9 @@ Instalar
    vuelve a preparar el programa del juego (clancy-native.exe setup) la primera vez: tarda.
 5. En logs\native.log buscar lineas "leapfrog3:". La primera dice si esta activo.
 
-Interruptores (variables de entorno, ver LEAPFROG3.md): CLANCY_FORK=0 apaga todo;
-CLANCY_FORK_TRACK / _SQUEEZE / _RELEASE / _BENCH = 0 apagan cada parte.
+Interruptores (tabla completa en LEAPFROG3.md): van en el launcher, Soporte > Mas variables >
+"Variables de entorno", como NOMBRE=valor separadas por ; . Con set, setx o un .bat NO llegan
+al juego. CLANCY_FORK=0 apaga todo lo de memoria.
 
 Volver atras: restaurar los dos archivos del backup (el launcher vuelve a preparar).
 
