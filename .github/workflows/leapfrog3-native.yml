@@ -1,0 +1,96 @@
+# larp-leapfrog 3: builds the native engine (workspace native/) on Windows, runs the fork's GPU-free tests and uploads an
+# "overlay" zip with the bin\native files that replace those of the upstream 3.1.3 release. Fork-only workflow: it does not
+# publish releases or tags.
+name: leapfrog3-native
+
+on:
+  push:
+    branches: [v3-313]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leapfrog3-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain (rust-toolchain.toml)
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { rustup toolchain install }
+          rustc -vV
+          cargo -V
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "native -> ../target/native"
+          cache-on-failure: true
+
+      - name: DXC from the Windows SDK (pack crate compiles our HLSL)
+        shell: pwsh
+        run: |
+          $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $dxc = Get-ChildItem -Path $kits -Directory | Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } | Where-Object { Test-Path $_ } | Select-Object -Last 1
+          if (-not $dxc) { throw "no dxc.exe under $kits" }
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $dxc --version
+
+      - name: Tests without a GPU (fork logic + memory limits)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::fork_room render::limit render::strayed::tests::what_is_always_there_does_not_count
+          if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+      - name: Release build (clancy_native.dll + clancy-native.exe)
+        shell: pwsh
+        run: |
+          $remap = "--remap-path-prefix=$env:GITHUB_WORKSPACE=clancy --remap-path-prefix=$env:USERPROFILE=user"
+          $env:RUSTFLAGS = $remap
+          cargo build --release -p clancy-native --manifest-path native/Cargo.toml --target-dir target/native
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          Get-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe | Format-Table Name, Length
+
+      - name: Overlay zip
+        shell: pwsh
+        run: |
+          $ver = (Get-Content VERSION -TotalCount 1).Trim()
+          $out = Join-Path $env:RUNNER_TEMP 'overlay'
+          $nat = Join-Path $out 'bin\native'
+          New-Item -ItemType Directory -Force -Path $nat | Out-Null
+          Copy-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe -Destination $nat
+          Copy-Item native/NOTICE.md, native/THIRD-PARTY-NOTICES.md -Destination $nat
+          Copy-Item docs/LEAPFROG3.md -Destination (Join-Path $out 'LEAPFROG3.md')
+          Copy-Item docs/LEAPFROG3-OVERLAY-README.txt -Destination (Join-Path $out 'README-overlay.txt')
+          Copy-Item LICENSE -Destination $out
+          $sha = git rev-parse HEAD
+          "leapfrog $ver`r`ncommit $sha`r`nbase upstream v3.1.3 (ka1qux/clancy-larp)" | Out-File -Encoding ascii (Join-Path $out 'LEAPFROG-VERSION.txt')
+          Get-ChildItem -Recurse $out -File | ForEach-Object { '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower(), $_.FullName.Substring($out.Length + 1) } | Out-File -Encoding ascii (Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt')
+          Move-Item (Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt') $out
+          Get-ChildItem -Recurse $out | Format-Table FullName, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leapfrog3-native-overlay-${{ github.sha }}
+          path: ${{ runner.temp }}/overlay/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Whole crate tests (informative; a WARP/GPU-less runner may fail some)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- --skip testgpu
