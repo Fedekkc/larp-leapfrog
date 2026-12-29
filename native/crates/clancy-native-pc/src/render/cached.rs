@@ -112,6 +112,10 @@ pub(crate) struct Cached {
     lasting_checked: AtomicU64,
     lasting_dirty: AtomicU64,
     lasting_full: AtomicU64,
+    /// `self.own` was allocated with `MEM_WRITE_WATCH`: `written_back_lasting` queries dirty 4 KiB pages via `GetWriteWatch`.
+    write_watch: bool,
+    /// Lasting `(off, len)` already primed with a full sync + reset of write-watch bits.
+    ww_primed: Mutex<Option<(usize, usize)>>,
     /// The copy is ordinary memory, and its like on the card gets what is marked here.
     marks: Option<Arc<Marks>>,
     /// With `CLANCY_NATIVE_RENDER_CACHED_CHECK=1`.
@@ -168,9 +172,16 @@ impl Cached {
             lasting_checked: none(),
             lasting_dirty: none(),
             lasting_full: none(),
+            write_watch: false,
+            ww_primed: Mutex::new(None),
             marks: None,
             watch: checked().then(|| Watch::new(len)),
         }
+    }
+
+    /// Marks `self.own` as `MEM_WRITE_WATCH`-backed so `written_back_lasting` copies only dirty 4 KiB pages.
+    pub(super) fn with_write_watch(self) -> Cached {
+        Cached { write_watch: true, ..self }
     }
 
     /// What goes to the copy is marked, for the copy's like on the card.
@@ -211,6 +222,12 @@ impl Cached {
     /// # Safety
     /// As [`Self::written_back_whole`].
     pub(crate) unsafe fn written_back_lasting(&self, at: usize, bytes: usize) {
+        if self.write_watch && self.watch.is_none() {
+            // SAFETY: caller's contract; `self.own` was allocated with `MEM_WRITE_WATCH`.
+            if unsafe { self.written_back_write_watch(at, bytes) } {
+                return;
+            }
+        }
         let mode = lasting_diff_mode();
         if mode == 0 || self.watch.is_some() || self.marks.is_some() {
             // SAFETY: caller's contract.
@@ -219,6 +236,80 @@ impl Cached {
         }
         // SAFETY: caller's contract.
         unsafe { self.written_back_lasting_with(at, bytes, mode == 1) };
+    }
+
+    /// Copies only 4 KiB pages written since the previous call using Windows `GetWriteWatch`.
+    /// Returns `false` if the query fails or overflows, so the caller falls back to a full copy.
+    ///
+    /// # Safety
+    /// As [`Self::written_back_whole`], plus `self.own..self.own + self.len` was allocated with `MEM_WRITE_WATCH`.
+    unsafe fn written_back_write_watch(&self, at: usize, bytes: usize) -> bool {
+        use windows_sys::Win32::System::Memory::{GetWriteWatch, ResetWriteWatch};
+        const WRITE_WATCH_FLAG_RESET: u32 = 0x01;
+        let Some((off, n)) = self.inside(at, bytes) else { return true };
+        let mut primed = self.ww_primed.lock().unwrap_or_else(|e| e.into_inner());
+        if *primed != Some((off, n)) {
+            // Prime the destination with a full copy and clear all write-watch bits for this range.
+            // SAFETY: caller's contract.
+            unsafe {
+                self.written_back_whole(at, bytes);
+                if ResetWriteWatch((self.own + off) as *const std::ffi::c_void, n) != 0 {
+                    return false;
+                }
+            }
+            *primed = Some((off, n));
+            return true;
+        }
+        let max_pages = (n / PAGE + 2).min(65536);
+        let mut addrs: Vec<*mut std::ffi::c_void> = vec![std::ptr::null_mut(); max_pages];
+        let mut count = addrs.len();
+        let mut gran: u32 = 0;
+        // SAFETY: valid MEM_WRITE_WATCH region and output buffer.
+        let rc = unsafe {
+            GetWriteWatch(
+                WRITE_WATCH_FLAG_RESET,
+                (self.own + off) as *const std::ffi::c_void,
+                n,
+                addrs.as_mut_ptr(),
+                &mut count,
+                &mut gran,
+            )
+        };
+        if rc != 0 || gran == 0 || count >= addrs.len() {
+            return false;
+        }
+        let step = gran as usize;
+        self.lasting_checked.fetch_add(n as u64, Relaxed);
+        if count == 0 {
+            return true;
+        }
+        // Coalesce contiguous dirty pages into runs for efficient write-combining copies.
+        let mut dirty_bytes = 0usize;
+        let range_start = self.own + off;
+        let range_end = range_start + n;
+        let mut i = 0;
+        while i < count {
+            let p0 = (addrs[i] as usize).max(range_start);
+            let mut p1 = (p0 + step).min(range_end);
+            while i + 1 < count {
+                let next = addrs[i + 1] as usize;
+                if next <= p1 {
+                    p1 = (next + step).min(range_end);
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let run_len = p1.saturating_sub(p0);
+            if run_len > 0 {
+                // SAFETY: `p0..p1` lies inside `self.own + off..self.own + off + n`.
+                unsafe { self.written_back_whole(p0, run_len) };
+                dirty_bytes += run_len;
+            }
+            i += 1;
+        }
+        self.lasting_dirty.fetch_add(dirty_bytes as u64, Relaxed);
+        true
     }
 
     /// # Safety
@@ -941,5 +1032,36 @@ mod tests {
         assert_eq!(card_slice(&mut card)[BLOCK + 256], orig, "version bump must force full resync");
         assert_eq!(card_slice(&mut card)[BLOCK + 128], own_slice(&mut own)[BLOCK + 128]);
         assert_eq!(c.lasting_full.load(Relaxed), 4);
+    }
+
+    #[test]
+    fn write_watch_copies_only_dirty_pages() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+        const MEM_WRITE_WATCH: u32 = 0x0020_0000;
+        const LEN: usize = 16 * PAGE;
+        // SAFETY: private MEM_WRITE_WATCH allocation freed before returning.
+        let own = unsafe { VirtualAlloc(std::ptr::null(), LEN, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) } as usize;
+        assert_ne!(own, 0);
+        let mut card = vec![0u8; LEN + LINE];
+        let to = (card.as_mut_ptr() as usize).next_multiple_of(LINE);
+        // SAFETY: disjoint valid regions.
+        let c = unsafe { Cached::new(own, to, LEN) }.with_write_watch();
+        // Prime full copy.
+        unsafe {
+            std::slice::from_raw_parts_mut(own as *mut u8, LEN).fill(0x55);
+            c.written_back_lasting(own, LEN);
+        }
+        assert_eq!(unsafe { std::slice::from_raw_parts(to as *const u8, LEN) }, vec![0x55; LEN]);
+        // Second call with no writes: 0 dirty bytes.
+        unsafe { c.written_back_lasting(own, LEN) };
+        assert_eq!(c.lasting_dirty.load(Relaxed), 0);
+        // Touch 1 byte in page 3: only 1 page (4 KiB) is copied.
+        unsafe {
+            *((own + 3 * PAGE + 17) as *mut u8) = 0xAA;
+            c.written_back_lasting(own, LEN);
+        }
+        assert_eq!(unsafe { *((to + 3 * PAGE + 17) as *const u8) }, 0xAA);
+        assert_eq!(c.lasting_dirty.load(Relaxed), PAGE as u64);
+        unsafe { VirtualFree(own as *mut std::ffi::c_void, 0, MEM_RELEASE) };
     }
 }
