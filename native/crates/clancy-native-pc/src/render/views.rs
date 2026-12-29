@@ -578,15 +578,28 @@ impl Views {
         RING + block as u32 * BLOCK + n
     }
 
+    /// Format for a null UAV: keep the record's own typed format when it is a valid UAV format
+    /// (for example `R32_UINT` for `RWTexture2D<uint>` atomics), else fall back to `R8G8B8A8_UNORM`.
+    fn null_uav_format(format: Option<u32>) -> u32 {
+        match format {
+            Some(f @ (2 | 3 | 4 | 10 | 11 | 12 | 13 | 14 | 16 | 17 | 18 | 24 | 26 | 28 | 30 | 31 | 32 | 34 | 35 | 36 | 37 | 38 | 41 | 42 | 43 | 49 | 50 | 51 | 52 | 54 | 56 | 57 | 58 | 59 | 61 | 62 | 63 | 64)) => f,
+            _ => 28,
+        }
+    }
+
     /// A slot that shows nothing, for programs that read it as a view of this kind, or write to it. The kind has to be right: what a
     /// program finds in a view of another is not said in Direct3D.
     fn nothing(&self, slot: u32, unordered: bool, dimension: u32) {
+        self.nothing_as(slot, unordered, dimension, None);
+    }
+
+    fn nothing_as(&self, slot: u32, unordered: bool, dimension: u32, format: Option<u32>) {
         if !unordered || !by_kind() {
             return self.null(slot, dimension.clamp(1, 10));
         }
         self.says(slot, 0, 0, 0, 0);
         let mut w = [0u32; 10];
-        (w[0], w[1]) = (28, dimension);
+        (w[0], w[1]) = (Self::null_uav_format(format), dimension);
         match dimension {
             decode::BUFFER => (w[0], w[4], w[8]) = (39, 1, 1),
             3 | 5 | 8 => w[4] = 1,
@@ -1186,7 +1199,7 @@ impl Views {
                         if resource.object != 0 {
                             self.why_of("a view of an object that is gone", || format!("slot {slot}: {:#x} as {desc:?}", resource.object));
                         }
-                        self.nothing(slot, unordered, desc.map_or(4, |d| d[1]));
+                        self.nothing_as(slot, unordered, desc.map_or(4, |d| d[1]), desc.map(|d| d[0]));
                     }
                 }
             }
@@ -1203,7 +1216,7 @@ impl Views {
                 } else if *unordered {
                     self.turn(slot, None);
                     self.why("a texture shaders write in memory without an object");
-                    self.nothing(slot, true, words[1]);
+                    self.nothing_as(slot, true, words[1], Some(words[0]));
                 } else if address == 0 {
                     self.turn(slot, None);
                     self.counts.empty.fetch_add(1, Relaxed);
@@ -1527,7 +1540,7 @@ impl Views {
         self.counts.ours.fetch_add(1, Relaxed);
         let mut tex = self.textures.fitting(object, shape);
         if tex.is_none() {
-            let nothing = || self.nothing(slot, unordered, words.map_or(4, |w| w[1].clamp(2, 10)));
+            let nothing = || self.nothing_as(slot, unordered, words.map_or(4, |w| w[1].clamp(2, 10)), words.map(|w| w[0]));
             if !Self::of_ring(slot) {
                 let turn = self.turn(slot, None);
                 nothing();
@@ -1562,7 +1575,7 @@ impl Views {
                     words.map(|w| &w[..6]),
                     tex.map(|t| (t.title, t.format))
                 ));
-                self.nothing(slot, unordered, words.map_or(4, |w| w[1].clamp(2, 10)));
+                self.nothing_as(slot, unordered, words.map_or(4, |w| w[1].clamp(2, 10)), words.map(|w| w[0]));
             }
         }
     }
