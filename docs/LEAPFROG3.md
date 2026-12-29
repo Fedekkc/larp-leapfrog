@@ -14,6 +14,7 @@ Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows n
 | `LEAPFROG3-SIM.md` | simulador, probabilidades, prueba de presión |
 | `LEAPFROG3-MEDICION.md` | línea por minuto, tiempos de GPU por pase, `watch.py` |
 | `LEAPFROG3-RT.md` | ray tracing barato o apagado |
+| `LEAPFROG3-COSTO.md` | presupuesto de GPU por efecto, nombres de programas, `CLANCY_FORK_PERF`, `cost.py` |
 | `LEAPFROG3-IMAGEN.md` | vidrios, shader final, XeSS FG, launcher |
 
 ## Problema (medido en el log 3.1.1 de un jugador)
@@ -101,6 +102,7 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_WATCH` | 1 | línea por minuto en el log | – |
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
 | `CLANCY_FORK_RT` | sin poner = como upstream | `min`: menos trabajo de rayos; `off`: sin trazas | medio: imagen; `off` arma otro pack la primera vez |
+| `CLANCY_FORK_PERF` | 0 | `1`: niebla, estructuras de rayos y espejos en low; `2`: además GI, sombras, reflejos, partículas, agua y 75 % de gente y autos ([LEAPFROG3-COSTO.md](LEAPFROG3-COSTO.md)) | bajo: imagen; no escribe `settings.ini` |
 | `CLANCY_FORK_GLASS_PREPASS` | 0 | `1`: prepase de vidrios en RX 6000 | **alto**: cuelgue del driver (TDR) |
 | `CLANCY_FORK_FINAL_BLUR` | 0 | `1` *al hacer el pack*: shader final propio con blur | **alto**: imagen negra si falla; pide el launcher del fork y rehacer el pack |
 | `CLANCY_FORK_XESS_RESUME` | 1 | `0`: XeSS FG vuelve de una pausa como en 3.1.3 | bajo |

@@ -97,6 +97,7 @@ mod fork_pressure;
 mod fork_room;
 pub(crate) mod fork_watch;
 pub mod fork_rt;
+pub(crate) mod fork_cost;
 pub(crate) mod mapper;
 mod meanwhile;
 mod itself;

@@ -373,6 +373,8 @@ pub fn load(path: PathBuf) {
     let file = file::File::parse(&text);
     clancy_native_input::pad_bindings::load(file.entries().map(|e| (e.key, e.value)));
     let mut opts = options(&path, &file);
+    // (larp-leapfrog 3, `CLANCY_FORK_PERF`: some of the title's own are held at a cheaper value, as a variable of theirs would hold them.)
+    crate::render::fork_cost::hold(opts.iter_mut().map(|o| (o.def.key, o.value(), &mut o.env)));
     let turned_off = without_what_lost_the_card(&path, &mut opts);
     let _ = WEATHER_PUT_RIGHT.set(weather_put_right_by(&path, std::env::var("CLANCY_WEATHER_FIX").ok().as_deref()));
     crate::render::crawl::beside(&path);
@@ -641,7 +643,7 @@ pub(crate) fn shown() -> Vec<Shown> {
             _ => o.def.target.layer_default().map(str::to_owned).or_else(|| o.own.map(|v| o.text(v))).unwrap_or_default(),
         },
         pick: o.pick,
-        fixed: o.env.map(|v| (o.text(v), o.def.env.unwrap_or_default())),
+        fixed: o.env.map(|v| (o.text(v), crate::render::fork_cost::holds(o.def.key).or(o.def.env).unwrap_or_default())),
     });
     all.collect()
 }
@@ -686,7 +688,8 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
     let mut guard = state();
     let s = guard.as_mut().ok_or("there are no settings")?;
     let o = s.opts.iter_mut().find(|o| o.def.key == key).ok_or("nobody knows it")?;
-    if let Some(by) = o.def.env.filter(|_| o.env.is_some()) {
+    // (larp-leapfrog 3: `CLANCY_FORK_PERF` holds some as a variable of theirs would.)
+    if let Some(by) = crate::render::fork_cost::holds(key).or(o.def.env).filter(|_| o.env.is_some()) {
         return Err(format!("{by} in the environment says it"));
     }
     if pick.is_some_and(|i| i >= o.def.choices.len()) {

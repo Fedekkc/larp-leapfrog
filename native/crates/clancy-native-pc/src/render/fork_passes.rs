@@ -326,19 +326,21 @@ fn known_as(name: &str) -> (&'static str, String) {
 
 /// By words of a program's name, the first that fits.
 fn group_of(program: &str) -> &'static str {
-    const WORDS: [(&str, &[&str]); 14] = [
+    const WORDS: [(&str, &[&str]); 15] = [
+        // (Before the others: the picture's own temporal resolve is no reflection, and the fog's diffusion no light.)
+        ("post", &["scenecolortemporalresolve", "taa2_", "bloom", "tonemap", "luminancebilateral", "depthupscale", "disocclusion"]),
         ("rays_shadows", &["rtshadow", "rtdistant", "raytraceshadow", "traceshadowrays", "laserlight", "rtclassification", "balancertcost"]),
         ("rays_gi", &["screenprobes_tracerays", "ppr_raytrace", "gathervbuffer", "deferredgather", "irradiancecache_shadowtrace"]),
         ("rays_reflections", &["raytracevbuffer", "gatheralphavbuffer", "rayprepass", "raytracingresolve"]),
-        ("rays_other", &["collisionraytraced", "computeclosestdepth", "raytraced_name"]),
+        ("rays_other", &["collisionraytraced", "computeclosestdepth", "raytraced_name", "collecttriangles"]),
         ("water", &["water", "transmissionvolumetrics", "tv_tiled", "facingcount", "classifytilesoptimised", "singlerender"]),
-        ("volumetrics", &["raymarch", "volumetric", "inscattering", "density", "cloud"]),
+        ("volumetrics", &["raymarch", "volumetric", "inscattering", "density", "cloud", "diffusionhierarchy"]),
         ("shadows", &["shadow", "rasterclassification", "screenspaceonly"]),
-        ("gi", &["screenprobes", "finalgather", "irradiancecache", "primary_register", "lightprobes", "ambientmap", "bentcones", "feedbacklist", "svgf"]),
+        ("gi", &["screenprobes", "finalgather", "irradiancecache", "primary_register", "lightprobes", "ambientmap", "bentcones", "feedbacklist", "svgf", "primary_shade"]),
         ("reflections", &["reflections_", "temporalresolve", "spatialfilter", "raybin", "raybudget", "sortraytiles", "generateraycoords", "variancefilter"]),
-        ("lighting", &["gather_classified", "lightloop", "lightgrid", "lightmap", "tileclassification", "tileclassify", "tiling_generate"]),
+        ("lighting", &["gather_classified", "lightloop", "lightgrid", "lightmap", "tileclassification", "tileclassify", "tiling_generate", "skyradiance"]),
         ("culling", &["batchcull", "culling", "scanmip", "mergequads", "emit_static", "visibility", "drawbatch"]),
-        ("geometry", &["projdecal", "materialmasks"]),
+        ("geometry", &["projdecal", "materialmasks", "skinning", "interpolatestrands"]),
         ("post", &["exposure", "blur", "poweroftwo"]),
         ("transparency", &["transmission"]),
     ];
@@ -415,6 +417,20 @@ mod tests {
             ("TemporalResolve2_Opaque_FrameStatistics", "reflections"),
             ("BatchCullMeshlets", "culling"),
             ("HeapDefragmentation", "compute_other"),
+            // (Those of `docs/LEAPFROG3-COSTO.md`.)
+            ("CS_IrradianceCache_Shade", "gi"),
+            ("CS_Primary_Shade", "gi"),
+            ("CS_ScreenProbes_RadianceSpatialFilter", "gi"),
+            ("CS_RaytracingResolve", "rays_reflections"),
+            ("CS_SceneColorTemporalResolveDualOutput", "post"),
+            ("CS_ScreenProbes_TemporalResolve_ReflectiveCaustics", "gi"),
+            ("CS_BloomDownsampleKaris", "post"),
+            ("CS_GenerateDiffusionHierarchy_Downscale", "volumetrics"),
+            ("CS_ApplyDiffusionInScattering_HeatHaze", "volumetrics"),
+            ("CS_CloudMultiScatteringCache_TimeSliced", "volumetrics"),
+            ("CS_PedStandardSkinning_9", "geometry"),
+            ("CS_CollectTriangles_Meshlets", "rays_other"),
+            ("CS_SkyRadianceCache_Camera_Gather", "lighting"),
         ] {
             assert_eq!(group_of(name), group, "{name}");
         }
