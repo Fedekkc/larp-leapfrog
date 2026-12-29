@@ -1,7 +1,7 @@
 larp-leapfrog 3 - overlay del motor nativo para Clancy 3.1.4
 =============================================================
 
-Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-314-int de
+Que es: clancy_native.dll y clancy-native.exe compilados desde la rama v3-314-int2 de
 Fedekkc/larp-leapfrog (Clancy v3.1.4 + cambios de memoria para placas de 8 GB).
 Ver LEAPFROG3.md; paso a paso y validacion corta: LEAPFROG3-INSTALAR.md.
 

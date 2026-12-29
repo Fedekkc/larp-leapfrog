@@ -113,7 +113,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $nat | Out-Null
           Copy-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe -Destination $nat
           Copy-Item native/NOTICE.md, native/THIRD-PARTY-NOTICES.md -Destination $nat
-          Copy-Item docs/LEAPFROG3*.md, tools/leapfrog3/watch.py, tools/leapfrog3/pressure_report.py, tools/leapfrog3/alias_estimate.py -Destination $out
+          Copy-Item docs/LEAPFROG3*.md, tools/leapfrog3/watch.py, tools/leapfrog3/present.py, tools/leapfrog3/cost.py, tools/leapfrog3/pressure_report.py, tools/leapfrog3/alias_estimate.py, tools/leapfrog3/upstream_check.py, tools/leapfrog3/upstream_watch.tsv -Destination $out
           Copy-Item docs/LEAPFROG3-OVERLAY-README.txt -Destination (Join-Path $out 'README-overlay.txt')
           Copy-Item LICENSE -Destination $out
           $sha = git rev-parse HEAD
