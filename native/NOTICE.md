@@ -749,3 +749,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/system/shortcuts.rs`:
 - From LNX-xsp by Linox-IDK (GPL-3.0-or-later; `2b421f4`), whose idea is Coroq's.
+
+`crates/clancy-native-pc/src/engine/series_s_pool.rs`:
+- From Ravana by iamsandakelum (GPL-3.0-or-later; `c29bb994`).

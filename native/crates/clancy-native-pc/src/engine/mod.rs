@@ -47,6 +47,7 @@ mod record_room;
 pub mod full_reflections;
 mod reflection_tiles;
 mod requests;
+mod series_s_pool;
 pub mod shapes;
 mod shared_shader;
 mod slot_pools;
@@ -199,6 +200,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     weather::install(base);
     rain::install(base, weather::installed());
     // (Places where the game ends, never comes back, or waits with its processor held; each has its switch.)
+    // SAFETY: image mapped at `base` and idle.
+    unsafe { series_s_pool::install(crate::title::BUILD, base) };
     dead_ends::install(crate::title::BUILD, base);
     pool_empty::install(crate::title::BUILD, base);
     slot_pools::install(crate::title::BUILD, base);
