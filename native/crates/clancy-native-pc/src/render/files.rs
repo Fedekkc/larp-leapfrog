@@ -2076,6 +2076,11 @@ impl Files {
         books.remove(handle, self.frame.load(Relaxed))
     }
 
+    /// Local-VRAM heaps holding streamed textures, for residency reclaim when headroom returns.
+    pub(crate) fn pageables(&self) -> Vec<(windows::Win32::Graphics::Direct3D12::ID3D12Pageable, u64)> {
+        self.card.pageables()
+    }
+
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);

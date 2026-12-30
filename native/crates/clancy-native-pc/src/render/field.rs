@@ -35,6 +35,8 @@ pub(super) struct Field {
     mapper: Arc<Mapper>,
     resource: ID3D12Resource,
     pub(super) va: u64,
+    /// A block keeps its memory for good on Radeon cards (`CLANCY_RT_STAYS_MAPPED`).
+    stays: bool,
     books: Mutex<Books>,
 }
 
@@ -137,7 +139,8 @@ impl Field {
                 taken: 0,
                 backed: 0,
             };
-            Ok(Field { device: device.clone(), mapper: mapper.clone(), va: resource.GetGPUVirtualAddress(), resource, books: Mutex::new(books) })
+            let stays = super::rays::far::stays_mapped();
+            Ok(Field { device: device.clone(), mapper: mapper.clone(), va: resource.GetGPUVirtualAddress(), stays, resource, books: Mutex::new(books) })
         }
     }
 
@@ -223,7 +226,7 @@ impl Field {
             if of.memory {
                 for n in blocks_of(at, bytes) {
                     b.blocks[n].pieces -= 1;
-                    if b.blocks[n].pieces == 0 {
+                    if b.blocks[n].pieces == 0 && !self.stays {
                         b.empty.push_back((now, n as u32, Instant::now()));
                     }
                 }

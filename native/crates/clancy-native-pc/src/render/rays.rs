@@ -524,7 +524,7 @@ impl Rays {
         unsafe { std::ptr::write_bytes(places.cpu as *mut u8, 0xff, places.bytes as usize) };
         let least = if builds { ask(&own, &inputs(BOTTOM, FAST_TRACE, 0, 0, &[]))[0] } else { NOBODY };
         // (Without builds an address with memory behind it, which no program looks at.)
-        let nothing = if builds { empty(device, &own, &queue, &structures, mapper)? } else { structures.va + structures.take(NOBODY)? };
+        let nothing = if builds { empty(device, &own, &queue, &structures, mapper, far::far(radeon))? } else { structures.va + structures.take(NOBODY)? };
         // (The first of the pool is nobody's and stays noughts: where a program is led there, no triangle is found.)
         pool.take(ALIGN)?;
         Ok(Rays {
@@ -986,9 +986,10 @@ fn of_nvidia(device: &ID3D12Device) -> bool {
 /// What a structure takes on a card that builds none: the engine keeps memory for it, and nobody ever fills or reads it.
 const NOBODY: u64 = 1024;
 
-/// Builds a structure without instances, and waits for it: its address.
-fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue, structures: &Field, mapper: &Mapper) -> Result<u64, String> {
-    let of = inputs(TOP, FAST_TRACE, 0, 0, &[]);
+/// Builds a structure without instances, or with one unreachable triangle (`far`: [`far`]), and waits for it: its address.
+fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue, structures: &Field, mapper: &Mapper, far: bool) -> Result<u64, String> {
+    let far = if far { Some(Far::new(device, own, structures)?) } else { None };
+    let of = far.as_ref().map_or_else(|| inputs(TOP, FAST_TRACE, 0, 0, &[]), Far::top);
     let [bytes, notes, _] = ask(own, &of);
     let at = structures.va + structures.take(bytes)?;
     let scratch = own_buffer(device, notes)?;
@@ -1002,6 +1003,10 @@ fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue,
             SourceAccelerationStructureData: 0,
             ScratchAccelerationStructureData: scratch.GetGPUVirtualAddress(),
         };
+        if let Some(far) = &far {
+            tracing::info!("PC renderer: rays that have no scene walk one with a single triangle out of their reach (CLANCY_RT_EMPTY_TOP)");
+            far.build(&list);
+        }
         list.BuildRaytracingAccelerationStructure(&desc, None);
         list.Close().map_err(err("the empty structure's list"))?;
         mapper.before(queue)?;
@@ -1013,6 +1018,10 @@ fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue,
     }
     Ok(at)
 }
+
+#[path = "rays_far.rs"]
+pub(super) mod far;
+use far::Far;
 
 #[cfg(test)]
 #[path = "rays_tests.rs"]

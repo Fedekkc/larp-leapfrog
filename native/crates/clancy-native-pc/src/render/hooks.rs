@@ -1064,6 +1064,15 @@ extern "system" fn frame_ends() -> u64 {
                 let cold_count = cold.len();
                 items.extend(s.r.rays.pageables());
                 let ray_count = items.len() - tex_count;
+                items.extend(s.r.space.pageables());
+                let space_count = items.len() - tex_count - ray_count;
+                let file_count = if used + super::strayed::RECLAIM_ROOM <= room {
+                    let before = items.len();
+                    items.extend(s.r.views.files.pageables());
+                    items.len() - before
+                } else {
+                    0
+                };
                 let began = std::time::Instant::now();
                 let mut done = (0usize, 0u64);
                 let ran = s.lists.with_idle(std::time::Duration::from_secs(2), || {
@@ -1071,13 +1080,15 @@ extern "system" fn frame_ends() -> u64 {
                 });
                 if ran {
                     tracing::info!(
-                        "PC renderer: {} MiB outside the card ({} of {} MiB used): reclaimed residency for {} of {} hot textures and {} ray heaps ({} MiB; {} cold lowered) in {:.1} ms",
+                        "PC renderer: {} MiB outside the card ({} of {} MiB used): reclaimed residency for {} of {} hot textures, {} ray heaps, {} buffer heaps and {} file heaps ({} MiB; {} cold lowered) in {:.1} ms",
                         outside >> 20,
                         used >> 20,
                         room >> 20,
                         done.0,
                         tex_count,
                         ray_count,
+                        space_count,
+                        file_count,
                         done.1 >> 20,
                         cold_count,
                         began.elapsed().as_secs_f64() * 1000.0

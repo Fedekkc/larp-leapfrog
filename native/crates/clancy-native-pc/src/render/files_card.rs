@@ -1342,6 +1342,22 @@ impl Card {
         (state.held, state.bytes + state.given.iter().map(|(_, bytes)| bytes).sum::<u64>())
     }
 
+    /// Local-VRAM heaps holding streamed textures, for residency reclaim when headroom returns.
+    pub(super) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
+        let heaps = lock(&self.heaps);
+        let mut out = Vec::new();
+        for group in heaps.iter() {
+            for h in group.iter().flatten() {
+                if !h.beside && h.used > 0 {
+                    if let Ok(p) = h.heap.cast::<ID3D12Pageable>() {
+                        out.push((p, h.bytes));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Bytes of snapshot chunks and bytes dealt out of them.
     pub(super) fn snapshot_stats(&self) -> (u64, u64) {
         let state = lock(&self.snapshots.state);
