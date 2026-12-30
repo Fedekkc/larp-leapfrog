@@ -10,7 +10,7 @@ Cada número está marcado: **MEDIDO** (sale del log), **INFERIDO** (se deduce d
 ```
 cd tools/leapfrog3/sim
 cargo test --release                                          # incluye los tests propios de fork_room.rs
-cargo run --release                                           # todas las tablas (~1 min)
+cargo run --release                                           # todas las tablas (~2 min)
 cargo run --release -- --sessions 100                         # vistazo rápido
 cargo run --release -- --write ../../../docs/LEAPFROG3-SIM.md # rehace las tablas de abajo
 python3 extract_trace.py native.log traza.csv [segundo_final] # otra traza desde otro log
@@ -22,15 +22,21 @@ Sin GPU, sin Windows, sin dependencias. Semilla fija: el CI rehace las tablas y 
   que son constantes, genera copias con esa única línea cambiada; si la línea ya no existe, no compila.
 - `fork_owner.rs` también se toma tal cual (hasta la marca `ENGINE:`). `fork_room_31.rs` es una copia congelada de la lógica de leapfrog3.1:
   las filas «3.0» y «3.1» salen de ella.
-- **«PRUEBA 1»** es el código de hoy con sus valores por defecto (3.2: `track`, `release`, `owner`; sin squeeze y sin reclaims del fork; un test lo ata a
+- **«PRUEBA 1»** es el código de hoy con sus valores por defecto (3.3, los mismos de 3.2: `track`, `release`, `owner`; sin squeeze y sin reclaims del fork; un test lo ata a
   `Settings::from_env`). **«PRUEBA 2»** es lo mismo con `CLANCY_FORK_SQUEEZE=1` y `CLANCY_FORK_RECLAIM=1` (lo que 3.1 + owner hacía sin pedirlo).
   Son las recetas de `LEAPFROG3-INSTALAR.md`. El modelo **no** tiene `CLANCY_FORK_BENCH_SHARED`, `CLANCY_FORK_COLD` ni `CLANCY_FORK_STREAM`: para él
   PRUEBA 2 son solo esos dos interruptores, y lo que esos otros ahorren de memoria entra, si acaso, por T8.
-- **El reclaim es el de upstream 3.1.6** (`strayed::take_reclaim_if_needed`, `Upstream::V316` en `model.rs`): corre solo, a lo sumo uno por minuto,
-  con ≥ 128 MiB afuera y `uso + 128 ≤ budget`, o con ≥ 256 MiB afuera **sin pedir lugar**. Con el fork se le pasa lo que el fork cree que hace falta
-  (`fork_room::believes` y `fork_owner`, como en `hooks.rs`); con `RECLAIM=1` el lugar es el del fork (`fork_room::fits`) en vez de los 128 MiB.
-  Las filas «fork 3.0» y «3.1» y la T1 (el log es de 3.1.1) usan la regla vieja (`Upstream::V313`): solo si alguien lo pide al terminar un
-  `fetch_back`, y con `uso + 384 ≤ budget`.
+- **Upstream es 3.1.8** (`Upstream::V318` en `model.rs`), con sus dos mecanismos:
+  - *El reclaim* (`strayed::take_reclaim_if_needed`): corre solo con ≥ 128 MiB afuera y `uso + 128 ≤ budget`, o con ≥ 256 MiB afuera **sin pedir
+    lugar**; a lo sumo uno por minuto, o **a los 10 s** si afuera hay 32 MiB más que en el anterior (3.1.8). Con el fork se le pasa lo que el fork cree
+    que hace falta (`fork_room::believes` y `fork_owner`, como en `hooks.rs`); con `RECLAIM=1` el lugar es el del fork (`fork_room::fits`).
+  - *Las muertas duermen* (`asleep.rs`): mientras `uso + 768 > budget` (y hasta que `uso + 1024 ≤ budget`), las texturas de render de prioridad
+    mínima dejan de contar en el uso, hasta 3/4 de ellas, a 32 MiB/s. Lo dormido no está para que Windows lo saque. Si las muertas bajan (alguien las
+    volvió a escribir), lo dormido baja con ellas.
+  - Sus interruptores son `Physics.card_reclaim` (`CLANCY_CARD_RECLAIM`) y `Physics.pictures_sleep` (`CLANCY_NATIVE_PICTURES_SLEEP`): «quieta» = los
+    dos apagados. `Upstream::V316` (sin dormir, siempre 60 s) queda para las filas «3.1.6» y «3.2» de T11 y T12.
+  - Las filas «fork 3.0» y «3.1» y la T1 (el log es de 3.1.1) usan la regla vieja (`Upstream::V313`): solo si alguien lo pide al terminar un
+    `fetch_back`, y con `uso + 384 ≤ budget`.
 - `trace_rx6600.csv`: traza numérica (segundos y MiB) de los primeros 74,7 min del log de una RX 6600 con 3.1.1, sin rutas, nombres ni horas.
   Se corta donde el jugador cambió ajustes. El simulador empieza a los 200 s.
 
@@ -58,7 +64,7 @@ Cada 0,25 s: `uso = exo + archivos_en_placa`, donde `exo` (todo lo demás) y el 
 | `exo`, total de archivos, prioridad mínima | la traza | MEDIDO (interpolado: las categorías se dicen cada 15–45 s) |
 | Decisiones del fork | `fork_room.rs` | el código real |
 | Cuándo van al lado / vuelven las texturas; `OVER`; `fetch_back` de 3.1.3 | `limit.rs`, `files_card.rs` | INFERIDO del código (reescrito) |
-| Cuándo corre el reclaim (3.1.6: solo; 128 MiB afuera con 128 de lugar, o 256 afuera) | `strayed.rs`, `hooks.rs` | INFERIDO del código (reescrito). Que solo toque las «hot» (escritas en los últimos 300 cuadros) no se modela aparte: es el 50 % de abajo |
+| Cuándo corre el reclaim (solo; 128 MiB afuera con 128 de lugar, o 256 afuera; 60 s, o 10 s tras un salto de 32 MiB) | `strayed.rs`, `hooks.rs` | INFERIDO del código (reescrito). Que solo toque las «hot» (escritas en los últimos 300 cuadros) no se modela aparte: es el 50 % de abajo |
 | Velocidad de mudanza 16 MiB/s | caída neta en la placa: p99 19, máx 38 MiB/s | INFERIDO; barrido 6–32 |
 | Democión: por cada minuto con > 50 MiB de más, 3/17 sostenida y 3/17 pasajera | conteo del log | MEDIDO con n = 17: intervalo 90 % ≈ 7–36 % |
 | Tamaños: 256 (para siempre), después 175 (2–5 min), pasajeras 80–128 (5–10 s) | eventos del log | MEDIDO, 6 eventos |
@@ -67,7 +73,8 @@ Cada 0,25 s: `uso = exo + archivos_en_placa`, donde `exo` (todo lo demás) y el 
 | Si hay lugar y lo alcanza, vuelve todo de una | – | SUPUESTO |
 | Windows saca primero texturas de render muertas, tantas como haya con prioridad mínima | prioridad `MINIMUM` de `stale.rs` | INFERIDO; T11 lo prueba al revés. El log lo contradice en parte: ver `LEAPFROG3-OWNER.md` |
 | Si las muertas bajan de lo que hay afuera, esas se usan de nuevo y faltan; el reclaim las alcanza | son texturas de render | INFERIDO |
-| La mitad de las muertas puede dormir, 128 MiB por minuto, y ninguna despierta de golpe | `fork_sleep::suits` | SUPUESTO |
+| Las muertas duermen con menos de 768 MiB libres (y hasta que haya 1024) | `asleep.rs`, `card::short` | INFERIDO del código (reescrito) |
+| Tres cuartos de las muertas pueden dormir (2D, sin gemelas, ≥ 1 MiB, y con el fork no las que mostró la ventana), a 32 MiB/s, y ninguna despierta de golpe | `Textures::over_with` | **SUPUESTO**; T11 lo prueba con la mitad. La velocidad sale de «una pantalla cada 9 cuadros»: cualquier valor > 2 MiB/s da las mismas tablas |
 | fps: 256 MiB afuera = +8 % de tiempo por cuadro (3–19 %) | regresión con draws y rayos: 3 % ± 2 sin la escena pesada, 19 % ± 10 con ella | INFERIDO, muy confundido con la escena |
 | fps: 256 MiB más de archivos al lado = +3 % (0–6 %) | misma regresión | INFERIDO, confundido |
 | Budget 6278/6646/7071 por tercios | medidos en sesiones distintas; el peso, no | SUPUESTO |
@@ -89,7 +96,7 @@ No se modelan: heaps vacíos que se sueltan antes, benches de rayos ociosos, ni 
 | uso, error medio absoluto / sesgo (MiB) | – | 36 / -25 |
 | primera democión sostenida (min) | 48.5 | 48.4 |
 | MiB·min afuera | 7616 | 7744 |
-| momentos > 50 MiB sobre el budget (máx. 1/min) | – | 12 → 3 sostenidas, 3 pasajeras |
+| momentos > 50 MiB sobre el budget (máx. 1/min) | – | 17 → 3 sostenidas, 3 pasajeras |
 
 ### T2. Traza real, con las demociones del log donde el uso simulado también pasa el budget
 
@@ -104,151 +111,151 @@ No se modelan: heaps vacíos que se sueltan antes, benches de rayos ociosos, ni 
 
 |  | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| sin fork (3.1.8) | 39 % | 83 % | 85 % | 10 / 55 / 55 | 6090 | 0.0 (0.0) | 0 | 22.28 | 4387 | 839 | +0.0 % (+0.0 a +0.0) |
-| fork 3.0 (cuenta vieja) | 48 % | 96 % | 96 % | 18 / 55 / 55 | 7720 | 3.9 (3.3) | 110 | 1.34 | 1714 | 1043 | -1.9 % (-4.5 a +1.2) |
-| PRUEBA 1: 3.3 por defecto | 12 % | 82 % | 82 % | 6 / 55 / 55 | 4412 | 0.0 (0.0) | 0 | 14.74 | 2462 | 1029 | -1.6 % (-4.1 a +1.5) |
-| PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 12 % | 82 % | 82 % | 6 / 55 / 55 | 4409 | 1.0 (0.9) | 85 | 14.75 | 2462 | 1029 | -1.6 % (-4.1 a +1.6) |
+| sin fork (3.1.8) | 29 % | 71 % | 74 % | 5 / 54 / 55 | 4961 | 0.0 (0.0) | 0 | 17.55 | 4387 | 839 | +0.0 % (+0.0 a +0.0) |
+| fork 3.0 (cuenta vieja) | 36 % | 89 % | 91 % | 16 / 46 / 55 | 6416 | 3.5 (3.0) | 110 | 1.09 | 1773 | 1043 | -1.9 % (-4.5 a +1.0) |
+| PRUEBA 1: 3.3 por defecto | 8 % | 71 % | 71 % | 4 / 37 / 55 | 3497 | 0.0 (0.0) | 0 | 11.39 | 2502 | 1029 | -1.7 % (-4.1 a +1.3) |
+| PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 8 % | 71 % | 71 % | 4 / 37 / 55 | 3493 | 0.9 (0.8) | 85 | 11.40 | 2502 | 1029 | -1.7 % (-4.1 a +1.3) |
 
 ### T4. Monte Carlo: 1000 sesiones de 120 min, budget 6278/6646/7071 por tercios, semilla 3130047
 
 |  | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| sin fork (3.1.8) | 55 % | 85 % | 98 % | 71 / 114 / 118 | 16799 | 0.0 (0.0) | 0 | 59.58 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
-| fork 3.0 (cuenta vieja) | 61 % | 87 % | 98 % | 70 / 108 / 120 | 22541 | 6.6 (5.6) | 111 | 3.00 | 3736 | 1037 | -2.1 % (-4.4 a +0.4) |
-| PRUEBA 1: 3.3 por defecto | 41 % | 70 % | 92 % | 55 / 102 / 113 | 13904 | 0.0 (0.0) | 0 | 43.39 | 4850 | 1004 | -1.2 % (-3.4 a +1.7) |
-| PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.3 (2.0) | 80 | 46.38 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| budget 6278, sin fork (3.1.8) | 74 % | 98 % | 100 % | 82 / 115 / 120 | 21022 | 0.0 (0.0) | 0 | 59.98 | 3500 | 1077 | +0.0 % (+0.0 a +0.0) |
-| budget 6278, fork 3.0 (cuenta vieja) | 99 % | 100 % | 100 % | 102 / 120 / 120 | 37637 | 10.5 (9.7) | 113 | 1.11 | 830 | 1098 | -2.2 % (-1.2 a -4.6) |
-| budget 6278, PRUEBA 1: 3.3 por defecto | 79 % | 99 % | 100 % | 82 / 114 / 120 | 20887 | 0.0 (0.0) | 0 | 54.66 | 1088 | 1095 | -0.2 % (-0.4 a +0.1) |
-| budget 6278, PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 76 % | 98 % | 100 % | 81 / 114 / 120 | 20840 | 6.6 (4.1) | 79 | 62.45 | 1085 | 1095 | -0.2 % (-0.4 a +0.1) |
-| budget 6646, sin fork (3.1.8) | 50 % | 81 % | 98 % | 62 / 113 / 118 | 14971 | 0.0 (0.0) | 0 | 59.88 | 10028 | 909 | +0.0 % (+0.0 a +0.0) |
-| budget 6646, fork 3.0 (cuenta vieja) | 54 % | 90 % | 100 % | 54 / 102 / 109 | 17664 | 7.4 (5.8) | 110 | 2.92 | 2389 | 1079 | -1.3 % (-3.7 a +1.6) |
-| budget 6646, PRUEBA 1: 3.3 por defecto | 34 % | 68 % | 94 % | 32 / 100 / 106 | 11884 | 0.0 (0.0) | 0 | 42.74 | 3779 | 1069 | -1.1 % (-3.4 a +1.9) |
-| budget 6646, PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 34 % | 67 % | 94 % | 32 / 100 / 106 | 11880 | 1.9 (1.3) | 82 | 42.91 | 3776 | 1069 | -1.1 % (-3.4 a +1.9) |
-| budget 7071, sin fork (3.1.8) | 42 % | 73 % | 95 % | 58 / 111 / 115 | 14201 | 0.0 (0.0) | 0 | 57.23 | 9641 | 545 | +0.0 % (+0.0 a +0.0) |
-| budget 7071, fork 3.0 (cuenta vieja) | 30 % | 69 % | 95 % | 32 / 93 / 99 | 11834 | 1.8 (1.2) | 109 | 5.03 | 8018 | 934 | -2.6 % (-8.1 a +4.6) |
-| budget 7071, PRUEBA 1: 3.3 por defecto | 15 % | 45 % | 81 % | 8 / 90 / 97 | 8659 | 0.0 (0.0) | 0 | 30.84 | 9729 | 848 | -2.2 % (-6.4 a +3.3) |
-| budget 7071, PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 13 % | 40 % | 76 % | 8 / 90 / 97 | 8645 | 1.2 (0.6) | 78 | 31.57 | 9724 | 848 | -2.2 % (-6.4 a +3.3) |
+| sin fork (3.1.8) | 42 % | 74 % | 94 % | 59 / 110 / 117 | 14449 | 0.0 (0.0) | 0 | 48.89 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
+| fork 3.0 (cuenta vieja) | 52 % | 79 % | 94 % | 64 / 106 / 114 | 19580 | 6.0 (5.1) | 111 | 2.50 | 3839 | 1033 | -2.1 % (-4.3 a +0.1) |
+| PRUEBA 1: 3.3 por defecto | 32 % | 62 % | 86 % | 37 / 100 / 107 | 11676 | 0.0 (0.0) | 0 | 34.42 | 4943 | 1001 | -1.2 % (-3.4 a +1.6) |
+| PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.9 (1.8) | 80 | 37.26 | 4940 | 1001 | -1.2 % (-3.4 a +1.7) |
+| budget 6278, sin fork (3.1.8) | 59 % | 94 % | 100 % | 76 / 110 / 118 | 18201 | 0.0 (0.0) | 0 | 47.45 | 3500 | 1077 | +0.0 % (+0.0 a +0.0) |
+| budget 6278, fork 3.0 (cuenta vieja) | 95 % | 100 % | 100 % | 100 / 116 / 120 | 32972 | 10.1 (9.4) | 113 | 0.88 | 840 | 1098 | -2.2 % (-1.2 a -4.6) |
+| budget 6278, PRUEBA 1: 3.3 por defecto | 64 % | 97 % | 100 % | 75 / 109 / 118 | 17927 | 0.0 (0.0) | 0 | 42.45 | 1111 | 1095 | -0.1 % (-0.4 a +0.2) |
+| budget 6278, PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 61 % | 96 % | 100 % | 74 / 109 / 118 | 17911 | 6.2 (3.8) | 80 | 50.62 | 1110 | 1095 | -0.1 % (-0.4 a +0.2) |
+| budget 6646, sin fork (3.1.8) | 38 % | 68 % | 93 % | 45 / 109 / 117 | 12724 | 0.0 (0.0) | 0 | 49.80 | 10028 | 909 | +0.0 % (+0.0 a +0.0) |
+| budget 6646, fork 3.0 (cuenta vieja) | 43 % | 82 % | 99 % | 49 / 99 / 105 | 15775 | 6.5 (5.1) | 109 | 2.45 | 2489 | 1079 | -1.5 % (-3.7 a +1.2) |
+| budget 6646, PRUEBA 1: 3.3 por defecto | 25 % | 55 % | 86 % | 11 / 98 / 103 | 9908 | 0.0 (0.0) | 0 | 34.88 | 3923 | 1068 | -1.2 % (-3.4 a +1.7) |
+| budget 6646, PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 25 % | 55 % | 85 % | 11 / 98 / 103 | 9914 | 1.5 (1.0) | 82 | 35.09 | 3920 | 1068 | -1.2 % (-3.4 a +1.7) |
+| budget 7071, sin fork (3.1.8) | 29 % | 58 % | 88 % | 36 / 107 / 114 | 11950 | 0.0 (0.0) | 0 | 46.83 | 9641 | 545 | +0.0 % (+0.0 a +0.0) |
+| budget 7071, fork 3.0 (cuenta vieja) | 22 % | 54 % | 86 % | 18 / 88 / 98 | 9880 | 1.5 (1.0) | 109 | 4.18 | 8206 | 924 | -2.8 % (-7.9 a +3.9) |
+| budget 7071, PRUEBA 1: 3.3 por defecto | 10 % | 34 % | 70 % | 5 / 85 / 94 | 6997 | 0.0 (0.0) | 0 | 24.40 | 9825 | 840 | -2.2 % (-6.3 a +2.9) |
+| budget 7071, PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 9 % | 29 % | 64 % | 4 / 85 / 94 | 6981 | 1.0 (0.5) | 78 | 25.01 | 9821 | 840 | -2.2 % (-6.3 a +2.9) |
 
 ### T5a. PRUEBA 1 (por defecto: sin squeeze ni reclaim del fork): solo el margen
 
 |  | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| MARGIN 0 | 57 % | 85 % | 98 % | 71 / 113 / 118 | 16603 | 0.0 (0.0) | 0 | 55.35 | 6782 | 894 | -0.5 % (-1.1 a +0.2) |
-| MARGIN 200 | 44 % | 74 % | 94 % | 60 / 104 / 118 | 14492 | 0.0 (0.0) | 0 | 45.98 | 5513 | 972 | -0.9 % (-2.7 a +1.4) |
-| MARGIN 250 | 42 % | 71 % | 92 % | 55 / 103 / 117 | 14029 | 0.0 (0.0) | 0 | 43.88 | 5179 | 987 | -1.0 % (-3.1 a +1.7) |
-| MARGIN 300 | 41 % | 70 % | 92 % | 55 / 102 / 113 | 13904 | 0.0 (0.0) | 0 | 43.39 | 4850 | 1004 | -1.2 % (-3.4 a +1.7) |
-| MARGIN 350 | 41 % | 70 % | 91 % | 54 / 102 / 113 | 13816 | 0.0 (0.0) | 0 | 43.09 | 4524 | 1019 | -1.3 % (-3.8 a +1.8) |
-| MARGIN 400 | 41 % | 70 % | 91 % | 54 / 102 / 113 | 13825 | 0.0 (0.0) | 0 | 43.15 | 4200 | 1034 | -1.5 % (-4.1 a +1.8) |
-| MARGIN 500 | 41 % | 70 % | 91 % | 54 / 102 / 113 | 13781 | 0.0 (0.0) | 0 | 42.99 | 3538 | 1057 | -1.7 % (-4.6 a +1.8) |
+| MARGIN 0 | 45 % | 77 % | 95 % | 61 / 109 / 117 | 14494 | 0.0 (0.0) | 0 | 46.15 | 6921 | 887 | -0.5 % (-1.0 a +0.0) |
+| MARGIN 200 | 35 % | 65 % | 88 % | 43 / 101 / 110 | 12240 | 0.0 (0.0) | 0 | 36.67 | 5639 | 968 | -0.9 % (-2.7 a +1.3) |
+| MARGIN 250 | 33 % | 62 % | 86 % | 38 / 100 / 107 | 11751 | 0.0 (0.0) | 0 | 34.70 | 5285 | 984 | -1.0 % (-3.0 a +1.6) |
+| MARGIN 300 | 32 % | 62 % | 86 % | 37 / 100 / 107 | 11676 | 0.0 (0.0) | 0 | 34.42 | 4943 | 1001 | -1.2 % (-3.4 a +1.6) |
+| MARGIN 350 | 32 % | 62 % | 85 % | 37 / 100 / 107 | 11544 | 0.0 (0.0) | 0 | 34.01 | 4613 | 1017 | -1.3 % (-3.7 a +1.7) |
+| MARGIN 400 | 32 % | 62 % | 85 % | 36 / 100 / 107 | 11540 | 0.0 (0.0) | 0 | 34.00 | 4295 | 1031 | -1.5 % (-4.0 a +1.7) |
+| MARGIN 500 | 32 % | 62 % | 85 % | 35 / 99 / 107 | 11482 | 0.0 (0.0) | 0 | 33.80 | 3647 | 1056 | -1.8 % (-4.6 a +1.7) |
 
 ### T5. Barrido con PRUEBA 2 (`CLANCY_FORK_SQUEEZE=1`, `CLANCY_FORK_RECLAIM=1`; un parámetro por vez; el resto: 300 / 256 / 128 / 15)
 
 |  | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| MARGIN 200 | 43 % | 73 % | 92 % | 60 / 104 / 118 | 14521 | 3.3 (2.0) | 80 | 49.07 | 5509 | 972 | -0.9 % (-2.7 a +1.4) |
-| MARGIN 250 | 40 % | 70 % | 91 % | 56 / 103 / 117 | 14044 | 3.3 (2.0) | 80 | 46.89 | 5176 | 988 | -1.0 % (-3.1 a +1.6) |
-| MARGIN 300 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.3 (2.0) | 80 | 46.38 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| MARGIN 350 | 40 % | 68 % | 90 % | 54 / 102 / 113 | 13831 | 3.3 (2.0) | 80 | 46.07 | 4520 | 1019 | -1.3 % (-3.8 a +1.8) |
-| MARGIN 400 | 40 % | 68 % | 89 % | 55 / 102 / 113 | 13841 | 3.3 (2.0) | 80 | 46.14 | 4196 | 1034 | -1.5 % (-4.1 a +1.8) |
-| MARGIN 500 | 39 % | 68 % | 89 % | 54 / 102 / 113 | 13795 | 3.3 (2.0) | 80 | 45.97 | 3538 | 1057 | -1.7 % (-4.6 a +1.8) |
-| SQUEEZE 256 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.3 (2.0) | 80 | 46.38 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| SQUEEZE 384 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.2 (2.0) | 99 | 46.38 | 4843 | 1004 | -1.2 % (-3.4 a +1.7) |
-| SQUEEZE 448 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.2 (2.0) | 109 | 46.38 | 4841 | 1004 | -1.2 % (-3.4 a +1.7) |
-| SQUEEZE 640 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.1 (1.9) | 138 | 46.38 | 4834 | 1004 | -1.2 % (-3.4 a +1.7) |
-| umbral 128 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.3 (2.0) | 80 | 46.38 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| umbral 192 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 2.4 (1.4) | 81 | 46.38 | 4849 | 1004 | -1.2 % (-3.4 a +1.7) |
-| umbral 256 | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 1.2 (0.6) | 78 | 46.38 | 4850 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 10 s | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.4 (2.1) | 80 | 46.38 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 15 s | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.3 (2.0) | 80 | 46.38 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 20 s | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.2 (2.0) | 79 | 46.38 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 30 s | 40 % | 69 % | 90 % | 55 / 102 / 113 | 13920 | 3.0 (1.9) | 80 | 46.38 | 4848 | 1004 | -1.2 % (-3.4 a +1.7) |
-| MARGIN 0 | 55 % | 85 % | 98 % | 70 / 113 / 118 | 16633 | 3.2 (2.0) | 79 | 58.49 | 6767 | 894 | -0.5 % (-1.1 a +0.1) |
+| MARGIN 200 | 33 % | 64 % | 87 % | 44 / 101 / 110 | 12191 | 2.9 (1.8) | 80 | 39.63 | 5636 | 968 | -0.9 % (-2.7 a +1.3) |
+| MARGIN 250 | 31 % | 61 % | 84 % | 38 / 100 / 107 | 11690 | 2.9 (1.8) | 79 | 37.56 | 5282 | 984 | -1.0 % (-3.0 a +1.6) |
+| MARGIN 300 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.9 (1.8) | 80 | 37.26 | 4940 | 1001 | -1.2 % (-3.4 a +1.7) |
+| MARGIN 350 | 30 % | 60 % | 84 % | 37 / 100 / 107 | 11487 | 2.9 (1.8) | 80 | 36.84 | 4610 | 1017 | -1.3 % (-3.7 a +1.7) |
+| MARGIN 400 | 30 % | 60 % | 83 % | 37 / 100 / 107 | 11482 | 2.9 (1.8) | 79 | 36.83 | 4293 | 1031 | -1.5 % (-4.0 a +1.7) |
+| MARGIN 500 | 30 % | 60 % | 83 % | 36 / 99 / 107 | 11435 | 2.9 (1.8) | 79 | 36.64 | 3646 | 1056 | -1.7 % (-4.6 a +1.8) |
+| SQUEEZE 256 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.9 (1.8) | 80 | 37.26 | 4940 | 1001 | -1.2 % (-3.4 a +1.7) |
+| SQUEEZE 384 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.9 (1.8) | 99 | 37.26 | 4937 | 1001 | -1.2 % (-3.4 a +1.7) |
+| SQUEEZE 448 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.8 (1.8) | 109 | 37.26 | 4934 | 1001 | -1.2 % (-3.4 a +1.7) |
+| SQUEEZE 640 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.7 (1.7) | 138 | 37.26 | 4927 | 1002 | -1.2 % (-3.4 a +1.7) |
+| umbral 128 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.9 (1.8) | 80 | 37.26 | 4940 | 1001 | -1.2 % (-3.4 a +1.7) |
+| umbral 192 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.1 (1.2) | 80 | 37.26 | 4941 | 1001 | -1.2 % (-3.4 a +1.7) |
+| umbral 256 | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 0.9 (0.5) | 77 | 37.26 | 4943 | 1001 | -1.2 % (-3.4 a +1.7) |
+| espera 10 s | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 3.0 (1.9) | 80 | 37.26 | 4940 | 1001 | -1.2 % (-3.4 a +1.7) |
+| espera 15 s | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.9 (1.8) | 80 | 37.26 | 4940 | 1001 | -1.2 % (-3.4 a +1.7) |
+| espera 20 s | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.8 (1.7) | 79 | 37.26 | 4940 | 1001 | -1.2 % (-3.4 a +1.7) |
+| espera 30 s | 31 % | 60 % | 84 % | 38 / 100 / 107 | 11620 | 2.6 (1.7) | 80 | 37.26 | 4941 | 1001 | -1.2 % (-3.4 a +1.7) |
+| MARGIN 0 | 44 % | 76 % | 94 % | 60 / 109 / 117 | 14475 | 2.9 (1.8) | 79 | 49.34 | 6906 | 887 | -0.5 % (-1.0 a +0.0) |
 
 ### T6. El mismo barrido con la cuenta vieja (`CLANCY_FORK_ROOM_NET=0`)
 
 |  | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| MARGIN 200 | 48 % | 76 % | 94 % | 60 / 104 / 118 | 14570 | 5.0 (4.1) | 82 | 39.89 | 5503 | 972 | -0.9 % (-2.8 a +1.3) |
-| MARGIN 250 | 45 % | 73 % | 93 % | 55 / 103 / 117 | 14094 | 5.1 (4.1) | 81 | 37.73 | 5172 | 988 | -1.0 % (-3.1 a +1.6) |
-| MARGIN 300 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 5.1 (4.1) | 81 | 37.22 | 4845 | 1004 | -1.2 % (-3.4 a +1.7) |
-| MARGIN 350 | 44 % | 72 % | 92 % | 55 / 103 / 113 | 13880 | 5.0 (4.1) | 81 | 36.95 | 4519 | 1019 | -1.3 % (-3.8 a +1.7) |
-| MARGIN 400 | 44 % | 72 % | 92 % | 55 / 103 / 113 | 13888 | 5.0 (4.1) | 81 | 37.01 | 4196 | 1034 | -1.5 % (-4.1 a +1.7) |
-| MARGIN 500 | 44 % | 72 % | 92 % | 54 / 102 / 113 | 13843 | 5.0 (4.1) | 81 | 36.85 | 3536 | 1057 | -1.8 % (-4.6 a +1.7) |
-| SQUEEZE 256 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 5.1 (4.1) | 81 | 37.22 | 4845 | 1004 | -1.2 % (-3.4 a +1.7) |
-| SQUEEZE 384 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 4.9 (3.9) | 101 | 37.22 | 4839 | 1004 | -1.2 % (-3.4 a +1.7) |
-| SQUEEZE 448 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 4.8 (3.9) | 111 | 37.22 | 4836 | 1005 | -1.2 % (-3.4 a +1.7) |
-| SQUEEZE 640 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 4.6 (3.7) | 139 | 37.22 | 4824 | 1005 | -1.2 % (-3.5 a +1.7) |
-| umbral 128 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 5.1 (4.1) | 81 | 37.22 | 4845 | 1004 | -1.2 % (-3.4 a +1.7) |
-| umbral 192 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 3.9 (3.2) | 82 | 37.22 | 4847 | 1004 | -1.2 % (-3.4 a +1.7) |
-| umbral 256 | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 2.5 (2.1) | 80 | 37.22 | 4848 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 10 s | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 5.2 (4.1) | 81 | 37.22 | 4845 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 15 s | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 5.1 (4.1) | 81 | 37.22 | 4845 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 20 s | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 4.9 (4.0) | 82 | 37.22 | 4844 | 1004 | -1.2 % (-3.4 a +1.7) |
-| espera 30 s | 44 % | 73 % | 93 % | 55 / 103 / 113 | 13966 | 4.7 (3.9) | 82 | 37.22 | 4844 | 1004 | -1.2 % (-3.4 a +1.7) |
-| MARGIN 0 | 61 % | 86 % | 98 % | 70 / 113 / 118 | 16600 | 5.1 (4.0) | 81 | 48.55 | 6780 | 894 | -0.5 % (-1.1 a +0.2) |
+| MARGIN 200 | 38 % | 67 % | 89 % | 42 / 101 / 110 | 12242 | 4.4 (3.6) | 81 | 30.63 | 5632 | 968 | -0.9 % (-2.7 a +1.3) |
+| MARGIN 250 | 36 % | 64 % | 87 % | 38 / 100 / 107 | 11747 | 4.5 (3.6) | 81 | 28.68 | 5281 | 984 | -1.0 % (-3.0 a +1.6) |
+| MARGIN 300 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.5 (3.6) | 81 | 28.37 | 4938 | 1001 | -1.2 % (-3.4 a +1.6) |
+| MARGIN 350 | 35 % | 64 % | 86 % | 37 / 100 / 107 | 11543 | 4.5 (3.6) | 81 | 28.01 | 4609 | 1017 | -1.3 % (-3.7 a +1.7) |
+| MARGIN 400 | 35 % | 64 % | 86 % | 37 / 100 / 107 | 11540 | 4.5 (3.6) | 81 | 28.00 | 4291 | 1031 | -1.5 % (-4.0 a +1.7) |
+| MARGIN 500 | 35 % | 64 % | 86 % | 36 / 100 / 107 | 11491 | 4.5 (3.6) | 81 | 27.83 | 3645 | 1056 | -1.8 % (-4.6 a +1.7) |
+| SQUEEZE 256 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.5 (3.6) | 81 | 28.37 | 4938 | 1001 | -1.2 % (-3.4 a +1.6) |
+| SQUEEZE 384 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.3 (3.5) | 100 | 28.37 | 4935 | 1002 | -1.2 % (-3.4 a +1.6) |
+| SQUEEZE 448 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.2 (3.5) | 110 | 28.37 | 4931 | 1002 | -1.2 % (-3.4 a +1.6) |
+| SQUEEZE 640 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.1 (3.3) | 139 | 28.37 | 4919 | 1002 | -1.2 % (-3.4 a +1.6) |
+| umbral 128 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.5 (3.6) | 81 | 28.37 | 4938 | 1001 | -1.2 % (-3.4 a +1.6) |
+| umbral 192 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 3.3 (2.7) | 81 | 28.37 | 4940 | 1001 | -1.2 % (-3.4 a +1.6) |
+| umbral 256 | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 1.7 (1.5) | 81 | 28.37 | 4942 | 1001 | -1.2 % (-3.4 a +1.6) |
+| espera 10 s | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.6 (3.7) | 81 | 28.37 | 4938 | 1001 | -1.2 % (-3.4 a +1.6) |
+| espera 15 s | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.5 (3.6) | 81 | 28.37 | 4938 | 1001 | -1.2 % (-3.4 a +1.6) |
+| espera 20 s | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.4 (3.6) | 82 | 28.37 | 4938 | 1001 | -1.2 % (-3.4 a +1.6) |
+| espera 30 s | 35 % | 64 % | 87 % | 38 / 100 / 107 | 11672 | 4.2 (3.4) | 81 | 28.37 | 4938 | 1001 | -1.2 % (-3.4 a +1.6) |
+| MARGIN 0 | 49 % | 79 % | 95 % | 60 / 109 / 117 | 14472 | 4.6 (3.6) | 81 | 39.47 | 6921 | 888 | -0.5 % (-1.0 a +0.0) |
 
 ### T7. Sensibilidad a lo que se supone
 
 |  | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| reclaim recupera 0 %: sin fork (3.1.8) | 76 % | 95 % | 100 % | 100 / 118 / 120 | 25553 | 0.0 (0.0) | 0 | 89.56 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
-| reclaim recupera 0 %: fork 3.0 (cuenta vieja) | 64 % | 88 % | 98 % | 88 / 116 / 120 | 24483 | 6.1 (5.1) | 111 | 3.61 | 3559 | 1041 | -0.4 % (-3.8 a +4.8) |
-| reclaim recupera 0 %: PRUEBA 1: 3.3 por defecto | 51 % | 77 % | 95 % | 87 / 110 / 120 | 21077 | 0.0 (0.0) | 0 | 68.22 | 4534 | 1016 | -0.9 % (-3.5 a +2.8) |
-| reclaim recupera 0 %: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 51 % | 77 % | 95 % | 87 / 110 / 120 | 21085 | 2.3 (1.2) | 79 | 71.25 | 4532 | 1016 | -0.9 % (-3.5 a +2.8) |
-| reclaim recupera 100 %: sin fork (3.1.8) | 22 % | 52 % | 80 % | 4 / 17 / 19 | 4013 | 0.0 (0.0) | 0 | 9.20 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
-| reclaim recupera 100 %: fork 3.0 (cuenta vieja) | 58 % | 86 % | 98 % | 35 / 103 / 106 | 19966 | 7.2 (6.1) | 111 | 2.32 | 3974 | 1032 | -4.6 % (-5.2 a -5.8) |
-| reclaim recupera 100 %: PRUEBA 1: 3.3 por defecto | 29 % | 59 % | 84 % | 4 / 23 / 25 | 3843 | 0.0 (0.0) | 0 | 5.83 | 5305 | 989 | -1.7 % (-3.4 a -0.0) |
-| reclaim recupera 100 %: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 24 % | 51 % | 75 % | 4 / 17 / 20 | 3567 | 4.3 (3.2) | 81 | 6.32 | 5301 | 989 | -1.6 % (-3.3 a +0.1) |
-| prob. sostenida 7 % (extremo 5 %): sin fork (3.1.8) | 18 % | 44 % | 72 % | 12 / 97 / 105 | 9240 | 0.0 (0.0) | 0 | 29.76 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
-| prob. sostenida 7 % (extremo 5 %): fork 3.0 (cuenta vieja) | 32 % | 57 % | 81 % | 38 / 100 / 104 | 13711 | 4.5 (4.0) | 110 | 1.56 | 4100 | 1026 | -2.3 % (-4.3 a -0.5) |
-| prob. sostenida 7 % (extremo 5 %): PRUEBA 1: 3.3 por defecto | 16 % | 40 % | 64 % | 7 / 89 / 98 | 7380 | 0.0 (0.0) | 0 | 20.50 | 5098 | 995 | -1.3 % (-3.3 a +1.0) |
-| prob. sostenida 7 % (extremo 5 %): PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 15 % | 39 % | 62 % | 6 / 89 / 98 | 7324 | 1.9 (1.2) | 80 | 22.59 | 5096 | 995 | -1.3 % (-3.3 a +1.0) |
-| prob. sostenida 36 % (extremo 95 %): sin fork (3.1.8) | 69 % | 93 % | 100 % | 84 / 117 / 120 | 19832 | 0.0 (0.0) | 0 | 71.85 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
-| prob. sostenida 36 % (extremo 95 %): fork 3.0 (cuenta vieja) | 69 % | 93 % | 99 % | 79 / 111 / 120 | 25934 | 7.2 (6.0) | 111 | 3.50 | 3667 | 1039 | -2.0 % (-4.4 a +0.7) |
-| prob. sostenida 36 % (extremo 95 %): PRUEBA 1: 3.3 por defecto | 50 % | 79 % | 96 % | 69 / 105 / 120 | 16241 | 0.0 (0.0) | 0 | 52.52 | 4773 | 1008 | -1.0 % (-3.5 a +2.1) |
-| prob. sostenida 36 % (extremo 95 %): PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 49 % | 77 % | 95 % | 70 / 105 / 120 | 16330 | 3.5 (2.0) | 80 | 55.71 | 4767 | 1008 | -1.1 % (-3.5 a +2.1) |
-| cuenta desde +0 MiB: sin fork (3.1.8) | 57 % | 84 % | 98 % | 74 / 114 / 118 | 17027 | 0.0 (0.0) | 0 | 60.27 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
-| cuenta desde +0 MiB: fork 3.0 (cuenta vieja) | 62 % | 88 % | 98 % | 66 / 110 / 120 | 21739 | 6.6 (5.6) | 111 | 3.15 | 3746 | 1037 | -1.9 % (-4.3 a +0.8) |
-| cuenta desde +0 MiB: PRUEBA 1: 3.3 por defecto | 42 % | 69 % | 91 % | 55 / 102 / 111 | 13856 | 0.0 (0.0) | 0 | 43.09 | 4863 | 1004 | -1.1 % (-3.4 a +1.9) |
-| cuenta desde +0 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 41 % | 67 % | 89 % | 56 / 102 / 111 | 13898 | 3.1 (1.8) | 80 | 46.29 | 4860 | 1004 | -1.1 % (-3.4 a +1.9) |
-| cuenta desde +100 MiB: sin fork (3.1.8) | 52 % | 85 % | 98 % | 70 / 111 / 118 | 16598 | 0.0 (0.0) | 0 | 58.63 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
-| cuenta desde +100 MiB: fork 3.0 (cuenta vieja) | 63 % | 89 % | 99 % | 75 / 108 / 120 | 24172 | 6.8 (5.7) | 111 | 3.09 | 3711 | 1038 | -2.4 % (-4.5 a -0.4) |
-| cuenta desde +100 MiB: PRUEBA 1: 3.3 por defecto | 43 % | 75 % | 95 % | 57 / 102 / 113 | 14307 | 0.0 (0.0) | 0 | 45.33 | 4836 | 1006 | -1.3 % (-3.5 a +1.3) |
-| cuenta desde +100 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 42 % | 74 % | 93 % | 55 / 102 / 113 | 14245 | 3.5 (2.2) | 80 | 48.03 | 4833 | 1006 | -1.3 % (-3.5 a +1.4) |
-| mudanza 6 MiB/s: sin fork (3.1.8) | 55 % | 83 % | 97 % | 70 / 115 / 119 | 16517 | 0.0 (0.0) | 0 | 57.42 | 5763 | 839 | +0.0 % (+0.0 a +0.0) |
-| mudanza 6 MiB/s: fork 3.0 (cuenta vieja) | 63 % | 87 % | 98 % | 72 / 111 / 120 | 22652 | 6.7 (5.7) | 111 | 3.09 | 2927 | 1034 | -2.2 % (-4.4 a +0.2) |
-| mudanza 6 MiB/s: PRUEBA 1: 3.3 por defecto | 43 % | 72 % | 93 % | 57 / 104 / 118 | 14114 | 0.0 (0.0) | 0 | 44.23 | 3716 | 1001 | -1.3 % (-3.5 a +1.4) |
-| mudanza 6 MiB/s: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 42 % | 71 % | 92 % | 57 / 104 / 118 | 14119 | 3.4 (2.1) | 81 | 47.20 | 3715 | 1001 | -1.3 % (-3.5 a +1.4) |
-| mudanza 32 MiB/s: sin fork (3.1.8) | 53 % | 84 % | 98 % | 71 / 113 / 118 | 16606 | 0.0 (0.0) | 0 | 59.09 | 9066 | 845 | +0.0 % (+0.0 a +0.0) |
-| mudanza 32 MiB/s: fork 3.0 (cuenta vieja) | 62 % | 89 % | 99 % | 71 / 108 / 120 | 22631 | 6.5 (5.5) | 110 | 3.12 | 4343 | 1039 | -2.1 % (-4.4 a +0.3) |
-| mudanza 32 MiB/s: PRUEBA 1: 3.3 por defecto | 41 % | 70 % | 91 % | 54 / 102 / 113 | 13780 | 0.0 (0.0) | 0 | 42.96 | 5672 | 1005 | -1.2 % (-3.4 a +1.7) |
-| mudanza 32 MiB/s: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 39 % | 68 % | 89 % | 54 / 102 / 113 | 13794 | 3.3 (2.0) | 80 | 45.93 | 5668 | 1005 | -1.2 % (-3.4 a +1.6) |
-| el juego pide +150 MiB: sin fork (3.1.8) | 65 % | 88 % | 98 % | 82 / 115 / 119 | 19003 | 0.0 (0.0) | 0 | 62.46 | 6698 | 925 | +0.0 % (+0.0 a +0.0) |
-| el juego pide +150 MiB: fork 3.0 (cuenta vieja) | 72 % | 90 % | 99 % | 92 / 118 / 120 | 27180 | 7.3 (6.5) | 111 | 2.48 | 2688 | 1069 | -2.1 % (-3.5 a -1.0) |
-| el juego pide +150 MiB: PRUEBA 1: 3.3 por defecto | 55 % | 79 % | 95 % | 72 / 108 / 118 | 16725 | 0.0 (0.0) | 0 | 48.93 | 3750 | 1048 | -0.9 % (-2.6 a +1.3) |
-| el juego pide +150 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 54 % | 79 % | 95 % | 72 / 108 / 118 | 16702 | 4.7 (3.5) | 82 | 50.61 | 3747 | 1048 | -0.9 % (-2.6 a +1.4) |
+| reclaim recupera 0 %: sin fork (3.1.8) | 64 % | 90 % | 99 % | 95 / 116 / 119 | 22809 | 0.0 (0.0) | 0 | 79.07 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
+| reclaim recupera 0 %: fork 3.0 (cuenta vieja) | 55 % | 80 % | 95 % | 79 / 109 / 120 | 21233 | 5.8 (4.9) | 111 | 3.04 | 3689 | 1036 | -0.4 % (-3.8 a +4.4) |
+| reclaim recupera 0 %: PRUEBA 1: 3.3 por defecto | 40 % | 68 % | 90 % | 79 / 106 / 115 | 18201 | 0.0 (0.0) | 0 | 57.21 | 4654 | 1011 | -0.8 % (-3.4 a +2.8) |
+| reclaim recupera 0 %: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 40 % | 68 % | 90 % | 78 / 106 / 115 | 18199 | 2.2 (1.2) | 80 | 60.66 | 4653 | 1011 | -0.8 % (-3.4 a +2.8) |
+| reclaim recupera 100 %: sin fork (3.1.8) | 14 % | 42 % | 70 % | 3 / 14 / 16 | 3572 | 0.0 (0.0) | 0 | 6.46 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
+| reclaim recupera 100 %: fork 3.0 (cuenta vieja) | 50 % | 78 % | 94 % | 29 / 102 / 105 | 17291 | 6.3 (5.4) | 110 | 1.87 | 4045 | 1029 | -4.3 % (-5.0 a -5.1) |
+| reclaim recupera 100 %: PRUEBA 1: 3.3 por defecto | 23 % | 52 % | 77 % | 3 / 19 / 22 | 3338 | 0.0 (0.0) | 0 | 4.08 | 5310 | 989 | -1.7 % (-3.4 a -0.0) |
+| reclaim recupera 100 %: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 19 % | 45 % | 69 % | 3 / 14 / 17 | 3102 | 3.3 (2.4) | 81 | 4.43 | 5308 | 989 | -1.6 % (-3.3 a +0.1) |
+| prob. sostenida 7 % (extremo 5 %): sin fork (3.1.8) | 18 % | 44 % | 72 % | 11 / 97 / 105 | 9251 | 0.0 (0.0) | 0 | 28.82 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
+| prob. sostenida 7 % (extremo 5 %): fork 3.0 (cuenta vieja) | 32 % | 57 % | 81 % | 38 / 100 / 104 | 13683 | 4.5 (4.0) | 110 | 1.56 | 4097 | 1026 | -2.3 % (-4.3 a -0.4) |
+| prob. sostenida 7 % (extremo 5 %): PRUEBA 1: 3.3 por defecto | 16 % | 40 % | 64 % | 7 / 89 / 98 | 7375 | 0.0 (0.0) | 0 | 19.92 | 5102 | 995 | -1.3 % (-3.3 a +1.0) |
+| prob. sostenida 7 % (extremo 5 %): PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 15 % | 39 % | 62 % | 6 / 89 / 98 | 7318 | 1.9 (1.2) | 80 | 22.05 | 5100 | 995 | -1.3 % (-3.3 a +1.0) |
+| prob. sostenida 36 % (extremo 95 %): sin fork (3.1.8) | 69 % | 93 % | 100 % | 83 / 117 / 120 | 19699 | 0.0 (0.0) | 0 | 70.21 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
+| prob. sostenida 36 % (extremo 95 %): fork 3.0 (cuenta vieja) | 69 % | 93 % | 99 % | 78 / 111 / 120 | 25902 | 7.2 (6.0) | 111 | 3.51 | 3669 | 1039 | -2.0 % (-4.4 a +0.6) |
+| prob. sostenida 36 % (extremo 95 %): PRUEBA 1: 3.3 por defecto | 50 % | 79 % | 96 % | 68 / 105 / 120 | 16175 | 0.0 (0.0) | 0 | 51.45 | 4775 | 1008 | -1.0 % (-3.5 a +2.1) |
+| prob. sostenida 36 % (extremo 95 %): PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 49 % | 77 % | 95 % | 69 / 105 / 120 | 16262 | 3.5 (2.1) | 80 | 54.75 | 4770 | 1008 | -1.1 % (-3.5 a +2.0) |
+| cuenta desde +0 MiB: sin fork (3.1.8) | 40 % | 72 % | 92 % | 55 / 108 / 116 | 13727 | 0.0 (0.0) | 0 | 45.92 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
+| cuenta desde +0 MiB: fork 3.0 (cuenta vieja) | 52 % | 80 % | 95 % | 62 / 106 / 113 | 18725 | 5.8 (5.0) | 110 | 2.55 | 3845 | 1034 | -2.2 % (-4.4 a +0.1) |
+| cuenta desde +0 MiB: PRUEBA 1: 3.3 por defecto | 31 % | 59 % | 82 % | 34 / 98 / 104 | 10974 | 0.0 (0.0) | 0 | 31.71 | 4967 | 1000 | -1.2 % (-3.4 a +1.6) |
+| cuenta desde +0 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 30 % | 57 % | 81 % | 34 / 98 / 104 | 10961 | 2.8 (1.7) | 80 | 34.63 | 4964 | 1000 | -1.2 % (-3.4 a +1.6) |
+| cuenta desde +100 MiB: sin fork (3.1.8) | 37 % | 70 % | 93 % | 52 / 104 / 115 | 13552 | 0.0 (0.0) | 0 | 44.86 | 7723 | 844 | +0.0 % (+0.0 a +0.0) |
+| cuenta desde +100 MiB: fork 3.0 (cuenta vieja) | 52 % | 79 % | 95 % | 63 / 106 / 116 | 20194 | 6.0 (5.1) | 110 | 2.45 | 3817 | 1034 | -2.5 % (-4.5 a -0.6) |
+| cuenta desde +100 MiB: PRUEBA 1: 3.3 por defecto | 32 % | 63 % | 87 % | 37 / 100 / 109 | 11573 | 0.0 (0.0) | 0 | 33.99 | 4941 | 1002 | -1.4 % (-3.5 a +1.1) |
+| cuenta desde +100 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 31 % | 62 % | 86 % | 36 / 100 / 109 | 11532 | 3.0 (1.9) | 80 | 36.72 | 4939 | 1002 | -1.4 % (-3.5 a +1.1) |
+| mudanza 6 MiB/s: sin fork (3.1.8) | 42 % | 73 % | 93 % | 58 / 111 / 118 | 14283 | 0.0 (0.0) | 0 | 47.41 | 5763 | 839 | +0.0 % (+0.0 a +0.0) |
+| mudanza 6 MiB/s: fork 3.0 (cuenta vieja) | 54 % | 80 % | 95 % | 63 / 107 / 116 | 19581 | 6.0 (5.2) | 111 | 2.56 | 3005 | 1029 | -2.2 % (-4.4 a +0.1) |
+| mudanza 6 MiB/s: PRUEBA 1: 3.3 por defecto | 34 % | 64 % | 87 % | 40 / 100 / 110 | 11890 | 0.0 (0.0) | 0 | 35.32 | 3776 | 998 | -1.3 % (-3.5 a +1.4) |
+| mudanza 6 MiB/s: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 33 % | 62 % | 85 % | 41 / 100 / 110 | 11826 | 3.0 (1.8) | 80 | 38.16 | 3775 | 998 | -1.3 % (-3.5 a +1.5) |
+| mudanza 32 MiB/s: sin fork (3.1.8) | 40 % | 74 % | 95 % | 60 / 107 / 117 | 14293 | 0.0 (0.0) | 0 | 48.67 | 9066 | 845 | +0.0 % (+0.0 a +0.0) |
+| mudanza 32 MiB/s: fork 3.0 (cuenta vieja) | 53 % | 82 % | 96 % | 64 / 105 / 113 | 19790 | 5.9 (5.1) | 110 | 2.68 | 4440 | 1036 | -2.2 % (-4.4 a +0.0) |
+| mudanza 32 MiB/s: PRUEBA 1: 3.3 por defecto | 32 % | 62 % | 85 % | 36 / 99 / 107 | 11513 | 0.0 (0.0) | 0 | 33.84 | 5786 | 1002 | -1.2 % (-3.4 a +1.6) |
+| mudanza 32 MiB/s: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 30 % | 60 % | 83 % | 36 / 99 / 107 | 11455 | 2.9 (1.8) | 80 | 36.66 | 5783 | 1002 | -1.1 % (-3.4 a +1.6) |
+| el juego pide +150 MiB: sin fork (3.1.8) | 53 % | 80 % | 96 % | 71 / 111 / 118 | 16181 | 0.0 (0.0) | 0 | 50.04 | 6698 | 925 | +0.0 % (+0.0 a +0.0) |
+| el juego pide +150 MiB: fork 3.0 (cuenta vieja) | 64 % | 86 % | 97 % | 87 / 116 / 120 | 23814 | 6.8 (6.2) | 111 | 2.06 | 2785 | 1068 | -2.2 % (-3.5 a -1.3) |
+| el juego pide +150 MiB: PRUEBA 1: 3.3 por defecto | 46 % | 72 % | 91 % | 60 / 103 / 113 | 14224 | 0.0 (0.0) | 0 | 38.47 | 3851 | 1047 | -1.0 % (-2.6 a +1.1) |
+| el juego pide +150 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 46 % | 72 % | 91 % | 60 / 103 / 113 | 14206 | 4.5 (3.5) | 82 | 40.09 | 3849 | 1047 | -0.9 % (-2.6 a +1.1) |
 
 ### T8. Cuánto cambia si otra cosa (RT, streaming, reserva) hace que el juego pida menos (fps: solo por memoria)
 
 |  | P30 | P60 | P120 | min ≥128 afuera p50/p90/p95 | MiB·min | squeezes (en vano) | s c/u | reclaims | MiB a RAM | al lado (media) | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| -150 MiB: sin fork (3.1.8) | 48 % | 78 % | 96 % | 62 / 111 / 118 | 15026 | 0.0 (0.0) | 0 | 57.87 | 8546 | 748 | +0.0 % (+0.0 a +0.0) |
-| -150 MiB: fork 3.0 (cuenta vieja) | 51 % | 80 % | 96 % | 57 / 102 / 109 | 17932 | 5.1 (4.0) | 109 | 3.88 | 4727 | 988 | -2.1 % (-5.2 a +1.7) |
-| -150 MiB: PRUEBA 1: 3.3 por defecto | 27 % | 60 % | 85 % | 26 / 99 / 106 | 11001 | 0.0 (0.0) | 0 | 37.70 | 6065 | 946 | -1.3 % (-4.2 a +2.4) |
-| -150 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 27 % | 59 % | 84 % | 26 / 99 / 106 | 10986 | 1.9 (1.0) | 79 | 39.75 | 6063 | 946 | -1.3 % (-4.2 a +2.4) |
-| -300 MiB: sin fork (3.1.8) | 40 % | 69 % | 92 % | 53 / 110 / 117 | 13725 | 0.0 (0.0) | 0 | 54.98 | 9238 | 639 | +0.0 % (+0.0 a +0.0) |
-| -300 MiB: fork 3.0 (cuenta vieja) | 41 % | 75 % | 94 % | 44 / 98 / 104 | 14856 | 4.1 (3.1) | 108 | 4.04 | 5767 | 926 | -2.3 % (-6.1 a +2.4) |
-| -300 MiB: PRUEBA 1: 3.3 por defecto | 21 % | 50 % | 78 % | 12 / 95 / 102 | 9572 | 0.0 (0.0) | 0 | 34.78 | 7080 | 869 | -1.7 % (-4.9 a +2.4) |
-| -300 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 20 % | 50 % | 77 % | 12 / 95 / 102 | 9564 | 1.4 (0.8) | 80 | 35.07 | 7076 | 869 | -1.7 % (-4.9 a +2.4) |
-| -450 MiB: sin fork (3.1.8) | 35 % | 64 % | 88 % | 44 / 106 / 115 | 12715 | 0.0 (0.0) | 0 | 50.67 | 9103 | 521 | +0.0 % (+0.0 a +0.0) |
-| -450 MiB: fork 3.0 (cuenta vieja) | 33 % | 67 % | 90 % | 32 / 91 / 99 | 11689 | 2.6 (1.5) | 105 | 4.82 | 6796 | 846 | -2.3 % (-6.8 a +3.6) |
-| -450 MiB: PRUEBA 1: 3.3 por defecto | 15 % | 41 % | 71 % | 7 / 91 / 98 | 8309 | 0.0 (0.0) | 0 | 30.23 | 8028 | 777 | -1.9 % (-5.5 a +2.6) |
-| -450 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 15 % | 40 % | 69 % | 7 / 91 / 98 | 8300 | 1.0 (0.6) | 79 | 30.51 | 8026 | 777 | -1.9 % (-5.4 a +2.6) |
-| -600 MiB: sin fork (3.1.8) | 32 % | 58 % | 84 % | 37 / 105 / 113 | 12079 | 0.0 (0.0) | 0 | 48.42 | 8372 | 411 | +0.0 % (+0.0 a +0.0) |
-| -600 MiB: fork 3.0 (cuenta vieja) | 26 % | 61 % | 86 % | 24 / 87 / 97 | 10408 | 1.6 (0.8) | 105 | 4.77 | 7697 | 750 | -2.3 % (-7.1 a +3.9) |
-| -600 MiB: PRUEBA 1: 3.3 por defecto | 13 % | 35 % | 63 % | 5 / 88 / 97 | 7608 | 0.0 (0.0) | 0 | 27.89 | 8719 | 673 | -2.0 % (-5.6 a +2.6) |
-| -600 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 13 % | 35 % | 62 % | 5 / 88 / 97 | 7601 | 0.9 (0.5) | 80 | 28.01 | 8717 | 673 | -2.0 % (-5.6 a +2.6) |
+| -150 MiB: sin fork (3.1.8) | 36 % | 66 % | 92 % | 45 / 109 / 116 | 12665 | 0.0 (0.0) | 0 | 47.67 | 8546 | 748 | +0.0 % (+0.0 a +0.0) |
+| -150 MiB: fork 3.0 (cuenta vieja) | 41 % | 72 % | 91 % | 46 / 99 / 104 | 15392 | 4.6 (3.8) | 109 | 3.21 | 4820 | 983 | -2.2 % (-5.2 a +1.3) |
+| -150 MiB: PRUEBA 1: 3.3 por defecto | 20 % | 49 % | 78 % | 11 / 94 / 102 | 9007 | 0.0 (0.0) | 0 | 29.96 | 6177 | 941 | -1.4 % (-4.1 a +2.1) |
+| -150 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 20 % | 48 % | 76 % | 11 / 94 / 102 | 8994 | 1.5 (0.9) | 79 | 31.81 | 6175 | 941 | -1.4 % (-4.1 a +2.1) |
+| -300 MiB: sin fork (3.1.8) | 30 % | 57 % | 85 % | 33 / 105 / 113 | 11539 | 0.0 (0.0) | 0 | 45.62 | 9238 | 639 | +0.0 % (+0.0 a +0.0) |
+| -300 MiB: fork 3.0 (cuenta vieja) | 31 % | 64 % | 88 % | 35 / 96 / 102 | 12785 | 3.6 (2.8) | 109 | 3.29 | 5900 | 919 | -2.4 % (-6.1 a +1.9) |
+| -300 MiB: PRUEBA 1: 3.3 por defecto | 15 % | 40 % | 68 % | 6 / 89 / 99 | 7777 | 0.0 (0.0) | 0 | 27.76 | 7206 | 864 | -1.7 % (-4.8 a +2.2) |
+| -300 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 15 % | 40 % | 67 % | 6 / 89 / 99 | 7772 | 1.1 (0.7) | 80 | 28.02 | 7203 | 864 | -1.7 % (-4.8 a +2.2) |
+| -450 MiB: sin fork (3.1.8) | 25 % | 51 % | 79 % | 16 / 102 / 111 | 10575 | 0.0 (0.0) | 0 | 41.27 | 9103 | 521 | +0.0 % (+0.0 a +0.0) |
+| -450 MiB: fork 3.0 (cuenta vieja) | 24 % | 56 % | 82 % | 20 / 87 / 96 | 9830 | 2.2 (1.3) | 105 | 4.05 | 6906 | 837 | -2.4 % (-6.7 a +3.0) |
+| -450 MiB: PRUEBA 1: 3.3 por defecto | 10 % | 30 % | 59 % | 3 / 85 / 95 | 6365 | 0.0 (0.0) | 0 | 22.53 | 8133 | 770 | -1.9 % (-5.3 a +2.4) |
+| -450 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 10 % | 29 % | 56 % | 3 / 85 / 95 | 6358 | 0.8 (0.4) | 79 | 22.75 | 8132 | 770 | -1.9 % (-5.3 a +2.4) |
+| -600 MiB: sin fork (3.1.8) | 24 % | 46 % | 74 % | 11 / 102 / 111 | 9950 | 0.0 (0.0) | 0 | 39.10 | 8372 | 411 | +0.0 % (+0.0 a +0.0) |
+| -600 MiB: fork 3.0 (cuenta vieja) | 20 % | 48 % | 77 % | 13 / 85 / 95 | 8552 | 1.3 (0.7) | 106 | 3.88 | 7776 | 740 | -2.5 % (-7.0 a +3.3) |
+| -600 MiB: PRUEBA 1: 3.3 por defecto | 9 % | 26 % | 51 % | 1 / 82 / 93 | 5906 | 0.0 (0.0) | 0 | 21.30 | 8805 | 665 | -2.0 % (-5.4 a +2.3) |
+| -600 MiB: PRUEBA 2: 3.3 + RECLAIM + SQUEEZE | 9 % | 26 % | 51 % | 1 / 82 / 93 | 5901 | 0.7 (0.4) | 79 | 21.40 | 8803 | 665 | -2.0 % (-5.4 a +2.3) |
 
 ### T9. Las sesiones sintéticas contra el log (sin fork, budget 6646)
 
@@ -282,51 +289,51 @@ No se modelan: heaps vacíos que se sueltan antes, benches de rayos ociosos, ni 
 
 | | P30 | P60 | P120 | min ≥128 afuera p50/p90 | min ≥128 de lo que hace falta p50/p90 | MiB afuera que hacen falta (media) | MiB dormidos (media) | squeezes (en vano) | reclaims | MiB a RAM | fps vs sin fork |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| primero las muertas, reclaim 50 %: sin fork (3.1.6) | 81 % | 97 % | 100 % | 62 / 111 | 13 / 111 | 74 | 0 | 0.0 (0.0) | 48.59 | 6777 | +0.0 % (+0.0 a +0.0) |
-| primero las muertas, reclaim 50 %: sin fork (3.1.8) | 55 % | 85 % | 98 % | 71 / 114 | 70 / 114 | 124 | 189 | 0.0 (0.0) | 59.58 | 7723 | -1.0 % (+0.4 a -3.6) |
-| primero las muertas, reclaim 50 %: 3.1 | 60 % | 87 % | 98 % | 63 / 104 | 20 / 101 | 83 | 0 | 5.6 (3.9) | 6.44 | 3794 | -2.0 % (-3.5 a -0.7) |
-| primero las muertas, reclaim 50 %: 3.2: PRUEBA 1 sobre 3.1.6 | 60 % | 87 % | 98 % | 58 / 103 | 10 / 101 | 65 | 0 | 0.0 (0.0) | 29.32 | 4214 | -1.3 % (-3.1 a +0.7) |
-| primero las muertas, reclaim 50 %: PRUEBA 1 (3.3 por defecto) | 41 % | 70 % | 92 % | 55 / 102 | 53 / 102 | 101 | 189 | 0.0 (0.0) | 43.39 | 4850 | -2.2 % (-3.0 a -2.0) |
-| primero las muertas, reclaim 50 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 60 % | 87 % | 98 % | 57 / 103 | 10 / 101 | 64 | 0 | 0.0 (0.0) | 29.98 | 4214 | -1.3 % (-3.1 a +0.8) |
-| primero las muertas, reclaim 50 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 64 % | 88 % | 98 % | 97 / 120 | 93 / 118 | 181 | 0 | 0.0 (0.0) | 0.00 | 3815 | -4.9 % (-4.6 a -7.6) |
-| primero las muertas, reclaim 50 %: PRUEBA 2 sin owner | 36 % | 65 % | 88 % | 55 / 102 | 54 / 102 | 101 | 189 | 3.2 (2.1) | 48.58 | 4770 | -2.2 % (-3.0 a -2.0) |
-| primero las muertas, reclaim 50 %: PRUEBA 2 | 40 % | 69 % | 90 % | 55 / 102 | 54 / 102 | 101 | 189 | 3.3 (2.0) | 46.38 | 4847 | -2.2 % (-3.0 a -2.0) |
-| primero las muertas, reclaim 100 %: sin fork (3.1.6) | 73 % | 96 % | 100 % | 30 / 64 | 1 / 3 | 11 | 0 | 0.0 (0.0) | 27.79 | 6777 | +0.0 % (+0.0 a +0.0) |
-| primero las muertas, reclaim 100 %: sin fork (3.1.8) | 22 % | 52 % | 80 % | 4 / 17 | 3 / 14 | 16 | 189 | 0.0 (0.0) | 9.20 | 7723 | +0.4 % (+1.0 a -0.3) |
-| primero las muertas, reclaim 100 %: 3.1 | 57 % | 85 % | 97 % | 27 / 85 | 7 / 60 | 53 | 0 | 6.9 (4.9) | 6.01 | 4049 | -2.9 % (-3.8 a -3.0) |
-| primero las muertas, reclaim 100 %: 3.2: PRUEBA 1 sobre 3.1.6 | 57 % | 86 % | 98 % | 24 / 64 | 2 / 6 | 14 | 0 | 0.0 (0.0) | 18.91 | 4310 | -1.7 % (-3.2 a -0.2) |
-| primero las muertas, reclaim 100 %: PRUEBA 1 (3.3 por defecto) | 29 % | 59 % | 84 % | 4 / 23 | 4 / 20 | 16 | 189 | 0.0 (0.0) | 5.83 | 5305 | -1.3 % (-2.4 a -0.4) |
-| primero las muertas, reclaim 100 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 57 % | 86 % | 98 % | 23 / 64 | 1 / 6 | 14 | 0 | 0.0 (0.0) | 19.24 | 4312 | -1.7 % (-3.1 a -0.2) |
-| primero las muertas, reclaim 100 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 64 % | 88 % | 98 % | 97 / 120 | 93 / 118 | 181 | 0 | 0.0 (0.0) | 0.00 | 3815 | -6.8 % (-5.3 a -11.8) |
-| primero las muertas, reclaim 100 %: PRUEBA 2 sin owner | 15 % | 40 % | 66 % | 3 / 14 | 2 / 12 | 12 | 189 | 3.7 (3.1) | 6.90 | 5304 | -1.2 % (-2.4 a -0.1) |
-| primero las muertas, reclaim 100 %: PRUEBA 2 | 24 % | 51 % | 75 % | 4 / 17 | 3 / 15 | 14 | 189 | 4.3 (3.2) | 6.32 | 5301 | -1.3 % (-2.4 a -0.2) |
-| ninguna muerta entre lo que sale, reclaim 50 %: sin fork (3.1.6) | 65 % | 90 % | 99 % | 97 / 118 | 97 / 118 | 232 | 0 | 0.0 (0.0) | 92.70 | 6777 | +0.0 % (+0.0 a +0.0) |
-| ninguna muerta entre lo que sale, reclaim 50 %: sin fork (3.1.8) | 51 % | 82 % | 98 % | 91 / 118 | 91 / 118 | 198 | 189 | 0.0 (0.0) | 90.04 | 7723 | +1.6 % (+1.4 a +2.5) |
-| ninguna muerta entre lo que sale, reclaim 50 %: 3.1 | 55 % | 80 % | 96 % | 90 / 110 | 90 / 110 | 213 | 0 | 3.9 (2.5) | 6.54 | 3540 | -1.2 % (-3.2 a +1.4) |
-| ninguna muerta entre lo que sale, reclaim 50 %: 3.2: PRUEBA 1 sobre 3.1.6 | 51 % | 79 % | 95 % | 89 / 110 | 89 / 110 | 192 | 0 | 0.0 (0.0) | 58.97 | 4000 | -0.4 % (-2.8 a +3.0) |
-| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 1 (3.3 por defecto) | 42 % | 71 % | 92 % | 76 / 108 | 76 / 108 | 154 | 189 | 0.0 (0.0) | 55.73 | 4683 | +1.0 % (-1.9 a +6.0) |
-| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 51 % | 79 % | 95 % | 89 / 110 | 89 / 110 | 191 | 0 | 0.0 (0.0) | 60.73 | 4001 | -0.4 % (-2.8 a +3.1) |
-| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 64 % | 88 % | 98 % | 97 / 120 | 97 / 120 | 248 | 0 | 0.0 (0.0) | 0.00 | 3815 | -2.2 % (-3.6 a -1.2) |
-| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 2 sin owner | 34 % | 63 % | 85 % | 76 / 108 | 76 / 108 | 155 | 189 | 2.2 (1.3) | 70.27 | 4599 | +1.0 % (-2.0 a +5.9) |
-| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 2 | 40 % | 69 % | 90 % | 76 / 108 | 76 / 108 | 154 | 189 | 2.5 (1.4) | 59.49 | 4678 | +1.0 % (-1.9 a +6.0) |
-| ninguna muerta entre lo que sale, reclaim 100 %: sin fork (3.1.6) | 0 % | 0 % | 0 % | 0 / 1 | 0 / 1 | 2 | 0 | 0.0 (0.0) | 14.49 | 6777 | +0.0 % (+0.0 a +0.0) |
-| ninguna muerta entre lo que sale, reclaim 100 %: sin fork (3.1.8) | 0 % | 0 % | 0 % | 0 / 0 | 0 / 0 | 2 | 189 | 0.0 (0.0) | 9.51 | 7723 | +0.5 % (+1.0 a +0.1) |
-| ninguna muerta entre lo que sale, reclaim 100 %: 3.1 | 42 % | 65 % | 89 % | 9 / 81 | 9 / 81 | 85 | 0 | 8.9 (6.3) | 5.68 | 4457 | -4.0 % (-3.9 a -5.9) |
-| ninguna muerta entre lo que sale, reclaim 100 %: 3.2: PRUEBA 1 sobre 3.1.6 | 19 % | 47 % | 77 % | 5 / 16 | 5 / 16 | 16 | 0 | 0.0 (0.0) | 11.53 | 4509 | -1.9 % (-3.1 a -1.0) |
-| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 1 (3.3 por defecto) | 30 % | 59 % | 84 % | 4 / 23 | 4 / 23 | 19 | 189 | 0.0 (0.0) | 6.09 | 5303 | -1.7 % (-2.5 a -1.2) |
-| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 19 % | 47 % | 77 % | 5 / 16 | 5 / 16 | 16 | 0 | 0.0 (0.0) | 11.53 | 4509 | -1.9 % (-3.1 a -1.0) |
-| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 64 % | 88 % | 98 % | 97 / 120 | 97 / 120 | 248 | 0 | 0.0 (0.0) | 0.00 | 3815 | -9.0 % (-6.2 a -16.7) |
-| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 2 sin owner | 0 % | 0 % | 0 % | 0 / 0 | 0 / 0 | 1 | 189 | 0.0 (0.0) | 7.44 | 5329 | -1.1 % (-2.3 a +0.1) |
-| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 2 | 25 % | 52 % | 75 % | 3 / 18 | 3 / 18 | 15 | 189 | 4.8 (3.3) | 6.32 | 5301 | -1.6 % (-2.5 a -0.9) |
-| primero las muertas, reclaim 50 %, duerme la mitad: sin fork (3.1.6) | 81 % | 97 % | 100 % | 62 / 111 | 13 / 111 | 74 | 0 | 0.0 (0.0) | 48.59 | 6777 | +0.0 % (+0.0 a +0.0) |
-| primero las muertas, reclaim 50 %, duerme la mitad: sin fork (3.1.8) | 65 % | 91 % | 99 % | 66 / 114 | 60 / 114 | 108 | 126 | 0.0 (0.0) | 56.12 | 7472 | -0.6 % (+0.5 a -2.5) |
-| primero las muertas, reclaim 50 %, duerme la mitad: 3.1 | 60 % | 87 % | 98 % | 63 / 104 | 20 / 101 | 83 | 0 | 5.6 (3.9) | 6.44 | 3794 | -2.0 % (-3.5 a -0.7) |
-| primero las muertas, reclaim 50 %, duerme la mitad: 3.2: PRUEBA 1 sobre 3.1.6 | 60 % | 87 % | 98 % | 58 / 103 | 10 / 101 | 65 | 0 | 0.0 (0.0) | 29.32 | 4214 | -1.3 % (-3.1 a +0.7) |
-| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 1 (3.3 por defecto) | 48 % | 74 % | 93 % | 57 / 103 | 44 / 102 | 90 | 126 | 0.0 (0.0) | 39.10 | 4722 | -1.8 % (-2.9 a -1.2) |
-| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 60 % | 87 % | 98 % | 57 / 103 | 10 / 101 | 64 | 0 | 0.0 (0.0) | 29.98 | 4214 | -1.3 % (-3.1 a +0.8) |
-| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 1 quieta (sin dormir ni reclaim) | 64 % | 88 % | 98 % | 97 / 120 | 93 / 118 | 181 | 0 | 0.0 (0.0) | 0.00 | 3815 | -4.9 % (-4.6 a -7.6) |
-| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 2 sin owner | 43 % | 69 % | 90 % | 56 / 103 | 46 / 102 | 89 | 126 | 3.9 (2.9) | 47.82 | 4551 | -1.9 % (-3.0 a -1.1) |
-| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 2 | 47 % | 73 % | 92 % | 56 / 103 | 45 / 102 | 90 | 126 | 4.0 (2.6) | 41.77 | 4718 | -1.8 % (-2.9 a -1.2) |
+| primero las muertas, reclaim 50 %: sin fork (3.1.6) | 69 % | 93 % | 100 % | 49 / 106 | 8 / 106 | 58 | 0 | 0.0 (0.0) | 37.48 | 6777 | +0.0 % (+0.0 a +0.0) |
+| primero las muertas, reclaim 50 %: sin fork (3.1.8) | 42 % | 74 % | 94 % | 59 / 110 | 57 / 110 | 106 | 189 | 0.0 (0.0) | 48.89 | 7723 | -1.0 % (+0.5 a -3.5) |
+| primero las muertas, reclaim 50 %: 3.1 | 51 % | 79 % | 94 % | 51 / 99 | 14 / 96 | 69 | 0 | 5.3 (3.9) | 5.18 | 3888 | -2.0 % (-3.5 a -0.8) |
+| primero las muertas, reclaim 50 %: 3.2: PRUEBA 1 sobre 3.1.6 | 51 % | 79 % | 94 % | 46 / 98 | 6 / 93 | 52 | 0 | 0.0 (0.0) | 21.45 | 4261 | -1.4 % (-3.1 a +0.5) |
+| primero las muertas, reclaim 50 %: PRUEBA 1 (3.3 por defecto) | 32 % | 62 % | 86 % | 37 / 100 | 36 / 99 | 84 | 189 | 0.0 (0.0) | 34.42 | 4943 | -2.1 % (-2.9 a -1.9) |
+| primero las muertas, reclaim 50 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 51 % | 79 % | 94 % | 46 / 98 | 6 / 93 | 52 | 0 | 0.0 (0.0) | 21.81 | 4262 | -1.4 % (-3.1 a +0.5) |
+| primero las muertas, reclaim 50 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 55 % | 81 % | 95 % | 93 / 114 | 88 / 113 | 155 | 0 | 0.0 (0.0) | 0.00 | 3934 | -4.6 % (-4.4 a -6.9) |
+| primero las muertas, reclaim 50 %: PRUEBA 2 sin owner | 27 % | 56 % | 80 % | 37 / 100 | 35 / 99 | 83 | 189 | 2.8 (1.8) | 38.77 | 4876 | -2.1 % (-2.9 a -1.8) |
+| primero las muertas, reclaim 50 %: PRUEBA 2 | 31 % | 60 % | 84 % | 38 / 100 | 36 / 99 | 84 | 189 | 2.9 (1.8) | 37.26 | 4940 | -2.1 % (-2.9 a -1.9) |
+| primero las muertas, reclaim 100 %: sin fork (3.1.6) | 61 % | 91 % | 99 % | 24 / 56 | 0 / 2 | 11 | 0 | 0.0 (0.0) | 20.41 | 6777 | +0.0 % (+0.0 a +0.0) |
+| primero las muertas, reclaim 100 %: sin fork (3.1.8) | 14 % | 42 % | 70 % | 3 / 14 | 2 / 12 | 14 | 189 | 0.0 (0.0) | 6.46 | 7723 | +0.4 % (+1.0 a -0.2) |
+| primero las muertas, reclaim 100 %: 3.1 | 48 % | 77 % | 93 % | 20 / 79 | 5 / 53 | 45 | 0 | 6.0 (4.5) | 4.49 | 4108 | -2.7 % (-3.6 a -2.5) |
+| primero las muertas, reclaim 100 %: 3.2: PRUEBA 1 sobre 3.1.6 | 48 % | 77 % | 94 % | 20 / 58 | 1 / 6 | 14 | 0 | 0.0 (0.0) | 13.37 | 4344 | -1.6 % (-3.1 a -0.2) |
+| primero las muertas, reclaim 100 %: PRUEBA 1 (3.3 por defecto) | 23 % | 52 % | 77 % | 3 / 19 | 3 / 16 | 14 | 189 | 0.0 (0.0) | 4.08 | 5310 | -1.3 % (-2.4 a -0.2) |
+| primero las muertas, reclaim 100 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 48 % | 77 % | 94 % | 20 / 58 | 1 / 6 | 14 | 0 | 0.0 (0.0) | 13.56 | 4345 | -1.6 % (-3.1 a -0.2) |
+| primero las muertas, reclaim 100 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 55 % | 81 % | 95 % | 93 / 114 | 88 / 113 | 155 | 0 | 0.0 (0.0) | 0.00 | 3934 | -6.0 % (-5.0 a -10.1) |
+| primero las muertas, reclaim 100 %: PRUEBA 2 sin owner | 9 % | 32 % | 58 % | 2 / 11 | 2 / 9 | 10 | 189 | 2.6 (2.2) | 4.83 | 5310 | -1.2 % (-2.3 a +0.1) |
+| primero las muertas, reclaim 100 %: PRUEBA 2 | 19 % | 45 % | 69 % | 3 / 14 | 3 / 12 | 12 | 189 | 3.3 (2.4) | 4.43 | 5308 | -1.2 % (-2.4 a -0.1) |
+| ninguna muerta entre lo que sale, reclaim 50 %: sin fork (3.1.6) | 52 % | 81 % | 97 % | 91 / 114 | 91 / 114 | 202 | 0 | 0.0 (0.0) | 84.30 | 6777 | +0.0 % (+0.0 a +0.0) |
+| ninguna muerta entre lo que sale, reclaim 50 %: sin fork (3.1.8) | 39 % | 71 % | 93 % | 82 / 113 | 82 / 113 | 170 | 189 | 0.0 (0.0) | 78.34 | 7723 | +1.5 % (+1.4 a +2.4) |
+| ninguna muerta entre lo que sale, reclaim 50 %: 3.1 | 47 % | 73 % | 92 % | 82 / 105 | 82 / 105 | 178 | 0 | 4.0 (2.8) | 5.41 | 3724 | -1.0 % (-3.1 a +1.8) |
+| ninguna muerta entre lo que sale, reclaim 50 %: 3.2: PRUEBA 1 sobre 3.1.6 | 41 % | 70 % | 90 % | 80 / 105 | 80 / 105 | 164 | 0 | 0.0 (0.0) | 47.12 | 4107 | -0.5 % (-2.8 a +2.8) |
+| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 1 (3.3 por defecto) | 33 % | 62 % | 86 % | 64 / 102 | 64 / 102 | 129 | 189 | 0.0 (0.0) | 44.01 | 4817 | +0.9 % (-1.9 a +5.6) |
+| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 41 % | 70 % | 90 % | 80 / 105 | 80 / 105 | 163 | 0 | 0.0 (0.0) | 48.20 | 4108 | -0.4 % (-2.8 a +2.9) |
+| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 55 % | 81 % | 95 % | 93 / 114 | 93 / 114 | 213 | 0 | 0.0 (0.0) | 0.00 | 3934 | -2.0 % (-3.5 a -0.9) |
+| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 2 sin owner | 25 % | 53 % | 77 % | 65 / 102 | 65 / 102 | 129 | 189 | 2.2 (1.3) | 59.59 | 4752 | +0.9 % (-1.9 a +5.5) |
+| ninguna muerta entre lo que sale, reclaim 50 %: PRUEBA 2 | 32 % | 61 % | 84 % | 64 / 102 | 64 / 102 | 129 | 189 | 2.5 (1.4) | 47.80 | 4813 | +0.9 % (-1.9 a +5.6) |
+| ninguna muerta entre lo que sale, reclaim 100 %: sin fork (3.1.6) | 0 % | 0 % | 0 % | 0 / 1 | 0 / 1 | 2 | 0 | 0.0 (0.0) | 10.17 | 6777 | +0.0 % (+0.0 a +0.0) |
+| ninguna muerta entre lo que sale, reclaim 100 %: sin fork (3.1.8) | 0 % | 0 % | 0 % | 0 / 0 | 0 / 0 | 1 | 189 | 0.0 (0.0) | 6.65 | 7723 | +0.5 % (+1.0 a +0.0) |
+| ninguna muerta entre lo que sale, reclaim 100 %: 3.1 | 37 % | 58 % | 83 % | 7 / 82 | 7 / 82 | 77 | 0 | 7.0 (5.2) | 3.91 | 4471 | -3.8 % (-3.8 a -5.4) |
+| ninguna muerta entre lo que sale, reclaim 100 %: 3.2: PRUEBA 1 sobre 3.1.6 | 14 % | 37 % | 67 % | 4 / 13 | 4 / 13 | 13 | 0 | 0.0 (0.0) | 8.16 | 4514 | -1.8 % (-3.1 a -0.8) |
+| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 1 (3.3 por defecto) | 23 % | 52 % | 77 % | 3 / 20 | 3 / 20 | 15 | 189 | 0.0 (0.0) | 4.39 | 5306 | -1.6 % (-2.5 a -1.0) |
+| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 14 % | 37 % | 67 % | 4 / 13 | 4 / 13 | 13 | 0 | 0.0 (0.0) | 8.16 | 4514 | -1.8 % (-3.1 a -0.8) |
+| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 1 quieta (sin dormir ni reclaim) | 55 % | 81 % | 95 % | 93 / 114 | 93 / 114 | 213 | 0 | 0.0 (0.0) | 0.00 | 3934 | -8.0 % (-5.7 a -14.5) |
+| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 2 sin owner | 0 % | 0 % | 0 % | 0 / 0 | 0 / 0 | 1 | 189 | 0.0 (0.0) | 5.18 | 5333 | -1.2 % (-2.3 a +0.1) |
+| ninguna muerta entre lo que sale, reclaim 100 %: PRUEBA 2 | 19 % | 45 % | 69 % | 3 / 15 | 3 / 15 | 12 | 189 | 3.6 (2.5) | 4.55 | 5307 | -1.5 % (-2.5 a -0.8) |
+| primero las muertas, reclaim 50 %, duerme la mitad: sin fork (3.1.6) | 69 % | 93 % | 100 % | 49 / 106 | 8 / 106 | 58 | 0 | 0.0 (0.0) | 37.48 | 6777 | +0.0 % (+0.0 a +0.0) |
+| primero las muertas, reclaim 50 %, duerme la mitad: sin fork (3.1.8) | 52 % | 84 % | 98 % | 52 / 110 | 39 / 110 | 91 | 126 | 0.0 (0.0) | 44.66 | 7472 | -0.5 % (+0.6 a -2.4) |
+| primero las muertas, reclaim 50 %, duerme la mitad: 3.1 | 51 % | 79 % | 94 % | 51 / 99 | 14 / 96 | 69 | 0 | 5.3 (3.9) | 5.18 | 3888 | -2.0 % (-3.5 a -0.8) |
+| primero las muertas, reclaim 50 %, duerme la mitad: 3.2: PRUEBA 1 sobre 3.1.6 | 51 % | 79 % | 94 % | 46 / 98 | 6 / 93 | 52 | 0 | 0.0 (0.0) | 21.45 | 4261 | -1.4 % (-3.1 a +0.5) |
+| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 1 (3.3 por defecto) | 39 % | 66 % | 88 % | 42 / 100 | 29 / 100 | 75 | 126 | 0.0 (0.0) | 30.62 | 4790 | -1.9 % (-2.8 a -1.2) |
+| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 51 % | 79 % | 94 % | 46 / 98 | 6 / 93 | 52 | 0 | 0.0 (0.0) | 21.81 | 4262 | -1.4 % (-3.1 a +0.5) |
+| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 1 quieta (sin dormir ni reclaim) | 55 % | 81 % | 95 % | 93 / 114 | 88 / 113 | 155 | 0 | 0.0 (0.0) | 0.00 | 3934 | -4.6 % (-4.4 a -6.9) |
+| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 2 sin owner | 33 % | 59 % | 83 % | 41 / 100 | 27 / 100 | 74 | 126 | 3.6 (2.6) | 37.96 | 4625 | -1.9 % (-2.9 a -1.2) |
+| primero las muertas, reclaim 50 %, duerme la mitad: PRUEBA 2 | 38 % | 65 % | 87 % | 42 / 100 | 29 / 100 | 75 | 126 | 3.5 (2.3) | 33.04 | 4787 | -1.8 % (-2.8 a -1.2) |
 
 ### T12. La sesión medida con 3.2 sobre 3.1.4 (17 min, budget 6758; solo salen de la placa las 236 MiB de texturas de archivos que salieron): uso 5939 → 7526 MiB; rayos 160 → 986, triángulos 42 → 246, buffers 1584 → 2188, texturas de render 1685 → 1860 (muertas 70 → 254)
 
@@ -345,49 +352,88 @@ No se modelan: heaps vacíos que se sueltan antes, benches de rayos ociosos, ni 
 
 ## Lectura
 
-«fork 3.0» es la lógica de 3.1 con la cuenta vieja y SQUEEZE 448, sobre el upstream de entonces; «PRUEBA 1» y «PRUEBA 2» son el código de hoy sobre 3.1.6.
-**Las tablas cambiaron con 3.1.6** porque su reclaim ya no espera 384 MiB libres ni que nadie lo pida: «sin fork» pasó de ~0 a ~37 reclaims por sesión.
+«fork 3.0» es la lógica de 3.1 con la cuenta vieja y SQUEEZE 448, sobre el upstream de entonces; «PRUEBA 1» y «PRUEBA 2» son el código de hoy sobre 3.1.8.
+**Las tablas cambiaron con 3.1.6** (el reclaim corre solo) **y otra vez con 3.1.8** (las muertas duermen; reclaim a los 10 s tras un salto).
 
-### Qué cambia 3.1.6, y PRUEBA 1 contra PRUEBA 2 (T4: 1000 sesiones de 2 h, los tres budgets)
+### Qué cambia 3.1.8 (T4 y T11: 1000 sesiones de 2 h, los tres budgets)
 
 Probabilidad de una democión sostenida (≥ 128 MiB afuera por ≥ 60 s) antes del minuto 30, 60 y 120:
 
-| | P30 | P60 | P120 | min con ≥ 128 MiB afuera (p50) | reclaims por sesión | squeezes |
-|---|---|---|---|---|---|---|
-| sin fork, upstream 3.1.3 (tabla anterior) | 76 % | 95 % | 100 % | 101 | 0,01 | 0 |
-| sin fork (3.1.6) | 69 % | 93 % | 100 % | 49 | 37,5 | 0 |
-| **PRUEBA 1** (3.2 por defecto) | **51 %** | **79 %** | **94 %** | 46 | 21,5 | 0 |
-| **PRUEBA 2** (+ RECLAIM + SQUEEZE) | **51 %** | **79 %** | **94 %** | 45 | 22,3 | 5,4 |
+| | P30 | P60 | P120 | min con ≥ 128 MiB afuera (p50) | de eso, lo que hace falta (p50) | reclaims por sesión | MiB dormidos (media) |
+|---|---|---|---|---|---|---|---|
+| sin fork (3.1.6) | 69 % | 93 % | 100 % | 49 | 8 | 37,5 | 0 |
+| sin fork (3.1.8) | 42 % | 74 % | 94 % | 59 | 57 | 48,9 | 189 |
+| 3.2 (PRUEBA 1 sobre 3.1.6) | 51 % | 79 % | 94 % | 46 | 6 | 21,5 | 0 |
+| **3.3: PRUEBA 1** (sobre 3.1.8) | **32 %** | **62 %** | **86 %** | 37 | 36 | 34,4 | 189 |
+| 3.3 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`) | 51 % | 79 % | 94 % | 46 | 6 | 21,8 | 0 |
+| 3.3 quieta (sin dormir ni reclaim) | 55 % | 81 % | 95 % | 93 | 88 | 0 | 0 |
+| PRUEBA 2 (+ RECLAIM + SQUEEZE) | 31 % | 60 % | 84 % | 38 | 36 | 37,3 | 189 |
 
-- **3.1.6 hace sola lo que antes solo hacía PRUEBA 2: traer de vuelta.** La mediana de minutos con ≥ 128 MiB afuera baja de 101 a 49 sin fork. El precio
-  es un reclaim por minuto mientras queden ≥ 256 MiB afuera que el reclaim no alcanza (SUPUESTO: alcanza el 50 %): ~37 por sesión de 2 h.
-- **Lo que agrega el fork por defecto es la prevención (`track`)**: P30 69 → 51 %, P60 93 → 79 %. Y, por `owner` y el filtro de lo que no se cree,
-  menos reclaims (21 contra 37) con los mismos minutos afuera (46 contra 49).
-- **`CLANCY_FORK_RECLAIM=1` quedó casi redundante**: PRUEBA 2 da lo mismo que PRUEBA 1 (45 contra 46 min, 22 contra 21 reclaims). Lo único que cambia
-  es con cuánto lugar corre el reclaim entre 128 y 256 MiB afuera. El squeeze tampoco agrega nada medible en el modelo.
-- En fps promedio el modelo da −1,4 % (−3,1 a +0,5) para las dos contra 3.1.6 sin fork: lo que el fork evita afuera lo paga con ~135 MiB más de
-  texturas al lado, y ya no tiene la ventaja de traer de vuelta. Dentro del error, y **sin contar el tirón de cada reclaim** (hasta 2 s de tope), que
-  el fork hace menos veces.
-- T5a: en PRUEBA 1 el margen es la única perilla: 200 → 400 MiB baja P60 de 84 a 75 % y manda más texturas al lado.
+(Son las filas de T11, «primero las muertas, reclaim 50 %», con la misma suerte para todas. Las de 3.1.6 y 3.2 son **las mismas** que daba la versión
+anterior de este doc: la probabilidad por momento se sigue contando con el uso del log, donde nada dormía.)
+
+- **Dormir baja la presión**: ~190 MiB menos de uso de media, y la probabilidad de una democión antes de la hora baja de 79 a 62 % con el fork (de 93 a
+  74 % sin él). Es el efecto más grande que trajo una versión de upstream desde el reclaim automático.
+- **Pero cambia qué queda afuera.** Con 3.1.6, de los 46 minutos con ≥ 128 MiB afuera solo 6 eran de memoria que hacía falta: el resto eran
+  muertas, que Windows saca primero (SUPUESTO) y no molestan. Con las muertas dormidas, lo que Windows saca es memoria viva: 36 de 37 minutos. O sea
+  **menos demociones, pero las que hay duelen**; en fps promedio el modelo no ve ganancia (contra 3.1.6 sin fork: −1,0 % sin fork y −2,1 % con él; el
+  fork sobre 3.1.6 daba −1,4 %). Si el reclaim alcanza todo lo que sale («reclaim 100 %»), la diferencia desaparece (1 → 3 minutos) y 3.1.8 gana en todo.
+- **Más reclaims**: 34 contra 21 con el fork. Dos motivos: lo que queda afuera ya no son muertas (el `owner` no lo descuenta), y el descanso de 10 s.
+- **La reserva de upstream sube** al dormir las muertas (`limit::left_for_files` reserva `max(256 − muertas, 64)`): salen más texturas de archivos
+  de la placa («MiB a RAM» 6777 → 7723 sin fork, 4261 → 4943 con él).
+- **«Sin dormir» = 3.2**: el fork sobre 3.1.8 con `CLANCY_NATIVE_PICTURES_SLEEP=0` da lo mismo que sobre 3.1.6. El descanso de 10 s solo casi no pesa.
+- **La receta quieta es la peor**: 93 minutos de 120 con memoria afuera. Es para comparar, no para jugar.
+- **`CLANCY_FORK_RECLAIM=1` y el squeeze siguen sin agregar nada medible** (PRUEBA 2 = PRUEBA 1).
+- **Lo que agrega el fork sobre 3.1.8** sigue siendo la prevención (`track`): P30 42 → 32 %, P60 74 → 62 %, y menos reclaims (34 contra 49).
+- T5a: en PRUEBA 1 el margen es la única perilla: 200 → 400 MiB baja P60 de 65 a 62 % y manda más texturas al lado.
+
+### La sesión medida (T12): crecen rayos y geometría, no las muertas
+
+MEDIDO en una sesión de 17 minutos con 3.2 sobre 3.1.4 (perfil `8gb`, reclaim y squeeze apagados), en una zona pesada: el uso pasó de 5939 a 7526 MiB
+con budget ~6758; crecieron las estructuras de rayos (160 → 986 MiB, y 42 → 246 de triángulos) y los buffers de geometría (1584 → 2188); las
+texturas de render, 1685 → 1860 con 70–254 MiB muertas; las de archivos en la placa bajaron de 696 a 460. Terminó con 692 MiB afuera y mínimos de 7 fps.
+
+T12 juega esa sesión otra vez (crecimiento lineal en 15 minutos; **calibrado** para que sin dormir termine donde se midió: de las texturas de archivos
+solo pueden salir las 236 MiB que salieron; el modelo da +754 MiB sobre el budget contra +768 medidos). No sortea a Windows: mira cuánto se pasa.
+
+| | sobre el budget al final | cuándo lo pasa |
+|---|---|---|
+| lo medido (3.2) | +754 MiB | min 8,8 |
+| **3.3 (3.1.8 duerme las muertas)** | **+564 MiB** | min 10,0 |
+| 3.3 si durmieran *todas* las muertas | +500 MiB | min 10,4 |
+| 3.3 quieta | +754 MiB | min 8,8 |
+| 3.3 + rayos a la mitad | −52 MiB | nunca |
+| 3.3 + rayos a un cuarto | −360 MiB | nunca |
+| 3.3 + sin rayos (`RT=off`) | −688 MiB | nunca |
+
+- **3.1.8 ayuda con un cuarto del problema**: saca 190 MiB (254 como mucho) de un exceso de 754, y lo demora un minuto. La placa termina igual
+  ~560 MiB pasada: el colapso de fps de esa sesión **no lo evita** dormir las muertas. INFERIDO del modelo, que acá es pura aritmética.
+- **Lo que rompe son los rayos**: 1030 de los ~1600 MiB que crecieron. Con la mitad de esa memoria la sesión no pasa el budget. **Cuánto baja
+  `rays_mib` con `CLANCY_FORK_RT=min` no está medido** (`LEAPFROG3-RT.md` dice «el presupuesto del nivel bajo del motor»): las filas «a la mitad» y «a un
+  cuarto» son SUPUESTOS para ubicar el umbral, que está cerca de la mitad. `RT=off` los saca todos (y los 256 del bench): sobran ~690 MiB.
+- Los buffers de geometría (+604) no los toca ninguna de las dos. SUPUESTO: no bajan con `RT=off`; si parte de ellos son geometría para rayos, mejor.
+- Lo que hay que medir en la próxima sesión, en el mismo lugar: `rays_mib`, `rays_tri_mib`, `buf_mib` y `asleep_mib` minuto a minuto, primero con
+  PRUEBA 1 y después con `;CLANCY_FORK_RT=min`.
 
 ### Lo demás
 
-- **El fork demora la degradación; no la elimina.** Con budget 6646 la probabilidad de una democión sostenida a los 30 min es 59 % sin fork y 43 %
-  con PRUEBA 1 o 2; a los 60: 92 y 83 %; a los 120 es casi segura (100 y 99 %). El tiempo afuera mediano: 32 y 30 min.
-- **Lo que más se sabe que no se sabe es qué saca Windows** y qué alcanza el reclaim (T7, T11): con «recupera 100 %» sin fork quedan 24 min de mediana y
-  20 reclaims; con «recupera 0 %», 63 min y 48 reclaims que no sirven para nada.
-- **`owner` ahora ahorra reclaims**: PRUEBA 2 sin owner hace 37 por sesión y con owner 22 (T11, «primero las muertas, 50 %»), con los mismos minutos.
-  Si Windows no saca muertas y el reclaim alcanza todo, el owner demora la vuelta (13 MiB de media afuera contra 1). **`sleep` baja P60 6–23 puntos**, con
-  un caso en que lo sube (ninguna muerta y reclaim 100 %: 35 → 50 %).
+- **El fork demora la degradación; no la elimina.** Con budget 6646 la probabilidad de una democión sostenida a los 30 min es 38 % sin fork y 25 %
+  con PRUEBA 1 o 2; a los 60: 68 y 55 %; a los 120: 93 y 86 %. El tiempo afuera mediano: 45 y 11 min.
+- **Lo que más se sabe que no se sabe es qué saca Windows** y qué alcanza el reclaim (T7, T11): con «recupera 100 %» sin fork quedan 3 min de mediana y
+  6 reclaims; con «recupera 0 %», 95 min y 79 reclaims que no sirven para nada.
+- **`owner` pesa menos con 3.1.8**: con las muertas dormidas casi no queda qué descontar. PRUEBA 2 sin owner hace 39 reclaims por sesión y con owner
+  37 (T11, «primero las muertas, 50 %»). Si Windows no saca muertas y el reclaim alcanza todo, el owner sigue demorando la vuelta (12 MiB de media
+  afuera contra 1).
 - **Casi todo lo hace el *track* (margen); el *squeeze*, nada medible**: SQUEEZE_MB, umbral y espera dan lo mismo en todo el rango (T5).
 - El umbral 128–256 no se distingue por construcción: las demociones sostenidas del modelo son de 175 o 256 MiB. No es prueba de que dé igual.
 - **T2 es el caso con suerte**: repite solo las demociones del log. Evitada la de 256 MiB, la escena de rayos pesada podría haber provocado otra;
   eso lo cuenta T3.
-- **Lo que más pesa es cuánto pide el juego** (T8): cada 150 MiB menos (rayos, streaming, reserva) bajan P60 con fork unos 8–9 puntos.
+- **Lo que más pesa es cuánto pide el juego** (T8): cada 150 MiB menos (rayos, streaming, reserva) bajan P60 con fork unos 4–13 puntos (62 → 49 → 40 → 30 → 26 %).
 - Las probabilidades absolutas son más débiles que las comparaciones: la misma traza da 46 % de democión en 30 min, y la partida real aguantó 48.
   Con 7 % por momento en vez de 18 %, P30 sin fork baja a 41 %.
 - La traza es de 3.1.1: no tiene el alivio de texturas de 3.1.4 ni los snapshots de 4 MiB de 3.1.6, que bajan lo que el juego pide. El modelo es
-  **pesimista** en la demanda (ver `LEAPFROG3-UPSTREAM.md`).
+  **pesimista** en la demanda (ver `LEAPFROG3-UPSTREAM.md`). Tampoco hay ninguna sesión medida con las muertas durmiendo: cuánto duerme y cuántas
+  despiertan sale del primer log con `asleep_mib`/`woke`.
 
 ## Qué se aplicó de la recomendación (3.1)
 
@@ -428,7 +474,7 @@ corresponde y recién entonces cuenta el minuto (MEDIDO en el código; el modelo
 siguiente es ≥ 95 % de la de los 45 s anteriores a la prueba, y no se perdió la placa. Si Windows no sacó nada, si ya había memoria afuera o si se
 cerró antes, dice **NO CONCLUYENTE** (probar con el escalón siguiente). Para comparar: una corrida igual con `CLANCY_FORK=0`.
 
-Qué esperar (T10a con 384, T10b con 768), **sobre 3.1.6**: si el reclaim alcanza lo que salió, vuelve enseguida («0 s») con PRUEBA 1, con PRUEBA 2 y
+Qué esperar (T10a con 384, T10b con 768), **sobre 3.1.8**: si el reclaim alcanza lo que salió, vuelve enseguida («0 s») con PRUEBA 1, con PRUEBA 2 y
 también con `CLANCY_FORK=0`, porque el reclaim de upstream ya corre solo. Con 768 (256 MiB sacados) corre incluso con el relleno todavía puesto, sin
 lugar: el modelo lo da por vuelto ahí mismo, pero en la placa Windows puede sacarlo de nuevo mientras dure el relleno (SUPUESTO; es justo lo que hay
 que mirar en el log: `reclaimed residency … in N ms` una vez por minuto). Con 384 (128 MiB sacados) y la placa casi llena (6550) solo vuelve con
@@ -445,4 +491,5 @@ placa; al cerrar el juego los libera Windows. No se probó todavía en una placa
 - Otras partidas: todo sale de **una** sesión de 75 min de un jugador, con 6 demociones. Otras misiones, otra configuración u otro driver pueden diferir.
 - Tirones, cuelgues, page faults, ni el costo de cada reclaim (frena las colas hasta 2 s; el modelo lo cuenta, pero no lo resta de los fps).
 - Picos de menos de 5 s: el log solo los muestra si hubo un cuadro largo.
-- Lo demás del fork (rayos, reserva, streaming): T8 solo dice cuánto valdría cada MiB que ahorren.
+- Lo demás del fork (rayos, reserva, streaming): T8 solo dice cuánto valdría cada MiB que ahorren, y T12 cuánto haría falta en la sesión medida.
+- Cuántas dormidas despiertan, ni qué cuesta leer de RAM lo que duerme.

@@ -32,7 +32,8 @@ const USUAL: Physics =
 /// The log's chances: how many of them ended in a lasting move out (3: minutes 48, 57 and 71), how many in a passing one (3).
 fn physics(tr: &Trace, over_by: f64) -> (Physics, u32) {
     let ph = Physics { over_by, ..USUAL };
-    let chances = play(&tr.ats, |i| tr.budget[i], tr.begins_on_card, None, ph, &Windows::Measured(&[])).chances;
+    // (Counted as the log's own upstream would have had them: nothing slept there.)
+    let chances = play(&tr.ats, |i| tr.budget[i], tr.begins_on_card, None, Physics { upstream: Upstream::V313, ..ph }, &Windows::Measured(&[])).chances;
     let each = 3.0 / f64::from(chances);
     (Physics { lasting: each, passing: each, ..ph }, chances)
 }
