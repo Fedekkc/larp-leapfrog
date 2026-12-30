@@ -273,6 +273,15 @@ impl Renderer {
                 views.born(object);
             }
         }));
+        // (larp-leapfrog 3: an old picture leaves the card when the card is through with all that could read it, [`super::fork_beds`].)
+        let of = Arc::downgrade(&lists);
+        textures.fork_on_through(Box::new(move |when| of.upgrade().is_none_or(|lists| lists.through(when))));
+        let of = Arc::downgrade(&views);
+        textures.on_rest(Box::new(move |object, stand_in| {
+            if let Some(views) = of.upgrade() {
+                views.rests(object, stand_in);
+            }
+        }));
         let of = Arc::downgrade(&space);
         textures.on_leaving(Box::new(move |address, len| {
             if let Some(space) = of.upgrade() {
@@ -427,7 +436,6 @@ impl Renderer {
         self.textures.frame();
         self.views.frame();
         self.rays.frame();
-        super::fork_sleep::frame(self);
     }
 
     pub(crate) fn line(&self) -> String {
@@ -2075,10 +2083,6 @@ impl Recorder {
         if self.vital {
             self.r.views.vital(slot);
         }
-        // (larp-leapfrog 3: one that sleeps wakes, [`super::fork_sleep`].)
-        if self.r.views.is_napping(slot) {
-            self.r.views.wake(slot);
-        }
     }
 
     /// The slot with the view of an entry, made now if it is a draw's own.
@@ -2337,7 +2341,7 @@ impl Recorder {
         let r = self.shared();
         let numbers = plan.entries_of(title_slot);
         let halves = stage.halves_of(title_slot);
-        if n == 1 || super::fork_sleep::any() {
+        if n == 1 {
             for &(_, e) in numbers {
                 // SAFETY: the caller's.
                 let slot = unsafe { self.slot_of(n, i, e) };

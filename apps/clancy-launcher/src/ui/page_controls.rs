@@ -208,17 +208,18 @@ impl App {
                 return;
             }
         };
-        if native {
+        let hotkeys_enabled = !running && self.keys.write.is_none() && self.keys.rx.is_none();
+        let enabled = hotkeys_enabled && !native;
+        if native && self.keys.wait.as_ref().is_some_and(|(k, _)| !k.starts_with("hotkey_")) {
             self.keys.wait = None;
         }
-        let enabled = !running && !native && self.keys.write.is_none() && self.keys.rx.is_none();
         if running {
             banner(ui, self.t("ck_game_open"), true);
         }
         // Waiting for a key: the first pressed once the click that started it is let go. A frame
         // whose keys the capture took does nothing else (Space or Enter is not also a click).
         let mut captured = false;
-        if enabled && self.keys.wait.is_some() {
+        if hotkeys_enabled && self.keys.wait.is_some() {
             let (edit, took) = self.key_capture(ui, &cat);
             captured = took;
             if let Some(edit) = edit {
@@ -252,7 +253,8 @@ impl App {
                 ui.add_space(2.0);
             }
             for b in list {
-                if let Some(a) = self.key_row(ui, &cat, b, enabled) {
+                let row_enabled = enabled || (hotkeys_enabled && b.section == "clancy_hotkeys");
+                if let Some(a) = self.key_row(ui, &cat, b, row_enabled) {
                     act = Some(a);
                 }
             }
@@ -458,7 +460,7 @@ impl App {
             events
         });
         let mut pending = self.keys.pending.take();
-        let got = controls::capture(cat, &events, &mut pending);
+        let got = controls::capture_for(cat, &action, &events, &mut pending);
         self.keys.pending = pending;
         let took = got != controls::Capture::Nothing;
         let edit = match got {

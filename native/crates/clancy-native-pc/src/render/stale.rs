@@ -23,9 +23,16 @@ pub(super) const OLD_PICTURE: u32 = 1200;
 const EVERY: u32 = 600;
 /// Written lately: within so many.
 const LATELY: u32 = 600;
+/// Written just now: within so many frames (used to tell whether the world is actively drawing).
+const JUST_NOW: u32 = 16;
 /// A size so many were written in lately is one of the frame's pictures, from this width on; what is square is as a rule a map of shadows or of the world.
 const PICTURES: usize = 8;
 const WIDE: u64 = 640;
+
+/// Whether the world is actively drawing frames right now.
+pub(super) fn drawing(all: impl Iterator<Item = ([u64; 2], u32)>, now: u32) -> bool {
+    all.filter(|(size, last)| size[0] >= WIDE && size[0] != size[1] && now.saturating_sub(*last) < JUST_NOW).take(PICTURES).count() == PICTURES
+}
 
 /// Frames since the start.
 static NOW: AtomicU32 = AtomicU32::new(0);
@@ -51,13 +58,11 @@ pub(super) struct Used {
     last: AtomicU32,
     /// It counts least.
     least: AtomicBool,
-    /// larp-leapfrog 3: when somebody asked the books for it last, for whatever ([`super::fork_sleep`]).
-    asked: AtomicU32,
 }
 
 impl Used {
     pub(super) fn now() -> Used {
-        Used { last: AtomicU32::new(NOW.load(Relaxed)), least: AtomicBool::new(false), asked: AtomicU32::new(NOW.load(Relaxed)) }
+        Used { last: AtomicU32::new(NOW.load(Relaxed)), least: AtomicBool::new(false) }
     }
 
     /// Something is written into it, or copied out of it. `true`: it counted least until now.
@@ -68,19 +73,6 @@ impl Used {
             self.last.store(now, Relaxed);
         }
         self.least.load(Relaxed) && self.least.swap(false, Relaxed)
-    }
-
-    /// Somebody asks the books for it.
-    #[inline]
-    pub(super) fn is_asked_for(&self) {
-        let now = NOW.load(Relaxed);
-        if self.asked.load(Relaxed) != now {
-            self.asked.store(now, Relaxed);
-        }
-    }
-
-    pub(super) fn asked(&self) -> u32 {
-        self.asked.load(Relaxed)
     }
 
     pub(super) fn last(&self) -> u32 {

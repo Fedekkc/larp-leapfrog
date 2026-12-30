@@ -36,6 +36,8 @@ const FRAMES: u64 = 6;
 const MANY: u64 = 64;
 /// When so many bytes wait for their frames to pass, they go before the engine makes others ([`Textures::make_room`]).
 const WAITING: u64 = 256 << 20;
+/// Minimum size of a stale render target to copy to system RAM and evict from VRAM.
+const RESTS: u64 = 1 << 20;
 /// Depth formats and the typeless ones shaders read them through.
 const DEPTH_FORMATS: [(u32, u32); 4] = [(20, 19), (40, 39), (45, 44), (55, 53)];
 /// Formats shaders cannot write, and the ones they write them through.
@@ -454,6 +456,22 @@ struct Gone {
 /// that, and nothing was done; so many lists were not sent, and so many the card had.
 type Room = dyn Fn(&HashSet<u32>) -> Result<(), [usize; 2]> + Send + Sync;
 
+/// A picture whose texels lie in system RAM ([`super::asleep`]).
+struct Asleep {
+    tex: Arc<Tex>,
+    /// When it was written last, and in which frame it was put to sleep.
+    last: u32,
+    since: u64,
+    /// Already evicted from VRAM.
+    out: bool,
+    /// larp-leapfrog 3 ([`super::fork_beds`]): since when no view shows it: its slots show the stand-in. (`None`: they are being written.)
+    fork_unseen: Option<Instant>,
+}
+
+type StandsIn = dyn Fn(usize, Arc<Tex>) + Send + Sync;
+/// larp-leapfrog 3: see [`Textures::fork_through`].
+type Through = dyn Fn(Instant) -> bool + Send + Sync;
+
 /// See the module.
 pub(crate) struct Textures {
     cards: Cards,
@@ -471,6 +489,8 @@ pub(crate) struct Textures {
     /// Released or made anew: lists in flight may still use them. The bytes of those that are not held, and with how many they do not wait for the
     /// frames.
     gone: Mutex<VecDeque<Gone>>,
+    /// Stale render targets sleeping in system RAM, by object (always locked before `by_object`).
+    asleep: Mutex<Map<usize, Asleep>>,
     pub(super) waiting: AtomicU64,
     pub(super) enough: AtomicU64,
     room: OnceLock<Box<Room>>,
@@ -479,23 +499,12 @@ pub(crate) struct Textures {
     frame: AtomicU64,
     /// Is told the objects of textures just made.
     born: OnceLock<Box<dyn Fn(usize) + Send + Sync>>,
+    /// Is told when an object's stale texture is replaced by a system-RAM stand-in.
+    resting: OnceLock<Box<StandsIn>>,
     /// Is told the bytes of the title's memory that were shown for a texture ([`InPlace::show`]) when it is given up.
     left: OnceLock<Box<dyn Fn(u64, u64) + Send + Sync>>,
-    /// larp-leapfrog 3: those that sleep, or are about to, by their objects: they are not in the books meanwhile ([`super::fork_sleep`]). (Locked before
-    /// the books where both are.)
-    sleepers: Mutex<Map<usize, Sleeper>>,
-    /// Objects of those that a view was written of.
-    wanted: Mutex<Vec<usize>>,
-}
-
-/// See [`super::fork_sleep`].
-struct Sleeper {
-    tex: Arc<Tex>,
-    since: Instant,
-    /// When the last of its views was gone.
-    unseen: Option<Instant>,
-    /// It is put away.
-    away: bool,
+    /// larp-leapfrog 3 ([`super::fork_beds`]): whether the card is through with every list that was begun before a moment. (Nobody says: it is.)
+    fork_through: OnceLock<Box<Through>>,
 }
 
 #[derive(Default)]
@@ -514,6 +523,10 @@ pub(crate) struct Counts {
     pub(crate) row_bytes: AtomicU64,
     /// Copies put off to the next frame's end, because the card had memory of its own there.
     pub(crate) rows_later: AtomicU64,
+    /// Stale render targets put to sleep in system RAM, their bytes, and how many woke again.
+    pub(crate) sleeps: AtomicU64,
+    pub(crate) sleep_bytes: AtomicU64,
+    pub(crate) awake: AtomicU64,
     /// Bytes given up so far.
     given_up: AtomicU64,
     /// Bytes made and given up until the frame before.
@@ -539,21 +552,27 @@ impl Textures {
             counts: Counts::default(),
             failed: Mutex::new(Vec::new()),
             gone: Mutex::new(VecDeque::new()),
+            asleep: Mutex::default(),
             waiting: AtomicU64::new(0),
             enough: AtomicU64::new(WAITING),
             room: OnceLock::new(),
             in_vain: Mutex::default(),
             frame: AtomicU64::new(0),
             born: OnceLock::new(),
+            resting: OnceLock::new(),
             left: OnceLock::new(),
-            sleepers: Mutex::default(),
-            wanted: Mutex::default(),
+            fork_through: OnceLock::new(),
         })
     }
 
     /// Who is told the object of each texture that is made, on the thread that needed it. (Once.)
     pub(crate) fn on_birth(&self, tell: Box<dyn Fn(usize) + Send + Sync>) {
         let _ = self.born.set(tell);
+    }
+
+    /// Who is told when a stale render target is replaced by a system-RAM stand-in. (Once.)
+    pub(crate) fn on_rest(&self, tell: Box<StandsIn>) {
+        let _ = self.resting.set(tell);
     }
 
     /// Who is told of memory that was shown for a texture and needs to be no longer. (Once.)
@@ -595,10 +614,8 @@ impl Textures {
         (format, casts, flags)
     }
 
-    /// Makes a texture for a description.
-    pub(crate) fn make(&self, title: Shape) -> Result<Tex, String> {
-        let (format, mut casts, flags) = self.plan(&title);
-        let desc = |format: u32, flags: u32| D3D12_RESOURCE_DESC1 {
+    fn describe(title: &Shape, format: u32, flags: u32) -> D3D12_RESOURCE_DESC1 {
+        D3D12_RESOURCE_DESC1 {
             Dimension: D3D12_RESOURCE_DIMENSION(title.dimension as i32),
             Width: title.width,
             Height: title.height,
@@ -609,7 +626,181 @@ impl Textures {
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             Flags: D3D12_RESOURCE_FLAGS(flags as i32),
             ..Default::default()
+        }
+    }
+
+    fn stands_for(&self, t: &Tex, resource: ID3D12Resource) -> Tex {
+        Tex {
+            resource,
+            near: false,
+            id: self.next.fetch_add(1, Relaxed),
+            title: t.title,
+            format: t.format,
+            casts: t.casts.clone(),
+            flags: 0,
+            planes: t.planes,
+            twins: [None, None],
+            bytes: 0,
+            in_place: None,
+            laid: t.laid,
+            used: stale::Used::now(),
+            shown: AtomicBool::new(false),
+            vital: AtomicBool::new(false),
+        }
+    }
+
+    /// Largest stale render target eligible to be copied to system RAM and evicted while the world is drawing.
+    pub(super) fn over_with(&self, now: u32) -> Option<(usize, Arc<Tex>, u32)> {
+        let all = self.all();
+        if !stale::drawing(all.iter().map(|(_, t)| ([t.title.width, t.title.height.into()], t.used.last())), now) {
+            return None;
+        }
+        let fits = |t: &Tex| {
+            let flat = t.title.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D.0 as u32
+                && t.title.samples == 1
+                && t.twins[0].is_none()
+                && t.twins[1].is_none();
+            // (larp-leapfrog 3: nor what the window showed, whose queue is another, nor what never goes: [`super::fork_beds::stays`].)
+            flat && t.bytes >= RESTS && t.title.drawn() && t.in_place.is_none() && !super::fork_beds::stays(t.shown.load(Relaxed), t.vital.load(Relaxed))
         };
+        let over = stale::over_with(&lies(&all), now);
+        all.into_iter()
+            .zip(over)
+            .filter(|((_, t), over)| *over && fits(t))
+            .map(|((object, t), _)| (object, t))
+            .max_by_key(|(_, t)| t.bytes)
+            .map(|(object, t)| {
+                let last = t.used.last();
+                (object, t, last)
+            })
+    }
+
+    /// Allocates a GPU-visible system-RAM stand-in texture with the same shape and format as `t`.
+    pub(super) fn stand_beside(&self, t: &Tex) -> Result<Tex, String> {
+        if !super::limit::ordinary_has(t.bytes) {
+            return Err("the PC has no memory to spare".into());
+        }
+        let list: Vec<DXGI_FORMAT> = t.casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: plain committed resource in L0 (system RAM) with matching shape/format.
+        unsafe {
+            let casts = if list.is_empty() { None } else { Some(list.as_slice()) };
+            let desc = Self::describe(&t.title, t.format, 0);
+            self.cards.device.CreateCommittedResource3(
+                &super::limit::ordinary(),
+                D3D12_HEAP_FLAG_NONE,
+                &desc,
+                D3D12_BARRIER_LAYOUT_COMMON,
+                None,
+                None,
+                casts,
+                &mut made,
+            )
+        }
+        .map_err(|e| format!("{:?} beside the card: {e}", t.title))?;
+        Ok(self.stands_for(t, made.ok_or("nothing came back")?))
+    }
+
+    /// Swaps `object`'s views to `beside` in system RAM and schedules the original VRAM texture for `Evict`.
+    pub(super) fn sleeps(&self, object: usize, t: &Arc<Tex>, last: u32, beside: Arc<Tex>) {
+        {
+            let mut asleep = self.asleep.lock().unwrap_or_else(|e| e.into_inner());
+            let mut all = self.by_object.write().unwrap_or_else(|e| e.into_inner());
+            if t.used.last() != last || all.get(&object).is_none_or(|its| its.id != t.id) {
+                return;
+            }
+            all.remove(&object);
+            asleep.insert(object, Asleep { tex: t.clone(), last, since: self.frame.load(Relaxed), out: false, fork_unseen: None });
+        }
+        self.counts.sleeps.fetch_add(1, Relaxed);
+        self.counts.sleep_bytes.fetch_add(t.bytes, Relaxed);
+        self.counts.given_up.fetch_add(t.bytes, Relaxed);
+        if let Some(tell) = self.resting.get() {
+            tell(object, beside);
+        }
+        // (larp-leapfrog 3: from this moment on no list that is begun finds a view of it: [`Self::off_the_card`] waits for those begun before.)
+        if let Some(a) = self.asleep.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&object).filter(|a| a.tex.id == t.id) {
+            a.fork_unseen = Some(Instant::now());
+        }
+    }
+
+    /// larp-leapfrog 3: who says whether the card is through with every list begun before a moment. (Once.)
+    pub(crate) fn fork_on_through(&self, tell: Box<Through>) {
+        let _ = self.fork_through.set(tell);
+    }
+
+    /// larp-leapfrog 3 ([`super::fork_watch`]): how many sleep off the card and their bytes, and how many wait for the card to be through with them and
+    /// theirs.
+    pub(crate) fn fork_asleep(&self) -> [u64; 4] {
+        self.asleep.lock().unwrap_or_else(|e| e.into_inner()).values().fold([0; 4], |mut n, a| {
+            let at = if a.out { 0 } else { 2 };
+            (n[at], n[at + 1]) = (n[at] + 1, n[at + 1] + a.tex.bytes);
+            n
+        })
+    }
+
+    /// Wakes a sleeping texture back onto the card when the game writes to it again.
+    fn awake(&self, object: usize, fits: impl Fn(&Tex) -> bool) -> Option<Arc<Tex>> {
+        let mut asleep = self.asleep.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(its) = asleep.get(&object) else {
+            return self.get(object).filter(|t| fits(t));
+        };
+        let on_card = |t: &Tex| -> windows::core::Result<()> {
+            let these = [Some(t.resource.cast::<ID3D12Pageable>()?)];
+            // SAFETY: live texture; resident when this returns.
+            unsafe { self.cards.device.MakeResident(&these) }
+        };
+        let (was_out, began) = (its.out, Instant::now());
+        if !fits(&its.tex) || its.out && on_card(&its.tex).is_err() {
+            asleep.remove(&object);
+            super::fork_beds::lost(was_out);
+            return None;
+        }
+        let t = asleep.remove(&object)?.tex;
+        self.by_object.write().unwrap_or_else(|e| e.into_inner()).insert(object, t.clone());
+        self.counts.awake.fetch_add(1, Relaxed);
+        // (larp-leapfrog 3: counted, and too many of them in a minute put no more to sleep: [`super::fork_beds::woke`].)
+        super::fork_beds::woke(t.bytes, was_out, began.elapsed());
+        self.counts.bytes.fetch_add(t.bytes, Relaxed);
+        Some(t)
+    }
+
+    /// Evicts sleeping textures once all in-flight command lists have finished reading them.
+    fn off_the_card(&self, now: u64) {
+        let mut written = Vec::new();
+        let mut these: Vec<Option<ID3D12Pageable>> = Vec::new();
+        {
+            let mut asleep = self.asleep.lock().unwrap_or_else(|e| e.into_inner());
+            // (larp-leapfrog 3: and the card is through with every list that was begun while a view still showed it: [`super::fork_beds::ready`].)
+            let through = |when: Instant| self.fork_through.get().is_none_or(|through| through(when));
+            for (&object, a) in asleep.iter_mut().filter(|(_, a)| !a.out && a.since + FRAMES <= now) {
+                if a.tex.used.last() != a.last {
+                    written.push(object);
+                } else if !super::fork_beds::ready(a.fork_unseen, &through) {
+                    continue;
+                } else if let Ok(it) = a.tex.resource.cast() {
+                    a.out = true;
+                    these.push(Some(it));
+                }
+            }
+            if !these.is_empty() {
+                // SAFETY: live textures no longer referenced by any view or in-flight list; `awake` calls `MakeResident` under this lock.
+                let _ = unsafe { self.cards.device.Evict(&these) };
+            }
+        }
+        for object in written {
+            if self.awake(object, |_| true).is_some()
+                && let Some(tell) = self.born.get()
+            {
+                tell(object);
+            }
+        }
+    }
+
+    /// Makes a texture for a description.
+    pub(crate) fn make(&self, title: Shape) -> Result<Tex, String> {
+        let (format, mut casts, flags) = self.plan(&title);
+        let desc = |format: u32, flags: u32| Self::describe(&title, format, flags);
         // (Not the twins of depth, which are neither.)
         let near = |flags: u32| self.cards.one_queue && flags & (TARGET | DEPTH) != 0;
         let create = |format: u32, flags: u32, casts: &[u32]| -> windows::core::Result<Option<ID3D12Resource>> {
@@ -710,9 +901,7 @@ impl Textures {
     /// The texture of the title's object at `object`, if something was done with it already. (One of another object that had the address
     /// before goes.)
     pub(crate) fn fitting(&self, object: usize, words: &[u32; 14]) -> Option<Arc<Tex>> {
-        // (larp-leapfrog 3: one that sleeps does not wake for this: [`Self::wake`] writes views, and whoever writes one asks here.)
-        let t = self.by_object.read().unwrap_or_else(|e| e.into_inner()).get(&object).cloned()?;
-        t.used.is_asked_for();
+        let t = self.get(object)?;
         if t.fits(&Shape::of(words)) {
             return Some(t);
         }
@@ -729,12 +918,13 @@ impl Textures {
         let shape = Shape::of(words);
         let there = |all: &Map<usize, Arc<Tex>>| all.get(&object).filter(|t| t.fits(&shape)).cloned();
         let known = there(&self.by_object.read().unwrap_or_else(|e| e.into_inner()));
-        if let Some(t) = known {
-            t.used.is_asked_for();
-            return Some(t);
+        if known.is_some() {
+            return known;
         }
-        // (larp-leapfrog 3: one of another shape is in the books again, and goes as any other that had the object before.)
-        if let Some(t) = self.wake(object).filter(|t| t.fits(&shape)) {
+        if let Some(t) = self.awake(object, |t| t.fits(&shape)) {
+            if let Some(tell) = self.born.get() {
+                tell(object);
+            }
             return Some(t);
         }
         match self.make(shape) {
@@ -799,20 +989,13 @@ impl Textures {
                 }
             }
         }
-        // (larp-leapfrog 3: one that sleeps does not wake for that.)
-        if super::fork_sleep::any() {
-            let gone = self.sleepers.lock().unwrap_or_else(|e| e.into_inner()).remove(&object);
-            if let Some(s) = gone {
-                if s.away {
-                    super::fork_sleep::COUNTS.bytes.fetch_sub(s.tex.bytes, Relaxed);
-                }
-                self.counts.released.fetch_add(1, Relaxed);
-                self.retire(s.tex);
-                return;
-            }
-        }
         if let Some(id) = self.get(object).map(|t| t.id) {
             self.released(object, id);
+        }
+        let slept = self.asleep.lock().unwrap_or_else(|e| e.into_inner()).remove(&object);
+        if let Some(a) = slept.filter(|a| !a.out) {
+            self.counts.bytes.fetch_add(a.tex.bytes, Relaxed);
+            self.retire(a.tex);
         }
     }
 
@@ -923,128 +1106,7 @@ impl Textures {
     /// The texture of an object, if it has one.
     #[inline]
     pub(crate) fn get(&self, object: usize) -> Option<Arc<Tex>> {
-        let there = self.by_object.read().unwrap_or_else(|e| e.into_inner()).get(&object).cloned();
-        if let Some(t) = &there {
-            t.used.is_asked_for();
-            return there;
-        }
-        self.wake(object)
-    }
-
-    /// larp-leapfrog 3: the texture of the object sleeps, or is about to.
-    pub(super) fn sleeps(&self, object: usize) -> bool {
-        super::fork_sleep::any() && self.sleepers.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&object)
-    }
-
-    /// It wakes when the frame ends ([`Self::wake_those`]).
-    pub(super) fn wakes_soon(&self, object: usize) {
-        self.wanted.lock().unwrap_or_else(|e| e.into_inner()).push(object);
-    }
-
-    pub(super) fn wake_those(&self) {
-        let wanted = std::mem::take(&mut *self.wanted.lock().unwrap_or_else(|e| e.into_inner()));
-        wanted.into_iter().for_each(|object| drop(self.wake(object)));
-    }
-
-    /// larp-leapfrog 3 ([`super::fork_sleep`], step 1): the texture `id` of an object leaves the books, and whoever asks for it wakes it. `false`: it is
-    /// not that one's any more.
-    pub(super) fn doze(&self, object: usize, id: u32) -> bool {
-        let mut sleepers = self.sleepers.lock().unwrap_or_else(|e| e.into_inner());
-        // (Before it is out of the books: who does not find it there looks here.)
-        super::fork_sleep::some();
-        let mut all = self.by_object.write().unwrap_or_else(|e| e.into_inner());
-        if all.get(&object).is_none_or(|t| t.id != id) {
-            return false;
-        }
-        let Some(tex) = all.remove(&object) else { return false };
-        sleepers.insert(object, Sleeper { tex, since: Instant::now(), unseen: None, away: false });
-        true
-    }
-
-    /// Step 2 is done: since `when` nothing shows it. `false`: it woke meanwhile.
-    pub(super) fn dozes(&self, object: usize, id: u32, when: Instant) -> bool {
-        let mut sleepers = self.sleepers.lock().unwrap_or_else(|e| e.into_inner());
-        sleepers.get_mut(&object).filter(|s| s.tex.id == id).map(|s| s.unseen = Some(when)).is_some()
-    }
-
-    /// Steps 3 and 4: those nobody has any more go, once the card is `through` with every list that was begun while a view showed them. Those somebody has
-    /// for longer than `patience` wake. How many went, and their bytes.
-    pub(super) fn put_away(&self, device: &ID3D12Device, patience: std::time::Duration, through: impl Fn(Instant) -> bool) -> (usize, u64) {
-        let counts = &super::fork_sleep::COUNTS;
-        let (mut went, mut bytes, mut had) = (0, 0, Vec::new());
-        {
-            let mut sleepers = self.sleepers.lock().unwrap_or_else(|e| e.into_inner());
-            for (&object, s) in sleepers.iter_mut().filter(|(_, s)| !s.away) {
-                let Some(unseen) = s.unseen else { continue };
-                // (Nobody comes to have it while the sleepers are locked: they are the only way to it.)
-                if Arc::get_mut(&mut s.tex).is_none() || !through(unseen) {
-                    if s.since.elapsed() >= patience {
-                        had.push(object);
-                    }
-                    continue;
-                }
-                let all: Vec<Option<ID3D12Pageable>> = s.tex.memory().into_iter().map(|r| r.cast().ok()).collect();
-                // SAFETY: live textures with memory of their own. No list that is begun or on its way to the card has a view of them, nobody can name them,
-                // and each way to them asks for them back first ([`Self::wake`]).
-                if let Err(why) = unsafe { device.Evict(&all) } {
-                    super::fork_sleep::stop(&format!("Evict: {why}"));
-                    had.push(object);
-                    continue;
-                }
-                s.away = true;
-                went += 1;
-                bytes += s.tex.bytes;
-            }
-        }
-        counts.slept.fetch_add(went as u64, Relaxed);
-        counts.bytes.fetch_add(bytes, Relaxed);
-        for object in had {
-            counts.held.fetch_add(1, Relaxed);
-            self.wake(object);
-        }
-        (went, bytes)
-    }
-
-    /// Somebody wants the texture of an object that is not in the books: if it sleeps, it is there again when this returns, and so are its views.
-    fn wake(&self, object: usize) -> Option<Arc<Tex>> {
-        if !super::fork_sleep::any() {
-            return None;
-        }
-        let tex = {
-            let mut sleepers = self.sleepers.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(s) = sleepers.get(&object) else {
-                // (Another thread woke it while this one waited.)
-                return self.by_object.read().unwrap_or_else(|e| e.into_inner()).get(&object).cloned();
-            };
-            if s.away {
-                let began = Instant::now();
-                let all: Vec<Option<ID3D12Pageable>> = s.tex.memory().into_iter().map(|r| r.cast().ok()).collect();
-                let device = &self.cards.device;
-                // SAFETY: live textures of ours. It returns when the card may read them.
-                let back = super::strayed::until_it_works(super::strayed::TRIES, super::strayed::BETWEEN, || unsafe { device.MakeResident(&all) }.is_ok());
-                if !back {
-                    // Nothing shows it and nobody has it, so it may go: whoever draws into it gets another.
-                    super::fork_sleep::stop("one did not come back");
-                    let s = sleepers.remove(&object)?;
-                    super::fork_sleep::COUNTS.bytes.fetch_sub(s.tex.bytes, Relaxed);
-                    drop(sleepers);
-                    self.retire(s.tex);
-                    return None;
-                }
-                super::fork_sleep::woke(s.tex.bytes, began.elapsed());
-            } else {
-                super::fork_sleep::COUNTS.dozed.fetch_add(1, Relaxed);
-            }
-            let s = sleepers.remove(&object)?;
-            self.by_object.write().unwrap_or_else(|e| e.into_inner()).insert(object, s.tex.clone());
-            s.tex
-        };
-        tex.touch();
-        tex.used.is_asked_for();
-        if let Some(tell) = self.born.get() {
-            tell(object);
-        }
-        Some(tex)
+        self.by_object.read().unwrap_or_else(|e| e.into_inner()).get(&object).cloned()
     }
 
     /// A texture in memory at `address` is ours because something is copied into it.
@@ -1069,6 +1131,7 @@ impl Textures {
                 done.extend(gone.pop_front());
             }
         }
+        self.off_the_card(now);
         self.waiting.fetch_sub(done.iter().filter(|g| !g.held).map(|g| g.tex.bytes).sum(), Relaxed);
         self.tell_of_many(done.iter().map(|g| g.tex.bytes).sum());
         // (Freed outside the lock.)
@@ -1183,9 +1246,10 @@ impl Textures {
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let (there, bytes) = self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().fold((0, 0), |(n, all), t| (n + 1, all + t.bytes));
+        let [sleeps, sleep_bytes, awake] = [&c.sleeps, &c.sleep_bytes, &c.awake].map(|n| n.load(Relaxed));
         format!(
             "textures: {there} there with {} MiB; {} made ({} at a used address, {} released, {} failed, {} depth ones with another for shaders to write, {} in place of a file's), {} MiB asked for in all; {} the title's processor \
-             reads, for which {} copies carried {} MiB ({} put off by a frame){}",
+             reads, for which {} copies carried {} MiB ({} put off by a frame); {sleeps} old pictures with {} MiB left a full card, {awake} came back{}",
             bytes >> 20,
             c.made.load(Relaxed),
             c.again.load(Relaxed),
@@ -1198,6 +1262,7 @@ impl Textures {
             c.rows.load(Relaxed),
             c.row_bytes.load(Relaxed) >> 20,
             c.rows_later.load(Relaxed),
+            sleep_bytes >> 20,
             self.old_ones()
         )
     }

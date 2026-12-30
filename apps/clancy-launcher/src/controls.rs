@@ -392,6 +392,11 @@ fn combined(m: &egui::Modifiers) -> bool {
 /// [`Capture`] says it. A modifier is `pending` from its press (kept between frames by the
 /// caller) and taken at its release, unless anything else was pressed in between.
 pub fn capture(cat: &Catalog, events: &[egui::Event], pending: &mut Option<egui::Key>) -> Capture {
+    capture_for(cat, "", events, pending)
+}
+
+pub fn capture_for(cat: &Catalog, action: &str, events: &[egui::Event], pending: &mut Option<egui::Key>) -> Capture {
+    let allow_menu_keys = action.starts_with("hotkey_");
     for e in events {
         let names = match e {
             egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => {
@@ -427,7 +432,9 @@ pub fn capture(cat: &Catalog, events: &[egui::Event], pending: &mut Option<egui:
             }
             _ => continue,
         };
-        if let Some(reserved) = names.iter().find_map(|n| cat.reserved_as(n)) {
+        if let Some(reserved) = names.iter().find_map(|n| cat.reserved_as(n))
+            && (!allow_menu_keys || reserved.eq_ignore_ascii_case("Mouse1") || reserved.eq_ignore_ascii_case("Mouse2"))
+        {
             return Capture::Reserved(reserved);
         }
         return match cat.resolve(&names) {

@@ -30,7 +30,6 @@ const SAYS_EVERY: Duration = Duration::from_secs(60);
 
 /// What goes, in this order.
 pub(super) const CLASSES: [&str; 4] = ["dead render textures", "files' textures kept for later", "files' textures", "idle benches and empty heaps"];
-pub(super) const DEAD: usize = 0;
 
 /// How much of each class goes for `want` bytes, of what there is `on_card`: the next one only when the one before has no more.
 pub(super) fn plan(on_card: [u64; 4], want: u64) -> [u64; 4] {
@@ -157,7 +156,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 static RECLAIMS: AtomicU64 = AtomicU64::new(0);
 static TESTS: AtomicBool = AtomicBool::new(false);
 static OUTSIDE: AtomicU64 = AtomicU64::new(u64::MAX);
-static DEAD_TO_GO: AtomicU64 = AtomicU64::new(0);
 /// Bytes of textures kept for later, and of benches and heaps with nothing in them: who has them says so.
 static KEPT: AtomicU64 = AtomicU64::new(0);
 static IDLE: AtomicU64 = AtomicU64::new(0);
@@ -166,21 +164,15 @@ pub(super) fn reclaims() -> u64 {
     RECLAIMS.load(Relaxed)
 }
 
-/// What a look came to, for [`super::hooks`], [`super::files_card::Card::fetch_back`] and [`super::fork_sleep`].
-pub(super) fn found(seen: &Seen, dead_to_go: u64) {
+/// What a look came to, for [`super::hooks`] and [`super::files_card::Card::fetch_back`].
+pub(super) fn found(seen: &Seen) {
     OUTSIDE.store(seen.outside, Relaxed);
     TESTS.store(seen.tests, Relaxed);
-    DEAD_TO_GO.store(dead_to_go, Relaxed);
 }
 
 /// What of `believed` bytes outside is to come back.
 pub(super) fn to_bring_back(believed: u64) -> u64 {
     if TESTS.load(Relaxed) { believed } else { OUTSIDE.load(Relaxed).min(believed) }
-}
-
-/// How many bytes of dead render textures are to go now.
-pub(super) fn dead_to_go() -> u64 {
-    DEAD_TO_GO.load(Relaxed)
 }
 
 pub(super) fn set_kept(bytes: u64) {

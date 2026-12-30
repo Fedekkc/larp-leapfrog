@@ -1433,8 +1433,9 @@ impl Card {
             let mut owner = lock(&self.owner);
             // (Over the room there is to be: that much is to go.)
             let want = seen.used.saturating_sub(act.cap.unwrap_or(room));
-            let goes = owner.plans(fork_owner::stock(limit::behind(), all - free), want, &seen, now);
-            fork_owner::found(&seen, goes[fork_owner::DEAD]);
+            // (For the log: what of the dead ones goes is upstream's to put to sleep since 3.1.8, [`super::asleep`].)
+            owner.plans(fork_owner::stock(limit::behind(), all - free), want, &seen, now);
+            fork_owner::found(&seen);
             owner.say.drain(..).for_each(|line| tracing::info!("leapfrog3: {line}"));
             if seen.tests && fork_owner::reclaim_on() {
                 super::strayed::ask_reclaim();
