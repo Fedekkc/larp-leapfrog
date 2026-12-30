@@ -85,7 +85,7 @@ Atribuido en `native/NOTICE.md` a Mandy (OreoFR y MoonEyes), salvo el reclaim co
 
 | Qué trae | Dónde | Para una RX 6600 de 8 GB |
 |---|---|---|
-| **Reclaim completo**: entran los heaps de buffers / datos de cuadro y, con lugar, los de texturas de archivos | `R/space.rs:2184`, `R/files_card.rs:1725`, `R/hooks.rs:1090` | **sí**: es lo que en las sesiones medidas quedaba afuera sin volver |
+| **Reclaim completo**: entran los heaps de buffers / datos de cuadro y, con lugar, los de texturas de archivos | `R/space.rs:2184`, `R/files_card.rs:1725`, `R/hooks.rs:1092` | **sí**: es lo que en las sesiones medidas quedaba afuera sin volver |
 | **Tres guardas de ray tracing para Radeon** con driver de Windows, prendidas solas | `R/rays_far.rs` (nuevo), `R/rays.rs`, `R/field.rs`, `R/programs.rs`, `R/recorder.rs` | **sí**: una RX 6600 es `Radeon::Rdna2` (`R/card.rs:61`) |
 | Las texturas **más cercanas** también preguntan su nivel | `engine/small.rs:32` | nunca piden más que antes (abajo) |
 | Cierre: la cola de tareas ya no puede perder un trabajo ni dejar a alguien esperando | `system/tasks.rs` | no toca la memoria; menos cuelgues **al salir** |
@@ -96,10 +96,10 @@ Atribuido en `native/NOTICE.md` a Mandy (OreoFR y MoonEyes), salvo el reclaim co
 
 - *Cuándo*: no cambió (`R/strayed.rs:81`): ≥ 128 MiB afuera con `uso + 128 ≤ budget`, o ≥ 256 MiB afuera sin mirar el lugar; 60 s de descanso, o 10 s
   tras un salto de 32 MiB. No hay interruptor nuevo: `CLANCY_CARD_RECLAIM=0` apaga todo junto.
-- *Qué heaps entran* (`R/hooks.rs:1074–1097`, en este orden en `v3-319-int`): (1) las texturas de render «vital» del fork, (2) los heaps de
+- *Qué heaps entran* (`R/hooks.rs:1074–1100`, en este orden en `v3-319-int`): (1) las texturas de render «vital» del fork, (2) los heaps de
   estructuras de rayos (`Field::pageables`, bloques de 2 MiB), (3) las demás texturas de render «hot», (4) **nuevo**: `Space::pageables`
   (`R/space.rs:2184`): **todos** los heaps enteros (arena de cuadro, copias duraderas) y **todos** los heaps de 4 MiB con algo adentro, si son memoria
-  local de la placa (`DEFAULT`, `GPU_UPLOAD` o `CUSTOM` con pool `L1`); (5) **nuevo, solo si `uso + 128 MiB ≤ budget`** (`R/hooks.rs:1093`, el mismo
+  local de la placa (`DEFAULT`, `GPU_UPLOAD` o `CUSTOM` con pool `L1`); (5) **nuevo, solo si `uso + 128 MiB ≤ budget`** (`R/hooks.rs:1096`, el mismo
   `RECLAIM_ROOM`): `Card::pageables` (`R/files_card.rs:1725`), los heaps de texturas de archivos que están en la placa (`!beside`) y tienen algo.
   En upstream el orden es hot, rayos, buffers, archivos; el fork solo adelanta sus «vital». Las «cold» bajan a prioridad `LOW` como desde 3.1.6.
 - *Cuánto*: en lo medido, `buf_mib` 1584–2188 MiB son 400–550 heaps de 4 MiB, más 175–290 bloques de rayos con `RT=min` (350–580 MiB), más las
@@ -130,12 +130,13 @@ Atribuido en `native/NOTICE.md` a Mandy (OreoFR y MoonEyes), salvo el reclaim co
 
 | Precaución | Upstream 3.1.9 | En `v3-319-int` |
 |---|---|---|
-| Cola de la ventana quieta | no | **sigue** (`Screen::fork_at_rest`, `R/hooks.rs:1105`): XeSS/FSR/FG leen por ahí |
+| Cola de la ventana quieta | no | **sigue** (`Screen::fork_at_rest`, `R/hooks.rs:1108`): XeSS/FSR/FG leen por ahí |
 | La cola que mapea memoria | no | **reforzada**: antes solo se esperaba que terminara lo pedido; ahora además **no se le dice nada nuevo** hasta que todo volvió (`Mapper::fork_held`, `R/mapper.rs:400`). Con los heaps de buffers adentro, es la cola que los nombra todo el tiempo |
 | La cola de las texturas de archivos | no (no es una de las 5) | **nueva** (`Card::fork_quiet`, `R/files_card.rs:1743`): la placa terminó con todo lo enviado y no sale ninguna lista mientras dura; si en 200 ms no terminó, **los heaps de archivos no entran esa vez** y lo demás sí (el log lo dice) |
 | No tocar lo que mostró la ventana; las «vital» primero y a `MAXIMUM` después | no | **sigue** (`split_pageables`, `fork_vital_again`) |
 | `outside` fantasma | no | **sigue** (`fork_room::believes`, `fork_owner`): más importante ahora, que un reclaim de más mueve 2–3 GiB |
 | Lo que no vuelve se reintenta 200 veces y el reclaim se apaga | un reintento por ítem | **sigue** (`BROKEN`, `R/strayed.rs`) |
+| Sin Resizable BAR (las escrituras van por una cola de copias propia, `R/carry.rs`) | no: `Space::pageables` incluye también esos heaps (`DEFAULT`) y nadie espera esa cola | **sigue la exclusión del fork** (`Space::fork_by_copies`, `R/hooks.rs`): ahí los heaps de buffers no entran al reclaim. Es el único punto donde no gana upstream; con Resizable BAR prendido no cambia nada. El log lo dice al arrancar: si aparece `PC renderer: the processor cannot write …'s memory in place (is Resizable BAR on in the computer's firmware?)`, la PC está en ese caso |
 | Escrituras de la CPU en heaps mapeados durante el `Evict` | no | **no agregado**: habría que frenar los hilos del juego, y no hay dónde. Queda como riesgo aceptado de upstream (arriba) |
 
 **(b) Las tres guardas de Radeon** (`R/rays_far.rs`). Las tres valen `radeon.is_some() && !wine` (`:29`): en una RX 6600 con el driver de AMD en

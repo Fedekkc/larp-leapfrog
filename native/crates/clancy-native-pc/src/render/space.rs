@@ -2164,6 +2164,12 @@ impl Space {
         Ok(())
     }
 
+    /// larp-leapfrog 3 ([`super::hooks`], the reclaim): whether what the processor writes for the card comes by copies. Those go by a queue of their
+    /// own that nobody waits for there, into the very heaps upstream 3.1.9 would put away ([`Self::pageables`]): there they stay.
+    pub(super) fn fork_by_copies(&self) -> bool {
+        self.copies
+    }
+
     /// larp-leapfrog 3 ([`super::fork_watch`], [`super::fork_owner::look_at_idle`]): how many of the heaps that are dealt out in pieces have nothing in
     /// them. Asked by the thread that ends the frame, so it never waits for the books: while somebody else has them, it is what it was the last
     /// time. (One look at each heap's count, a few hundred of them: microseconds, once a minute and every sixty frames.)

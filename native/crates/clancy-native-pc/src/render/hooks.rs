@@ -1085,9 +1085,12 @@ extern "system" fn frame_ends() -> u64 {
                 let of = |some: &[(windows::Win32::Graphics::Direct3D12::ID3D12Pageable, u64)]| some.iter().map(|(_, bytes)| bytes).sum::<u64>();
                 let (ray_bytes, tex_bytes) = (of(&items[vital..vital + ray_count]), of(&items[vital + ray_count..]));
                 // (Upstream 3.1.9: the heaps of the buffers and of the frames' data, and with headroom those of the files' textures. They come last
-                // here, behind what must not wait. The fork's own few buffers' heaps a time, `CLANCY_FORK_OWNER_BUFFERS`, are no more.)
+                // here, behind what must not wait. The fork's own few buffers' heaps a time, `CLANCY_FORK_OWNER_BUFFERS`, are no more. As it was
+                // with those, the buffers' heaps stay where the processor's writes come by copies: no card without resizable BAR has them put away.)
                 let buffers_at = items.len();
-                items.extend(s.r.space.pageables());
+                if !s.r.space.fork_by_copies() {
+                    items.extend(s.r.space.pageables());
+                }
                 let (space_count, space_bytes) = (items.len() - buffers_at, of(&items[buffers_at..]));
                 let files_at = items.len();
                 if super::strayed::has_headroom(used, room) {

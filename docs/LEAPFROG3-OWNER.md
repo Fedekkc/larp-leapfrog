@@ -50,8 +50,8 @@ no llegar a 431 MiB afuera, o una variante de esos programas que no vuelque.
 - **3.1.9**: upstream los metió al reclaim, **todos** (no 64 MiB rotando) y sin ninguna precaución sobre las escrituras de la CPU ni sobre la cola
   de copias de «sin Resizable BAR» (`Space::pageables` incluye también los heaps `DEFAULT`). Como gana upstream, `CLANCY_FORK_OWNER_BUFFERS` y
   `Space::fork_pageables` se quitaron. Lo que el fork le agrega: la cola que mapea memoria queda **frenada** durante el reclaim
-  (`Mapper::fork_held`; esa cola es también la que lleva las copias sin Resizable BAR: `Mapper::before` las ordena detrás), y la de texturas de
-  archivos también (`Card::fork_quiet`). Las escrituras por el mapeo siguen sin poder frenarse: riesgo aceptado de upstream, INFERIDO bajo (primera
+  (`Mapper::fork_held`), la de texturas de archivos también (`Card::fork_quiet`), y **sin Resizable BAR los heaps de buffers siguen sin entrar**
+  (`Space::fork_by_copies`: ahí las escrituras van por la cola de `carry.rs`, que nadie espera). Las escrituras por el mapeo siguen sin poder frenarse: riesgo aceptado de upstream, INFERIDO bajo (primera
   viñeta). Detalle en `LEAPFROG3-UPSTREAM.md`, «v3.1.9».
 
 ## 2. Dormir (upstream 3.1.8) y lo que el fork le agrega

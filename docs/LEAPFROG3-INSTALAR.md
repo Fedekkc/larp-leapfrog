@@ -141,7 +141,8 @@ Qué mirar en el log:
   `PC renderer: N MiB outside the card (U of B MiB used): reclaimed residency for X of Y hot textures, R ray heaps, S buffer heaps and F file heaps (M MiB; …) in T ms`:
   corrió el reclaim de upstream. **`T ms` es el tirón que costó** (con 3.1.9 pasan por él 2–3 GiB en vez de ~0,5: mirá si `T` pasa de 100 ms).
   «A of B MiB»: cuánto de esa clase llegó a salir y volver; si es menos que B, el reclaim se cortó ahí. `file heaps 0 of 0 MiB in 0`: no había 128 MiB
-  libres, los de archivos no entraron. `; the files' queue was busy: their heaps stayed`: el fork los dejó afuera esa vez porque se estaban cargando
+  libres, los de archivos no entraron. `buffer heaps 0 of 0 MiB in 0` siempre: la PC no tiene Resizable BAR prendido (al arrancar el log dice `the processor cannot write … memory in place (is
+  Resizable BAR on …?)`), y ahí el fork no deja que salgan los de buffers. `; the files' queue was busy: their heaps stayed`: el fork los dejó afuera esa vez porque se estaban cargando
   texturas. Puede salir hasta una vez por minuto mientras quede mucho afuera; si N no baja de una a la otra, no está trayendo nada (probar la receta
   quieta). `skipped residency reclaim: queues did not drain in time`: no llegó a correr.
 - En `watch:`, lo nuevo de esta versión: `rc_n` (reclaims hasta ahora), `rc_ms` y `rc_ms_max` (lo que tardó el último y el más largo),
