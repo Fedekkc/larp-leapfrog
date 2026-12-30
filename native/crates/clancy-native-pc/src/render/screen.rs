@@ -249,6 +249,7 @@ impl State {
         if self.chain.as_ref().is_some_and(|c| c.through) && streamline::is_over() {
             // (A window has one set of buffers at a time: these go first.)
             self.settle()?;
+            streamline::gives_back();
             self.let_go();
             self.plain = None;
         }
@@ -423,6 +424,8 @@ impl State {
         if through {
             let plain = plain.as_ref().map(|p| &p.0);
             streamline::before_present(&streamline::Shows { frame: marked, size, inputs: inputs.as_ref(), plain, field: field.as_ref(), canvas });
+            // SAFETY: a plain query.
+            streamline::rested([self.air.n, unsafe { self.air.fence.GetCompletedValue() }]);
         }
         // (Who sees to the times of generated pictures wants no wait here.)
         if let Some(intel) = &chain.intel {

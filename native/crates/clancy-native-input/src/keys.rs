@@ -17,11 +17,26 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 pub(crate) const MOUSE: Keys = Keys([1 << 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 6, 0, 0, 0]);
 /// The keys the game may be given: of Shift, Ctrl and Alt the side, never the key without one. F1, F3, F7, F9 and F10 are not among them, which are
 /// the program's own (the settings, the figures' panel, first person, that panel's sizes, the settings again).
+/// Win32 gamepad (`VK_GAMEPAD_*`), UI navigation (`VK_NAVIGATION_*`), synthetic (`VK_PACKET`), and unassigned/reserved virtual keys are excluded
+/// too, so controller presses reported by `GetAsyncKeyState` are never mistaken for keyboard input.
 pub(crate) const GAME_KEYS: Keys = {
     let mut keys = MOUSE;
     let mut vk = 0x08;
     while vk < 0xFF {
-        if !matches!(vk, 0x10..=0x12 | 0x70 | 0x72 | 0x76 | 0x78 | 0x79) {
+        if !matches!(
+            vk,
+            0x10..=0x12
+                | 0x70
+                | 0x72
+                | 0x76
+                | 0x78
+                | 0x79
+                | 0x88..=0x8F // VK_NAVIGATION_VIEW..=VK_NAVIGATION_CANCEL
+                | 0x97..=0x9F // unassigned
+                | 0xC1..=0xDA // reserved (0xC1..=0xC2) and VK_GAMEPAD_A..=VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT
+                | 0xE7..=0xE8 // VK_PACKET and unassigned
+                | 0xFC..=0xFE // VK_NONAME, VK_PA1, VK_OEM_CLEAR
+        ) {
             keys.insert(vk);
         }
         vk += 1;
@@ -484,7 +499,7 @@ mod tests {
     #[test]
     fn a_held_key_is_found_in_its_turn_and_at_once_from_then_on() {
         let mut asked = Asked::NEW;
-        for vk in [b'W', 0xA0, 0xFE, 0x08] {
+        for vk in [b'W', 0xA0, 0xFB, 0x08] {
             let held = |key| key == vk;
             let frames = 1 + (0..16).position(|_| asked.down(held).has(vk)).unwrap();
             assert!(frames <= 16, "{vk:#x}");
@@ -517,7 +532,29 @@ mod tests {
         for vk in [0, 3, 7, 0x10, 0x11, 0x12, 0x70, 0x72, 0x76, 0x78, 0x79, 0xFF] {
             assert!(!GAME_KEYS.has(vk));
         }
-        assert_eq!(GAME_KEYS.iter().count(), 5 + 247 - 8);
+        for range in [0x88..=0x8F, 0x97..=0x9F, 0xC1..=0xDA, 0xE7..=0xE8, 0xFC..=0xFE] {
+            for vk in range {
+                assert!(!GAME_KEYS.has(vk), "{vk:#x} must be excluded from GAME_KEYS");
+            }
+        }
+        assert_eq!(GAME_KEYS.iter().count(), 5 + 247 - 8 - 48);
+    }
+
+    #[test]
+    fn gamepad_and_navigation_virtual_keys_are_ignored_while_real_keys_remain() {
+        for vk in (0x88..=0x8F).chain(0xC3..=0xDA).chain([0xE7]) {
+            assert!(!GAME_KEYS.has(vk), "{vk:#x} should not be in GAME_KEYS");
+        }
+        for vk in [0x01, 0x02, 0x20, b'W', 0xA0, 0x7B, 0xC0, 0xDB] {
+            assert!(GAME_KEYS.has(vk), "{vk:#x} should remain in GAME_KEYS");
+        }
+
+        let mut asked = Asked::NEW;
+        for _ in 0..32 {
+            let down = asked.down(|vk| matches!(vk, 0x8A | 0xC3 | 0xC4 | 0xE7));
+            assert!(down.is_empty(), "controller/navigation VKs must never surface as held keys: {down:?}");
+        }
+        assert!(!asked.known.has(0x8A) && !asked.known.has(0xC3) && !asked.known.has(0xE7));
     }
 
     #[test]

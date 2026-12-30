@@ -16,7 +16,7 @@ use super::super::passes::{self, Is, Pass};
 use super::*;
 
 /// How many it makes to a frame.
-pub(super) const MOST: u32 = 1;
+pub(in crate::render) const MOST: u32 = 1;
 pub(super) const PART: &str = "amd_fidelityfx_framegeneration_dx12.dll";
 
 /// The version that makes the pictures between. (The upscaler has its own.)

@@ -504,6 +504,11 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }
+    // (After the guards that know more of their place.)
+    // SAFETY: as above.
+    if crate::title_faults::recover(fault, unsafe { &mut *(*info).ContextRecord }) {
+        return -1; // EXCEPTION_CONTINUE_EXECUTION
+    }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
@@ -801,6 +806,9 @@ unsafe fn report_in(what: &str, info: *const EXCEPTION_POINTERS, file: Option<&s
     if all {
         for l in memory_around(context) {
             line(l);
+        }
+        if let Some(text) = crate::title_faults::for_the_report() {
+            line(text);
         }
         let said = title_output();
         text.push_str(&said);

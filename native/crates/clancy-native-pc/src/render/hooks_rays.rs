@@ -32,6 +32,11 @@ pub(super) mod place {
     /// The most of those bytes, and how many of them wait to be given back.
     pub(crate) const BYTES_MOST: usize = 0x842_07F0;
     pub(crate) const BYTES_GOING: usize = 0x842_0800;
+    /// Where the engine asks of a structure of a file that is new in the frame whether its geometry comes with it; it is counted among the new ones then, if
+    /// there may be one more. (What the engine makes itself is counted there too, but goes past this call.) And the function that answers.
+    pub(crate) const COMES_WITH: usize = 0x29_301D;
+    pub(crate) const COMES_WITH_CALL: [u8; 5] = [0xE8, 0xCE, 0x5E, 0x07, 0x00];
+    pub(crate) const HAS_GEOMETRY: usize = 0x30_8EF0;
 }
 
 slots! { O_MEMORY O_MEMORY_BACK O_FILE O_GONE O_STRETCH }
@@ -39,6 +44,16 @@ slots! { O_MEMORY O_MEMORY_BACK O_FILE O_GONE O_STRETCH }
 thread_local! {
     /// The engine takes the stretch it deals out by itself.
     static STRETCH: Cell<bool> = const { Cell::new(false) };
+    /// What became of the new structure of a file the engine is at ([`comes_with`]).
+    static TURN: Cell<Option<Turn>> = const { Cell::new(None) };
+}
+
+/// Whether a new structure of a file comes into the frame.
+#[derive(Clone, Copy)]
+enum Turn {
+    Comes,
+    /// It does not. So many new ones may be in a frame, which the engine is not to know until it is done with this one.
+    Waits(u32),
 }
 
 fn put<T>(at: usize, value: T) {
@@ -111,14 +126,34 @@ pub(in crate::render) extern "system" fn sizes(_: usize, description: usize, _: 
 extern "system" fn of_file(
     a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64, k: u64, l: u64, m: u64, n: u64, o: u64, p: u64, q: u64, r: u64, s: u64, t: u64, u: u64,
 ) -> usize {
+    // SAFETY: the engine's variables, on the thread that fills them.
+    let before = STATE.get().map(|s| unsafe { s.used() });
     let entry = original!(
         O_FILE,
         fn(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64) -> usize,
         a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u
     );
+    if let Some((s, before)) = STATE.get().zip(before) {
+        // SAFETY: as above.
+        unsafe { s.turned(before) };
+    }
     // SAFETY: an entry of the engine's, which this thread has just written.
     listening("a file's structure", |s| unsafe { s.of_file(entry) });
     entry
+}
+
+/// Whether a file's structure that is new in the frame comes with its geometry. One that is to wait for a later frame finds that there may be no new ones in
+/// this one: the engine leaves it out as it does with those above its own limit, before it has written anything down of it.
+extern "system" fn comes_with(file: usize) -> u8 {
+    let Some(s) = STATE.get() else { return 0 };
+    // SAFETY: the engine's own function, with what the engine asks it; its variables, on the thread that fills them.
+    unsafe {
+        let with = std::mem::transmute::<usize, extern "system" fn(usize) -> u8>(s.base + place::HAS_GEOMETRY)(file);
+        if with != 0 {
+            s.takes_turns();
+        }
+        with
+    }
 }
 
 /// Structures nobody uses any more are given back, list by list.
@@ -181,6 +216,58 @@ impl State {
         }
     }
 
+    /// The bytes of structures there is room for in a frame.
+    ///
+    /// # Safety
+    /// The engine's variables.
+    unsafe fn most(&self) -> u64 {
+        // SAFETY: the caller's.
+        unsafe { get::<u64>(self.base + place::BYTES_MOST).saturating_sub(get(self.base + place::BYTES_GOING)) }
+    }
+
+    /// How many materials and how many bytes the frame has so far.
+    ///
+    /// # Safety
+    /// The engine's variables.
+    unsafe fn used(&self) -> (u16, u64) {
+        // SAFETY: the caller's.
+        unsafe { (get(self.base + place::MATERIALS_USED), get(self.base + place::BYTES_COUNTED)) }
+    }
+
+    /// The engine is about to look whether one more new structure of a file may come into the frame.
+    ///
+    /// # Safety
+    /// The engine's variables, on the thread that fills them.
+    unsafe fn takes_turns(&self) {
+        // SAFETY: the caller's.
+        unsafe {
+            if !self.r.rays.waits(self.most()) {
+                TURN.set(Some(Turn::Comes));
+                return;
+            }
+            let new_most = self.base + place::FILES_NEW_MOST;
+            TURN.set(Some(Turn::Waits(get(new_most))));
+            put(new_most, 0u32);
+        }
+    }
+
+    /// The engine is done with one of the frame's structures; `before`: what was [`used`](State::used) until then. One that waits has left its materials in
+    /// the engine's list by now, which nobody names: the next one's go there instead. (Else hundreds that wait would fill that list with every frame.)
+    ///
+    /// # Safety
+    /// As [`State::takes_turns`].
+    unsafe fn turned(&self, before: (u16, u64)) {
+        match TURN.take() {
+            None => {}
+            // SAFETY: the caller's.
+            Some(Turn::Comes) => self.r.rays.came(unsafe { self.used() }.1.saturating_sub(before.1)),
+            Some(Turn::Waits(new_most)) => {
+                put(self.base + place::FILES_NEW_MOST, new_most);
+                put(self.base + place::MATERIALS_USED, before.0);
+            }
+        }
+    }
+
     /// How much of what the engine keeps for rays the frame took. What finds no room is left out of the frame, and its structure is given back: over
     /// a limit things come and go from frame to frame.
     ///
@@ -190,11 +277,10 @@ impl State {
         // SAFETY: the caller's.
         unsafe {
             let at = |place: usize| self.base + place;
-            let most = get::<u64>(at(place::BYTES_MOST)).saturating_sub(get(at(place::BYTES_GOING)));
             self.r.rays.full(
                 u64::from(get::<u16>(at(place::MATERIALS_USED))),
                 [get::<u32>(at(place::FILES_NEW)), get::<u32>(at(place::FILES_NEW_MOST))].map(u64::from),
-                [get::<u64>(at(place::BYTES_COUNTED)), most],
+                [get::<u64>(at(place::BYTES_COUNTED)), self.most()],
             );
         }
     }
@@ -286,6 +372,11 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     unsafe {
         if let Err(why) = super::super::rays::room::install(base) {
             tracing::warn!("PC renderer: structures for rays keep the engine's room: {why}");
+        }
+        if super::super::rays::new_ones_wait()
+            && let Err(why) = clancy_native_loader::call_site(base + place::COMES_WITH, &place::COMES_WITH_CALL, comes_with as *const () as usize)
+        {
+            tracing::warn!("PC renderer: new structures of files do not wait for room: {why}");
         }
         let was: [u8; 8] = get(base + place::SIZES);
         clancy_native_loader::patch(base + place::SIZES, &was, &(sizes as *const () as usize).to_le_bytes()).map_err(|e| format!("the import of a structure's sizes: {e}"))?;

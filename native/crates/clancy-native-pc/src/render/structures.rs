@@ -4,11 +4,23 @@ use super::super::records;
 use super::*;
 use crate::system::pieces;
 
-/// Room for builds to work in, at first. A build that needs more gets it.
+/// Room for builds to work in, at first: each context that records has some. A build that needs more gets it, and builds that do not fit beside each
+/// other run one after the other.
 const BENCH: u64 = 32 << 20;
+/// The same on a card with little memory ([`super::super::card::small`]): there are eight of them, and what is left over in one is of use to nobody else.
+const BENCH_SMALL: u64 = 8 << 20;
 /// A larger one, made for one large build, goes when none has asked for so much in that time: kept for good, those of all recorders held up to 512 MiB
 /// of the card in players' sessions, where 256 do.
 const LARGE_FOR: Duration = Duration::from_secs(20);
+/// `CLANCY_NATIVE_BUILDS_ROOM_MB`: so many MiB at first on every card.
+fn bench_bytes() -> u64 {
+    static SAID: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    let said = *SAID.get_or_init(|| std::env::var("CLANCY_NATIVE_BUILDS_ROOM_MB").ok().and_then(|v| v.trim().parse().ok()).filter(|mib| (1..=256).contains(mib)));
+    begins_with(said, super::super::card::small())
+}
+fn begins_with(said: Option<u64>, small: bool) -> u64 {
+    said.map_or(if small { BENCH_SMALL } else { BENCH }, |mib| mib.next_power_of_two() << 20)
+}
 /// Threads of a group of our programs, and what one thread of the unpacking of triangles does.
 const THREADS: u32 = 64;
 const TRIANGLES_A_THREAD: u32 = 2;
@@ -26,14 +38,15 @@ pub(super) struct Bench {
     va: u64,
     bytes: u64,
     used: u64,
-    /// When a build asked for more than [`BENCH`] last.
+    /// When a build asked for more than there is at first ([`bench_bytes`]) last.
     large: Instant,
 }
 
 impl Bench {
     /// Whether another one is to take its place for a build of `bytes`: it is too small, or has been larger than needed for long and nothing lies on it.
-    fn is_over(&self, bytes: u64, now: Instant) -> bool {
-        bytes > self.bytes || (self.used == 0 && self.bytes > BENCH && bytes <= BENCH && now.saturating_duration_since(self.large) >= LARGE_FOR)
+    /// `first`: how large they are at first.
+    fn is_over(&self, bytes: u64, first: u64, now: Instant) -> bool {
+        bytes > self.bytes || (self.used == 0 && self.bytes > first && bytes <= first && now.saturating_duration_since(self.large) >= LARGE_FOR)
     }
 }
 
@@ -455,10 +468,10 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.finish(batch) };
         }
-        let now = Instant::now();
-        if self.bench.as_ref().is_none_or(|b| b.is_over(bytes, now)) {
+        let (first, now) = (bench_bytes(), Instant::now());
+        if self.bench.as_ref().is_none_or(|b| b.is_over(bytes, first, now)) {
             let r = self.shared();
-            let bytes = bytes.next_power_of_two().max(BENCH);
+            let bytes = bytes.next_power_of_two().max(first);
             let buffer = rays::own_buffer(&r.device, bytes)?;
             // SAFETY: a plain query.
             let va = unsafe { buffer.GetGPUVirtualAddress() };
@@ -470,7 +483,7 @@ impl Recorder {
             } else {
                 counts.benches.fetch_add(1, Relaxed);
             }
-        } else if bytes > BENCH
+        } else if bytes > first
             && let Some(b) = &mut self.bench
         {
             b.large = now;
@@ -589,13 +602,20 @@ mod tests {
         let buffer = rays::own_buffer(&gpu.device, 256).unwrap();
         let began = Instant::now();
         let mut b = Bench { buffer, va: 0, bytes: 4 * BENCH, used: 0, large: began };
-        assert!(b.is_over(4 * BENCH + 1, began) && !b.is_over(1, began));
+        assert!(b.is_over(4 * BENCH + 1, BENCH, began) && !b.is_over(1, BENCH, began));
         let later = began + LARGE_FOR;
-        assert!(b.is_over(BENCH, later) && !b.is_over(BENCH + 1, later));
+        assert!(b.is_over(BENCH, BENCH, later) && !b.is_over(BENCH + 1, BENCH, later));
         b.used = 256;
-        assert!(!b.is_over(1, later));
+        assert!(!b.is_over(1, BENCH, later));
         (b.used, b.bytes) = (0, BENCH);
-        assert!(!b.is_over(1, later), "the usual one stays");
+        assert!(!b.is_over(1, BENCH, later), "the usual one stays");
+        assert!(b.is_over(1, BENCH_SMALL, later) && !b.is_over(BENCH_SMALL + 1, BENCH_SMALL, later), "on a small card that is a large one");
         assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_small_card_gives_less_room_to_builds_unless_somebody_says_how_much() {
+        assert_eq!([begins_with(None, false), begins_with(None, true)], [BENCH, BENCH_SMALL]);
+        assert_eq!([begins_with(Some(12), false), begins_with(Some(32), true)], [16 << 20, 32 << 20]);
     }
 }

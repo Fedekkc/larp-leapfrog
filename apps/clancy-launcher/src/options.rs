@@ -405,6 +405,8 @@ pub fn managed(s: &Settings) -> Vec<&'static str> {
         "first_person",
         "vsync",
         "weather_fix",
+        // The Window page's HDR10 switch (written for each engine where it reads it).
+        "hdr",
         // menu_style.ini, at each Play.
         "display_mode",
         "output",
@@ -431,12 +433,14 @@ pub struct Files {
     pub settings: PathBuf,
     pub menu: PathBuf,
     pub controls: PathBuf,
+    /// The next game runs in the native engine.
+    pub native: bool,
 }
 
 impl Files {
     pub fn of(layer: &Layer, game_dir: &str) -> Option<Files> {
         let data = layer.data.join(crate::paths::title_id(game_dir)?);
-        Some(Files { settings: data.join("settings.ini"), menu: data.join("menu_style.ini"), controls: controls_path(layer) })
+        Some(Files { settings: data.join("settings.ini"), menu: data.join("menu_style.ini"), controls: controls_path(layer), native: false })
     }
 
     fn path(&self, store: Store) -> &Path {
@@ -541,6 +545,39 @@ fn with_both(text: &str, key: &str, value: &str) -> String {
     }
 }
 
+/// Options the normal engine keeps in `menu_style.ini` and the native one reads from `settings.ini`.
+const NATIVE_IN_SETTINGS: [&str; 2] = ["panel_scale", "stretch"];
+
+/// The value `menu_style.ini` keeps, as `settings.ini` says it.
+fn in_settings(key: &str, value: &str) -> String {
+    match (key, value) {
+        ("stretch", "1") => "on".to_owned(),
+        ("stretch", "0") => "off".to_owned(),
+        ("panel_scale", v) if v.parse::<u32>().is_ok() => format!("{v}%"),
+        _ => value.to_owned(),
+    }
+}
+
+/// [`in_settings`] the other way.
+fn in_menu(key: &str, value: &str) -> String {
+    match key {
+        "stretch" if value.eq_ignore_ascii_case("on") => "1".to_owned(),
+        "stretch" if value.eq_ignore_ascii_case("off") => "0".to_owned(),
+        "panel_scale" => value.trim_end_matches('%').to_owned(),
+        _ => value.to_owned(),
+    }
+}
+
+/// What a game in the native engine is to have in `settings.ini` (`settings`) of those that only `menu_style.ini` (`menu`) has so far: chosen
+/// here before this launcher wrote them where that engine reads them. One `settings.ini` has a line of its own for is left as it is.
+pub(crate) fn native_carried(settings: &str, menu: &str) -> Vec<(&'static str, String)> {
+    NATIVE_IN_SETTINGS
+        .into_iter()
+        .filter(|key| value_in(settings, key).is_none())
+        .filter_map(|key| Some((key, in_settings(key, &value_in(menu, key)?))))
+        .collect()
+}
+
 /// `values` set in the ini at `path` ([`with_value`]), its other lines kept; read as F10 reads it
 /// (UTF-16 too). A file that is there but cannot be read is left as it is.
 pub fn set_values(path: &Path, values: &[(&str, String)]) -> std::io::Result<()> {
@@ -602,8 +639,13 @@ impl Values {
             .collect();
         let mut values = Vec::new();
         for opt in cat.tabs.iter().flat_map(|t| &t.sections).flat_map(|s| &s.opts) {
-            let text = &texts.iter().find(|(st, _)| *st == opt.store).expect("every store").1;
-            let kept = value_now(text, &opt.key)
+            let of = |store: Store| texts.iter().find(|(st, _)| *st == store).expect("every store").1.as_str();
+            // (The native engine's own line first.)
+            let own = (files.native && opt.store == Store::Menu && NATIVE_IN_SETTINGS.contains(&opt.key.as_str()))
+                .then(|| value_in(of(Store::Settings), &opt.key))
+                .flatten()
+                .map(|v| in_menu(&opt.key, &v));
+            let kept = own.or_else(|| value_now(of(opt.store), &opt.key))
                 .and_then(|v| opt.values.iter().find(|(k, _)| k.eq_ignore_ascii_case(&v)).map(|(k, _)| k.clone()))
                 .unwrap_or_else(|| opt.default.clone());
             values.push((opt.store, opt.key.clone(), kept));
@@ -637,6 +679,17 @@ pub fn write(files: &Files, values: &mut Values, opt: &Opt, value: &str) -> std:
         std::fs::create_dir_all(dir)?;
     }
     write_whole(path, &with_both(&text, &opt.key, value))?;
+    // Where the native engine reads it too: for a game in it, and where `settings.ini` already has the line (it would be old otherwise).
+    if opt.store == Store::Menu && NATIVE_IN_SETTINGS.contains(&opt.key.as_str()) {
+        let text = match std::fs::read(&files.settings) {
+            Ok(b) => decode(&b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        if files.native || value_in(&text, &opt.key).is_some() {
+            write_whole(&files.settings, &with_value(&text, &opt.key, &in_settings(&opt.key, value)))?;
+        }
+    }
     values.set(opt, value);
     Ok(())
 }
@@ -734,11 +787,21 @@ mod tests {
     }
 
     #[test]
+    fn the_panels_size_and_the_stretch_reach_the_native_engine_s_file() {
+        let menu = "panel_scale = 120\r\nstretch = 1\r\n";
+        assert_eq!(native_carried("", menu), [("panel_scale", "120%".to_owned()), ("stretch", "on".to_owned())]);
+        // What F10 has there already stays.
+        assert_eq!(native_carried("panel_scale = default\nstretch = off", menu), Vec::new());
+        assert!(native_carried("", "").is_empty());
+        assert_eq!((in_menu("panel_scale", "80%"), in_menu("stretch", "off")), ("80".to_owned(), "0".to_owned()));
+    }
+
+    #[test]
     fn values_come_from_the_files_and_go_back_to_them() {
         let dir = std::env::temp_dir().join(format!("clancy-options-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let files = Files { settings: dir.join("settings.ini"), menu: dir.join("menu_style.ini"), controls: dir.join("controls.ini") };
+        let files = Files { settings: dir.join("settings.ini"), menu: dir.join("menu_style.ini"), controls: dir.join("controls.ini"), native: false };
         std::fs::write(&files.settings, "[picture]\r\ngamma = 1.2\r\n[untested]\r\nwater_quality = bogus\r\n").unwrap();
         let cat = parse(SAMPLE).unwrap();
         let mut values = Values::read(&cat, &files);
@@ -774,6 +837,8 @@ mod tests {
         }
         s.set("quality_ultra", "off");
         assert!(!managed(&s).contains(&"water_quality"));
+        // HDR has its switch on the Window page: not a second one among the game options.
+        assert!(managed(&s).contains(&"hdr"));
     }
 
     /// A catalogue with costs, as `clancy.exe settings-catalog` gives them (the lines of

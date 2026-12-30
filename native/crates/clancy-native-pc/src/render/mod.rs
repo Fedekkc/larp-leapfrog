@@ -78,6 +78,7 @@ mod hair;
 pub(crate) mod files;
 pub(crate) mod host_cache;
 mod files_card;
+mod files_heat;
 mod files_tiles;
 pub mod frames;
 pub(crate) mod fsr;

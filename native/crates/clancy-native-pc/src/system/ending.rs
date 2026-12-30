@@ -49,11 +49,15 @@ const KNOWN_ENDS: [(usize, &str); 4] = [
     (0x4DA_6315, "what a file of the game holds could not be unpacked; it may be damaged"),
 ];
 
+/// Where the engine reads what is not there, and why (no stop of its own; `engine/entry_type.rs` has the rest).
+const NO_TYPE: (usize, &str) = (0x56_EDAB, "a pack of the game holds a file of no known type; it is damaged, or not the original one");
+
 /// What the log says of an end at `at`: why, if that is known, and where. (What was in the registers is in `crashes.log`.)
 fn ends_here(at: usize, base: usize) -> String {
     let place = at.wrapping_sub(base);
     match KNOWN_ENDS.iter().find(|stop| stop.0 == place) {
         Some((_, why)) => format!("the game ends here: {why} (it stops itself at +{place:x})"),
+        None if place == NO_TYPE.0 => format!("the game ends here: {} (a crash at {})", NO_TYPE.1, clancy_native_loader::locate(at)),
         None => format!("the game ends here: a crash at {}", clancy_native_loader::locate(at)),
     }
 }
@@ -401,6 +405,7 @@ mod tests {
     #[test]
     fn an_end_says_where_and_why() {
         assert!(ends_here(0x1_4247_3E88, 0x1_4000_0000).ends_with("lower quality options need less (it stops itself at +2473e88)"));
+        assert!(ends_here(0x1_4056_EDAB, 0x1_4000_0000).contains("of no known type"));
         // Elsewhere, the library and the place in it.
         let ours = ends_here as *const () as usize;
         let said = ends_here(ours, 0x1_4000_0000);

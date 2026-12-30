@@ -23,6 +23,17 @@ pub const VOICES: usize = 384;
 /// The samples decoded ahead: four frames, for the engine has some eighty milliseconds of its own behind them.
 const ROOM: usize = 4 * FRAME;
 
+/// How urgently a voice needs another decoded frame based on its buffered samples.
+fn voice_haste(ahead: usize) -> Haste {
+    if ahead < FRAME {
+        Haste::Now
+    } else if ahead < ROOM / 2 {
+        Haste::Soon
+    } else {
+        Haste::Later
+    }
+}
+
 /// The samples from the thread that decodes to the one that mixes.
 struct Ahead {
     samples: UnsafeCell<[i16; ROOM]>,
@@ -188,11 +199,11 @@ impl Sound {
     fn order_voice(&self, at: usize) {
         let voice = &self.voices.all[at];
         if voice.wants() {
-            let low = voice.ahead.len() < ROOM / 2;
+            let haste = voice_haste(voice.ahead.len());
             if !voice.ordered.swap(true, AcqRel) {
-                self.crew.send(Job::Voice(at), if low { Haste::Soon } else { Haste::Later });
-            } else if low {
-                self.crew.hurry();
+                self.crew.send(Job::Voice(at), haste);
+            } else if haste != Haste::Later {
+                self.crew.hurry(haste);
             }
         }
     }
@@ -386,6 +397,60 @@ mod tests {
             left -= take(sound, number, ROOM / 2 + 1).len();
         }
         sound.wave_over(number);
+    }
+
+    #[test]
+    fn voice_haste_escalates_to_now_below_one_frame() {
+        assert_eq!(voice_haste(0), Haste::Now);
+        assert_eq!(voice_haste(FRAME - 1), Haste::Now);
+        assert_eq!(voice_haste(FRAME), Haste::Soon);
+        assert_eq!(voice_haste(ROOM / 2 - 1), Haste::Soon);
+        assert_eq!(voice_haste(ROOM / 2), Haste::Later);
+        assert_eq!(voice_haste(ROOM - FRAME), Haste::Later);
+    }
+
+    #[test]
+    fn a_voice_below_one_frame_wakes_a_resting_thread_while_another_is_busy() {
+        let sound: &'static Sound = Box::leak(Box::new(Sound::new(None)));
+        sound.begin();
+        let data = stream(30, 19);
+        let blocker = queue(sound, None, 0, &data, Wave::new(0, 30 * 512, None));
+        let victim = queue(sound, None, 0, &data, Wave::new(0, 30 * 512, None));
+        let (blocker_at, victim_at) = (blocker as usize / 2, victim as usize / 2);
+
+        // Wait until both voices fill up and all decoder threads are resting.
+        assert!(crate::crew::soon(|| {
+            sound.voices.all[blocker_at].ahead.len() + FRAME > ROOM
+                && sound.voices.all[victim_at].ahead.len() + FRAME > ROOM
+                && matches!(sound.crew.counts(), (0, r) if r >= 2)
+        }));
+
+        // Block one decoder thread inside `decode_voice(blocker_at)` by holding its lock.
+        let hold = lock(&sound.voices.all[blocker_at].decoding);
+        take(sound, blocker, ROOM);
+        assert!(crate::crew::soon(|| {
+            !sound.voices.all[blocker_at].ordered.load(Acquire)
+                && matches!(sound.crew.counts(), (1, r) if r >= 1)
+        }));
+
+        // 1) Escalation path: a voice first ordered with Haste::Later (ahead >= ROOM / 2) stays queued while
+        // one thread is busy; once drained below one FRAME, `order_voice` calls `hurry(Haste::Now)` and wakes a resting thread.
+        take(sound, victim, FRAME);
+        assert!(sound.voices.all[victim_at].ordered.load(Acquire));
+        assert_eq!(take(sound, victim, 2 * FRAME + 1).len(), 2 * FRAME + 1);
+        assert!(crate::crew::soon(|| sound.voices.all[victim_at].ahead.len() + FRAME > ROOM));
+
+        // 2) Direct path: draining a freshly idle voice below one FRAME sends Haste::Now and wakes a resting thread.
+        assert!(crate::crew::soon(|| {
+            !sound.voices.all[victim_at].ordered.load(Acquire)
+                && matches!(sound.crew.counts(), (1, r) if r >= 1)
+        }));
+        take(sound, victim, ROOM);
+        assert!(crate::crew::soon(|| sound.voices.all[victim_at].ahead.len() + FRAME > ROOM));
+
+        drop(hold);
+        sound.stop_voice(blocker);
+        sound.stop_voice(victim);
     }
 
     #[test]

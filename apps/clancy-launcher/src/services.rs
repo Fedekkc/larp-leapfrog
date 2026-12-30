@@ -64,7 +64,7 @@ pub fn crash_hint(what: &str) -> &'static str {
     } else if w.contains("+0x2237178") || w.contains("+0x2237320") {
         // The packages could not be mounted: `appdata0.rpf` missing, renamed or not beside the exe.
         "hint_rpf_mount"
-    } else if w.contains("+0x1ce6e13") || w.contains("+0x29defb1") {
+    } else if w.contains("+0x1ce6e13") || w.contains("+0x29defb1") || w.contains("+0x56edab") {
         "hint_game_file"
     } else if w.contains("+0x2219650") {
         "hint_series_s_native"
@@ -735,6 +735,7 @@ mod hint_tests {
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x2219650"), "hint_series_s_native");
         assert_eq!(crash_hint("clancy: unhandled exception 0x80000003 at clancy-image-b99f876b74d4a77f.dll+0x2237178"), "hint_rpf_mount");
         assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-image-b99f876b74d4a77f.dll+0x1ce6e13"), "hint_game_file");
+        assert_eq!(crash_hint("clancy: unhandled exception 0xc0000005 at clancy-game.exe+0x56edab"), "hint_game_file");
         assert_eq!(crash_hint("allocation failed: E_OUTOFMEMORY"), "hint_memory");
         let log = "unix time 1798434241, process 14384\nclancy: unhandled exception 0xc00000fd at D3D12Core.dll+0x2c553b\n  rax 0x0\n  title said: (Clancy) Windows refused memory: the PC's commit limit was reached\n";
         assert_eq!(crash_hint(&super::newest_in(log, "v3.1.0").expect("a crash").what), "hint_commit_limit");

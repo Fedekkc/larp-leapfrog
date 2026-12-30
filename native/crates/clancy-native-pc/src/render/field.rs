@@ -282,6 +282,11 @@ impl Field {
         (b.taken, b.backed * BLOCK)
     }
 
+    /// Bytes of memory that were given back and wait until no list can use them any more ([`FRAMES`]).
+    pub(super) fn leaving(&self) -> u64 {
+        self.lock().leaving.iter().filter(|piece| piece.3.memory).map(|piece| piece.2).sum()
+    }
+
     /// The buffer itself, for copies.
     pub(super) fn resource(&self) -> &ID3D12Resource {
         &self.resource
@@ -327,8 +332,10 @@ mod tests {
         f.leave(b, TILE, 10);
         f.leave(a, 100, 10);
         f.frame(9 + FRAMES);
+        assert_eq!(f.leaving(), 256 + TILE);
         assert_eq!(f.take(8).unwrap(), 512 + TILE + BLOCK);
         f.frame(10 + FRAMES);
+        assert_eq!(f.leaving(), 0);
         assert_eq!(f.take(256 + TILE).unwrap(), 0);
         // The last tile is nobody's, and what does not fit is refused.
         assert!(f.take(64 << 20).is_err());

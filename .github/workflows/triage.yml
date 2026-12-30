@@ -57,3 +57,19 @@ jobs:
           latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
           gh issue list -R "$GITHUB_REPOSITORY" --state open -L 500 --json number,title,body,labels,createdAt > "$RUNNER_TEMP/issues.json"
           python3 tools/triage_issues.py digest --discord --latest "$latest" < "$RUNNER_TEMP/issues.json" | tee -a "$GITHUB_STEP_SUMMARY"
+  # The suggestions made in Discord, read by a bot that sees that one channel and nothing else (tools/suggestions.py). Without its token: nothing.
+  suggestions:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_ISSUES_WEBHOOK: ${{ secrets.DISCORD_ISSUES_WEBHOOK }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: tools
+      - run: python3 tools/suggestions.py --channel 1587713812210130947 --discord | tee -a "$GITHUB_STEP_SUMMARY"

@@ -25,6 +25,8 @@ pub mod cutscene_bars;
 pub(crate) mod cutscene_question;
 pub mod finer;
 mod dead_ends;
+mod empty_interior;
+mod entry_type;
 pub mod effects;
 mod fast_sim;
 pub mod first_person;
@@ -60,6 +62,7 @@ pub mod threads;
 mod tree_fade;
 mod tree_keys;
 mod tree_quality;
+mod unheld;
 mod uploads;
 #[cfg(test)]
 pub(crate) mod title_exe;
@@ -193,6 +196,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     // (Ends of the game players met, kept from happening.)
     record_guard::install(crate::title::BUILD, base);
     record_room::install(crate::title::BUILD, base);
+    entry_type::install(crate::title::BUILD, base);
+    empty_interior::install(crate::title::BUILD, base);
     hair::install(base, 0x0B06_D000);
     // SAFETY: by contract.
     unsafe { child_guard::install(crate::title::BUILD, base) };
@@ -210,6 +215,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     // SAFETY: image mapped at `base` and idle.
     unsafe { series_s_pool::install(crate::title::BUILD, base) };
     dead_ends::install(crate::title::BUILD, base);
+    // SAFETY: image mapped at `base` and idle.
+    unsafe { unheld::install(base, hooks) };
     pool_empty::install(crate::title::BUILD, base);
     slot_pools::install(crate::title::BUILD, base);
     vehicle_pool::install(crate::title::BUILD, base);

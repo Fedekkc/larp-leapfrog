@@ -53,9 +53,18 @@ pub fn keep(these: &[(&str, &str)]) -> Result<PathBuf, String> {
     if text.is_empty() && std::fs::metadata(&path).is_ok_and(|file| file.len() > 3) {
         return Err(format!("{} could not be read", path.display()));
     }
-    let text = with(&text, these);
+    let text = kept_in(path.is_file(), &text, these);
     super::mnk::save_atomic(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
+}
+
+/// The first line of a file made here: it is for this side's usual layout. Without it, a file with only a hotkey would be read at the next start as
+/// Clancy's file without keys, which is the Classic layout, and take the place of the player's keyboard.
+const NEW_FILE: &str = "profile = clancy\n";
+
+/// What [`keep`] writes: the lines put into `text`, or into a new file where none is `there`.
+fn kept_in(there: bool, text: &str, these: &[(&str, &str)]) -> String {
+    with(if there { text } else { NEW_FILE }, these)
 }
 
 fn with(text: &str, these: &[(&str, &str)]) -> String {
@@ -223,6 +232,17 @@ mod tests {
         assert_eq!(["Horn", "MoveUp", "B"].map(|n| line(&text, n)), ["N", "W", "R, Backspace"], "what it does not say, or not so that it is known");
         assert_eq!(["AimSensitivity", "InvertY", "KeyboardDriving", "VehicleAutoCenter", "AutoPadLayout", "WalkScale"].map(|n| line(&text, n)), ["0.00300", "1", "0", "off", "0", "0.3"]);
         assert_eq!(text.lines().count(), USUAL.lines().count() + 1, "WalkScale has no line in the usual file");
+    }
+
+    #[test]
+    fn a_hotkey_kept_where_there_was_no_file_leaves_the_keyboard_alone() {
+        let new = kept_in(false, "", &[("hotkey_fps", "F7")]);
+        assert_eq!(lines(&new)["hotkey_fps"], "F7");
+        let mine = with_lines(USUAL, [("Headlights", "J".to_owned())]);
+        assert_eq!(brought_up(&mine, &new, None, true, USUAL), mine);
+        assert_eq!(taken_over(&new, USUAL), (USUAL.to_owned(), 0));
+        // A file that is there gets no line it was not given.
+        assert_eq!(kept_in(true, "sensitivity = 2\n", &[("hotkey_fps", "F7")]), with("sensitivity = 2\n", &[("hotkey_fps", "F7")]));
     }
 
     #[test]

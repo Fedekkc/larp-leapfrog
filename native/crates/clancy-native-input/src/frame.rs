@@ -343,14 +343,8 @@ pub(crate) fn next() -> Keys {
             pad.buttons |= MENU;
         }
     }
-    if !pad.pressed() {
-        if !keyboard.without(keys::MOUSE).is_empty() {
-            note_input(LastInput::KeyboardMouse);
-        } else if !keyboard.is_empty() || typed.pressed() {
-            // (What is pressed without a key is the mouse's.)
-            note_mouse();
-        }
-    }
+    let mouse = if look == Look::Ours { Keys::default() } else { held.and(keys::MOUSE) };
+    note_kbm_if_needed(&pad, keyboard, mouse, &typed);
     let mut pad = with_keys(pad, &typed);
     // (Mods that sit in the console's controller library have their say, but not while a panel of ours is open.)
     if let Some(theirs) = crate::library::through(pad, keyboard).filter(|_| !out) {
@@ -366,6 +360,34 @@ pub(crate) fn next() -> Keys {
     crate::seat::sample(|| !out && crate::vehicle::plays());
     asked.into_iter().for_each(crate::ask);
     keyboard
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KbmInput {
+    None,
+    Keyboard,
+    Mouse,
+}
+
+fn classify_kbm(pad: &PadState, keyboard: Keys, mouse: Keys, typed: &PadState) -> KbmInput {
+    if pad.pressed() {
+        KbmInput::None
+    } else if !keyboard.is_empty() {
+        KbmInput::Keyboard
+    } else if !mouse.is_empty() || typed.pressed() {
+        // (What is pressed without a key is the mouse's.)
+        KbmInput::Mouse
+    } else {
+        KbmInput::None
+    }
+}
+
+fn note_kbm_if_needed(pad: &PadState, keyboard: Keys, mouse: Keys, typed: &PadState) {
+    match classify_kbm(pad, keyboard, mouse, typed) {
+        KbmInput::None => {}
+        KbmInput::Keyboard => note_input(LastInput::KeyboardMouse),
+        KbmInput::Mouse => note_mouse(),
+    }
 }
 
 /// Enter or Space while the keyboard and the mouse are a mod's: `typed` has not them then. (Not the click: nobody here knows whether
@@ -549,6 +571,39 @@ mod tests {
         assert_eq!((shown.pad.buttons, shown.before), (0, A));
         shown.next(with(0, 0.5));
         assert_eq!((shown.pad.buttons, shown.before), (0, 0));
+    }
+
+    #[test]
+    fn gamepad_vks_never_switch_prompts_to_kbm_after_pad_release() {
+        let mut reader = Reader::new(None);
+        // Play with a controller first, then release it.
+        reader.pads[0] = Some(PRESSED);
+        let active = reader.pads(Mode::Auto, true, 0, |_| {});
+        assert_eq!(active.used, Some(LastInput::Pad));
+        reader.pads[0] = Some(PadState::REST);
+        let released = reader.pads(Mode::Auto, true, 16_667, |_| {});
+        assert!(!released.all.pressed());
+
+        // Windows reporting VK_GAMEPAD_* or VK_NAVIGATION_* down must not trigger KeyboardMouse.
+        let down: Keys = (0x88..=0x8F)
+            .chain(0xC3..=0xDA)
+            .filter(|&vk| keys::GAME_KEYS.has(vk))
+            .collect();
+        assert_eq!(
+            classify_kbm(&released.all, down.without(keys::MOUSE), down.and(keys::MOUSE), &PadState::REST),
+            KbmInput::None,
+        );
+
+        // While the pad is still pressed, neither keys nor mouse switch away from the pad.
+        let w_key: Keys = [b'W'].into_iter().collect();
+        let lmb: Keys = [0x01].into_iter().collect();
+        assert_eq!(classify_kbm(&active.all, w_key, Keys::default(), &PadState::REST), KbmInput::None);
+        assert_eq!(classify_kbm(&active.all, Keys::default(), lmb, &PadState::REST), KbmInput::None);
+
+        // Once the pad is idle, a real key switches to Keyboard and a mouse button or mouse-driven typed state switches to Mouse.
+        assert_eq!(classify_kbm(&released.all, w_key, Keys::default(), &PadState::REST), KbmInput::Keyboard);
+        assert_eq!(classify_kbm(&released.all, Keys::default(), lmb, &PadState::REST), KbmInput::Mouse);
+        assert_eq!(classify_kbm(&released.all, Keys::default(), Keys::default(), &PRESSED), KbmInput::Mouse);
     }
 
     /// Without the focus, so the keys' part is not in it ([`crate::keys`] measures that), and without PlayStation pads.

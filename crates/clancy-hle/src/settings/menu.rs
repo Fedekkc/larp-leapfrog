@@ -458,7 +458,10 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                     }
                 }
             } else {
-                match mouse::rebind_control(meta.key, vk) {
+                let bound = mouse::rebind_control(meta.key, vk);
+                let shared = mouse::rows_sharing_key(meta.key, vk);
+                let also = if shared.is_empty() { String::new() } else { format!(" Also on: {}.", shared.join(", ")) };
+                match bound {
                     Ok((name, path)) => {
                         println!(
                             "controls       rebound {} -> {} (written to {})",
@@ -467,7 +470,7 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
                             path.display()
                         );
                         s.menu.note = Some(format!(
-                            "Bound {} -> {name} (saved to {}).",
+                            "Bound {} -> {name} (saved to {}).{also}",
                             meta.label,
                             path.file_name().unwrap_or_default().to_string_lossy()
                         ));

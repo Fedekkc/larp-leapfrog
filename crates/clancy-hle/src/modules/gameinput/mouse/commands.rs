@@ -325,6 +325,18 @@ fn conflicts(entries: &HashMap<String, String>) -> Vec<(&'static str, &'static s
     out
 }
 
+/// The labels of the other actions that have `key`'s key `vk` where both act at once ([`conflicts`]), for F10's warning.
+pub(super) fn sharing(entries: &HashMap<String, String>, key: &str, vk: u8) -> Vec<&'static str> {
+    conflicts(entries)
+        .into_iter()
+        .filter(|&(a, b, on)| on == vk && (a == key || b == key))
+        .filter_map(|(a, b, _)| {
+            let other = if a == key { b } else { a };
+            CONTROLS.iter().find(|m| m.key == other).map(|m| m.label)
+        })
+        .collect()
+}
+
 /// The catalogue of the file at `path`, in the language chosen (`clancy_core::i18n`),
 /// or why the file cannot be read (a missing one is listed as the game starts one).
 pub fn catalog(path: &Path) -> Result<String, Vec<Failure>> {
@@ -675,6 +687,15 @@ mod tests {
         assert!(found.contains(&("sprint", "cover", 0x10)), "{found:?}");
         // The vehicle's and the pilot seat's keys take theirs over there.
         assert!(!found.iter().any(|(a, b, _)| [*a, *b].contains(&"horn") || [*a, *b].contains(&"flight_gear")), "{found:?}");
+    }
+
+    #[test]
+    fn a_key_two_of_clancys_own_share_is_told_for_each() {
+        let entries = parse_ini_text("hotkey_fps = F7\nhotkey_limits = F7\n");
+        let label = |key: &str| CONTROLS.iter().find(|m| m.key == key).unwrap().label;
+        assert_eq!(sharing(&entries, "hotkey_fps", 0x76), [label("hotkey_limits")]);
+        assert_eq!(sharing(&entries, "hotkey_limits", 0x76), [label("hotkey_fps")]);
+        assert!(sharing(&entries, "hotkey_fps", 0x77).is_empty());
     }
 
     #[test]

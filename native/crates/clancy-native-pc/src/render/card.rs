@@ -135,6 +135,29 @@ pub(super) fn intel() -> Option<Intel> {
     INTEL.get().copied().flatten()
 }
 
+/// Whether the renderer's card is one of AMD's with AMD's own driver: not under Wine.
+fn radeon_under_windows() -> bool {
+    radeon().is_some() && !crate::panels::on_wine()
+}
+
+/// Whether lists for a queue that only copies have barriers in them: the files' textures ([`super::files_card`]), and what the processor writes where that
+/// goes by copies ([`super::carry`]). Not with AMD's own driver: a global one on such a queue is known to have stopped its cards (`0x887A0006`). What has to
+/// be behind something else is in a list handed in after that one's then: Direct3D has all of the first be done and seen before the second begins.
+/// `CLANCY_COPY_QUEUE_BARRIER` (`0`, `1`) says otherwise on any card.
+pub(super) fn copy_barriers() -> bool {
+    static ASKED: OnceLock<Option<String>> = OnceLock::new();
+    copy_barriers_for(ASKED.get_or_init(|| std::env::var("CLANCY_COPY_QUEUE_BARRIER").ok()).as_deref(), radeon_under_windows())
+}
+
+/// [`copy_barriers`] with the switch saying `asked`, with AMD's own driver (`amds`) or not.
+fn copy_barriers_for(asked: Option<&str>, amds: bool) -> bool {
+    match asked.map(|word| word.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => !amds,
+    }
+}
+
 /// Whether something Intel's driver is spared is on: what its switch says (`asked`: `0` or `off`, `1` or `on`), else what `usual` says of the
 /// renderer's card. Never by itself with another maker's.
 pub(super) fn for_intel(asked: Option<&str>, usual: fn(Intel) -> bool) -> bool {
@@ -203,6 +226,12 @@ pub(super) fn shares_memory() -> bool {
 /// textures.)
 fn memory_for(own: u64, half: u64, shares: bool) -> u64 {
     if shares { own.max(half / 3 * 2) } else { own }
+}
+
+/// `CLANCY_CARD_SIZE_MB`, for tests: a card with `own` bytes counts as one of so many MiB wherever its size decides something. It never counts as larger.
+/// (`CLANCY_CARD_BUDGET_MB` alone limits what is used: the room for rays and all else that goes by [`small`] stays a large card's.)
+fn counted_as(own: u64, said: Option<&str>) -> u64 {
+    said.and_then(|v| v.trim().parse::<u64>().ok()).filter(|&mib| mib > 0).map_or(own, |mib| own.min(mib.saturating_mul(1 << 20)))
 }
 
 /// The card's device and the queue for graphics, once [`make`] has made them, and the bytes of memory it has.
@@ -570,6 +599,9 @@ pub(super) fn make() -> Result<(), String> {
         if let Some(kind) = *RADEON.get_or_init(|| Radeon::of(said.VendorId, said.DeviceId)) {
             tracing::info!("PC renderer: one of AMD's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
         }
+        if !copy_barriers() {
+            tracing::info!("PC renderer: copies that build on one another are handed in one after the other, with no barrier (CLANCY_COPY_QUEUE_BARRIER)");
+        }
         let _ = RDNA4.get_or_init(|| said.VendorId == 0x1002 && matches!(said.DeviceId, 0x7500..=0x75ff));
         if let Some(kind) = *INTEL.get_or_init(|| Intel::of(said.VendorId, said.DeviceId).filter(|_| !crate::panels::on_wine())) {
             tracing::info!("PC renderer: one of Intel's cards ({kind:?}, {:#06x}): made for with the care its driver wants", said.DeviceId);
@@ -579,7 +611,11 @@ pub(super) fn make() -> Result<(), String> {
         }
         // SAFETY: a plain query with the structure it is for.
         let shares = unsafe { asked::<D3D12_FEATURE_DATA_ARCHITECTURE>(&device, D3D12_FEATURE_ARCHITECTURE) }.UMA.as_bool();
-        let memory = memory_for(said.DedicatedVideoMemory as u64, said.SharedSystemMemory as u64, shares);
+        let whole = memory_for(said.DedicatedVideoMemory as u64, said.SharedSystemMemory as u64, shares);
+        let memory = counted_as(whole, std::env::var("CLANCY_CARD_SIZE_MB").ok().as_deref());
+        if memory != whole {
+            tracing::warn!("PC renderer: the card counts as one of {} MiB (CLANCY_CARD_SIZE_MB)", memory >> 20);
+        }
         if shares {
             tracing::info!("PC renderer: the card shares the PC's memory: {} MiB of it count as the card's", memory >> 20);
         }
@@ -599,6 +635,14 @@ mod tests {
         assert_eq!([0x56a0, 0x56a5, 0x7d55].map(of), [Some(Intel::First); 3], "an A770, an A380, a Core Ultra 7 155H");
         assert_eq!([0xe20b, 0x64a0, 0x9a49, 0xb080].map(of), [Some(Intel::Other); 4], "a B580, a Core Ultra 7 258V, and what is not known here");
         assert!([0x10de, 0x1002, 0x1414, 0].iter().all(|&maker| Intel::of(maker, 0xe20b).is_none()));
+    }
+
+    #[test]
+    fn a_card_counts_as_a_smaller_one_when_asked_and_never_as_a_larger() {
+        const GIB: u64 = 1 << 30;
+        let of = |said| counted_as(16 * GIB, said);
+        assert_eq!([None, Some(""), Some("0"), Some("many"), Some("-1")].map(of), [16 * GIB; 5]);
+        assert_eq!([Some("8192"), Some(" 6144 "), Some("32768"), Some("18446744073709551615")].map(of), [8 * GIB, 6 * GIB, 16 * GIB, 16 * GIB]);
     }
 
     #[test]
@@ -664,6 +708,30 @@ mod tests {
         assert_eq!([0x744c, 0x73f0].map(of), [Some(Radeon::Rdna3); 2]);
         assert_eq!([0x7550, 0x7590, 0x15bf].map(of), [Some(Radeon::Later); 3]);
         assert_eq!(Radeon::of(0x10de, 0x73df), None);
+    }
+
+    /// By itself every kind of AMD's cards and no other.
+    #[test]
+    fn lists_of_copies_have_no_barriers_with_amds_driver_or_as_the_switch_says() {
+        let said = |asked| [false, true].map(|amds| copy_barriers_for(asked, amds));
+        for none in [None, Some(""), Some("?")] {
+            assert_eq!(said(none), [true, false], "{none:?}");
+        }
+        for off in ["0", " off ", "False", "NO"] {
+            assert_eq!(said(Some(off)), [false; 2], "{off:?}");
+        }
+        for on in ["1", " on ", "True", "YES"] {
+            assert_eq!(said(Some(on)), [true; 2], "{on:?}");
+        }
+        assert!(!radeon_under_windows(), "no card of AMD's");
+        TEST_INTEL.set(Some(Intel::Other));
+        assert!(!radeon_under_windows(), "one of Intel's");
+        TEST_INTEL.set(None);
+        for card in [Radeon::Rdna2, Radeon::Rdna3, Radeon::Later] {
+            TEST_RADEON.set(Some(card));
+            assert!(radeon_under_windows(), "{card:?}");
+        }
+        TEST_RADEON.set(None);
     }
 
     #[test]
