@@ -278,3 +278,84 @@ fn rays_hit_what_was_described() {
     s.d.rec.segment();
     s.d.quiet();
 }
+
+/// A file's structure is made smaller some frames after it was built, and its memory goes: rays hit the same before, while the copy is on its way, and after.
+#[test]
+fn rays_hit_the_same_in_a_files_structure_that_was_made_smaller() {
+    use super::super::super::rays::packed::TEST_PACKS;
+    TEST_PACKS.set(true);
+    let scene = Scene::new();
+    TEST_PACKS.set(false);
+    let Some(mut s) = scene else { return };
+    // One triangle where the first ray comes along, and many far away.
+    const ALL: u32 = 300;
+    let far = |i: u32| if i == 0 { corners(0.0, 5.0) } else { corners(500.0 + i as f32, 5.0 + (i % 7) as f32) };
+    let floats: Vec<u32> = (0..ALL).flat_map(far).flatten().map(f32::to_bits).collect();
+    let plain = HIGH + 0x1000;
+    s.d.write(plain, &floats);
+    let g = s.geometry([0, 6], [0, 3 * ALL], 0, 0, plain, 12);
+    let mut file = |s: &mut Scene| {
+        let (record, _) = s.record(4, &[g], 0);
+        // SAFETY: a record of the test's.
+        let bytes = unsafe { s.d.r.rays.size_of_a_file(record + 0x28) };
+        let at = s.d.r.rays.take_for_a_file(bytes).unwrap();
+        // SAFETY: as above.
+        unsafe { s.d.rec.unpack(&[at], &[record]) };
+        (record, at)
+    };
+    let (record, a) = file(&mut s);
+    let want = |what: u32| hit(10000 * what, 5.0, ALL, 0.0);
+    let frames = |s: &mut Scene| (0..super::super::super::field::FRAMES).for_each(|_| s.d.r.frame());
+    s.top(&[(0.0, 1, a)]);
+    assert_eq!(s.hits()[0], want(1));
+    // The size is known: with the next structure of instances the copy is made. Nobody is led to it yet.
+    frames(&mut s);
+    s.top(&[(0.0, 2, a)]);
+    assert!(!s.d.r.rays.is_packed(a));
+    assert_eq!(s.hits()[0], want(2));
+    // It is there. The engine names it as before.
+    frames(&mut s);
+    assert!(s.d.r.rays.is_packed(a), "{}", s.d.r.rays.line());
+    s.top(&[(0.0, 3, a)]);
+    assert_eq!(s.hits()[0], want(3));
+    // (The structures of instances from before are still there, and name the first one: its memory is kept for them.)
+    assert!(s.d.r.rays.line().contains("packed, 0 MiB into 0, 1 of them"), "{}", s.d.r.rays.line());
+    let olds: Vec<u64> = s.d.r.rays.tops();
+    olds.iter().for_each(|&top| assert!(s.d.r.rays.given_back(top, "")));
+    s.top(&[(0.0, 3, a)]);
+    frames(&mut s);
+    assert!(s.d.r.rays.line().contains("packed, 0 MiB into 0, 0 of them"), "{}", s.d.r.rays.line());
+    // The first one's memory is another's by then: what lies there now is not what rays come to.
+    frames(&mut s);
+    let (_, b) = file(&mut s);
+    s.top(&[(0.0, 4, a), (100.0, 5, b)]);
+    assert_eq!(s.hits()[0], want(4));
+    s.d.quiet();
+    // One that is given back while its copy is on its way, and one whose copy is there: all of both comes back.
+    frames(&mut s);
+    s.top(&[(0.0, 4, a)]);
+    s.hits();
+    assert!(!s.d.r.rays.is_packed(b));
+    assert!(s.d.r.rays.given_back(b, "") && s.d.r.rays.given_back(a, ""));
+    (0..3).for_each(|_| frames(&mut s));
+    assert!(!s.d.r.rays.is_packed(a) && !s.d.r.rays.is_packed(b));
+    let (_, again) = file(&mut s);
+    s.top(&[(0.0, 6, again)]);
+    assert_eq!(s.hits()[0], want(6), "nobody is led to where the one before had its copy");
+    // Building one anew at its address, when it lies elsewhere, is refused, and the old one stays.
+    (0..2).for_each(|_| {
+        frames(&mut s);
+        s.top(&[(0.0, 7, again)]);
+        assert_eq!(s.hits()[0], want(7));
+    });
+    assert!(s.d.r.rays.is_packed(again));
+    s.d.quiet();
+    // SAFETY: as above.
+    unsafe { s.d.rec.unpack(&[again], &[record]) };
+    s.top(&[(0.0, 8, again)]);
+    assert_eq!(s.hits()[0], want(8));
+    let line = s.d.r.rays.line();
+    assert!(line.contains("of files 2 packed"), "{line}");
+    s.d.rec.segment();
+    eprintln!("{line}");
+}

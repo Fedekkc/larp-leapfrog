@@ -47,6 +47,10 @@ static OVER: AtomicBool = AtomicBool::new(false);
 const MARGIN: u64 = 64 << 20;
 /// It has to stay so for this long. (Every scene that begins goes over for a moment.)
 const LASTS: Duration = Duration::from_secs(3);
+/// By so much more than there is room for Windows does not wait either: for this long then. (Players' cards of 8 GB went over by 400 MiB and more in a
+/// second, with the map or the binoculars; what it moved out in the next ones never came back, and the light took 100 ms of each frame from then on.)
+pub(super) const FAR: u64 = 256 << 20;
+const LASTS_FAR: Duration = Duration::from_millis(500);
 /// It is over when there has been so much room for a while.
 const ROOMY: u64 = 1 << 30;
 const ROOMY_LASTS: Duration = Duration::from_secs(20);
@@ -98,7 +102,8 @@ pub(super) struct Fullness {
 impl Fullness {
     /// `used` bytes of a limit of `room`, now. Whether textures are to go beside the card.
     fn step(&mut self, [used, room]: [u64; 2], now: Instant) -> bool {
-        let (turns, lasts) = if self.over { (used + ROOMY <= room, ROOMY_LASTS) } else { (used > room + MARGIN, LASTS) };
+        let far = used > room + FAR;
+        let (turns, lasts) = if self.over { (used + ROOMY <= room, ROOMY_LASTS) } else { (used > room + MARGIN, if far { LASTS_FAR } else { LASTS }) };
         if !turns {
             self.since = None;
         } else if now.saturating_duration_since(*self.since.get_or_insert(now)) >= lasts {
@@ -180,6 +185,10 @@ mod tests {
         assert!(!at(7000, 64) && !at(7394, 65) && !at(7394, 67), "it passed: anew");
         assert!(at(7394, 68));
         assert!(at(6900, 100) && at(6900, 200), "it only just fits");
+        // Far over it does not wait so long.
+        let mut far = Fullness::default();
+        let mut soon = |used: u64, ms: u64| far.step([used * MIB, 7219 * MIB], begins + Duration::from_millis(ms));
+        assert!(!soon(7600, 0) && !soon(7600, 400) && !soon(7000, 450) && !soon(7600, 500) && !soon(7600, 900) && soon(7600, 1000));
         assert!(at(6000, 201) && at(6000, 220));
         assert!(!at(6000, 221));
     }

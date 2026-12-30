@@ -7,7 +7,14 @@
 //!
 //! Here most of the new ones are told what the engine tells those above its 256: not in this frame. There is no room for all of them either way, so rays see
 //! as much as they did; what they see only stays the same from one frame to the next. What is drawn directly has nothing to do with any of it.
+//!
+//! The few that come in go through the engine's order like all others. One that stands so far behind that there is no room for it is out again in the next
+//! frame, and is new again: a player who stood still had a thousand built a second, which were seen by rays for one frame each. So one that is new again soon
+//! after it came in waits for a while, twice as long each time ([`Tried`]).
+use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 /// So many new ones come in with every frame however full it is, so that what rays see goes on following the player.
 const ALWAYS: u64 = 16;
@@ -30,6 +37,48 @@ fn stays_short(was: bool, is: bool, full: bool) -> bool {
     full && (was || is)
 }
 
+/// How long one waits that is new again soon after it came in, at first and at the most.
+const AGAIN: Duration = Duration::from_millis(500);
+const AGAIN_MOST: Duration = Duration::from_secs(4);
+
+/// When one came in last, and how long it waits if it is new again by then.
+#[derive(Clone, Copy)]
+struct Tried {
+    when: Instant,
+    waits: Duration,
+}
+
+/// Files' structures that came in lately, by the engine's object of the file.
+#[derive(Default)]
+struct Lately {
+    now: Option<Instant>,
+    tried: HashMap<usize, Tried>,
+}
+
+impl Lately {
+    /// Whether it came in so short a time ago that it is to wait.
+    fn waits(&self, file: usize) -> bool {
+        let Some(now) = self.now else { return false };
+        self.tried.get(&file).is_some_and(|t| now.saturating_duration_since(t.when) < t.waits)
+    }
+
+    fn comes(&mut self, file: usize) {
+        let Some(now) = self.now else { return };
+        let t = self.tried.entry(file).or_insert(Tried { when: now, waits: AGAIN / 2 });
+        // (One that stayed for long begins anew.)
+        t.waits = if now.saturating_duration_since(t.when) > 2 * AGAIN_MOST { AGAIN } else { (2 * t.waits).min(AGAIN_MOST) };
+        t.when = now;
+    }
+
+    /// A frame ended.
+    fn goes_on(&mut self, now: Instant) {
+        self.now = Some(now);
+        if self.tried.len() > 4096 {
+            self.tried.retain(|_, t| now.saturating_duration_since(t.when) <= 2 * AGAIN_MOST);
+        }
+    }
+}
+
 /// See the module. (The engine goes through a frame's structures on one thread.)
 #[derive(Default)]
 pub(super) struct Turns {
@@ -41,6 +90,7 @@ pub(super) struct Turns {
     /// New ones of files in this frame: those that were let in, and those that wait.
     let_in: AtomicU64,
     waiting: AtomicU64,
+    lately: Mutex<Lately>,
 }
 
 impl Turns {
@@ -49,10 +99,15 @@ impl Turns {
     }
 
     /// Whether a new structure of a file, which the engine is about to take into the frame, waits for a later one. `most`: the bytes there is room for;
-    /// `short`: the card's memory is.
-    pub(super) fn waits(&self, most: u64, short: bool) -> bool {
+    /// `short`: the card's memory is; `file`: which one it is.
+    pub(super) fn waits(&self, file: usize, most: u64, short: bool) -> bool {
         let full = is_full(self.counted.load(Relaxed) + self.came.load(Relaxed), most);
-        let waits = self.on && has_to_wait(self.let_in.load(Relaxed), full, short || self.short.load(Relaxed));
+        let short = short || self.short.load(Relaxed);
+        let mut lately = self.lately.lock().unwrap_or_else(|e| e.into_inner());
+        let waits = self.on && (has_to_wait(self.let_in.load(Relaxed), full, short) || full && short && lately.waits(file));
+        if !waits && self.on && short {
+            lately.comes(file);
+        }
         if waits { &self.waiting } else { &self.let_in }.fetch_add(1, Relaxed);
         waits
     }
@@ -63,7 +118,8 @@ impl Turns {
     }
 
     /// A frame's structures are all there, with so many bytes `counted` of at `most` so many. How many waited in it.
-    pub(super) fn ended(&self, counted: u64, most: u64, short: bool) -> u64 {
+    pub(super) fn ended(&self, counted: u64, most: u64, short: bool, now: Instant) -> u64 {
+        self.lately.lock().unwrap_or_else(|e| e.into_inner()).goes_on(now);
         let [_, let_in, waited] = [&self.came, &self.let_in, &self.waiting].map(|n| n.swap(0, Relaxed));
         // (The engine empties its lists in other places too. A frame without anything says nothing of the next.)
         if counted != 0 || let_in != 0 || waited != 0 {
@@ -83,14 +139,16 @@ mod tests {
 
     /// So many new ones come in a frame: how many were let in. The frame ends with `counted` bytes.
     fn frame(t: &Turns, new: u64, short: bool, counted: u64) -> u64 {
+        // (Others each time.)
+        static FILE: AtomicU64 = AtomicU64::new(0);
         let mut let_in = 0;
         for _ in 0..new {
-            if !t.waits(MOST, short) {
+            if !t.waits(FILE.fetch_add(1, Relaxed) as usize, MOST, short) {
                 t.came(ONE);
                 let_in += 1;
             }
         }
-        assert_eq!(t.ended(counted, MOST, short), new - let_in);
+        assert_eq!(t.ended(counted, MOST, short, Instant::now()), new - let_in);
         let_in
     }
 
@@ -127,7 +185,35 @@ mod tests {
         assert!((230 << 20) + let_in * ONE < MOST && (230 << 20) + let_in * ONE + MOST / 32 >= MOST, "{let_in}");
         // Lists that are emptied with nothing in the frame change nothing.
         assert_eq!(frame(&t, 0, true, MOST), 0);
-        assert_eq!((t.ended(0, MOST, false), frame(&t, 40, false, MOST)), (0, ALWAYS));
+        assert_eq!((t.ended(0, MOST, false, Instant::now()), frame(&t, 40, false, MOST)), (0, ALWAYS));
+    }
+
+    #[test]
+    fn one_that_found_no_room_does_not_come_back_with_every_frame() {
+        let t = Turns::new(true);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        t.ended(MOST, MOST, true, start);
+        // Ten that stand last: each is out again in the next frame. How many come in, in ten seconds of 60 frames each.
+        let mut came = Vec::new();
+        for n in 1..=600u64 {
+            came.push((0..10).filter(|file| !t.waits(*file, MOST, true)).count());
+            t.ended(MOST, MOST, true, at(n * 1000 / 60));
+        }
+        assert_eq!((came[0], came[1..30].iter().sum::<usize>()), (10, 0), "once, then not for half a second");
+        let all: usize = came.iter().sum();
+        assert!((40..=60).contains(&all), "{all} for 6000");
+        // Another comes in at once, and with room so do they.
+        assert!(!t.waits(77, MOST, true));
+        t.ended(MOST / 2, MOST, true, at(10_001));
+        assert!((0..10).all(|file| !t.waits(file, MOST, true)));
+        // One that stayed for long is as good as one never seen.
+        t.ended(MOST, MOST, true, at(60_000));
+        assert!(!t.waits(3, MOST, true));
+        t.ended(MOST, MOST, true, at(60_400));
+        assert!(t.waits(3, MOST, true));
+        t.ended(MOST, MOST, true, at(60_600));
+        assert!(!t.waits(3, MOST, true));
     }
 
     #[test]

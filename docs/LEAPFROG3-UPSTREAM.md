@@ -85,6 +85,15 @@ Nombres: la rama integrada sobre el tag `vA.B.C` es `v3-ABC-int` (`v3-314-int`).
 
 (Las secciones de 3.1.9 para atrás son historia: describen enganches, tablas y un simulador que 3.4 quitó.)
 
+### v3.1.12 (30/12, 1 commit: `14f879f`) → rama `v3-3112-int`
+
+- `render/rays_packed.rs` (`CLANCY_NATIVE_RAYS_PACK`, solo en placas chicas): copia cada estructura de rayos de los archivos a su tamaño justo y, cuando la copia
+  está lista, devuelve la primera. Según su comentario, ~900 MiB donde alcanzan ~330.
+- `rays_turns.rs` (`CLANCY_NATIVE_RAYS_STEADY`): el cupo del motor para estructuras deja de achicarse con lo que espera sus cuadros.
+- `limit.rs`: con más de 256 MiB de exceso la placa cuenta como llena a los 0,5 s, no a los 3. `files_card.rs`: salen hasta tres heaps a la vez.
+- Conflictos: `VERSION` y `rays.rs` (campos de `Taken`, `rests` junto a `used`, la línea de `structures:`): van las dos partes. Con `CLANCY_FORK_RT=min` se saltean
+  actualizaciones; las que se actualizan no se compactan, así que no se cruzan.
+
 ### v3.1.10 y v3.1.11 (30/12, 2 commits: `70536370`, `4dd41feb`) → rama `v3-3111-int`
 
 MEDIDO leyendo los diffs. Las líneas son las de `v3-3111-int`; `R` = `native/crates/clancy-native-pc/src/render`.
