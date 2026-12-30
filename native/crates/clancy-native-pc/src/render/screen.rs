@@ -84,6 +84,8 @@ pub(crate) struct Screen(Arc<Mutex<State>>);
 struct State {
     device: ID3D12Device,
     queue: ID3D12CommandQueue,
+    /// Whose queue that is, if it may be made anew ([`super::renew`]).
+    lists: Option<Arc<super::submit::Submission>>,
     textures: Arc<Textures>,
     shots: Box<dyn Shots>,
     /// The window for pictures of a size, once there is one.
@@ -124,6 +126,7 @@ impl Screen {
         Ok(Screen(Arc::new(Mutex::new(State {
             device: device.clone(),
             queue,
+            lists: None,
             textures,
             shots,
             window,
@@ -144,6 +147,12 @@ impl Screen {
             microseconds: 0,
             whys: BTreeMap::new(),
         }))))
+    }
+
+    /// Its queue is one of these, which are made anew when they have to be.
+    pub(crate) fn of(self, lists: Arc<super::submit::Submission>) -> Screen {
+        lock(&self.0).lists = Some(lists);
+        self
     }
 
     /// The engine shows a frame of `count` pictures.
@@ -254,6 +263,7 @@ impl State {
             self.plain = None;
         }
         self.has_front()?;
+        self.renews()?;
         let window = match &self.chain {
             Some(chain) => chain.window,
             None => {
@@ -479,6 +489,32 @@ impl State {
         let (asked, who, wanted) = generate::stands();
         // (Not for every film without generated pictures.)
         who == generate::Generator::Xess && !streamline::live() && wanted.is_ok_and(|each| each > 0 || has && asked > 0)
+    }
+
+    /// New queues for the engine's lists, if that is due. From here on this frame is given to the new one, and so is all the engine draws after it.
+    fn renews(&mut self) -> Result<(), String> {
+        let Some(lists) = self.lists.clone() else { return Ok(()) };
+        match super::renew::next() {
+            super::renew::Do::Nothing => return Ok(()),
+            super::renew::Do::LetGo => {
+                lists.let_go();
+                return Ok(());
+            }
+            super::renew::Do::Renew => {}
+        }
+        // (Streamline's belongs to the window for good.)
+        let graphics = !streamline::has_queue();
+        if graphics && self.front.is_none() {
+            // The window's buffers belong to the queue that goes.
+            self.catch_up()?;
+            self.settle()?;
+            self.let_go();
+            self.generated.anew();
+        }
+        let done = lists.renew(graphics);
+        // (Also if it stopped half way: what counts is where the engine's lists go now.)
+        self.queue = lists.queue(0);
+        done
     }
 
     /// The window has a queue of its own for as long as we make pictures and show them. Its buffers belong to one queue, so they are made anew when that changes.

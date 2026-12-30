@@ -123,9 +123,10 @@ impl Mapped {
             ..Default::default()
         };
         let mut r: Option<ID3D12Resource> = None;
+        let away = whole && super::probe::away("mapped", bytes);
         let heap = D3D12_HEAP_DESC {
             SizeInBytes: bytes.next_multiple_of(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT.into()),
-            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() },
+            Properties: if away { cvv::ORDINARY } else { D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() } },
             Alignment: D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT.into(),
             Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
         };
@@ -145,6 +146,7 @@ impl Mapped {
             // what has memory of its own may be told so: for one in a heap Windows takes the device away, and the heap has been told.)
             if whole {
                 super::card::stays_whole(device, &resource);
+                super::probe::buffer(device, "mapped", &resource);
             }
             let mut cpu = std::ptr::null_mut();
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;

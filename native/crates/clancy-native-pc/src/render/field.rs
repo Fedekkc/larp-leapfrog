@@ -222,7 +222,11 @@ impl Field {
             }
             let desc = D3D12_HEAP_DESC {
                 SizeInBytes: BLOCK,
-                Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                Properties: if super::probe::away("field", BLOCK) {
+                    super::cvv::ORDINARY
+                } else {
+                    D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
+                },
                 Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
                 ..Default::default()
             };
@@ -231,6 +235,7 @@ impl Field {
             card::again(|| unsafe { self.device.CreateHeap(&desc, &mut heap) }, super::files_card::empties).map_err(err("a field's memory"))?;
             let heap = heap.ok_or("no memory for a field")?;
             card::stays(&self.device, &heap, true);
+            super::probe::heap(&self.device, "field", &heap);
             self.map(n, Some(&heap));
             b.blocks[n].heap = Some(heap);
             b.backed += 1;

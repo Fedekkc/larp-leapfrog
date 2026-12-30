@@ -36,6 +36,7 @@ pub(super) fn begin(card: LUID) {
 
 fn watch(luid: LUID) {
     let (mut counter, mut usual) = (None, None);
+    let mut renewal = super::renew::Watch::default();
     loop {
         std::thread::sleep(EVERY);
         // (By now there is a card.)
@@ -48,7 +49,11 @@ fn watch(luid: LUID) {
             counter = Counter::of(luid);
         }
         let Some((shared, [_, _, beside])) = counter.as_ref().and_then(Counter::read).zip(card::memory()) else { continue };
-        BYTES.store(outside(shared, beside, &mut usual), Relaxed);
+        let bytes = outside(shared, beside, &mut usual);
+        BYTES.store(bytes, Relaxed);
+        if let Some(memory) = card::memory_by_windows() {
+            renewal.look(bytes, memory);
+        }
     }
 }
 

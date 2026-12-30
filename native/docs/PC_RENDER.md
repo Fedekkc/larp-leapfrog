@@ -430,6 +430,26 @@ starts it again. The log says when it begins and what is left; the line of the f
 about the card's memory say how much is outside now, and the F3 panel shows it as MOVED OUT from 64 MiB on. Not under Wine, which has no
 such counter. That new heaps bring it back is not yet measured in the game.
 
+### Scratch memory
+
+A program with more values than the card has registers keeps the rest in scratch memory, which the driver makes for each queue (2.4 KB for each lane of
+`39f0e9aeb156a61c`, the light from other surfaces: 288 MiB on an RX 7800 XT). On a full card Windows moves that out too. Measured without the game: such a
+program took 11 ms, and 466 with its scratch memory outside; it came back only when 2.5 to 4.5 GB more were free. The driver takes no priority for it, `Evict` and
+`MakeResident` do nothing, and a program that wants more only adds to it. A new queue had new scratch memory on the card and took 11 ms at the same moment.
+That is what players of 8 GB cards saw: 20 frames a second, then 4, with 400 MiB free, until the next start.
+
+So the engine's queues are made anew (`renew.rs`, `Submission::renew`) when 64 MiB or more have been outside for two looks (6 s), a frame takes 1.8 times
+as long as it did before (and 25 ms or more), and the game has no more of the card than Windows gives it, what is outside
+counted as had: over that Windows puts all that is new outside at once, new scratch memory too (measured). It is tried again after 9, 15, 30, 60 and 120 s if that did
+not help, then no more until all is on the card again. The new queues wait for the old ones, which go at the next look. The window's buffers belong to the
+queue for graphics if the window has none of its own, and are made anew with it. With Streamline that queue stays, and only the four for dispatches change.
+`CLANCY_NATIVE_RENDER_RENEW=0` leaves them alone; `=<n>` makes them anew at each n-th look, for tests.
+
+Three more switches are for tests alone (`probe.rs`): `CLANCY_NATIVE_PROBE=1` has a queue of its own read a stretch of every heap every five seconds and says which
+kinds lie outside, and `CLANCY_NATIVE_AWAY=<kind>[/n],...` makes memory of a kind (each n-th piece) beside the card (`whole`, `dealt`, `field`, `mapped`, `builds`,
+`written`). `CLANCY_NATIVE_CROWD=<MiB>,<from>,<to>,<MiB>[,<at>,<MiB>]` holds so much of the card for nothing between two seconds of the run, and the next number of it after
+that (from a later second on the last one): Windows then moves out what it moves out on the players' full cards. (Another program that does so loses its own memory first.)
+
 ## A limit for the card's memory
 
 By itself the renderer goes by what Windows gives the game of the card's memory, and keeps a part of that free (`SHORT`, `RESERVE`). `limit.rs` takes

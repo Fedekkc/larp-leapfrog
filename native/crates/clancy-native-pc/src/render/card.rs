@@ -368,7 +368,12 @@ pub(super) fn memory() -> Option<[u64; 3]> {
     Some([used, room, beside])
 }
 
-/// The same in a few words, for the log.
+/// The bytes in the card's memory, and how many Windows gives this process, whatever limit of ours is below that.
+pub(super) fn memory_by_windows() -> Option<[u64; 2]> {
+    memory_of(DXGI_MEMORY_SEGMENT_GROUP_LOCAL)
+}
+
+/// [`memory`] in a few words, for the log.
 pub(super) fn memory_line([used, room, beside]: [u64; 3]) -> String {
     let strayed = super::strayed::bytes();
     let moved = if strayed < super::strayed::WORTH_A_WORD { String::new() } else { format!(" ({} MiB of the card's moved out by Windows)", strayed >> 20) };

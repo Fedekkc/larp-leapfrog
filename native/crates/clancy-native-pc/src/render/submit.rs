@@ -160,6 +160,8 @@ struct Going {
     ran: Vec<(usize, Vec<u64>)>,
     notes: Vec<(u64, u32)>,
     signalled: u64,
+    /// The queue it goes to. Another takes its place now and then ([`Submission::renew`]).
+    queue: Option<ID3D12CommandQueue>,
 }
 
 /// What happens when a queue has come to signal `n`.
@@ -174,7 +176,6 @@ struct Landing {
 
 /// One of the card's queues.
 struct Card {
-    queue: ID3D12CommandQueue,
     kind: usize,
     done: ID3D12Fence,
     going: Mutex<Going>,
@@ -214,6 +215,8 @@ pub(crate) struct Submission {
     more: (Mutex<bool>, Condvar),
     cards: [Card; QUEUES],
     signals: Signals,
+    /// Queues that others took the place of, each with a fence that says 1 when it is through.
+    before: Mutex<Vec<(ID3D12CommandQueue, ID3D12Fence)>>,
     pub(crate) counts: Counts,
 }
 
@@ -223,7 +226,7 @@ impl Submission {
         let card = |queue: ID3D12CommandQueue, kind| -> Result<Card, String> {
             // SAFETY: a plain creation.
             let done = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("a fence for our lists"))?;
-            Ok(Card { queue, kind, done, going: Mutex::default(), landing: Mutex::default() })
+            Ok(Card { kind, done, going: Mutex::new(Going { queue: Some(queue), ..Going::default() }), landing: Mutex::default() })
         };
         let compute = || {
             let desc = D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_COMPUTE, ..Default::default() };
@@ -239,13 +242,47 @@ impl Submission {
             ready: Default::default(),
             more: Default::default(),
             signals: Signals::new(device)?,
+            before: Mutex::default(),
             counts: Counts::default(),
         })
     }
 
-    /// The card's queue for one of the engine's.
-    pub(crate) fn queue(&self, which: usize) -> &ID3D12CommandQueue {
-        &self.cards[which].queue
+    /// The card's queue for one of the engine's, as it is now.
+    pub(crate) fn queue(&self, which: usize) -> ID3D12CommandQueue {
+        lock(&self.cards[which].going).queue.clone().expect("every card has its queue")
+    }
+
+    /// New queues of the card's take the place of those there are ([`super::renew`]). What they get runs behind all the old ones were given: order stays as
+    /// it was. `graphics`: that one too. (By the thread that shows the frames, before it gives the card anything for one.)
+    pub(crate) fn renew(&self, graphics: bool) -> Result<(), String> {
+        for card in self.cards.iter().skip(usize::from(!graphics)) {
+            let kind = if card.kind == 0 { D3D12_COMMAND_LIST_TYPE_DIRECT } else { D3D12_COMMAND_LIST_TYPE_COMPUTE };
+            // SAFETY: plain creations.
+            let (new, turn) = unsafe {
+                let new: ID3D12CommandQueue =
+                    self.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }).map_err(err("a queue anew"))?;
+                (new, self.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE).map_err(err("a fence between two queues"))?)
+            };
+            let mut g = lock(&card.going);
+            let which = self.cards.iter().position(|c| std::ptr::eq(c, card)).unwrap_or(0);
+            self.flush(which, &mut g);
+            let Some(old) = &g.queue else { continue };
+            // SAFETY: live queues and a fence of ours. (The old one stays until it is through: `before`.)
+            unsafe {
+                new.Wait(&turn, 1).map_err(err("the new queue's wait"))?;
+                old.Signal(&turn, 1).map_err(err("the old queue's signal"))?;
+            }
+            if let Some(old) = g.queue.replace(new) {
+                lock(&self.before).push((old, turn));
+            }
+        }
+        Ok(())
+    }
+
+    /// The queues of before go, as far as the card is through with them.
+    pub(crate) fn let_go(&self) {
+        // SAFETY: a plain query.
+        lock(&self.before).retain(|(_, turn)| unsafe { turn.GetCompletedValue() } == 0);
     }
 
     /// The engine's queue `which` is given a list with this in it. (It may stay here until [`Self::sent`].)
@@ -276,12 +313,16 @@ impl Submission {
                 Order::Wait { address, value } => {
                     self.flush(which, &mut g);
                     labels::went("waits", which, address, value);
-                    self.signals.wait(&card.queue, address, value);
+                    if let Some(queue) = &g.queue {
+                        self.signals.wait(queue, address, value);
+                    }
                 }
                 Order::Write { address, value } => {
                     self.flush(which, &mut g);
                     labels::went("writes", which, address, value);
-                    self.signals.write(&card.queue, address, value);
+                    if let Some(queue) = &g.queue {
+                        self.signals.write(queue, address, value);
+                    }
                 }
                 Order::Note { address, value } => g.notes.push((address, value)),
             }
@@ -297,7 +338,7 @@ impl Submission {
         if g.group.is_empty() {
             return;
         }
-        let queue = &self.cards[which].queue;
+        let Some(queue) = &g.queue else { return };
         let began = Instant::now();
         // (If that fails the device is gone, and the next call says it.)
         let _ = self.mapper.before(queue);
@@ -325,7 +366,7 @@ impl Submission {
         lock(&card.landing).push_back(Landing { n, ran, notes, word: word.clone(), value });
         self.counts.signals.fetch_add(1, Relaxed);
         // SAFETY: the queue's own fence. (If it fails the device is gone, and the next call says it.)
-        let _ = unsafe { card.queue.Signal(&card.done, n) };
+        let _ = g.queue.as_ref().map(|queue| unsafe { queue.Signal(&card.done, n) });
     }
 
     /// The engine's processor wrote a word that a queue may wait for.

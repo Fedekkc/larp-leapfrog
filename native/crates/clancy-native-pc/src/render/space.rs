@@ -2021,6 +2021,9 @@ impl Space {
     }
 
     fn heap_of(&self, bytes: u64, properties: D3D12_HEAP_PROPERTIES, flags: D3D12_HEAP_FLAGS) -> Result<Heap, String> {
+        let kind = if bytes == HEAP { "dealt" } else { "whole" };
+        let of_the_card = properties.MemoryPoolPreference != D3D12_MEMORY_POOL_L0;
+        let properties = if of_the_card && super::probe::away(kind, bytes) { cvv::ORDINARY } else { properties };
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: bytes,
             Properties: properties,
@@ -2039,6 +2042,7 @@ impl Space {
             };
             if properties.MemoryPoolPreference != D3D12_MEMORY_POOL_L0 {
                 card::stays(&self.device, &heap, false);
+                super::probe::heap(&self.device, kind, &heap);
             }
             self.device
                 .CreatePlacedResource(&heap, 0, &buffer_desc(bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), D3D12_RESOURCE_STATE_COMMON, None, &mut whole)
