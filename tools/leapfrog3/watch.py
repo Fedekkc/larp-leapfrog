@@ -191,7 +191,17 @@ def summary(minutes, demoted_s):
         "margen_p50_mib": of("free_p50", lambda t: True),
         "margen_p5_mib": of("free_p5", lambda t: True),
         "causa_dominante": cause_of(minutes),
+        "reclaims": reclaims_of(minutes),
     }
+
+
+def reclaims_of(minutes):
+    """Lo ultimo que dicen las claves rc_* (3.1.9-leapfrog3.3): son acumuladas. None si el log no las tiene o no hubo reclaims."""
+    last = next((m for m in reversed(minutes) if m.get("rc_n") is not None), None)
+    if not last or not last["rc_n"]:
+        return None
+    return {"n": int(last["rc_n"]), "ms_max": last.get("rc_ms_max"), "tex": last.get("rc_all_tex_mib"), "rays": last.get("rc_all_rays_mib"),
+            "buf": last.get("rc_all_buf_mib"), "files": last.get("rc_all_files_mib")}
 
 
 def blocks(minutes):
@@ -322,6 +332,10 @@ def report(result):
     out.append(f"fps p5:      primeros 45 min {cell(s['fps_p5_primeros_45'], 1)}, despues de 60 min {cell(s['fps_p5_despues_de_60'], 1)}")
     out.append(f"Tirones por minuto: {cell(s['tirones_por_min'], 1)}; de mas de 100 ms: {cell(s['mas_de_100_ms_por_min'], 1)}; causa dominante: {s['causa_dominante']}")
     out.append(f"Margen libre: p50 {cell(s['margen_p50_mib'])} MiB, p5 {cell(s['margen_p5_mib'])} MiB")
+    rc = s.get("reclaims")
+    if rc:
+        out.append(f"Reclaims de upstream: {rc['n']}; el mas largo {cell(rc['ms_max'])} ms; pedido de vuelta en total (MiB): render {cell(rc['tex'])}, rayos {cell(rc['rays'])}, "
+                   f"buffers {cell(rc['buf'])}, archivos {cell(rc['files'])} (3.1.9: buffers y archivos entran al reclaim)")
     p = result["pases"]
     if p["minutos"]:
         out += ["", f"Pases de GPU ({p['minutos']} minutos): cuadro {cell(p['frame_ms'], 1)} ms; cola grafica {cell(p['gfx_ms'], 1)} ms de trabajo y {cell(p['gfx_gap_ms'], 1)} sin listas nuestras; "

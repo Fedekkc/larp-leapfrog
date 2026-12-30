@@ -42,6 +42,13 @@ class Watch(unittest.TestCase):
         lines = [stamp(60 * n, minute(n)) for n in (1, 2, 3)] + [stamp(600 + 60 * n, minute(n, 30.0)) for n in (1, 2)]
         self.assertEqual(watch.analyse(lines)["resumen"]["minutos"], 2)
 
+    def test_reclaims_by_class(self):
+        more = dict(rc_n=3, rc_ms=84, rc_ms_max=310, rc_all_tex_mib=396, rc_all_rays_mib=1200, rc_all_buf_mib=4500, rc_all_files_mib=240)
+        r = watch.analyse([stamp(60, minute(1)), stamp(120, minute(2, **more))])
+        self.assertEqual(r["resumen"]["reclaims"], {"n": 3, "ms_max": 310.0, "tex": 396.0, "rays": 1200.0, "buf": 4500.0, "files": 240.0})
+        self.assertIn("Reclaims de upstream: 3; el mas largo 310 ms", watch.report(r))
+        self.assertIsNone(watch.analyse([stamp(60, minute(1, rc_n=0))])["resumen"]["reclaims"])
+
     def test_values_nobody_knows(self):
         r = watch.analyse([stamp(60, minute(1, free_p50="na", gpu_pct="na", cause="none"))])
         self.assertIsNone(r["resumen"]["margen_p50_mib"])

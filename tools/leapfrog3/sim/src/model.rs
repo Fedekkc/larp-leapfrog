@@ -20,6 +20,8 @@ pub struct At {
     pub files: f64,
     /// Render textures that count least (`limit::set_behind`).
     pub least: f64,
+    /// Of `exo`, the memory behind the structures for rays (nought: not known).
+    pub rays: f64,
 }
 
 /// How the card and Windows behave.
@@ -32,8 +34,14 @@ pub struct Physics {
     /// Chance that such a moment ends in a lasting move out, and in one that passes by itself.
     pub lasting: f64,
     pub passing: f64,
-    /// Chance that what Windows moved out is something the reclaim touches and brings back.
+    /// Chance that what Windows moved out is something the reclaim touches and brings back: until 3.1.8 (render textures somebody writes, and the
+    /// heaps of the structures for rays); with 3.1.9's heaps of buffers and of the frames' data too, which go with every reclaim; and with the heaps of
+    /// the files' textures as well, which go only with 128 MiB of headroom (`hooks.rs`).
     pub back: f64,
+    pub back_buffers: f64,
+    pub back_files: f64,
+    /// 3.1.9 on a Radeon (`CLANCY_RT_STAYS_MAPPED`, `field.rs`): the memory behind the structures for rays never goes again.
+    pub rays_stay: bool,
     /// Part of what Windows moves out that it takes from the render textures nobody writes any more, as far as there are any.
     pub dead_first: f64,
     /// Part of those that may sleep (`Textures::over_with`: flat ones of 1 MiB or more that nothing else stands for; with the fork, not what the
@@ -57,6 +65,22 @@ pub enum Upstream {
     /// From 3.1.8: that, ten seconds apart when 32 MiB more are outside than at the last one (`RECLAIM_SPIKE_*`); and render textures that are over
     /// with sleep in ordinary memory while the card is short (`asleep.rs`, `card::short`): they are no longer of the card's.
     V318,
+    /// From 3.1.9: that, and the reclaim has the heaps of the buffers and, with headroom, of the files' textures ([`Physics::back_buffers`],
+    /// [`Physics::back_files`]); on a Radeon the structures' memory stays ([`Physics::rays_stay`]).
+    V319,
+}
+
+impl Upstream {
+    fn sleeps(self) -> bool {
+        matches!(self, Upstream::V318 | Upstream::V319)
+    }
+}
+
+impl Physics {
+    /// All that Windows moves out is reached by the reclaim with this chance, whatever the upstream (the tables' "reclaim recupera").
+    pub fn reaching(self, back: f64) -> Physics {
+        Physics { back, back_buffers: back, back_files: back, ..self }
+    }
 }
 
 /// What Windows did in the log, to be done again where the simulated card is over its budget at that time too.
@@ -95,7 +119,7 @@ pub struct Fork {
 
 impl Fork {
     /// As it is by default (a test holds these to `fork_room.rs`): "PRUEBA 1" of `docs/LEAPFROG3-INSTALAR.md`.
-    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true, owner: true, squeezes: false, reclaim: false, upstream: Upstream::V318 };
+    pub const REAL: Fork = Fork { margin: 300, squeeze: 256, trigger: 0, sustain: 0, net: true, owner: true, squeezes: false, reclaim: false, upstream: Upstream::V319 };
     /// With `CLANCY_FORK_SQUEEZE=1` and `CLANCY_FORK_RECLAIM=1` ("PRUEBA 2"): what 3.1 with the owner did unasked.
     pub const FULL: Fork = Fork { squeezes: true, reclaim: true, ..Fork::REAL };
     /// leapfrog3.1 (its own `fork_room.rs`), and 3.0 (the same with the old count): as they were, on the upstream of their day.
@@ -155,7 +179,8 @@ struct Block {
     again: f64,
     until: f64,
     lasting: bool,
-    back: bool,
+    /// The reclaim reaches it if it reaches more than this part of what there is.
+    which: f64,
 }
 
 /// `Card::fetch_back` (upstream's, whose numbers the fork changes).
@@ -183,7 +208,9 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
     // (`fork_owner::reclaim_on`: else the fork asks for no reclaim, and upstream's own wants upstream's room.)
     let asks = fork.is_some_and(|f| f.reclaim);
     let upstream = fork.map_or(ph.upstream, |f| f.upstream);
-    let sleeps = upstream == Upstream::V318 && ph.pictures_sleep;
+    let sleeps = upstream.sleeps() && ph.pictures_sleep;
+    let stays = upstream == Upstream::V319 && ph.rays_stay;
+    let mut stayed_rays = 0.0f64;
     // (`card::short`: less than 768 MiB free, and from then on until 1024 are.)
     let (mut slept, mut short) = (0.0f64, false);
     let mut card = begins_on_card.min(ats[0].files);
@@ -218,7 +245,10 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
                 (b.dead, b.again, dead) = (b.dead - again, b.again + again, dead - again);
             }
         }
-        let used = at.exo - slept + card;
+        // (Blocks of the structures that ran empty keep their memory: the most there was of it is there.)
+        stayed_rays = if stays { stayed_rays.max(at.rays) } else { at.rays };
+        let exo = at.exo + stayed_rays - at.rays;
+        let used = exo - slept + card;
         let outside: f64 = blocks.iter().map(|b| b.live + b.again + b.dead).sum();
         short = used + if short { 1024.0 } else { 768.0 } > budget;
         if sleeps && short {
@@ -294,6 +324,7 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
             }
             b => b,
         };
+        let mut reach = ph.back;
         let reclaims = match upstream {
             // (The engine counted the minute from here even if there was no room after all.)
             Upstream::V313 if std::mem::take(&mut wanted) && ph.card_reclaim && t - last_reclaim >= 60.0 => {
@@ -302,10 +333,14 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
                 fits && missed >= MUCH
             }
             // By itself, whoever asked: what is missed (the engine tells it that, `hooks.rs`), with upstream's headroom or, asked for, the fork's.
-            Upstream::V316 | Upstream::V318 => {
+            Upstream::V316 | Upstream::V318 | Upstream::V319 => {
                 wanted = false;
                 let headroom = if asks { counted + need(seen, fork) <= budget } else { used + 128.0 <= budget };
-                let rests = if upstream == Upstream::V318 && missed >= outside_then + 32.0 { 10.0 } else { 60.0 };
+                let rests = if upstream.sleeps() && missed >= outside_then + 32.0 { 10.0 } else { 60.0 };
+                // (The files' heaps by upstream's own count of the headroom, whoever counted it for the reclaim: `strayed::has_headroom`.)
+                if upstream == Upstream::V319 {
+                    reach = if used + 128.0 <= budget { ph.back_files } else { ph.back_buffers };
+                }
                 let runs = ph.card_reclaim && ((missed >= MUCH && headroom) || missed >= 256.0) && t - last_reclaim >= rests;
                 if runs {
                     (last_reclaim, outside_then) = (t, missed);
@@ -316,7 +351,7 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         };
         if reclaims {
             out.reclaims += 1;
-            blocks.iter_mut().for_each(|b| (b.live, b.again) = (if b.back { 0.0 } else { b.live }, 0.0));
+            blocks.iter_mut().for_each(|b| (b.live, b.again) = (if b.which < reach { 0.0 } else { b.live }, 0.0));
             blocks.retain(|b| b.live + b.dead > 0.0);
         }
         // Windows.
@@ -331,7 +366,7 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
                     if !*fired && above > 0.0 && (e.at - 6.0..e.at + 4.0).contains(&(t + crate::trace::BEGINS)) {
                         *fired = true;
                         let [live, dead] = taken(e.mib, &blocks);
-                        blocks.push(Block { live, dead, again: 0.0, until: e.stays.map_or(f64::INFINITY, |s| t + s), lasting: e.stays.is_none_or(|s| s >= LONG), back: ph.back >= 0.5 });
+                        blocks.push(Block { live, dead, again: 0.0, until: e.stays.map_or(f64::INFINITY, |s| t + s), lasting: e.stays.is_none_or(|s| s >= LONG), which: 0.499 });
                     }
                 }
                 if above > ph.over_by && t - last_chance >= SLOT {
@@ -347,10 +382,10 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
                         let first = !blocks.iter().any(|b| b.until.is_infinite());
                         let (mib, until) = if first { (256.0, f64::INFINITY) } else { (175.0, t + 120.0 + 180.0 * how_long) };
                         let [live, dead] = taken(mib, &blocks);
-                        blocks.push(Block { live, dead, again: 0.0, until, lasting: true, back: which < ph.back });
+                        blocks.push(Block { live, dead, again: 0.0, until, lasting: true, which });
                     } else if whether < ph.lasting + ph.passing {
                         let [live, dead] = taken(80.0 + 48.0 * how_long, &blocks);
-                        blocks.push(Block { live, dead, again: 0.0, until: t + 5.0 + 5.0 * how_long, lasting: false, back: false });
+                        blocks.push(Block { live, dead, again: 0.0, until: t + 5.0 + 5.0 * how_long, lasting: false, which: 1.0 });
                     }
                 }
             }
@@ -376,7 +411,7 @@ pub fn play(ats: &[At], budget: impl Fn(usize) -> f64, begins_on_card: f64, fork
         out.beside += at.files - card;
         out.outside += outside;
         if i % 20 == 0 {
-            out.used.push((at.exo - slept + card, card));
+            out.used.push((exo - slept + card, card));
         }
     }
     out.slept = slept;

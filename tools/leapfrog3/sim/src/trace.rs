@@ -65,16 +65,17 @@ pub fn read(csv: &str) -> Trace {
     let files = by(said, &|r| r[col("files_card")] + r[col("files_beside")]);
     let least = by(said, &|r| r[col("rt_first")]);
     let grows = by(said, &|r| r[col("rt_total")]);
+    let rays = by(said, &|r| r[col("rays_mib")]);
     let ends = used.last().unwrap().0;
     let n = ((ends - BEGINS) / STEP) as usize;
-    let mut l = [&used, &room, &card, &files, &least, &grows].map(|v| Line(v, 0));
+    let mut l = [&used, &room, &card, &files, &least, &grows, &rays].map(|v| Line(v, 0));
     let mut out = Trace { ats: Vec::with_capacity(n), budget: Vec::with_capacity(n), grows: Vec::with_capacity(n), said: Vec::new(), begins_on_card: 0.0 };
     for i in 0..n {
-        let [used, room, card, files, least, grows] = l.each_mut().map(|l| l.at(BEGINS + i as f64 * STEP));
+        let [used, room, card, files, least, grows, rays] = l.each_mut().map(|l| l.at(BEGINS + i as f64 * STEP));
         if i == 0 {
             out.begins_on_card = card;
         }
-        out.ats.push(At { exo: used - card, files, least });
+        out.ats.push(At { exo: used - card, files, least, rays });
         out.budget.push(room);
         out.grows.push(grows);
     }

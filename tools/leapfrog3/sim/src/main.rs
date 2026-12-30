@@ -25,9 +25,10 @@ fn trace() -> Trace {
     trace::read(include_str!("../trace_rx6600.csv"))
 }
 
-/// What is supposed of the card, of Windows and of upstream (3.1.8 with its switches as they come) where nothing else is said.
+/// What is supposed of the card, of Windows and of upstream (3.1.9 on a Radeon, with its switches as they come) where nothing else is said.
+/// (`back_buffers`, `back_files`: `docs/LEAPFROG3-SIM.md` says how the code leads to them.)
 const USUAL: Physics =
-    Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 0.5, dead_first: 1.0, may_sleep: 0.75, sleep_rate: 32.0, upstream: Upstream::V318, pictures_sleep: true, card_reclaim: true };
+    Physics { rate: 16.0, over_by: 50.0, lasting: 0.0, passing: 0.0, back: 0.5, back_buffers: 0.7, back_files: 0.8, rays_stay: true, dead_first: 1.0, may_sleep: 0.75, sleep_rate: 32.0, upstream: Upstream::V319, pictures_sleep: true, card_reclaim: true };
 
 /// The log's chances: how many of them ended in a lasting move out (3: minutes 48, 57 and 71), how many in a passing one (3).
 fn physics(tr: &Trace, over_by: f64) -> (Physics, u32) {
@@ -147,9 +148,9 @@ fn faster(with: &[Came], without: &[Came]) -> [f64; 3] {
 /// How many are held against each other.
 const N: usize = 4;
 const FORKS: [(&str, Option<Fork>); N] = [
-    ("sin fork (3.1.8)", None),
+    ("sin fork (3.1.9)", None),
     ("fork 3.0 (cuenta vieja)", Some(Fork::BEFORE)),
-    ("PRUEBA 1: 3.3 por defecto", Some(Fork::REAL)),
+    ("PRUEBA 1: 3.3 sobre 3.1.9, por defecto", Some(Fork::REAL)),
     ("PRUEBA 2: 3.3 + RECLAIM + SQUEEZE", Some(Fork::FULL)),
 ];
 
@@ -262,8 +263,10 @@ fn report(n: usize) -> String {
     }
     let mut doubts: Vec<(String, Physics, f64)> = Vec::new();
     for back in [0.0, 1.0] {
-        doubts.push((format!("reclaim recupera {:.0} %", back * 100.0), Physics { back, ..ph }, 0.0));
+        doubts.push((format!("reclaim recupera {:.0} %", back * 100.0), ph.reaching(back), 0.0));
     }
+    doubts.push(("reclaim recupera 50 % (3.1.9 no alcanza más que 3.1.8)".into(), ph.reaching(0.5), 0.0));
+    doubts.push(("los rayos no se quedan (`CLANCY_RT_STAYS_MAPPED=0`)".into(), Physics { rays_stay: false, ..ph }, 0.0));
     for (lasting, say) in [(0.07, "5 %"), (0.36, "95 %")] {
         doubts.push((format!("prob. sostenida {:.0} % (extremo {say})", lasting * 100.0), Physics { lasting, ..ph }, 0.0));
     }
@@ -328,11 +331,11 @@ fn report(n: usize) -> String {
         writeln!(w, "\n### T10{which}. La prueba de presión por adelantado, con {press:.0} MiB: segundos desde que se sueltan hasta que afuera < 64 MiB ({took:.0} MiB sacados; budget 6646; 15 min)\n").unwrap();
         writeln!(w, "| uso sin texturas de archivos (MiB) | sin fork | fork 3.0 (cuenta vieja) | PRUEBA 1 | PRUEBA 2 | cualquiera, si el reclaim no alcanza lo sacado |\n|---|---|---|---|---|---|").unwrap();
         for exo in [6150.0, 6250.0, 6350.0, 6450.0, 6550.0] {
-            let row = [(None, 1.0), (Some(Fork::BEFORE), 1.0), (Some(Fork::REAL), 1.0), (Some(Fork::FULL), 1.0), (Some(Fork::FULL), 0.0)].map(|(fork, back)| pressed(press, took, exo, fork, Physics { back, ..ph }));
+            let row = [(None, 1.0), (Some(Fork::BEFORE), 1.0), (Some(Fork::REAL), 1.0), (Some(Fork::FULL), 1.0), (Some(Fork::FULL), 0.0)].map(|(fork, back)| pressed(press, took, exo, fork, ph.reaching(back)));
             writeln!(w, "| {exo:.0} | {} |", row.join(" | ")).unwrap();
         }
     }
-    writeln!(w, "\n### T11. Un solo dueño y las muertas que duermen (upstream 3.1.8): las sesiones de T4, según qué saca Windows primero y qué alcanza el reclaim\n").unwrap();
+    writeln!(w, "\n### T11. Un solo dueño, las muertas que duermen (3.1.8) y el reclaim completo (3.1.9): las sesiones de T4, según qué saca Windows primero y qué alcanza el reclaim\n").unwrap();
     out.push_str(&owners(&tr, ph, n));
     out.push_str(&measured(ph));
     out
@@ -344,23 +347,28 @@ fn owners(tr: &Trace, ph: Physics, n: usize) -> String {
     let on = |upstream| move |ph: Physics| Physics { upstream, ..ph };
     let quiet = |ph: Physics| Physics { pictures_sleep: false, card_reclaim: false, ..ph };
     let awake = |ph: Physics| Physics { pictures_sleep: false, ..ph };
-    let forks: [(&str, Option<Fork>, &dyn Fn(Physics) -> Physics); 9] = [
+    let loose = |ph: Physics| Physics { rays_stay: false, ..ph };
+    let forks: [(&str, Option<Fork>, &dyn Fn(Physics) -> Physics); 12] = [
         ("sin fork (3.1.6)", None, &on(Upstream::V316)),
         ("sin fork (3.1.8)", None, &on(Upstream::V318)),
+        ("sin fork (3.1.9)", None, &on(Upstream::V319)),
         ("3.1", Some(Fork::V31), &on(Upstream::V318)),
         ("3.2: PRUEBA 1 sobre 3.1.6", Some(Fork { upstream: Upstream::V316, ..Fork::REAL }), &on(Upstream::V318)),
-        ("PRUEBA 1 (3.3 por defecto)", Some(Fork::REAL), &on(Upstream::V318)),
+        ("3.3: PRUEBA 1 sobre 3.1.8", Some(Fork { upstream: Upstream::V318, ..Fork::REAL }), &on(Upstream::V318)),
+        ("PRUEBA 1 (3.3 sobre 3.1.9, por defecto)", Some(Fork::REAL), &on(Upstream::V319)),
+        ("PRUEBA 1 sin que los rayos se queden (`CLANCY_RT_STAYS_MAPPED=0`)", Some(Fork::REAL), &loose),
         ("PRUEBA 1 sin dormir (`CLANCY_NATIVE_PICTURES_SLEEP=0`)", Some(Fork::REAL), &awake),
-        ("PRUEBA 1 quieta (sin dormir ni reclaim)", Some(Fork::REAL), &quiet),
-        ("PRUEBA 2 sin owner", Some(Fork { owner: false, ..Fork::FULL }), &on(Upstream::V318)),
-        ("PRUEBA 2", Some(Fork::FULL), &on(Upstream::V318)),
+        ("PRUEBA 1 quieta (sin dormir ni reclaim; los rayos se quedan igual)", Some(Fork::REAL), &quiet),
+        ("PRUEBA 2 sin owner", Some(Fork { owner: false, ..Fork::FULL }), &on(Upstream::V319)),
+        ("PRUEBA 2", Some(Fork::FULL), &on(Upstream::V319)),
     ];
     let worlds = [
-        ("primero las muertas, reclaim 50 %", ph),
-        ("primero las muertas, reclaim 100 %", Physics { back: 1.0, ..ph }),
-        ("ninguna muerta entre lo que sale, reclaim 50 %", Physics { dead_first: 0.0, ..ph }),
-        ("ninguna muerta entre lo que sale, reclaim 100 %", Physics { dead_first: 0.0, back: 1.0, ..ph }),
-        ("primero las muertas, reclaim 50 %, duerme la mitad", Physics { may_sleep: 0.5, ..ph }),
+        ("primero las muertas, reclaim según el código (50 %; 3.1.9: 70/80 %)", ph),
+        ("primero las muertas, reclaim 50 % también en 3.1.9", ph.reaching(0.5)),
+        ("primero las muertas, reclaim 100 %", ph.reaching(1.0)),
+        ("ninguna muerta entre lo que sale, reclaim según el código", Physics { dead_first: 0.0, ..ph }),
+        ("ninguna muerta entre lo que sale, reclaim 100 %", Physics { dead_first: 0.0, ..ph }.reaching(1.0)),
+        ("primero las muertas, reclaim según el código, duerme la mitad", Physics { may_sleep: 0.5, ..ph }),
     ];
     let cases: Vec<Case> = worlds.iter().flat_map(|(_, ph)| forks.iter().map(|(_, fork, with)| Case { fork: *fork, ph: with(*ph), budget: None, more: 0.0 })).collect();
     let r = sessions(tr, n, false, &cases);
@@ -430,7 +438,16 @@ const WENT_ON: f64 = 1020.0;
 
 /// The measured session again, with what rays take scaled by `rays` (and no bench without them): the peak over the budget, when it was first
 /// over it, MiB asleep and MiB of the files' textures on the card at the end, and how far over the budget it ended.
+#[cfg(test)]
 fn measured_with(ph: Physics, fork: Option<Fork>, rays: f64) -> [f64; 5] {
+    measured_as(ph, fork, MEASURED.rays.map(|r| r * rays), rays)
+}
+
+/// What the structures took in another session of the same player's, with `CLANCY_FORK_RT=min` (3.2 on 3.1.6): 350 to 580 MiB.
+const RAYS_AT_MIN: [f64; 2] = [350.0, 580.0];
+
+/// The same with the structures' memory as given, and the triangles beside them scaled by `beside` (nought: no rays at all, and no bench).
+fn measured_as(ph: Physics, fork: Option<Fork>, rays: [f64; 2], beside: f64) -> [f64; 5] {
     let m = &MEASURED;
     // (Of the files' textures no more left the card than did: the others are held to it, as whatever else DXGI counted and the line did not name.)
     let leave = m.files_on_card[0] - m.files_on_card[1];
@@ -439,8 +456,8 @@ fn measured_with(ph: Physics, fork: Option<Fork>, rays: f64) -> [f64; 5] {
         .map(|i| {
             let k = (i as f64 * STEP / GREW).min(1.0);
             let at = |v: [f64; 2]| v[0] + (v[1] - v[0]) * k;
-            let bench = if rays > 0.0 { m.bench } else { 0.0 };
-            At { exo: other + rays * (at(m.rays) + at(m.triangles)) + bench + at(m.buffers) + at(m.render), files: m.files_beside, least: at(m.dead) }
+            let bench = if beside > 0.0 { m.bench } else { 0.0 };
+            At { exo: other + at(rays) + beside * at(m.triangles) + bench + at(m.buffers) + at(m.render), files: m.files_beside, least: at(m.dead), rays: 0.0 }
         })
         .collect();
     let o = play(&ats, |_| m.budget, leave, fork, ph, &Windows::Measured(&[]));
@@ -456,19 +473,24 @@ fn measured(ph: Physics) -> String {
     writeln!(w, "\n### T12. La sesión medida con 3.2 sobre 3.1.4 (17 min, budget {:.0}; solo salen de la placa las {:.0} MiB de texturas de archivos que salieron): uso {:.0} → {:.0} MiB; rayos {:.0} → {:.0}, triángulos {:.0} → {:.0}, buffers {:.0} → {:.0}, texturas de render {:.0} → {:.0} (muertas {:.0} → {:.0})\n", m.budget, m.files_on_card[0] - m.files_on_card[1], m.used[0], m.used[1], m.rays[0], m.rays[1], m.triangles[0], m.triangles[1], m.buffers[0], m.buffers[1], m.render[0], m.render[1], m.dead[0], m.dead[1]).unwrap();
     writeln!(w, "| | pico sobre el budget (MiB) | pasa el budget en el min | MiB dormidos al final | archivos en placa al final (MiB) | sobre el budget al final (MiB) |\n|---|---|---|---|---|---|").unwrap();
     let old = Physics { upstream: Upstream::V316, ..ph };
-    let rows: [(&str, Physics, Option<Fork>, f64); 9] = [
-        ("3.1.6 sin fork", old, None, 1.0),
-        ("3.2 (PRUEBA 1 sobre 3.1.6): lo medido", ph, Some(Fork { upstream: Upstream::V316, ..Fork::REAL }), 1.0),
-        ("3.1.8 sin fork", ph, None, 1.0),
-        ("3.3 (PRUEBA 1 sobre 3.1.8)", ph, Some(Fork::REAL), 1.0),
-        ("3.3, si durmieran todas las muertas", Physics { may_sleep: 1.0, ..ph }, Some(Fork::REAL), 1.0),
-        ("3.3 quieta (sin dormir ni reclaim)", Physics { pictures_sleep: false, card_reclaim: false, ..ph }, Some(Fork::REAL), 1.0),
-        ("3.3 + rayos a la mitad (RT=min, SUPUESTO)", ph, Some(Fork::REAL), 0.5),
-        ("3.3 + rayos a un cuarto (RT=min, SUPUESTO)", ph, Some(Fork::REAL), 0.25),
-        ("3.3 + sin rayos (RT=off)", ph, Some(Fork::REAL), 0.0),
+    let on_318 = Some(Fork { upstream: Upstream::V318, ..Fork::REAL });
+    let whole = |rays: f64| (MEASURED.rays.map(|r| r * rays), rays);
+    let at_min = (RAYS_AT_MIN, RAYS_AT_MIN[1] / MEASURED.rays[1]);
+    let rows: [(&str, Physics, Option<Fork>, ([f64; 2], f64)); 11] = [
+        ("3.1.6 sin fork", old, None, whole(1.0)),
+        ("3.2 (PRUEBA 1 sobre 3.1.6): lo medido", ph, Some(Fork { upstream: Upstream::V316, ..Fork::REAL }), whole(1.0)),
+        ("3.3 sobre 3.1.8 (PRUEBA 1)", ph, on_318, whole(1.0)),
+        ("3.1.9 sin fork", ph, None, whole(1.0)),
+        ("3.3 sobre 3.1.9 (PRUEBA 1)", ph, Some(Fork::REAL), whole(1.0)),
+        ("3.3 sobre 3.1.9, si durmieran todas las muertas", Physics { may_sleep: 1.0, ..ph }, Some(Fork::REAL), whole(1.0)),
+        ("3.3 sobre 3.1.9 quieta (sin dormir ni reclaim)", Physics { pictures_sleep: false, card_reclaim: false, ..ph }, Some(Fork::REAL), whole(1.0)),
+        ("RECOMENDADA RX 6600: 3.1.9 + `RT=min`, rayos como se midieron con `RT=min` (350 → 580 MiB)", ph, Some(Fork::REAL), at_min),
+        ("3.1.9 + `RT=min`, si los rayos bajaran a la mitad (SUPUESTO)", ph, Some(Fork::REAL), whole(0.5)),
+        ("3.1.9 + `RT=min` quieta", Physics { pictures_sleep: false, card_reclaim: false, ..ph }, Some(Fork::REAL), at_min),
+        ("RT APAGADO: 3.1.9 + `RT=off` (sin rayos ni bench)", ph, Some(Fork::REAL), whole(0.0)),
     ];
-    for (name, ph, fork, rays) in rows {
-        let [peak, first, asleep, card, ends] = measured_with(ph, fork, rays);
+    for (name, ph, fork, (rays, beside)) in rows {
+        let [peak, first, asleep, card, ends] = measured_as(ph, fork, rays, beside);
         let first = if first.is_nan() { "nunca".to_owned() } else { format!("{first:.1}") };
         writeln!(w, "| {name} | {peak:+.0} | {first} | {asleep:.0} | {card:.0} | {ends:+.0} |").unwrap();
     }
@@ -486,7 +508,7 @@ fn pressed(press: f64, took: f64, exo: f64, fork: Option<Fork>, ph: Physics) -> 
         .map(|i| {
             let t = i as f64 * STEP;
             let held = if t < 60.0 || t >= gone { 0.0 } else { ((t - 60.0).floor() * 64.0 + 64.0).min(press) };
-            At { exo: exo + held, files: 1100.0, least: 223.0 }
+            At { exo: exo + held, files: 1100.0, least: 223.0, rays: 0.0 }
         })
         .collect();
     let took = [Event { at: BEGINS + full, mib: took, stays: None }];
@@ -542,7 +564,7 @@ mod tests {
     #[test]
     fn the_variant_with_the_usual_numbers_is_the_real_module() {
         let tr = trace();
-        let ph = Physics { back: 1.0, ..physics(&tr, 50.0).0 };
+        let ph = physics(&tr, 50.0).0.reaching(1.0);
         for (margin, fork) in [(0, Fork::FULL), (300, Fork::FULL), (300, Fork::REAL)] {
             let real = Fork { margin, ..fork };
             assert_eq!(format!("{:?}", again(&tr, Some(real), ph)), format!("{:?}", again(&tr, Some(Fork { trigger: 128, sustain: 15, ..real }), ph)));
@@ -554,8 +576,8 @@ mod tests {
 
     #[test]
     fn what_nobody_needs_is_not_brought_back_and_what_sleeps_makes_room() {
-        let ats = |dead_again: f64| -> Vec<At> { (0..(900.0 / STEP) as usize).map(|i| At { exo: 6500.0, files: 100.0, least: if i as f64 * STEP < 300.0 { 400.0 } else { dead_again } }).collect() };
-        let ph = Physics { back: 1.0, upstream: Upstream::V316, ..USUAL };
+        let ats = |dead_again: f64| -> Vec<At> { (0..(900.0 / STEP) as usize).map(|i| At { exo: 6500.0, files: 100.0, least: if i as f64 * STEP < 300.0 { 400.0 } else { dead_again }, rays: 0.0 }).collect() };
+        let ph = Physics { upstream: Upstream::V316, ..USUAL }.reaching(1.0);
         let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
         let run = |again, fork| play(&ats(again), budget, 0.0, Some(fork), ph, &Windows::Measured(&took));
@@ -578,9 +600,9 @@ mod tests {
     /// Upstream 3.1.8: ten seconds after a reclaim instead of a minute when 32 MiB more are outside than there were at it.
     #[test]
     fn a_reclaim_comes_sooner_when_more_went_out_since_the_last() {
-        let ats = vec![At { exo: 6200.0, files: 0.0, least: 0.0 }; (260.0 / STEP) as usize];
+        let ats = vec![At { exo: 6200.0, files: 0.0, least: 0.0, rays: 0.0 }; (260.0 / STEP) as usize];
         // (Out of the reclaim's reach, so that what is outside stays.)
-        let ph = Physics { back: 0.0, ..USUAL };
+        let ph = USUAL.reaching(0.0);
         let budget = |i: usize| if (400..440).contains(&i) || (520..560).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }, Event { at: BEGINS + 132.0, mib: 100.0, stays: None }];
         let run = |upstream, took: &[Event]| play(&ats, budget, 0.0, None, Physics { upstream, ..ph }, &Windows::Measured(took)).reclaims;
@@ -613,12 +635,12 @@ mod tests {
 
     #[test]
     fn what_windows_moved_out_comes_back_only_when_there_is_room_and_the_reclaim_reaches_it() {
-        let ats = |exo: f64| vec![At { exo, files: 0.0, least: 0.0 }; (900.0 / STEP) as usize];
-        let ph = Physics { back: 1.0, upstream: Upstream::V316, ..USUAL };
+        let ats = |exo: f64| vec![At { exo, files: 0.0, least: 0.0, rays: 0.0 }; (900.0 / STEP) as usize];
+        let ph = Physics { upstream: Upstream::V316, ..USUAL }.reaching(1.0);
         // The budget falls for ten seconds and Windows takes 256 MiB.
         let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
         let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
-        let run = |exo, back, fork| play(&ats(exo), budget, 0.0, fork, Physics { back, ..ph }, &Windows::Measured(&took));
+        let run = |exo, back, fork| play(&ats(exo), budget, 0.0, fork, ph.reaching(back), &Windows::Measured(&took));
         for fork in [Fork::BEFORE, Fork::FULL] {
             let o = run(6200.0, 1.0, Some(fork));
             assert!(o.reclaims == 1 && o.minutes < 1.0, "{} {}", o.reclaims, o.minutes);
@@ -638,13 +660,35 @@ mod tests {
         }
         // with less than that only where 128 MiB are free by DXGI's count, with the fork or without;
         let took = [Event { at: BEGINS + 102.0, mib: 200.0, stays: None }];
-        let less = |exo, fork, upstream| play(&ats(exo), budget, 0.0, fork, Physics { back: 1.0, upstream, ..ph }, &Windows::Measured(&took));
+        let less = |exo, fork, upstream| play(&ats(exo), budget, 0.0, fork, Physics { upstream, ..ph }.reaching(1.0), &Windows::Measured(&took));
         for fork in [None, Some(Fork::REAL)] {
             let (roomy, full) = (less(6200.0, fork, Upstream::V316), less(6546.0, fork, Upstream::V316));
             assert!(roomy.reclaims == 1 && roomy.minutes < 1.5 && full.reclaims == 0 && full.minutes > 12.0, "{} {} {} {}", roomy.reclaims, roomy.minutes, full.reclaims, full.minutes);
         }
         // Before 3.1.6 never by itself: asked for once the files' textures had moved, which wanted 384 MiB free.
         assert_eq!([6200.0, 6546.0].map(|exo| less(exo, None, Upstream::V313).reclaims), [1, 0]);
-        assert_eq!(play(&ats(6546.0), budget, 0.0, None, Physics { back: 1.0, upstream: Upstream::V313, ..ph }, &Windows::Measured(&[Event { at: BEGINS + 102.0, mib: 256.0, stays: None }])).reclaims, 0);
+        assert_eq!(play(&ats(6546.0), budget, 0.0, None, Physics { upstream: Upstream::V313, ..ph }.reaching(1.0), &Windows::Measured(&[Event { at: BEGINS + 102.0, mib: 256.0, stays: None }])).reclaims, 0);
+    }
+    /// Upstream 3.1.9: the reclaim has the buffers' heaps whenever it runs, the files' heaps only with 128 MiB of headroom; and on a Radeon the
+    /// structures' memory stays where it was at its most.
+    #[test]
+    fn the_whole_reclaim_reaches_more_and_the_structures_stay() {
+        let ats = |exo: f64| vec![At { exo, files: 0.0, least: 0.0, rays: 0.0 }; (900.0 / STEP) as usize];
+        let budget = |i: usize| if (400..440).contains(&i) { 6000.0 } else { 6646.0 };
+        let took = [Event { at: BEGINS + 102.0, mib: 256.0, stays: None }];
+        // (What the log's own moves out are is at 0.499 of all there is: 3.1.8 does not reach it here, the buffers' heaps do.)
+        let ph = Physics { back: 0.4, back_buffers: 0.6, back_files: 0.6, ..USUAL };
+        let run = |exo, upstream, ph: Physics| play(&ats(exo), budget, 0.0, None, Physics { upstream, ..ph }, &Windows::Measured(&took));
+        for exo in [6200.0, 6600.0] {
+            assert!(run(exo, Upstream::V318, ph).minutes > 12.0 && run(exo, Upstream::V319, ph).minutes < 1.5, "{exo}");
+        }
+        // It lies in the files' heaps: back where there is headroom, and never on a full card.
+        let files = Physics { back_buffers: 0.4, ..ph };
+        assert!(run(6200.0, Upstream::V319, files).minutes < 1.5 && run(6600.0, Upstream::V319, files).minutes > 12.0);
+        assert_eq!((USUAL.back, USUAL.back_buffers, USUAL.back_files, USUAL.upstream, Fork::REAL.upstream), (0.5, 0.7, 0.8, Upstream::V319, Upstream::V319));
+        // The structures took 600 MiB for a minute and 200 after it: with 3.1.9 on a Radeon the 400 stay in use.
+        let rays: Vec<At> = (0..(300.0 / STEP) as usize).map(|i| At { exo: 6000.0, files: 0.0, least: 0.0, rays: if i < 240 { 600.0 } else { 200.0 } }).map(|a| At { exo: a.exo + a.rays, ..a }).collect();
+        let ends = |upstream, rays_stay| play(&rays, |_| 7000.0, 0.0, None, Physics { upstream, rays_stay, ..USUAL }, &Windows::Measured(&[])).used.last().unwrap().0;
+        assert_eq!([ends(Upstream::V318, true), ends(Upstream::V319, true), ends(Upstream::V319, false)], [6200.0, 6600.0, 6200.0]);
     }
 }
