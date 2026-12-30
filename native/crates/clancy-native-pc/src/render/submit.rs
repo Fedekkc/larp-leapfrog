@@ -293,54 +293,6 @@ impl Submission {
         self.flush(which, &mut lock(&self.cards[which].going));
     }
 
-    /// Drains all queues while holding their locks so no new work is submitted, then runs `f` with the GPU idle.
-    /// Returns `false` if any queue did not finish within `timeout` or the device is lost.
-    pub(crate) fn with_idle(&self, timeout: Duration, f: impl FnOnce()) -> bool {
-        let mut guards: [MutexGuard<'_, Going>; QUEUES] = std::array::from_fn(|i| lock(&self.cards[i].going));
-        let mut targets = [0u64; QUEUES];
-        for (i, g) in guards.iter_mut().enumerate() {
-            self.flush(i, g);
-            g.signalled += 1;
-            targets[i] = g.signalled;
-            // SAFETY: each queue signals its own fence.
-            if unsafe { self.cards[i].queue.Signal(&self.cards[i].done, targets[i]) }.is_err() {
-                return false;
-            }
-        }
-        let deadline = Instant::now() + timeout;
-        // SAFETY: manual-reset event closed before returning.
-        let Ok(event) = (unsafe { CreateEventW(None, false, false, None) }) else { return false };
-        let mut ok = true;
-        for (i, &want) in targets.iter().enumerate() {
-            // SAFETY: plain fence query and bounded wait on our event.
-            unsafe {
-                let done = self.cards[i].done.GetCompletedValue();
-                if done == u64::MAX {
-                    ok = false;
-                    break;
-                }
-                if done >= want {
-                    continue;
-                }
-                if self.cards[i].done.SetEventOnCompletion(want, event).is_err() {
-                    ok = false;
-                    break;
-                }
-                let left = deadline.saturating_duration_since(Instant::now()).as_millis().min(u32::MAX as u128) as u32;
-                if WaitForSingleObject(event, left).0 != 0 || self.cards[i].done.GetCompletedValue() < want {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        // SAFETY: event created above.
-        let _ = unsafe { CloseHandle(event) };
-        if ok {
-            f();
-        }
-        ok
-    }
-
     fn flush(&self, which: usize, g: &mut Going) {
         if g.group.is_empty() {
             return;

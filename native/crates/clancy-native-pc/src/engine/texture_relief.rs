@@ -5,7 +5,8 @@
 //! every distance counts for more where the engine chooses how fine a texture is wanted ([`super::small`]'s `level`): what is near stays as fine as
 //! it is, what is farther gets coarser, by no more than one level. Step by step it comes back once there is room.
 //!
-//! Off: `CLANCY_AUTO_TEXTURES=0`.
+//! Off: `CLANCY_AUTO_TEXTURES=0`. (Without it, or with it only beyond the first threshold, the finest textures land beside a full card and the scene
+//! takes 8 to 9 ms to draw for 4: a held camera downtown, 34.5 frames a second for 38.)
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};

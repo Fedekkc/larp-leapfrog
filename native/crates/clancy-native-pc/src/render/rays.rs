@@ -632,11 +632,6 @@ impl Rays {
         }
     }
 
-    /// Backed heaps holding ray tracing structures, for residency reclaim.
-    pub(crate) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
-        self.structures.pageables()
-    }
-
     /// Memory for a structure: its address.
     pub(crate) fn take(&self, bytes: u64) -> Option<u64> {
         match self.structures.take(bytes) {

@@ -1056,48 +1056,6 @@ extern "system" fn frame_ends() -> u64 {
             s.beds.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
         });
         s.r.frame();
-        if let Some([used, room, _]) = super::card::memory() {
-            let outside = super::strayed::bytes();
-            if super::strayed::take_reclaim_if_needed(outside, used, room) {
-                let (mut items, cold) = s.r.textures.split_pageables(super::stale::now(), 300);
-                let tex_count = items.len();
-                let cold_count = cold.len();
-                items.extend(s.r.rays.pageables());
-                let ray_count = items.len() - tex_count;
-                items.extend(s.r.space.pageables());
-                let space_count = items.len() - tex_count - ray_count;
-                let file_count = if used + super::strayed::RECLAIM_ROOM <= room {
-                    let before = items.len();
-                    items.extend(s.r.views.files.pageables());
-                    items.len() - before
-                } else {
-                    0
-                };
-                let began = std::time::Instant::now();
-                let mut done = (0usize, 0u64);
-                let ran = s.lists.with_idle(std::time::Duration::from_secs(2), || {
-                    done = super::strayed::reclaim_pageables(&s.r.device, &items, &cold);
-                });
-                if ran {
-                    tracing::info!(
-                        "PC renderer: {} MiB outside the card ({} of {} MiB used): reclaimed residency for {} of {} hot textures, {} ray heaps, {} buffer heaps and {} file heaps ({} MiB; {} cold lowered) in {:.1} ms",
-                        outside >> 20,
-                        used >> 20,
-                        room >> 20,
-                        done.0,
-                        tex_count,
-                        ray_count,
-                        space_count,
-                        file_count,
-                        done.1 >> 20,
-                        cold_count,
-                        began.elapsed().as_secs_f64() * 1000.0
-                    );
-                } else {
-                    tracing::warn!("PC renderer: skipped residency reclaim: queues did not drain in time");
-                }
-            }
-        }
         super::frames::ends(s.r.counts.draws.load(Relaxed));
         super::many::OURS.frame(s.r.counts.dispatches.load(Relaxed));
         super::lead::ended();

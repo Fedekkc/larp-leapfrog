@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn each_is_written_once_and_the_games_own_files_stay_as_they_are() {
-        let top = std::env::temp_dir().join(format!("darner-photos-{}", std::process::id()));
+        let top = std::env::temp_dir().join(format!("clancy-photos-{}", std::process::id()));
         let (from, to) = (top.join("storage"), top.join("phone"));
         assert_eq!(write_out(&from, &to, 0).unwrap(), Written::default());
         std::fs::create_dir_all(&from).unwrap();

@@ -1032,9 +1032,6 @@ impl Card {
             }
             Back::Over(at, before) if at.elapsed() >= STEADY => {
                 tracing::info!("PC renderer: of {} MiB outside the card {} are left", before >> 20, outside >> 20);
-                if outside >= super::strayed::RECLAIM_OUTSIDE && used + ROOM <= room {
-                    super::strayed::ask_reclaim();
-                }
                 (Back::No, outside)
             }
             _ => return,
@@ -1340,22 +1337,6 @@ impl Card {
             state.given.pop_front();
         }
         (state.held, state.bytes + state.given.iter().map(|(_, bytes)| bytes).sum::<u64>())
-    }
-
-    /// Local-VRAM heaps holding streamed textures, for residency reclaim when headroom returns.
-    pub(super) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
-        let heaps = lock(&self.heaps);
-        let mut out = Vec::new();
-        for group in heaps.iter() {
-            for h in group.iter().flatten() {
-                if !h.beside && h.used > 0 {
-                    if let Ok(p) = h.heap.cast::<ID3D12Pageable>() {
-                        out.push((p, h.bytes));
-                    }
-                }
-            }
-        }
-        out
     }
 
     /// Bytes of snapshot chunks and bytes dealt out of them.

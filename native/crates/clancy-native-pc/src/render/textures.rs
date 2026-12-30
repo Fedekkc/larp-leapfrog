@@ -1148,29 +1148,6 @@ impl Textures {
         self.by_object.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(&o, t)| (o, t.clone())).collect()
     }
 
-    /// Splits committed textures into hot (written within `window` frames, not stale) and cold
-    /// (not written recently, or stale), so residency reclaim promotes only active render targets
-    /// back into local VRAM while letting WDDM demote cold textures first.
-    pub(crate) fn split_pageables(&self, now: u32, window: u32) -> (Vec<(ID3D12Pageable, u64)>, Vec<ID3D12Pageable>) {
-        let mut hot = Vec::new();
-        let mut cold = Vec::new();
-        for (_, t) in self.all() {
-            let is_hot = !t.used.is_least() && now.saturating_sub(t.used.last()) <= window;
-            let mut first = true;
-            for r in t.memory() {
-                if let Ok(p) = r.cast::<ID3D12Pageable>() {
-                    if is_hot {
-                        hot.push((p, if first { t.bytes } else { 0 }));
-                        first = false;
-                    } else {
-                        cold.push(p);
-                    }
-                }
-            }
-        }
-        (hot, cold)
-    }
-
     /// The bytes of those that are there.
     pub(super) fn bytes_there(&self) -> u64 {
         self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().map(|t| t.bytes).sum()
