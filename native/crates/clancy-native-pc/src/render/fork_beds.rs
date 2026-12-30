@@ -8,24 +8,35 @@
 //!   a program binds that must not wait for its memory ([`super::fork_owner::is_vital`]).
 //! * **When one is put away** ([`ready`]): upstream waits six frames after the views were turned. Here the card also has to be through with every list
 //!   that was begun before they were, which is what could still read it. Until then it lies on the card and beside it.
-//! * **How often they wake** ([`woke`]): more than [`WAKES`] in a minute, and what counts as over with is not: none goes to sleep any more in this
-//!   session. (Those that sleep wake as before.)
+//! * **How often they wake** ([`woke`]): more than [`WAKES`] in a minute, and what counts as over with is not: none goes to sleep for [`RESTS`], and
+//!   the third time none any more in this session. (Those that sleep wake as before. A menu or the map that is opened again wakes several at once,
+//!   which is no harm: hence a rest and not the end at the first time.)
 //! * **Counted** for the minute's line ([`super::fork_watch`]).
 //!
 //! All of it with the fork active; `CLANCY_FORK=0`: upstream's alone.
 use std::collections::VecDeque;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const MIB: u64 = 1 << 20;
 /// More of them than this wake in a minute: they are not over with.
 const WAKES: usize = 6;
 const MINUTE: Duration = Duration::from_secs(60);
+/// Then none goes to sleep for so long, and after so many times never again.
+const RESTS: Duration = Duration::from_secs(600);
+const TIMES: u64 = 3;
 
-static OFF: AtomicBool = AtomicBool::new(false);
+/// Milliseconds since [`began`] until which none goes to sleep (`u64::MAX`: never again).
+static OFF_UNTIL: AtomicU64 = AtomicU64::new(0);
 static WOKE: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
-pub(super) static COUNTS: Counts = Counts { woke: AtomicU64::new(0), dozed: AtomicU64::new(0), lost: AtomicU64::new(0), longest_us: AtomicU64::new(0) };
+pub(super) static COUNTS: Counts =
+    Counts { woke: AtomicU64::new(0), dozed: AtomicU64::new(0), lost: AtomicU64::new(0), longest_us: AtomicU64::new(0), rests: AtomicU64::new(0) };
+
+fn began() -> Instant {
+    static BEGAN: OnceLock<Instant> = OnceLock::new();
+    *BEGAN.get_or_init(Instant::now)
+}
 
 pub(super) struct Counts {
     /// Those that came back from outside the card, and those that were written again before they had left it.
@@ -34,6 +45,8 @@ pub(super) struct Counts {
     /// Those that did not come back: whoever writes one gets another.
     pub(super) lost: AtomicU64,
     pub(super) longest_us: AtomicU64,
+    /// How often too many woke.
+    pub(super) rests: AtomicU64,
 }
 
 fn active() -> bool {
@@ -55,9 +68,15 @@ fn is_ready(unseen: Option<Instant>, through: &dyn Fn(Instant) -> bool) -> bool 
     unseen.is_some_and(through)
 }
 
-/// None goes to sleep any more.
+/// None goes to sleep now.
 pub(super) fn off() -> bool {
-    OFF.load(Relaxed)
+    let until = OFF_UNTIL.load(Relaxed);
+    until != 0 && (until == u64::MAX || (began().elapsed().as_millis() as u64) < until)
+}
+
+/// Too many woke for the `time`th time at `now` (milliseconds): until when none goes to sleep.
+fn rests_until(time: u64, now: u64) -> u64 {
+    if time >= TIMES { u64::MAX } else { now + RESTS.as_millis() as u64 }
 }
 
 /// One that slept is in the books again (`was_out`: it had left the card, and asking it back took so long).
@@ -74,9 +93,18 @@ pub(super) fn woke(bytes: u64, was_out: bool, took: Duration) {
     if !active() {
         return;
     }
-    let many = too_many(&mut WOKE.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
-    if many && !OFF.swap(true, Relaxed) {
-        tracing::warn!("leapfrog3: beds: more than {WAKES} old pictures woke in a minute: none goes to sleep any more in this session (CLANCY_FORK=0: upstream's alone)");
+    let mut woke = WOKE.lock().unwrap_or_else(|e| e.into_inner());
+    if too_many(&mut woke, Instant::now()) && !off() {
+        // (Those count no more: the next minute begins anew.)
+        woke.clear();
+        let time = COUNTS.rests.fetch_add(1, Relaxed) + 1;
+        let until = rests_until(time, began().elapsed().as_millis() as u64);
+        OFF_UNTIL.store(until, Relaxed);
+        if until == u64::MAX {
+            tracing::warn!("leapfrog3: beds: more than {WAKES} old pictures woke in a minute for the {time}th time: none goes to sleep any more in this session (CLANCY_NATIVE_PICTURES_SLEEP=0: never)");
+        } else {
+            tracing::warn!("leapfrog3: beds: more than {WAKES} old pictures woke in a minute: none goes to sleep for {} minutes (time {time} of {TIMES}; after that never again in this session)", RESTS.as_secs() / 60);
+        }
     }
 }
 
@@ -116,5 +144,7 @@ mod tests {
         assert!((0..WAKES as u64).all(|n| !too_many(&mut woke, at(n))));
         assert!(!too_many(&mut woke, at(60)), "the first of them was a minute ago");
         assert!(too_many(&mut woke, at(60)));
+        // Ten minutes of rest the first two times, and then for good.
+        assert_eq!([1, 2, 3, 4].map(|time| rests_until(time, 5_000)), [605_000, 605_000, u64::MAX, u64::MAX]);
     }
 }

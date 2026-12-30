@@ -99,7 +99,8 @@ struct Memory {
     /// Upstream's sleeping pictures ([`super::asleep`], 3.1.8): how many are off the card and their bytes, how many wait to leave it and theirs
     /// ([`super::textures::Textures::fork_asleep`]); and so far: put to sleep, come back from outside, written again before they left, not come back.
     asleep: [u64; 4],
-    slept: [u64; 4],
+    /// (And how often the fork stopped them for waking too often, [`super::fork_beds`].)
+    slept: [u64; 5],
 }
 
 impl Watch {
@@ -171,7 +172,7 @@ impl Watch {
             "watch: min={} world_s={world} frames={frames} fps_p50={} fps_p5={} fps_gen={} gpu_pct={} used_mib={} budget_mib={} free_p5={} free_p50={} out_mib={} out_p50={} out_max={} demoted_at_s={} \
              tex_mib={} tex_over_mib={} files_mib={} files_free_mib={} files_beside_mib={} files_kept_mib={} snap_mib={} buf_mib={} buf_empty={} rays_mib={} rays_tri_mib={} bench_mib={} \
              stream_mib={} stream_tex_mib={} stream_tex_budget_mib={} h50={h50} h100={h100} long={long} cause={} cause2={} \
-             asleep_n={} asleep_mib={} asleep_wait_mib={} slept={} woke={} woke_early={} woke_lost={}",
+             asleep_n={} asleep_mib={} asleep_wait_mib={} slept={} woke={} woke_early={} woke_lost={} sleep_rests={}",
             self.minute,
             one(fps(median)),
             one(fps(slow)),
@@ -209,6 +210,7 @@ impl Watch {
             m.slept[1],
             m.slept[2],
             m.slept[3],
+            m.slept[4],
         );
         [&mut self.times, &mut self.free, &mut self.out, &mut self.generated].into_iter().for_each(Vec::clear);
         (self.busy, self.hitches, self.causes, self.began) = (None, [0; 3], [0.0; KINDS + 1], Some(now));
@@ -297,7 +299,7 @@ fn memory(r: &Renderer) -> Memory {
         slept: {
             let n = |n: &std::sync::atomic::AtomicU64| n.load(std::sync::atomic::Ordering::Relaxed);
             let c = &super::fork_beds::COUNTS;
-            [n(&r.textures.counts.sleeps), n(&c.woke), n(&c.dozed), n(&c.lost)]
+            [n(&r.textures.counts.sleeps), n(&c.woke), n(&c.dozed), n(&c.lost), n(&c.rests)]
         },
     }
 }
@@ -387,7 +389,7 @@ mod tests {
             rays: [400, 60, 64].map(mib),
             streamed: [1800, 700, 691].map(mib),
             asleep: [7, mib(190), 1, mib(28)],
-            slept: [9, 1, 0, 0],
+            slept: [9, 1, 0, 0, 0],
         };
         let line = w.line(at(60), &m);
         assert_eq!(
@@ -395,7 +397,7 @@ mod tests {
             "watch: min=1 world_s=60 frames=101 fps_p50=20.0 fps_p5=10.0 fps_gen=30 gpu_pct=97 used_mib=6500 budget_mib=6646 free_p5=3 free_p50=30 out_mib=70 out_p50=0 out_max=0 demoted_at_s=na \
              tex_mib=1500 tex_over_mib=300 files_mib=2000 files_free_mib=100 files_beside_mib=50 files_kept_mib=25 snap_mib=16 buf_mib=900 buf_empty=2 rays_mib=400 rays_tri_mib=60 bench_mib=64 \
              stream_mib=1800 stream_tex_mib=700 stream_tex_budget_mib=691 h50=11 h100=1 long=1 cause=compiling:100% cause2=none \
-             asleep_n=7 asleep_mib=190 asleep_wait_mib=28 slept=9 woke=1 woke_early=0 woke_lost=0"
+             asleep_n=7 asleep_mib=190 asleep_wait_mib=28 slept=9 woke=1 woke_early=0 woke_lost=0 sleep_rests=0"
         );
         assert!(line.split(' ').skip(1).all(|word| word.split_once('=').is_some_and(|(key, value)| !key.is_empty() && !value.is_empty())));
         // The next one begins anew.

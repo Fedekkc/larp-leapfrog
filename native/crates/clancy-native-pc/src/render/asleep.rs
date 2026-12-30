@@ -64,7 +64,7 @@ impl Beds {
             self.wait -= 1;
             return;
         }
-        // (larp-leapfrog 3: nor once too many of them woke, [`super::fork_beds::off`].)
+        // (larp-leapfrog 3: nor for a while after too many of them woke, [`super::fork_beds::off`].)
         if !on() || !card::small() || !card::short() || super::fork_beds::off() {
             return;
         }
