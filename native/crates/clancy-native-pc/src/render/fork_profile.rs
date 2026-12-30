@@ -13,7 +13,7 @@ use super::fork_room::{AMD, SMALL_CARD};
 /// larp-leapfrog 3.2: on unasked are only those that lower a limit or measure ([`ON_UNASKED`]). Whatever moves memory, asks Windows for it back or
 /// changes who has it (squeeze, reclaim, the shared bench and its tidying, cold textures, streaming by the budget, sleepers) is `0` here until somebody
 /// has seen it on a card; `=1` by its own name turns each on.
-const RECOMMENDED: [(&str, &str); 26] = [
+const RECOMMENDED: [(&str, &str); 25] = [
     ("CLANCY_FORK_TRACK", "1"),
     ("CLANCY_FORK_SQUEEZE", "0"),
     ("CLANCY_FORK_RELEASE", "1"),
@@ -31,7 +31,6 @@ const RECOMMENDED: [(&str, &str); 26] = [
     ("CLANCY_FORK_STREAM", "0"),
     ("CLANCY_FORK_RECLAIM", "0"),
     ("CLANCY_FORK_OWNER", "1"),
-    ("CLANCY_FORK_OWNER_BUFFERS", "0"),
     // ([`ALONE`].)
     ("CLANCY_FORK_WATCH", "1"),
     ("CLANCY_FORK_PRESENT", "1"),
@@ -56,7 +55,7 @@ const ON_UNASKED: [(&str, &str); 9] = [
     ("CLANCY_FORK_PRESENT", "1"),
 ];
 /// The first of [`RECOMMENDED`] that does not go by `CLANCY_FORK` and the profile.
-const ALONE: usize = 18;
+const ALONE: usize = 17;
 
 pub(super) fn is_no(v: &str) -> bool {
     matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
@@ -171,12 +170,12 @@ mod tests {
         assert_eq!(p.value(&get, "CLANCY_FORK_NOBODY"), None);
         let line = p.line(&get);
         assert!(line.starts_with("profile 8gb (auto): track=1, ") && line.contains("margin_mb=200 (the player's)") && line.contains("stream=0"), "{line}");
-        assert!(line.contains("room_net=1") && line.contains("return=1, cold=0, cold_mbps=8, stream=0, reclaim=0, owner=1, owner_buffers=0; ") && line.contains("; whatever the profile: watch=1, present=1, perf=0, pass_times=0, rt=(not set), ") && line.ends_with("test_pressure_mb=0"), "{line}");
+        assert!(line.contains("room_net=1") && line.contains("return=1, cold=0, cold_mbps=8, stream=0, reclaim=0, owner=1; ") && line.contains("; whatever the profile: watch=1, present=1, perf=0, pass_times=0, rt=(not set), ") && line.ends_with("test_pressure_mb=0"), "{line}");
         assert_eq!(p.value(&get, "CLANCY_FORK_RT"), None, "no value of the profile's");
         let asked = set(&[("CLANCY_FORK_RT", "min"), ("CLANCY_FORK_TEST_PRESSURE_MB", "768")]);
         let line = Profile::of(set(&[("CLANCY_FORK", "0")]), AMD, 8 * GIB).line(&asked);
         assert!(line.contains("rt=min (the player's)") && line.contains("test_pressure_mb=768 (the player's)") && !line.contains("track="), "{line}");
-        assert_eq!((RECOMMENDED[ALONE - 1].0, RECOMMENDED[ALONE].0), ("CLANCY_FORK_OWNER_BUFFERS", "CLANCY_FORK_WATCH"));
+        assert_eq!((RECOMMENDED[ALONE - 1].0, RECOMMENDED[ALONE].0), ("CLANCY_FORK_OWNER", "CLANCY_FORK_WATCH"));
         let off = Profile::of(set(&[]), 0x10DE, 8 * GIB);
         assert_eq!((off.value(set(&[]), "CLANCY_FORK_STREAM"), off.value(set(&[]), "CLANCY_FORK").as_deref()), (None, Some("0")));
         assert!(off.line(set(&[])).starts_with("profile off (auto)"));
@@ -195,7 +194,7 @@ mod tests {
         (unasked.sort(), wanted.sort());
         assert_eq!(unasked, wanted);
         let p = Profile::of(set(&[]), AMD, 8 * GIB);
-        for off in ["SQUEEZE", "RECLAIM", "BENCH", "BENCH_SHARED", "COLD", "STREAM", "OWNER_BUFFERS", "SPARE", "XESS_RESUME", "FINAL_BLUR", "TEST_PRESSURE_MB", "PERF", "PASS_TIMES"] {
+        for off in ["SQUEEZE", "RECLAIM", "BENCH", "BENCH_SHARED", "COLD", "STREAM", "SPARE", "XESS_RESUME", "FINAL_BLUR", "TEST_PRESSURE_MB", "PERF", "PASS_TIMES"] {
             let name = format!("CLANCY_FORK_{off}");
             assert_eq!(p.value(set(&[]), &name).as_deref(), Some("0"), "{name}");
         }

@@ -7,7 +7,8 @@
 //!   as much of what is outside as there are such textures is taken off before anybody makes room to bring it back. Windows does not say which it took:
 //!   that is a guess, held to the least there was of them since something went out, and it is put to the test once in a while (the reclaim runs all the
 //!   same: if memory comes back, the guess was wrong, and it is not made again).
-//! * **What was asked back**, by class, for the log ([`asked_back`]).
+//! * **What was asked back**, by class, for the log and the minute's line ([`asked_back`]). (Which classes go is upstream's since 3.1.9: buffer heaps and
+//!   file heaps too. The fork's own `CLANCY_FORK_OWNER_BUFFERS` is no more.)
 //!
 //! All of it is logic; [`super::files_card::Card::budget`] steps it, before [`super::fork_room`]. (The simulator, `tools/leapfrog3/sim`, runs this file too.)
 use std::time::{Duration, Instant};
@@ -260,27 +261,55 @@ pub(super) fn on() -> bool {
     *ON.get_or_init(|| super::fork_profile::var("CLANCY_FORK_OWNER").is_none_or(|v| !super::fork_profile::is_no(&v)))
 }
 
-/// So much of the buffers' heaps goes with each reclaim.
-pub(super) const BUFFERS: u64 = 64 * MIB;
-
-/// `CLANCY_FORK_OWNER_BUFFERS=1`, off by default: the reclaim has buffers' heaps too. The processor writes those in place at any time, whatever the card's
-/// queues do, and nothing Microsoft says promises that this is allowed while a heap is put away.
-pub(super) fn buffers_too() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| super::fork_profile::var("CLANCY_FORK_OWNER_BUFFERS").is_some_and(|v| !super::fork_profile::is_no(&v)))
-}
-
 /// The bytes of each class, `dead` and those of the files' textures on the card given.
 pub(super) fn stock(dead: u64, files: u64) -> [u64; 4] {
     let kept = KEPT.load(Relaxed).min(files);
     [dead, kept, files - kept, IDLE.load(Relaxed)]
 }
 
-/// A reclaim ran: what was asked back of each class (how many, bytes), for the log.
-pub(super) fn asked_back(classes: &[(&str, usize, u64)]) -> String {
+/// The classes a reclaim asks back, in the order they go in: what never goes, ray heaps, render textures, and upstream 3.1.9's buffer heaps and
+/// file heaps.
+pub(super) const ASKED: usize = 5;
+/// Of the last reclaim: the bytes that were put away and asked back of each class, and how long all of it took (microseconds).
+static LAST: [AtomicU64; ASKED] = [const { AtomicU64::new(0) }; ASKED];
+static LAST_TOOK: AtomicU64 = AtomicU64::new(0);
+/// Of all reclaims: the same bytes, and the longest (microseconds).
+static EVER: [AtomicU64; ASKED] = [const { AtomicU64::new(0) }; ASKED];
+static LONGEST: AtomicU64 = AtomicU64::new(0);
+
+/// What of each class went through when `done` of them all did, the first ones first: an item counts as its class's bytes by its count.
+fn went(classes: &[(&str, usize, u64)], done: usize) -> Vec<u64> {
+    let mut left = done;
+    classes
+        .iter()
+        .map(|&(_, count, bytes)| {
+            let n = count.min(left);
+            left -= n;
+            if count == 0 { 0 } else { (u128::from(bytes) * n as u128 / count as u128) as u64 }
+        })
+        .collect()
+}
+
+/// A reclaim ran: what was asked back of each class (how many, bytes), `done` of them all went through, in so many milliseconds. For the log, and
+/// kept for [`super::fork_watch`] ([`asked_last`]).
+pub(super) fn asked_back(classes: &[(&str, usize, u64)], done: usize, ms: f64) -> String {
     RECLAIMS.fetch_add(1, Relaxed);
-    let each: Vec<String> = classes.iter().map(|(name, count, bytes)| format!("{name} {} MiB in {count}", bytes / MIB)).collect();
-    format!("owner: asked back: {}", each.join(", "))
+    let through = went(classes, done);
+    for (i, bytes) in through.iter().take(ASKED).enumerate() {
+        LAST[i].store(*bytes, Relaxed);
+        EVER[i].fetch_add(*bytes, Relaxed);
+    }
+    let took = (ms * 1000.0) as u64;
+    LAST_TOOK.store(took, Relaxed);
+    LONGEST.fetch_max(took, Relaxed);
+    let each: Vec<String> = classes.iter().zip(&through).map(|((name, count, bytes), went)| format!("{name} {} of {} MiB in {count}", went / MIB, bytes / MIB)).collect();
+    format!("owner: asked back in {ms:.1} ms: {}", each.join(", "))
+}
+
+/// For the minute's line: bytes of each class in the last reclaim and in all, and milliseconds of the last and of the longest.
+pub(super) fn asked_last() -> ([u64; ASKED], [u64; ASKED], [u64; 2]) {
+    let n = |v: &AtomicU64| v.load(Relaxed);
+    (std::array::from_fn(|i| n(&LAST[i])), std::array::from_fn(|i| n(&EVER[i])), [n(&LAST_TOOK) / 1000, n(&LONGEST) / 1000])
 }
 
 #[cfg(test)]
@@ -371,6 +400,20 @@ mod tests {
         assert_eq!([None, Some(""), Some("0"), Some(" off "), Some("1"), Some("on")].map(reclaim_asked), [false, false, false, false, true, true]);
         // Upstream's reclaim for much outside is held back only where the counter would start it and what is missed would not.
         assert_eq!([(255, 0), (256, 255), (414, 0), (256, 256), (414, 300)].map(|(counted, missed)| holds_back(counted * MIB, missed * MIB, 256 * MIB)), [false, true, true, false, false]);
+    }
+
+    #[test]
+    fn a_reclaim_says_what_went_of_each_class() {
+        let classes = [("what never goes", 2, 64 * MIB), ("ray heaps", 100, 200 * MIB), ("render textures", 0, 0), ("buffer heaps", 400, 1600 * MIB), ("file heaps", 4, 256 * MIB)];
+        assert_eq!(went(&classes, 506), [64 * MIB, 200 * MIB, 0, 1600 * MIB, 256 * MIB]);
+        // (It broke off in the buffers' heaps: the files' were never put away.)
+        assert_eq!(went(&classes, 202), [64 * MIB, 200 * MIB, 0, 400 * MIB, 0]);
+        let before = reclaims();
+        let line = asked_back(&classes, 202, 12.34);
+        assert_eq!(line, "owner: asked back in 12.3 ms: what never goes 64 of 64 MiB in 2, ray heaps 200 of 200 MiB in 100, render textures 0 of 0 MiB in 0, buffer heaps 400 of 1600 MiB in 400, file heaps 0 of 256 MiB in 4");
+        let (last, ever, [took, longest]) = asked_last();
+        assert_eq!((last.map(|b| b / MIB), took, reclaims()), ([64, 200, 0, 400, 0], 12, before + 1));
+        assert!(ever[3] >= 400 * MIB && longest >= 12);
     }
 
     #[test]

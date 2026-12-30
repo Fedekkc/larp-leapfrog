@@ -1084,37 +1084,60 @@ extern "system" fn frame_ends() -> u64 {
                 let ray_count = items.len() - tex_count;
                 let of = |some: &[(windows::Win32::Graphics::Direct3D12::ID3D12Pageable, u64)]| some.iter().map(|(_, bytes)| bytes).sum::<u64>();
                 let (ray_bytes, tex_bytes) = (of(&items[vital..vital + ray_count]), of(&items[vital + ray_count..]));
-                items.extend(super::fork_owner::buffers_too().then(|| s.r.space.fork_pageables(super::fork_owner::BUFFERS)).into_iter().flatten());
-                let (buffers, buffer_bytes) = (items.len() - tex_count - ray_count, of(&items[tex_count + ray_count..]));
+                // (Upstream 3.1.9: the heaps of the buffers and of the frames' data, and with headroom those of the files' textures. They come last
+                // here, behind what must not wait. The fork's own few buffers' heaps a time, `CLANCY_FORK_OWNER_BUFFERS`, are no more.)
+                let buffers_at = items.len();
+                items.extend(s.r.space.pageables());
+                let (space_count, space_bytes) = (items.len() - buffers_at, of(&items[buffers_at..]));
+                let files_at = items.len();
+                if super::strayed::has_headroom(used, room) {
+                    items.extend(s.r.views.files.pageables());
+                }
+                let (mut file_count, mut file_bytes) = (items.len() - files_at, of(&items[files_at..]));
                 let began = std::time::Instant::now();
                 let mut done = (0usize, 0u64);
                 // (larp-leapfrog 3: the engine's queues are not all that may read these: nothing goes to the window meanwhile, and what went is through;
-                // nor is memory being put behind addresses, which names the heaps. Upstream's lowering of the cold ones waits with it: one call.)
+                // nor is memory being put behind addresses, which names the heaps: that queue is told nothing new until all are back, now that the
+                // buffers' heaps go too. The files' textures are written by a queue of their own, which the engine's wait says nothing of: it is
+                // through and gets no list meanwhile, or the files' heaps stay where they are. Upstream's lowering of the cold ones waits with it.)
                 let mut rested = false;
+                let mut files_busy = false;
                 let ran = s.screen.fork_at_rest(|through| {
                     s.lists.with_idle(std::time::Duration::from_secs(2), || {
                         const SOON: std::time::Duration = std::time::Duration::from_millis(200);
-                        rested = through(SOON) && s.r.space.mapper().fork_through(SOON);
-                        if rested {
-                            done = super::strayed::reclaim_pageables(&s.r.device, &items, &cold);
-                            s.r.textures.fork_vital_again();
-                        }
+                        rested = through(SOON)
+                            && s.r.space.mapper().fork_held(SOON, |mapped| {
+                                mapped
+                                    && s.r.views.files.fork_quiet(SOON, |quiet| {
+                                        if !quiet && file_count > 0 {
+                                            items.truncate(files_at);
+                                            (files_busy, file_count, file_bytes) = (true, 0, 0);
+                                        }
+                                        done = super::strayed::reclaim_pageables(&s.r.device, &items, &cold);
+                                        s.r.textures.fork_vital_again();
+                                        true
+                                    })
+                            });
                     })
                 }) == Some(true)
                     && rested;
                 if ran {
+                    let ms = began.elapsed().as_secs_f64() * 1000.0;
+                    let classes = [("what never goes", vital, vital_bytes), ("ray heaps", ray_count, ray_bytes), ("render textures", tex_count - vital, tex_bytes), ("buffer heaps", space_count, space_bytes), ("file heaps", file_count, file_bytes)];
+                    let asked = super::fork_owner::asked_back(&classes, done.0, ms);
                     if super::fork_room::active() {
-                        let asked = super::fork_owner::asked_back(&[("what never goes", vital, vital_bytes), ("ray heaps", ray_count, ray_bytes), ("render textures", tex_count - vital, tex_bytes), ("buffer heaps", buffers, buffer_bytes)]);
-                        tracing::info!("leapfrog3: {asked}");
+                        tracing::info!("leapfrog3: {asked}{}", if files_busy { "; the files' queue was busy: their heaps stayed" } else { "" });
                     }
                     tracing::info!(
-                        "PC renderer: {} MiB outside the card ({} of {} MiB used): reclaimed residency for {} of {} hot textures and {} ray heaps ({} MiB; {} cold lowered) in {:.1} ms",
+                        "PC renderer: {} MiB outside the card ({} of {} MiB used): reclaimed residency for {} of {} hot textures, {} ray heaps, {} buffer heaps and {} file heaps ({} MiB; {} cold lowered) in {:.1} ms",
                         outside >> 20,
                         used >> 20,
                         room >> 20,
                         done.0,
                         tex_count,
                         ray_count,
+                        space_count,
+                        file_count,
                         done.1 >> 20,
                         cold_count,
                         began.elapsed().as_secs_f64() * 1000.0

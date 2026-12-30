@@ -1454,7 +1454,9 @@ impl Card {
         if act.empties {
             self.empties();
         }
-        if act.fetch {
+        // (Upstream 3.1.9 brings the files' heaps back where they lie, with its reclaim: with that on, the textures are not moved into new memory
+        // as well. A squeeze then only makes the room and asks for the reclaim.)
+        if act.fetch && !super::strayed::reclaim_on() {
             self.fetch_now(seen.outside);
         }
         if act.reclaim && fork_owner::reclaim_on() {
@@ -1717,6 +1719,42 @@ impl Card {
             state.given.pop_front();
         }
         (state.held, state.bytes + state.given.iter().map(|(_, bytes)| bytes).sum::<u64>())
+    }
+
+    /// Local-VRAM heaps holding streamed textures, for residency reclaim when headroom returns.
+    pub(super) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
+        let heaps = lock(&self.heaps);
+        let mut out = Vec::new();
+        for group in heaps.iter() {
+            for h in group.iter().flatten() {
+                if !h.beside && h.used > 0 {
+                    if let Ok(p) = h.heap.cast::<ID3D12Pageable>() {
+                        out.push((p, h.bytes));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// larp-leapfrog 3: `f` runs while no list goes to the files' queue, and hears whether the card is through with all that went, after so long at
+    /// the most. (For the reclaim of upstream 3.1.9, which has the files' heaps too: the engine's queues it waits for are not the one that writes
+    /// them. Whoever sends a list meanwhile waits for `f`.)
+    pub(super) fn fork_quiet<T>(&self, most: Duration, f: impl FnOnce(bool) -> T) -> T {
+        let began = Instant::now();
+        let sent = lock(&self.sent);
+        let quiet = loop {
+            // SAFETY: a plain query.
+            let done = unsafe { self.fence.GetCompletedValue() };
+            if done >= *sent {
+                break done != u64::MAX;
+            }
+            if began.elapsed() >= most {
+                break false;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        };
+        f(quiet)
     }
 
     /// Bytes of snapshot chunks and bytes dealt out of them.

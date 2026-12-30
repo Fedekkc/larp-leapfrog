@@ -56,6 +56,10 @@ fn asks_for_it() -> std::io::Result<HANDLE> {
     }
 }
 
+pub(super) fn keeping_awake() -> bool {
+    *lock(&AWAKE) != 0
+}
+
 const AS_WINDOWS: u8 = 2;
 static DARK: AtomicU8 = AtomicU8::new(AS_WINDOWS);
 

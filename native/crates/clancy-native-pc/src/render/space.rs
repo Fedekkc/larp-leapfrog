@@ -2164,20 +2164,6 @@ impl Space {
         Ok(())
     }
 
-    /// larp-leapfrog 3 ([`super::fork_owner::buffers_too`]): up to `most` bytes of the heaps that are dealt out in pieces and have something in them, for
-    /// the reclaim; those behind them the next time. None where the processor's writes come by copies: those go by a queue nobody waits for there.
-    pub(super) fn fork_pageables(&self, most: u64) -> Vec<(ID3D12Pageable, u64)> {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        if self.copies {
-            return Vec::new();
-        }
-        let b = self.lock();
-        let all: Vec<&ID3D12Heap> = b.heaps.iter().filter(|t| t.used > 0 && !t.shows.is_empty()).filter_map(|t| t.heap.as_ref()).map(|h| &h.heap).collect();
-        let n = all.len().min((most / HEAP) as usize);
-        let from = NEXT.fetch_add(n, Relaxed);
-        (0..n).filter_map(|i| all[(from + i) % all.len()].cast().ok()).map(|p| (p, HEAP)).collect()
-    }
-
     /// larp-leapfrog 3 ([`super::fork_watch`], [`super::fork_owner::look_at_idle`]): how many of the heaps that are dealt out in pieces have nothing in
     /// them. Asked by the thread that ends the frame, so it never waits for the books: while somebody else has them, it is what it was the last
     /// time. (One look at each heap's count, a few hundred of them: microseconds, once a minute and every sixty frames.)
@@ -2192,6 +2178,31 @@ impl Space {
     /// Bytes of the heaps, without what of the frames' data lies in ordinary memory.
     pub(super) fn bytes_on_card(&self) -> u64 {
         self.counts.heaps.load(Relaxed).saturating_sub(self.arena.get().map_or(0, |b| b.len - b.on_card) + self.counts.beside.load(Relaxed))
+    }
+
+    /// Active buffer/frame-arena heaps in local VRAM, for residency reclaim when Windows demotes them to RAM.
+    pub(crate) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
+        let b = self.backing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        for t in &b.heaps {
+            if let Some(h) = &t.heap {
+                // Include whole heaps (frame arena, persistent buffers) and non-empty dealt heaps.
+                if t.shows.is_empty() || t.used > 0 {
+                    // SAFETY: plain query of a live heap's description.
+                    let desc = unsafe { h.heap.GetDesc() };
+                    let is_local = desc.Properties.Type == D3D12_HEAP_TYPE_DEFAULT
+                        || desc.Properties.Type == D3D12_HEAP_TYPE_GPU_UPLOAD
+                        || (desc.Properties.Type == D3D12_HEAP_TYPE_CUSTOM
+                            && desc.Properties.MemoryPoolPreference == D3D12_MEMORY_POOL_L1);
+                    if is_local {
+                        if let Ok(p) = h.heap.cast::<ID3D12Pageable>() {
+                            out.push((p, desc.SizeInBytes));
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// The counters in one line.

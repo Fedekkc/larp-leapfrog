@@ -299,7 +299,12 @@ impl Mapper {
 
     /// Tells the queue of what it does not know yet.
     pub(super) fn tell(&self) -> Result<(), String> {
-        let _one = self.telling.lock().unwrap_or_else(|e| e.into_inner());
+        let one = self.telling.lock().unwrap_or_else(|e| e.into_inner());
+        self.tell_as(&one)
+    }
+
+    /// [`Self::tell`] by whoever is the one that tells.
+    fn tell_as(&self, _one: &MutexGuard<'_, ()>) -> Result<(), String> {
         let (asked, value) = {
             let mut p = self.pending();
             if p.rows.is_empty() {
@@ -389,23 +394,26 @@ impl Mapper {
         }
     }
 
-    /// larp-leapfrog 3: all that was asked for so far is done, after so long at the most.
-    pub(super) fn fork_through(&self, most: Duration) -> bool {
+    /// larp-leapfrog 3: `f` runs while the queue is told nothing new, and hears whether all that was asked for before is done, after so long at the
+    /// most. (For the reclaim, [`super::hooks`]: a heap that is put away for a moment is not named to the queue meanwhile. What is asked for in that
+    /// time is written down as ever and goes when `f` is over; lists that wait for it wait that much longer.)
+    pub(super) fn fork_held<T>(&self, most: Duration, f: impl FnOnce(bool) -> T) -> T {
         let began = Instant::now();
-        if self.tell().is_err() {
-            return false;
-        }
-        let n = self.sent();
-        loop {
-            let done = self.done();
-            if done >= n {
-                return done != u64::MAX;
+        let one = self.telling.lock().unwrap_or_else(|e| e.into_inner());
+        let through = self.tell_as(&one).is_ok() && {
+            let n = self.told.load(Acquire);
+            loop {
+                let done = self.done();
+                if done >= n {
+                    break done != u64::MAX;
+                }
+                if began.elapsed() >= most {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_micros(200));
             }
-            if began.elapsed() >= most {
-                return false;
-            }
-            std::thread::sleep(Duration::from_micros(200));
-        }
+        };
+        f(through)
     }
 
     /// The fence's value behind all that was asked for before, which is on its way to the queue.
@@ -706,6 +714,49 @@ pub(super) mod tests {
             assert_eq!(gpu.read_buffer(&buffer, 11 * TILE + 200, 4)[0], turn as u8 + 1);
         }
         println!("{}", m.line());
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{said:?}");
+    }
+    /// larp-leapfrog 3 ([`Mapper::fork_held`]): for a reclaim the queue has done what was asked for before, and hears nothing new until the heap it would
+    /// be named is back on the card.
+    #[test]
+    fn the_queue_is_told_nothing_new_while_a_heap_is_put_away() {
+        const TILE: u64 = 65536;
+        let Some(gpu) = Gpu::get() else { return };
+        let m = Mapper::new(&gpu.device).expect("a mapper");
+        // SAFETY: plain creations.
+        let (buffer, heap) = unsafe {
+            let mut buffer: Option<ID3D12Resource> = None;
+            gpu.device.CreateReservedResource(&buffer_desc(64 * TILE, D3D12_RESOURCE_FLAG_NONE), D3D12_RESOURCE_STATE_COMMON, None, &mut buffer).unwrap();
+            let desc = D3D12_HEAP_DESC {
+                SizeInBytes: 16 * TILE,
+                Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+                ..Default::default()
+            };
+            let mut heap: Option<ID3D12Heap> = None;
+            gpu.device.CreateHeap(&desc, &mut heap).unwrap();
+            (buffer.unwrap(), heap.unwrap())
+        };
+        let row = |to, from, tiles| Row { to, from, tiles };
+        m.map(&buffer, Some(&heap), &[row(4, 0, 2)]);
+        let worker = m.clone();
+        std::thread::spawn(move || worker.work());
+        let pageable: ID3D12Pageable = heap.cast().expect("a heap can be put away");
+        let (through, seen) = m.fork_held(Duration::from_secs(5), |through| {
+            // Asked for meanwhile: it is written down, and the thread cannot go to the queue with it.
+            m.map(&buffer, Some(&heap), &[row(5, 3, 1)]);
+            let told = m.told.load(Relaxed);
+            let back = super::super::strayed::reclaim_pageables(&gpu.device, &[(pageable.clone(), 16 * TILE)], &[]);
+            std::thread::sleep(Duration::from_millis(20));
+            (through, (told, m.told.load(Relaxed), m.done(), m.sent(), back))
+        });
+        assert!(through, "what was asked for before is done");
+        assert_eq!(seen, (1, 1, 1, 2, (1, 16 * TILE)));
+        // Then it goes on as ever.
+        gpu.write_buffer(&buffer, 5 * TILE + 100, &[9; 4]);
+        assert!(m.done() >= 2);
+        assert_eq!(gpu.read_buffer(&buffer, 5 * TILE + 100, 4)[0], 9);
         let said = gpu.complaints();
         assert!(said.is_empty(), "{said:?}");
     }

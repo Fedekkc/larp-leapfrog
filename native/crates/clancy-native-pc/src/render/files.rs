@@ -2095,6 +2095,16 @@ impl Files {
         books.remove(handle, self.frame.load(Relaxed))
     }
 
+    /// Local-VRAM heaps holding streamed textures, for residency reclaim when headroom returns.
+    pub(crate) fn pageables(&self) -> Vec<(windows::Win32::Graphics::Direct3D12::ID3D12Pageable, u64)> {
+        self.card.pageables()
+    }
+
+    /// larp-leapfrog 3: see [`super::files_card::Card::fork_quiet`].
+    pub(crate) fn fork_quiet<T>(&self, most: std::time::Duration, f: impl FnOnce(bool) -> T) -> T {
+        self.card.fork_quiet(most, f)
+    }
+
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);

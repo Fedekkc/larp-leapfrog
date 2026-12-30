@@ -92,7 +92,8 @@ struct Memory {
     /// Heaps of the engine's buffers on the card, and how many of those are empty.
     buffers: u64,
     empty: u64,
-    /// Structures for rays, triangles beside them, and what builds work in.
+    /// Structures for rays, triangles beside them, and what builds work in. (The first two are the heaps that are there, not what is dealt out of
+    /// them: with upstream 3.1.9's `CLANCY_RT_STAYS_MAPPED`, on by itself on Radeon, a heap never goes again, so both are the most there ever was.)
     rays: [u64; 3],
     /// What the engine streams: all, its textures, and their budget.
     streamed: [u64; 3],
@@ -101,6 +102,12 @@ struct Memory {
     asleep: [u64; 4],
     /// (And how often the fork stopped them for waking too often, [`super::fork_beds`].)
     slept: [u64; 5],
+    /// Upstream's reclaims so far ([`super::fork_owner::asked_last`]): how many; the bytes put away and asked back by the last one and by all of them, of
+    /// what never goes, ray heaps, render textures, buffer heaps and file heaps (3.1.9); milliseconds of the last and of the longest.
+    reclaims: u64,
+    asked: [u64; 5],
+    asked_ever: [u64; 5],
+    asked_ms: [u64; 2],
 }
 
 impl Watch {
@@ -172,7 +179,8 @@ impl Watch {
             "watch: min={} world_s={world} frames={frames} fps_p50={} fps_p5={} fps_gen={} gpu_pct={} used_mib={} budget_mib={} free_p5={} free_p50={} out_mib={} out_p50={} out_max={} demoted_at_s={} \
              tex_mib={} tex_over_mib={} files_mib={} files_free_mib={} files_beside_mib={} files_kept_mib={} snap_mib={} buf_mib={} buf_empty={} rays_mib={} rays_tri_mib={} bench_mib={} \
              stream_mib={} stream_tex_mib={} stream_tex_budget_mib={} h50={h50} h100={h100} long={long} cause={} cause2={} \
-             asleep_n={} asleep_mib={} asleep_wait_mib={} slept={} woke={} woke_early={} woke_lost={} sleep_rests={}",
+             asleep_n={} asleep_mib={} asleep_wait_mib={} slept={} woke={} woke_early={} woke_lost={} sleep_rests={} \
+             rc_n={} rc_ms={} rc_ms_max={} rc_tex_mib={} rc_rays_mib={} rc_buf_mib={} rc_files_mib={} rc_all_tex_mib={} rc_all_rays_mib={} rc_all_buf_mib={} rc_all_files_mib={}",
             self.minute,
             one(fps(median)),
             one(fps(slow)),
@@ -211,6 +219,17 @@ impl Watch {
             m.slept[2],
             m.slept[3],
             m.slept[4],
+            m.reclaims,
+            m.asked_ms[0],
+            m.asked_ms[1],
+            mib(m.asked[0] + m.asked[2]),
+            mib(m.asked[1]),
+            mib(m.asked[3]),
+            mib(m.asked[4]),
+            mib(m.asked_ever[0] + m.asked_ever[2]),
+            mib(m.asked_ever[1]),
+            mib(m.asked_ever[3]),
+            mib(m.asked_ever[4]),
         );
         [&mut self.times, &mut self.free, &mut self.out, &mut self.generated].into_iter().for_each(Vec::clear);
         (self.busy, self.hitches, self.causes, self.began) = (None, [0; 3], [0.0; KINDS + 1], Some(now));
@@ -283,7 +302,12 @@ fn memory(r: &Renderer) -> Memory {
     let (textures, over_with) = r.textures.all().iter().fold((0, 0), |(all, over), (_, t)| (all + t.bytes, over + if t.used.is_least() { t.bytes } else { 0 }));
     let ([on_card, free, beside], snapshots) = files_card::fork_memory().unwrap_or_default();
     let (rays, triangles) = r.rays.fork_memory();
+    let (asked, asked_ever, asked_ms) = super::fork_owner::asked_last();
     Memory {
+        reclaims: super::fork_owner::reclaims(),
+        asked,
+        asked_ever,
+        asked_ms,
         used,
         budget,
         outside: strayed::bytes(),
@@ -390,6 +414,10 @@ mod tests {
             streamed: [1800, 700, 691].map(mib),
             asleep: [7, mib(190), 1, mib(28)],
             slept: [9, 1, 0, 0, 0],
+            reclaims: 3,
+            asked: [32, 400, 96, 1500, 0].map(mib),
+            asked_ever: [96, 1200, 300, 4500, 240].map(mib),
+            asked_ms: [84, 310],
         };
         let line = w.line(at(60), &m);
         assert_eq!(
@@ -397,7 +425,8 @@ mod tests {
             "watch: min=1 world_s=60 frames=101 fps_p50=20.0 fps_p5=10.0 fps_gen=30 gpu_pct=97 used_mib=6500 budget_mib=6646 free_p5=3 free_p50=30 out_mib=70 out_p50=0 out_max=0 demoted_at_s=na \
              tex_mib=1500 tex_over_mib=300 files_mib=2000 files_free_mib=100 files_beside_mib=50 files_kept_mib=25 snap_mib=16 buf_mib=900 buf_empty=2 rays_mib=400 rays_tri_mib=60 bench_mib=64 \
              stream_mib=1800 stream_tex_mib=700 stream_tex_budget_mib=691 h50=11 h100=1 long=1 cause=compiling:100% cause2=none \
-             asleep_n=7 asleep_mib=190 asleep_wait_mib=28 slept=9 woke=1 woke_early=0 woke_lost=0 sleep_rests=0"
+             asleep_n=7 asleep_mib=190 asleep_wait_mib=28 slept=9 woke=1 woke_early=0 woke_lost=0 sleep_rests=0 \
+             rc_n=3 rc_ms=84 rc_ms_max=310 rc_tex_mib=128 rc_rays_mib=400 rc_buf_mib=1500 rc_files_mib=0 rc_all_tex_mib=396 rc_all_rays_mib=1200 rc_all_buf_mib=4500 rc_all_files_mib=240"
         );
         assert!(line.split(' ').skip(1).all(|word| word.split_once('=').is_some_and(|(key, value)| !key.is_empty() && !value.is_empty())));
         // The next one begins anew.

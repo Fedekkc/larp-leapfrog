@@ -89,20 +89,21 @@ impl Queue {
 
     /// Every callback handed in is run, also by a queue that has ended: a block is only freed by the one that belongs to it.
     fn hand_in(self: &Arc<Self>, to: usize, job: Job) {
-        let ended = {
-            let mut life = lock(&self.life);
-            life.open += 1;
-            life.ended
-        };
+        lock(&self.life).open += 1;
         let queue = self.clone();
         let port = &self.ports[to];
         match port.mode {
             Mode::Pool => on_the_pool(Box::new(move || queue.run(job))),
             Mode::AtOnce => self.run(job),
-            // Nobody has to ask an ended queue any more.
-            Mode::Asked if ended => self.run(job),
             Mode::Asked => {
-                lock(&port.waiting).jobs.push_back(job);
+                // Check `ended` under the port lock so `end_queue` cannot miss a job pushed concurrently.
+                let mut waiting = lock(&port.waiting);
+                if self.ended() {
+                    drop(waiting);
+                    return self.run(job);
+                }
+                waiting.jobs.push_back(job);
+                drop(waiting);
                 port.came.notify_one();
             }
             Mode::InOrder => {
@@ -206,12 +207,16 @@ pub(super) extern "system" fn end_queue(
 ) -> HRESULT {
     let queue = named(queue);
     lock(&queue.life).ended = true;
-    for port in &queue.ports[..if wait { 2 } else { 1 }] {
-        while port.mode == Mode::Asked {
+    for port in &queue.ports {
+        // Wake every waiter under the port lock before draining callbacks that might wait on them.
+        let _waiting = lock(&port.waiting);
+        port.came.notify_all();
+    }
+    for (which, port) in queue.ports.iter().enumerate() {
+        while port.mode == Mode::Asked && (wait || which == WORK) {
             let Some(job) = lock(&port.waiting).jobs.pop_front() else { break };
             queue.run(job);
         }
-        port.came.notify_all();
     }
     if wait {
         // (Those this thread is in cannot return before it does.)

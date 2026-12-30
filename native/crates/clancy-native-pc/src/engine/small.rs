@@ -27,6 +27,18 @@ extern "system" fn level(distance: f32, thresholds: *const f32, count: u32, scal
     3u32.saturating_sub(passed as u32).saturating_sub(COARSER.load(Relaxed))
 }
 
+/// An object with some part nearer than the first threshold gets the finest level at once, without [`level`], so what the player leaves out never
+/// reached what is closest. That way out goes on now to where the others ask for the level, with the distance where they have it.
+mod nearest {
+    pub(super) const AT: usize = 0x04F5_0211;
+    // mov al, 3; add rsp, 0x1c8
+    pub(super) const HAS: [u8; 9] = [0xB0, 0x03, 0x48, 0x81, 0xC4, 0xC8, 0x01, 0x00, 0x00];
+    // vmovaps xmm0, xmm1; jmp ASKS
+    pub(super) const GETS: [u8; 9] = [0xC5, 0xF8, 0x28, 0xC1, 0xE9, 0xD3, 0x00, 0x00, 0x00];
+    #[cfg(test)]
+    pub(super) const ASKS: usize = 0x04F5_02ED;
+}
+
 /// How far each of three kinds of reflected light reaches, for each quality of it: four numbers a kind, of which the engine divides by the difference
 /// of the first two. For the finest quality, which neither console has, all of them are 1. It gets the middle one's.
 mod reflections {
@@ -146,6 +158,7 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
     unsafe {
         clancy_native_loader::replace(base + band.rva, band.entry, level as *const () as usize)
             .map_err(|e| format!("the engine: the textures' levels at +{:#x}: {e}", band.rva))?;
+        super::change(base, nearest::AT, &nearest::HAS, &nearest::GETS, "the nearest textures' levels")?;
         // (The camera's turn between two frames, which the engine holds down to a few degrees, is [`super::picture_fixes`]'.)
         reflections(base)?;
         probes::install(base)?;
@@ -180,6 +193,13 @@ mod tests {
         leave_out_levels(1);
         assert_eq!(levels(1.0), [2, 2, 1, 0, 0, 0]);
         leave_out_levels(0);
+    }
+
+    #[test]
+    fn the_nearest_textures_ask_for_their_level_too() {
+        let jump = i32::from_le_bytes(nearest::GETS[5..].try_into().unwrap()) as isize;
+        assert_eq!((nearest::AT + nearest::GETS.len()).wrapping_add_signed(jump), nearest::ASKS);
+        assert_eq!(nearest::GETS[4], 0xE9);
     }
 
     #[test]
