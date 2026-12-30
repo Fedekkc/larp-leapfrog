@@ -159,6 +159,8 @@ cbuffer Finding : register(b0) {
     uint many, descriptions, answers;
     // Where the structures' memory begins, and how many entries `others` has.
     uint low, high, entries;
+    // Whether `others` goes on behind them with where each structure's smaller copy is, counted in 256 bytes (0: it has none).
+    uint led;
 };
 
 [RootSignature(ROOT)]
@@ -177,6 +179,13 @@ void instances(uint3 id : SV_DispatchThreadID) {
     bool ours = a.y - high == (a.x < low ? 1 : 0) && n < entries && (a.x & 255) == 0;
     uint place = ours ? others.Load(4 * n) : NOBODY;
     if (place == NOBODY || !finite) d[3].zw = 0;
+    else if (led != 0) {
+        uint copy = others.Load(4 * (entries + n));
+        if (copy != 0) {
+            a.x = low + 256 * copy;
+            d[3].zw = uint2(a.x, high + (a.x < low ? 1 : 0));
+        }
+    }
     for (uint j = 0; j < 4; ++j) beside.Store4(64 * id.x + 16 * j, d[j]);
     if (answers != NOBODY) to.Store(answers + 4 * id.x, place == UNKEPT ? NOBODY : place);
 }

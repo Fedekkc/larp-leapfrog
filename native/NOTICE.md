@@ -830,3 +830,6 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/engine/empty_interior.rs` (an interior's slot with no object):
 - From Clancy (`apps/clancy/src/hooks.rs`); the same guard is in PengVIn, after mythical-larp and VIne-xmem (GPL-3.0-or-later).
+
+`pack/crates/clancy-native-shader/src/emit/bitcode/opt/more.rs` (`views_of_the_first_lane`: a place of 16 bits cut to them behind the first lane's read, with its test) and `SHORT_PLACES` of `pack/crates/clancy-native-pack/src/lib.rs`:
+- From Mandy by OreoFR (GPL-3.0-or-later; `14e0547b8`).

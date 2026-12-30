@@ -1092,6 +1092,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `CLANCY_NATIVE_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `CLANCY_NATIVE_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `CLANCY_NATIVE_RAYS_WAIT=0` | new structures of files come into the frame however full the engine's room for structures is, also on a card that is short of memory, as they did (`rays_turns.rs`) |
+| `CLANCY_NATIVE_RAYS_PACK` | `1`: structures of files are made smaller after they are built, on any card; `0`: on none. By itself on cards of up to 9 GiB (`rays_packed.rs`) |
+| `CLANCY_NATIVE_RAYS_STEADY=0` | the engine's room for structures shrinks by what was given back and waits for some frames, as on the console (`hooks_rays.rs`, `keep_room`) |
 | `CLANCY_NATIVE_BUILDS_ROOM_MB=<n>` | each context that records has so many MiB (up to 256, made a power of two) for the builds of structures for rays to work in, at first; without it 32, and 8 on a card with at most 9 GiB (there are eight contexts: 64 MiB of the card and not 256). A build that needs more gets it (`structures.rs`) |
 | `CLANCY_NATIVE_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 | `CLANCY_NATIVE_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |

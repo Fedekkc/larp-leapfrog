@@ -355,6 +355,12 @@ pub(super) fn stays(device: &ID3D12Device, heap: &ID3D12Heap, above: bool) {
     let _ = unsafe { device.cast::<ID3D12Device1>().and_then(|d| d.SetResidencyPriority(1, &heap.cast().ok(), &how)) };
 }
 
+/// The same, above the rest, for a buffer that has memory of its own. (Of one in a heap of ours it is the heap that counts: nothing comes of it then.)
+pub(super) fn stays_whole(device: &ID3D12Device, buffer: &ID3D12Resource) {
+    // SAFETY: a live buffer; both lists live for the call. (If it fails the buffer counts as others do.)
+    let _ = unsafe { device.cast::<ID3D12Device1>().and_then(|d| d.SetResidencyPriority(1, &buffer.cast().ok(), &D3D12_RESIDENCY_PRIORITY_MAXIMUM)) };
+}
+
 /// The bytes in the card's memory, how many there is room for, and how many lie beside it: ordinary memory the card reads, slowly. Some are there on
 /// purpose, and what was put away for want of room comes on top.
 pub(super) fn memory() -> Option<[u64; 3]> {

@@ -17,7 +17,7 @@ const _: () = assert!(size_of::<[f32; 9]>() <= INSTANCE_AT);
 /// The screen probes' gather and the irradiance cache's gather.
 const GATHERS: [u64; 2] = [0x3592_426e_3e91_42d8, 0xb58e_b3ca_6ee4_6427];
 
-fn asked(name: &str, default: bool) -> bool {
+pub(super) fn asked(name: &str, default: bool) -> bool {
     match std::env::var(name).ok().map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         Some("1" | "on" | "true" | "yes") => true,
         Some("0" | "off" | "false" | "no") => false,

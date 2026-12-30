@@ -130,10 +130,14 @@ impl Mapped {
                 device.CreateCommittedResource(&heap.Properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
             } else {
                 // (The buffer keeps its heap.)
-                device.CreatePlacedResource(&cvv::heap(device, &heap)?, 0, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
+                let heap = cvv::heap(device, &heap)?;
+                super::card::stays(device, &heap, true);
+                device.CreatePlacedResource(&heap, 0, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
             }
             .map_err(err("a mapped buffer"))?;
             let resource = r.ok_or("no buffer")?;
+            // (The tables' words, the places of the structures for rays: every pass reads them, and they counted no more than anything else.)
+            super::card::stays_whole(device, &resource);
             let mut cpu = std::ptr::null_mut();
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;
             Ok(Mapped { va: resource.GetGPUVirtualAddress(), cpu: cpu as usize, resource, bytes, short: 0 })

@@ -343,9 +343,13 @@ const EXACT: [u64; 32] = [
     0xdd1a_1a81_67ae_636e, 0xdf3a_ef23_e6df_0b24, 0xe500_8781_a83e_9e6d, 0xede5_9e0c_382b_d4d9,
 ];
 
+/// The programs with a place in the heap that they keep within 16 bits themselves and all lanes have together: painted weapons among them. On AMD's cards
+/// they cut it to those again behind the first lane's read (`views_of_the_first_lane` of the converter).
+const SHORT_PLACES: [u64; 3] = [0x0125_0e3b_d6a6_fb99, 0x0c99_5954_a349_7528, 0x1ab9_a55b_284f_f72c];
+
 /// Whether the converter makes program `hash` otherwise than for the pack of a version before.
 fn anew(hash: u64) -> bool {
-    hash == LIGHTS || emit::host_amd() && (HALVES.contains(&hash) || RADEONS.contains(&hash)) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || EXACT.contains(&hash) || hash == GRID || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
+    hash == LIGHTS || emit::host_amd() && (HALVES.contains(&hash) || SHORT_PLACES.contains(&hash) || RADEONS.contains(&hash)) || COUNTS.contains(&hash) || TILES.contains(&hash) || AGREED.contains(&hash) || ROUNDS.contains(&hash) || EXACT.contains(&hash) || hash == GRID || emit::has_thirds(hash) || emit::has_wide_lens(hash) || emit::has_told_strands(hash)
 }
 
 /// Runs `f` with the rules for program `hash` alone.

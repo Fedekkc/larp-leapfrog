@@ -91,6 +91,8 @@ struct Build {
     notes: u64,
     /// Where on the bench its smaller size goes, and the engine's buffer for that.
     size: Option<(u64, usize)>,
+    /// The same for ours, if a file's is to be made smaller ([`rays::Rays::to_be_packed`]).
+    packs: Option<u64>,
 }
 
 /// An address on the card as our programs take one: on 16 bytes, and what is left of it.
@@ -122,10 +124,12 @@ impl Recorder {
     /// # Safety
     /// As [`Self::build`].
     pub(crate) unsafe fn unpack(&mut self, to: &[u64], records: &[usize]) {
+        let shared = self.shared();
+        let rays = &shared.rays;
         let known = records.iter().zip(to).filter(|(record, to)| **record != 0 && **to != 0);
         // SAFETY: the caller's.
         let jobs: Vec<Job> =
-            known.map(|(&record, &to)| Job { of: unsafe { get(record + 0x28) }, to, again: false, size_to: 0, of_file: true }).collect();
+            known.map(|(&record, &to)| Job { of: rays.of_a_file(unsafe { get(record + 0x28) }), to, again: false, size_to: 0, of_file: true }).collect();
         // SAFETY: the caller's.
         unsafe { self.structures(&jobs) };
     }
@@ -167,6 +171,29 @@ impl Recorder {
         }
     }
 
+    /// Files' structures whose sizes are known by now are made smaller ([`rays::Rays::to_be_packed`]).
+    ///
+    /// # Safety
+    /// As [`Recorder::begin`], which was just called.
+    unsafe fn pack(&mut self) {
+        let r = self.shared();
+        let copies = r.rays.to_be_packed();
+        if copies.is_empty() {
+            return;
+        }
+        let list = self.list();
+        self.mark(clock::STRUCTURES, || "structures for rays".into());
+        self.tracker.memory();
+        self.tracker.emit(&list);
+        for [from, to] in copies {
+            // SAFETY: the caller's list; both places are there until it has run.
+            unsafe { list.CopyRaytracingAccelerationStructure(to, from, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT) };
+        }
+        rays::barrier(&list);
+        self.tracker.memory();
+        self.worked = true;
+    }
+
     /// The structure an entry of a table names. One that was never built is one with nothing in it.
     ///
     /// # Safety
@@ -175,7 +202,10 @@ impl Recorder {
         let r = self.shared();
         // SAFETY: the caller's.
         match unsafe { self.structure_named(n, i, entry) } {
-            Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => at,
+            Some(at) if r.rays.at(at).is_some_and(|(_, built)| built.is_some()) => {
+                r.rays.used(at);
+                at
+            }
             // (Nothing is shown there, or nobody built it. While a world loads the engine's programs name structures it has memory for and has never
             // had built: there is nothing in them.)
             other => {
@@ -214,6 +244,9 @@ impl Recorder {
             }
             self.barriers();
             let r = self.shared();
+            if jobs.iter().any(|j| j.of.kind == TOP) {
+                self.pack();
+            }
             let mut batch = Batch::default();
             for job in jobs {
                 if let Err(why) = self.prepare(&mut batch, job) {
@@ -305,6 +338,9 @@ impl Recorder {
         let all = &r.rays;
         let (room, before) = all.at(job.to).ok_or("a structure without memory of ours")?;
         let top = job.of.kind == TOP;
+        if all.is_packed(job.to) {
+            return Err("a structure built anew where a smaller one was made of it".into());
+        }
         // SAFETY: the caller's: geometry the engine has described.
         let geometries = unsafe { job.of.geometries() };
         let sum = job.of.sum(&geometries);
@@ -345,7 +381,7 @@ impl Recorder {
         let needs = notes + 512 + descriptions + geometries.iter().map(|g| g.unpacked().iter().sum::<u64>()).sum::<u64>();
         // SAFETY: the caller's.
         unsafe { self.make_room(batch, needs, job.to) }?;
-        let mut build = Build { to: job.to, of: job.of, again, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None };
+        let mut build = Build { to: job.to, of: job.of, again, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None, packs: None };
         let triangles: u32 = geometries.iter().map(Geometry::triangles).sum();
         let kept = if top { 4 * u64::from(job.of.count) } else { 4 * (geometries.len() as u64 + 2) + 36 * u64::from(triangles) };
         let is = Built { flags: job.of.wanted(), sum, small: again && before.is_some_and(|b| b.small) };
@@ -401,9 +437,9 @@ impl Recorder {
             first += g.triangles();
         }
         if top && job.of.count != 0 {
-            let (table, [low, high, entries]) = all.places();
+            let (table, [low, high, entries, led]) = all.places();
             let (from, at) = split(instances);
-            let words = vec![job.of.count, at, place, low, high, entries];
+            let words = vec![job.of.count, at, place, low, high, entries, led];
             let beside = self.bench(descriptions);
             build.instances = beside;
             batch.unpacking.push(Run { step: Step::Instances, words, from: [from, table], to: all.pool(), beside, groups: job.of.count.div_ceil(THREADS) });
@@ -411,6 +447,8 @@ impl Recorder {
         build.notes = self.bench(notes);
         if job.size_to != 0 {
             build.size = Some((self.bench(8), job.size_to));
+        } else if job.of_file && all.wants_size(&job.of, room) {
+            build.packs = Some(self.bench(8));
         }
         batch.builds.push(build);
 
@@ -550,7 +588,7 @@ impl Recorder {
                     SourceAccelerationStructureData: if b.again { b.to } else { 0 },
                     ScratchAccelerationStructureData: b.notes,
                 };
-                let size = b.size.map(|(at, _)| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
+                let size = b.size.map(|(at, _)| at).or(b.packs).map(|at| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
                     DestBuffer: at,
                     InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
                 });
@@ -577,6 +615,12 @@ impl Recorder {
                 };
                 list.CopyBufferRegion(buffer, to, &bench.buffer, at - bench.va, 8);
                 copied = true;
+            }
+            for (at, structure) in batch.builds.iter().filter_map(|b| b.packs.map(|at| (at, b.to))) {
+                if let (Some((buffer, to)), Some(bench)) = (r.rays.size_goes(structure), &self.bench) {
+                    list.CopyBufferRegion(buffer, to, &bench.buffer, at - bench.va, 8);
+                    copied = true;
+                }
             }
             if copied {
                 rays::barrier(&list);

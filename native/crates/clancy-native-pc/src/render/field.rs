@@ -115,6 +115,23 @@ impl Books {
         Some(at)
     }
 
+    /// The same from the other end, if `spare` bytes stay free: the end of the last place that is long enough and has memory there already, else of the last.
+    fn addresses_behind(&mut self, bytes: u64, spare: u64) -> Option<u64> {
+        if self.free.values().sum::<u64>() < bytes + spare {
+            return None;
+        }
+        let fits = |(_, len): &(&u64, &u64)| **len >= bytes;
+        let ready = |(at, len): &(&u64, &u64)| self.blocks.get(blocks_of(**at + **len - bytes, bytes)).is_some_and(|b| b.iter().all(|b| b.heap.is_some()));
+        let found = self.free.iter().rev().filter(fits).find(ready).or_else(|| self.free.iter().rev().find(fits));
+        let (&at, &len) = found?;
+        self.free.remove(&at);
+        if len > bytes {
+            self.free.insert(at, len - bytes);
+        }
+        self.taken += bytes;
+        Some(at + len - bytes)
+    }
+
     fn join(&mut self, at: u64, bytes: u64) {
         self.taken -= bytes;
         let (mut at, mut len) = (at, bytes);
@@ -178,6 +195,15 @@ impl Field {
         let at = b.addresses(bytes).ok_or("a field has no piece that long")?;
         self.put_memory(&mut b, at, bytes).inspect_err(|_| b.join(at, bytes))?;
         Ok(at)
+    }
+
+    /// The same at the other end of the addresses, if so many `spare` bytes of them stay free.
+    pub(super) fn take_behind(&self, bytes: u64, spare: u64) -> Option<u64> {
+        let bytes = Self::whole(bytes);
+        let mut b = self.lock();
+        let at = b.addresses_behind(bytes, spare)?;
+        self.put_memory(&mut b, at, bytes).inspect_err(|_| b.join(at, bytes)).ok()?;
+        Some(at)
     }
 
     /// Memory stands behind these bytes until it is given back ([`Self::leave_memory`], once for each time).

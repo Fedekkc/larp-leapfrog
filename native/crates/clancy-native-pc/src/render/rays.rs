@@ -18,6 +18,7 @@ use std::hash::Hasher;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
@@ -283,6 +284,13 @@ struct Taken {
     built: Option<Built>,
     /// What is kept beside it, in the pool: where, and how much.
     beside: Option<(u64, u64)>,
+    /// Which build of all it was, and in which frame.
+    born: u64,
+    when: u64,
+    /// It is one of instances.
+    top: bool,
+    /// The smaller one made of it ([`packed`]).
+    copy: Option<packed::Copy>,
 }
 
 /// Programs of ours that run for builds.
@@ -334,6 +342,9 @@ pub(crate) struct Counts {
     waited_most: AtomicU64,
     /// Programs that were given one that has memory, but was never built: they get the one with nothing in it.
     pub(super) early: AtomicU64,
+    /// Builds so far, and the most frames a structure of instances was used after its own.
+    births: AtomicU64,
+    oldest: AtomicU64,
     /// The engine's room for the corners of moving objects.
     pub(super) corners: room::Fill,
 }
@@ -392,6 +403,8 @@ pub(crate) struct Rays {
     dealt: Mutex<Vec<(u64, u64)>>,
     /// Which new ones of files the engine takes into a frame.
     turns: Turns,
+    /// Files' structures are made smaller ([`packed`]).
+    packing: Option<packed::Packing>,
     pub(super) signature: ID3D12RootSignature,
     programs: [ID3D12PipelineState; 4],
     /// A structure with no instances, for programs whose own is not there.
@@ -529,9 +542,15 @@ impl Rays {
         };
         let (structures, numbers) = apart(|| Field::new(device, mapper, SPAN, builds))?;
         let pool = Field::new(device, mapper, POOL, false)?;
-        let places = Mapped::new(device, SPAN / ALIGN * 4)?;
+        let packing = if builds && packed::wanted() { packed::Packing::new(device).inspect_err(|why| tracing::warn!("PC renderer: files' structures stay as large as they are built: {why}")).ok() } else { None };
+        // (Behind what is said of each place, where instances are led from there: nowhere else at first.)
+        let half = SPAN / ALIGN * 4;
+        let places = Mapped::new(device, if packing.is_some() { 2 * half } else { half })?;
         // SAFETY: the whole mapping, which is ours.
-        unsafe { std::ptr::write_bytes(places.cpu as *mut u8, 0xff, places.bytes as usize) };
+        unsafe {
+            std::ptr::write_bytes(places.cpu as *mut u8, 0xff, half as usize);
+            std::ptr::write_bytes((places.cpu as *mut u8).add(half as usize), 0, (places.bytes - half) as usize);
+        }
         let least = if builds { ask(&own, &inputs(BOTTOM, FAST_TRACE, 0, 0, &[]))[0] } else { NOBODY };
         // (Without builds an address with memory behind it, which no program looks at.)
         let nothing = if builds { empty(device, &own, &queue, &structures, mapper, far::far(radeon))? } else { structures.va + structures.take(NOBODY)? };
@@ -553,6 +572,7 @@ impl Rays {
             fading: Mutex::default(),
             dealt: Mutex::default(),
             turns: Turns::new(new_ones_wait()),
+            packing,
             signature,
             programs,
             frame: AtomicU64::new(0),
@@ -602,8 +622,8 @@ impl Rays {
     pub(super) fn pool(&self) -> u64 {
         self.pool.va
     }
-    pub(super) fn places(&self) -> (u64, [u32; 3]) {
-        (self.places.va, [self.structures.va as u32, (self.structures.va >> 32) as u32, (SPAN / ALIGN) as u32])
+    pub(super) fn places(&self) -> (u64, [u32; 4]) {
+        (self.places.va, [self.structures.va as u32, (self.structures.va >> 32) as u32, (SPAN / ALIGN) as u32, self.packing.is_some().into()])
     }
 
     /// An address lies in the structures' memory.
@@ -645,7 +665,18 @@ impl Rays {
 
     /// Memory for a structure: its address.
     pub(crate) fn take(&self, bytes: u64) -> Option<u64> {
-        match self.structures.take(bytes) {
+        // (Where files' leave their first memory soon, one that stays would keep a whole block of it: those lie with the copies.)
+        let behind = if self.packing.is_some() { self.structures.take_behind(bytes, 0) } else { None };
+        self.taken_at(bytes, behind.map_or_else(|| self.structures.take(bytes), Ok))
+    }
+
+    /// The same for one of a file.
+    pub(crate) fn take_for_a_file(&self, bytes: u64) -> Option<u64> {
+        self.taken_at(bytes, self.structures.take(bytes))
+    }
+
+    fn taken_at(&self, bytes: u64, place: Result<u64, String>) -> Option<u64> {
+        match place {
             Ok(at) => {
                 self.counts.taken.fetch_add(1, Relaxed);
                 self.notes("taken", at, bytes);
@@ -750,7 +781,7 @@ impl Rays {
         if t.dealt {
             self.structures.leave_memory(at, t.len, now);
         } else {
-            self.structures.leave(at, t.len, now);
+            self.leaves_with_copy(at, t, now);
         }
     }
 
@@ -764,6 +795,13 @@ impl Rays {
             return None;
         }
         self.taken().get(&(address - self.structures.va)).map(|t| (t.len, t.built))
+    }
+
+    /// A program is given the structure of instances at this address.
+    pub(super) fn used(&self, address: u64) {
+        if let Some(t) = self.taken().get(&address.wrapping_sub(self.structures.va)) {
+            self.counts.oldest.fetch_max(self.frame.load(Relaxed).saturating_sub(t.when), Relaxed);
+        }
     }
 
     /// For people: what lies at an address where no structure's memory begins, and since when.
@@ -801,6 +839,11 @@ impl Rays {
             t.beside = self.pool.take(bytes).ok().map(|place| (place, bytes));
         }
         t.built = Some(built);
+        // (A copy on its way is of what lay here before.)
+        if let Some(old) = t.copy.take() {
+            self.leaves_copy(old, now);
+        }
+        (t.born, t.when, t.top) = (self.counts.births.fetch_add(1, Relaxed) + 1, now, varies);
         let place = t.beside.map(|(place, _)| place as u32);
         // (That list says what an instance may name. A structure of instances is none of that, and only those vary: where one lies in the place of a
         // structure given back that some instance still names, the card's builder must not get it.)
@@ -841,8 +884,8 @@ impl Rays {
 
     /// Whether a new structure of a file the engine is about to take into the frame waits for a later one ([`turns`]). `most`: the bytes there is room
     /// for in the engine's books.
-    pub(super) fn waits(&self, most: u64) -> bool {
-        self.on && self.turns.waits(most, super::card::short())
+    pub(super) fn waits(&self, file: usize, most: u64) -> bool {
+        self.on && self.turns.waits(file, most, super::card::short())
     }
 
     /// One that did not wait was counted with so many bytes.
@@ -858,7 +901,7 @@ impl Rays {
         c.files_full.fetch_add(u64::from(files[0] != 0 && files[0] >= files[1]), Relaxed);
         c.counted.fetch_max(bytes[0], Relaxed);
         c.allowed.store(bytes[1], Relaxed);
-        let waited = self.turns.ended(bytes[0], bytes[1], super::card::short());
+        let waited = self.turns.ended(bytes[0], bytes[1], super::card::short(), Instant::now());
         c.waited.fetch_add(waited, Relaxed);
         c.waited_most.fetch_max(waited, Relaxed);
     }
@@ -873,9 +916,13 @@ impl Rays {
                 if !stays && taken.get(&at).is_none_or(|t| t.built.is_none()) {
                     self.places.put((at / ALIGN) as u32, NOWHERE);
                 }
+                if !stays {
+                    self.led(at, 0);
+                }
                 stays
             });
         }
+        self.packed(now);
         self.structures.frame(now);
         self.pool.frame(now);
         // (The lock goes at the end of the statement: whoever gives a buffer up while it records does not wait until others are freed.)
@@ -921,7 +968,7 @@ impl Rays {
              {} sizes asked, {} taken, {} given back, {} without memory; {} times one was named before it was built; at most in a frame since the last line: \
              {} materials (16384 fit), {} new of files; {} frames with as many new ones as may be; {} of the engine's {} MiB counted; \
              {} times a new one of files waited for room, at most {} in a frame; {} MiB of structures and {} of triangles given back and waiting their frames; \
-             the builds work in {} buffers of {} MiB{}",
+             the builds work in {} buffers of {} MiB{}; instances used {} frames after their build at the most{}",
             n(&c.built),
             n(&c.of_files),
             n(&c.anew),
@@ -954,6 +1001,8 @@ impl Rays {
             n(&c.benches),
             n(&c.bench_bytes) >> 20,
             c.corners.line(),
+            n(&c.oldest),
+            self.packed_line(),
         )
     }
 }
@@ -1048,6 +1097,8 @@ fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue,
 pub(super) mod far;
 use far::Far;
 
+#[path = "rays_packed.rs"]
+pub(super) mod packed;
 #[path = "rays_turns.rs"]
 mod turns;
 use turns::Turns;
