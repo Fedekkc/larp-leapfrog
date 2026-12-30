@@ -32,7 +32,8 @@ En PowerShell, en la carpeta del repo:
 | `target\release\clancy-launcher.exe` | `<Clancy>\Clancy Launcher.exe` (**cambia de nombre**) |
 
 Ojo: el motor queda en **`native\target\`**, no en `target\`, porque `native/` es un workspace aparte. (El CI y `tools\pgo.ps1` usan `--target-dir target\native`.)
-Cada uno termina con un enlazado largo de un solo hilo (LTO completo) que parece colgado y no lo está. En el CI, cada uno con sus tests tarda unos 13–15 minutos.
+Cada uno termina con un enlazado largo de un solo hilo (LTO completo) que parece colgado y no lo está. MEDIDO en el CI: 9 min el motor (con parte ya compilada por los tests) y 5 el
+launcher (con dependencias en caché). La primera vez en tu PC puede tardar más.
 
 Opcionales, no cambian cómo anda: `CLANCY_BUILD_ID` (el nombre que muestra F1; sin ella, 3.1.11), `CLANCY_NATIVE_USUAL` (otra lista de pipelines; sin ella, la del repo),
 `RUSTFLAGS=--remap-path-prefix=...` (que tu usuario de Windows no quede escrito en el .exe: conviene solo si lo vas a compartir). No pongas `CLANCY_PROFILE_TRAIN`.

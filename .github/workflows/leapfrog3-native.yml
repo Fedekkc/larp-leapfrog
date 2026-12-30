@@ -120,10 +120,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # (Not files_card: the obligatory step ran it one after the other. Beside all others, once WARP is lost, its loops that fill a heap never end: 3.1.11's
+      # the_coldest_heap_leaves_a_full_card took the whole half hour.)
       - name: Whole crate tests (informative; a WARP/GPU-less runner may fail some)
         if: always()
         continue-on-error: true
         timeout-minutes: 30
         shell: pwsh
         run: |
-          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- --skip testgpu
+          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- --skip testgpu --skip render::files_card
