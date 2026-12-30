@@ -124,6 +124,22 @@ fn compile_env_with_guard(dir: &Path, env: &[(String, String)], behind: bool, cp
     out
 }
 
+/// The player skipped a compiling in the foreground: the start [`compile`] counted for it is taken back, so that only one that came to harm caps the
+/// threads. The ones counted before it stay.
+pub fn skipped_compile(layer: &Layer) {
+    uncount_compile(&folder_of(&layer.exe));
+}
+
+fn uncount_compile(dir: &Path) {
+    let marker = dir.join(COMPILING);
+    let counted: u32 = std::fs::read_to_string(&marker).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    if counted > 1 {
+        let _ = std::fs::write(&marker, format!("{}\n", counted - 1));
+    } else {
+        let _ = std::fs::remove_file(&marker);
+    }
+}
+
 /// Starts compiling every pipeline that is missing, in the environment of a game (`env`); told and stopped as [`setup`]. `behind`: with what
 /// the PC has to spare. It ends when the launcher does.
 #[cfg_attr(test, allow(dead_code))]
@@ -307,6 +323,26 @@ mod tests {
         assert_eq!((get("CLANCY_LOG_FILE"), get("CLANCY_NO_TEARING")), (Some("mine.log"), Some("1")));
         assert_eq!(get("CLANCY_CONTROLS_INI"), Some(r"C:\Clancy\bin\controls.ini"), "the file the Controls page writes");
         assert_eq!(get("CLANCY_DISPLAY_SIZE"), Some("host"), "without it the picture is 3840x2160 on every screen");
+    }
+
+    #[test]
+    fn a_skipped_compile_is_not_counted_as_an_interrupted_one() {
+        let d = std::env::temp_dir().join(format!("clancy-compile-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let capped = |e: Vec<(String, String)>| e.iter().any(|(k, _)| k == "CLANCY_PRELOAD_JOBS");
+        for _ in 0..3 {
+            assert!(!capped(compile_env_with_guard(&d, &[], false, 20)));
+            uncount_compile(&d);
+        }
+        assert!(!d.join(COMPILING).exists());
+        // Two that came to harm still count, a skip after them or not.
+        compile_env_with_guard(&d, &[], false, 20);
+        compile_env_with_guard(&d, &[], false, 20);
+        assert!(capped(compile_env_with_guard(&d, &[], false, 20)));
+        uncount_compile(&d);
+        assert!(capped(compile_env_with_guard(&d, &[], false, 20)));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

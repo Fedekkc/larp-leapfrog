@@ -24,7 +24,7 @@ pub enum Job {
 }
 
 /// How soon somebody must look there.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Haste {
     /// There is time until a thread comes by, or until there are enough orders to be worth waking one: that takes the engine's thread longer
     /// than all the rest of an order.
@@ -47,6 +47,12 @@ struct Orders {
 
 /// As many voices as may wait for each thread that is awake before another is woken.
 const MANY: usize = 12;
+
+/// Whether a resting thread should be woken for queued work of urgency `haste`.
+fn should_wake(resting: usize, awake: usize, waiting: usize, haste: Haste) -> bool {
+    let due = haste == Haste::Now || haste == Haste::Soon && awake == 0;
+    resting > 0 && waiting > 0 && (due || waiting > MANY * awake.max(1))
+}
 
 impl Orders {
     fn next(&mut self) -> Option<Job> {
@@ -81,14 +87,13 @@ impl Crew {
     }
 
     /// An order that was left before can wait no longer.
-    pub fn hurry(&self) {
-        self.wake(lock(&self.orders), Haste::Soon);
+    pub fn hurry(&self, haste: Haste) {
+        self.wake(lock(&self.orders), haste);
     }
 
     fn wake(&self, orders: MutexGuard<Orders>, haste: Haste) {
         let waiting = orders.blocks.len() + orders.voices.len() + orders.packets.len();
-        let due = haste == Haste::Now || haste == Haste::Soon && orders.awake == 0;
-        let wake = orders.resting > 0 && (due || waiting > MANY * orders.awake.max(1));
+        let wake = should_wake(orders.resting, orders.awake, waiting, haste);
         drop(orders);
         if wake {
             self.more.notify_one();
@@ -111,6 +116,13 @@ impl Crew {
     #[cfg(test)]
     pub fn take(&self) -> Option<Job> {
         lock(&self.orders).next()
+    }
+
+    /// How many threads are awake and resting: for tests synchronizing with real worker threads.
+    #[cfg(test)]
+    pub fn counts(&self) -> (usize, usize) {
+        let orders = lock(&self.orders);
+        (orders.awake, orders.resting)
     }
 }
 
@@ -185,5 +197,93 @@ mod tests {
         }
         let order: Vec<Job> = std::iter::from_fn(|| crew.take()).collect();
         assert_eq!(order, [Job::Block(3), Job::Block(1), Job::Voice(7), Job::Voice(2), Job::Packet(1), Job::Packet(0)]);
+    }
+
+    #[test]
+    fn should_wake_follows_haste_and_backlog_thresholds() {
+        // No resting thread or no queued work: never wake.
+        for haste in [Haste::Later, Haste::Soon, Haste::Now] {
+            assert!(!should_wake(0, 0, 1, haste));
+            assert!(!should_wake(0, 1, MANY * 4, haste));
+            assert!(!should_wake(2, 0, 0, haste));
+            assert!(!should_wake(2, 1, 0, haste));
+        }
+        // Haste::Now always wakes a resting thread when work is queued, even if another is awake.
+        assert!(should_wake(2, 0, 1, Haste::Now));
+        assert!(should_wake(2, 1, 1, Haste::Now));
+        assert!(should_wake(1, 2, 1, Haste::Now));
+        // Haste::Soon wakes only when nobody is awake or the backlog exceeds MANY per awake thread.
+        assert!(should_wake(2, 0, 1, Haste::Soon));
+        assert!(!should_wake(2, 1, 1, Haste::Soon));
+        assert!(!should_wake(2, 1, MANY, Haste::Soon));
+        assert!(should_wake(2, 1, MANY + 1, Haste::Soon));
+        // Haste::Later wakes only on backlog overflow.
+        assert!(!should_wake(2, 0, MANY, Haste::Later));
+        assert!(should_wake(2, 0, MANY + 1, Haste::Later));
+        assert!(!should_wake(2, 1, MANY, Haste::Later));
+        assert!(should_wake(2, 1, MANY + 1, Haste::Later));
+        assert!(!should_wake(1, 2, 2 * MANY, Haste::Later));
+        assert!(should_wake(1, 2, 2 * MANY + 1, Haste::Later));
+    }
+
+    #[test]
+    fn haste_now_wakes_a_resting_thread_while_another_is_busy() {
+        use std::sync::atomic::Ordering::{Acquire, Release};
+
+        let crew = Crew::new();
+        let busy_started = AtomicBool::new(false);
+        let release = (Mutex::new(false), Condvar::new());
+        let done_1 = AtomicBool::new(false);
+        let done_2 = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    lock(&crew.orders).awake += 1;
+                    loop {
+                        match crew.wait() {
+                            Job::Block(usize::MAX) => {
+                                lock(&crew.orders).awake -= 1;
+                                break;
+                            }
+                            Job::Block(0) => {
+                                busy_started.store(true, Release);
+                                let mut go = lock(&release.0);
+                                while !*go {
+                                    go = release.1.wait(go).unwrap_or_else(PoisonError::into_inner);
+                                }
+                            }
+                            Job::Voice(1) => done_1.store(true, Release),
+                            Job::Voice(2) => done_2.store(true, Release),
+                            other => panic!("unexpected job {other:?}"),
+                        }
+                    }
+                });
+            }
+
+            assert!(soon(|| crew.counts() == (0, 2)));
+            // Occupy one thread with a slow job; the second remains resting.
+            crew.send(Job::Block(0), Haste::Now);
+            assert!(soon(|| busy_started.load(Acquire) && crew.counts() == (1, 1)));
+
+            // Haste::Soon with 1 waiting <= MANY leaves the resting thread asleep; hurry(Haste::Now) wakes it.
+            crew.send(Job::Voice(1), Haste::Soon);
+            assert_eq!(crew.counts(), (1, 1));
+            assert!(!done_1.load(Acquire));
+            crew.hurry(Haste::Now);
+            assert!(soon(|| done_1.load(Acquire)));
+
+            // Once thread 2 rests again, send(..., Haste::Now) directly wakes it while thread 1 is still busy.
+            assert!(soon(|| crew.counts() == (1, 1)));
+            crew.send(Job::Voice(2), Haste::Now);
+            assert!(soon(|| done_2.load(Acquire)));
+
+            // Release the blocked thread and shut down both workers cleanly.
+            *lock(&release.0) = true;
+            release.1.notify_all();
+            assert!(soon(|| crew.counts() == (0, 2)));
+            crew.send(Job::Block(usize::MAX), Haste::Now);
+            crew.send(Job::Block(usize::MAX), Haste::Now);
+        });
     }
 }

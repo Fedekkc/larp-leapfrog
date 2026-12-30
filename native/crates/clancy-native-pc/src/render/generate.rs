@@ -48,13 +48,19 @@ impl Generator {
     }
 }
 
-impl std::fmt::Display for Generator {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(match self {
+impl Generator {
+    fn short(self) -> &'static str {
+        match self {
             Generator::Dlss => "DLSS",
             Generator::Fsr => "FSR",
             Generator::Xess => "XeSS",
-        })
+        }
+    }
+}
+
+impl std::fmt::Display for Generator {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.short())
     }
 }
 
@@ -201,6 +207,28 @@ fn told((asked, who, wanted): &(u32, Generator, Result<u32, String>), refused: b
         Ok(made) if made < asked => format!("Frame generation: {}x by {who}, the most it makes here", made + 1),
         Ok(made) => format!("Frame generation: {}x by {who}", made + 1),
     }
+}
+
+/// Who makes them where the settings' number leaves it open or names one; none where neither DLSS nor FSR is known to be here and nobody is named.
+pub(crate) fn in_use() -> Option<&'static str> {
+    let who = stands().1;
+    let known = answers()[who.place()].is_ok() || who == Generator::Dlss && super::streamline::live();
+    known.then(|| who.short())
+}
+
+/// The most pictures to a frame that the one who generates them now makes here, with its name; none where that is not known yet. (AMD's always makes
+/// one. Streamline says its own number only once it has begun, and Intel's limit may be lifted only from the next start on.)
+pub(crate) fn most_here() -> Option<(&'static str, u32)> {
+    let who = stands().1;
+    let answer = || answers()[who.place()].clone().ok();
+    let most = match who {
+        Generator::Fsr => Some(super::fsr::generated::MOST),
+        Generator::Xess if super::xess::more_next_start() => None,
+        Generator::Xess => answer(),
+        Generator::Dlss if super::streamline::live() || super::streamline::has_reflex() => None,
+        Generator::Dlss => answer(),
+    };
+    most.map(|most| (who.short(), most))
 }
 
 /// How many the player asks for, who is to make them, and how many are made to each frame, or why none.

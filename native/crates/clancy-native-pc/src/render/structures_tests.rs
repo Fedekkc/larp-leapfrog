@@ -156,7 +156,7 @@ fn hit(what: u32, z: f32, all: u32, x: f32) -> Hit {
 
 #[test]
 fn rays_hit_what_the_engine_described() {
-    rays_hit_what_was_described(false);
+    rays_hit_what_was_described();
 }
 
 /// The same with the care AMD's driver wants, which changes nothing of what is hit.
@@ -164,7 +164,7 @@ fn rays_hit_what_the_engine_described() {
 fn rays_hit_what_the_engine_described_on_a_card_of_amds() {
     use super::super::super::card::{Radeon, TEST_RADEON};
     TEST_RADEON.set(Some(Radeon::Rdna2));
-    rays_hit_what_was_described(false);
+    rays_hit_what_was_described();
 }
 
 /// And with what Intel's driver is spared.
@@ -172,26 +172,12 @@ fn rays_hit_what_the_engine_described_on_a_card_of_amds() {
 fn rays_hit_what_the_engine_described_on_a_card_of_intels() {
     use super::super::super::card::{Intel, TEST_INTEL};
     TEST_INTEL.set(Some(Intel::Other));
-    rays_hit_what_was_described(false);
+    rays_hit_what_was_described();
     TEST_INTEL.set(None);
 }
 
-/// larp-leapfrog 3: and with a bench all recorders share, where another list has the first piece, on AMD's card.
-#[test]
-fn rays_hit_what_the_engine_described_with_a_shared_bench() {
-    use super::super::super::card::{Radeon, TEST_RADEON};
-    TEST_RADEON.set(Some(Radeon::Rdna2));
-    rays_hit_what_was_described(true);
-}
-
-fn rays_hit_what_was_described(share: bool) {
-    use super::super::super::fork_bench::{PIECE, Queue, Shared};
+fn rays_hit_what_was_described() {
     let Some(mut s) = Scene::new() else { return };
-    let shared = share.then(|| Shared::new(32 << 20));
-    assert!(s.d.r.rays.bench.set(shared.clone()).is_ok(), "nothing was built yet");
-    let device = s.d.r.device.clone();
-    let own = |bytes| super::super::super::rays::own_buffer(&device, bytes);
-    let other = shared.as_ref().map(|shared| shared.take(1, u64::MAX, Queue::Graphics, own).unwrap());
     // Nothing is shown, and then something nobody built: rays hit nothing.
     assert_eq!(s.hits(), [MISS; 8]);
     let unbuilt = s.d.r.rays.take(4096).expect("memory for a structure");
@@ -289,16 +275,6 @@ fn rays_hit_what_was_described(share: bool) {
     s.top(&[(0.0, 1, a_at), (0.0, 2, unbuilt), (0.0, 3, HIGH), (0.0, 4, small + 8), (f32::NAN, 5, small), (2.0, 6, small)]);
     let got = s.hits();
     assert_eq!((got[0], got[1]), (MISS, hit(60000, 2.0, 3, 0.0)));
-    // (Without a card or DXC the test passes by: this says that it did not.)
-    println!("rays were traced, shared bench: {share}");
     s.d.rec.segment();
-    if let (Some(shared), Some((first, _lease))) = (&shared, &other) {
-        // The lists are through: the next one has the place right behind the other's piece, in the one buffer there is.
-        let (next, _next) = shared.take(1, u64::MAX - 1, Queue::Graphics, |_| Err("another buffer".into())).unwrap();
-        assert!(next.buffer == first.buffer && next.at == PIECE);
-        s.d.r.frame();
-        let c = &s.d.r.rays.counts;
-        assert_eq!((c.benches.load(Relaxed), c.bench_bytes.load(Relaxed)), (1, 32 << 20));
-    }
     s.d.quiet();
 }

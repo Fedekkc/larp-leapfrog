@@ -1728,6 +1728,12 @@ pub(crate) fn rebind_control(control_key: &str, raw_vk: u8) -> Result<(String, P
     Ok((name, path))
 }
 
+/// The other actions on the key just given to `control_key`.
+pub(crate) fn rows_sharing_key(control_key: &str, raw_vk: u8) -> Vec<&'static str> {
+    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    commands::sharing(&guard.entries, control_key, normalize_rebind_vk(raw_vk))
+}
+
 pub(crate) fn clear_control(control_key: &str) -> Result<PathBuf, String> {
     let meta = CONTROLS
         .iter()
@@ -2111,6 +2117,17 @@ fn binding_key_names() -> Vec<&'static str> {
     names
 }
 
+/// Whether `name` is a line for one of Clancy's own keys (the menu, the overlay and the like). They are no part of a layout: a profile neither sets
+/// them nor takes them out.
+fn clancys_own_key(name: &str) -> bool {
+    CONTROLS.iter().filter(|m| m.key.starts_with("hotkey_")).any(|m| m.binding_names().any(|n| n == name))
+}
+
+/// The lines a profile is made of: every binding but Clancy's own keys.
+fn layout_key_names() -> Vec<&'static str> {
+    binding_key_names().into_iter().filter(|name| !clancys_own_key(name)).collect()
+}
+
 /// `text` without the lines that set any of `names` (comments and the rest stay).
 fn remove_ini_keys(text: &str, names: &[&str]) -> String {
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
@@ -2203,9 +2220,9 @@ fn matches_classic_before_drag_update(
 }
 
 /// Read presets by name or exact layout. Keep edited and explicitly custom
-/// files as they are. A file with only non-binding options uses Classic PC.
+/// files as they are. A file with only non-binding options, or only Clancy's own keys, uses Classic PC.
 fn infer_profile(entries: &HashMap<String, String>) -> Profile {
-    let no_bindings = || !binding_key_names().iter().any(|key| entries.contains_key(*key));
+    let no_bindings = || !layout_key_names().iter().any(|key| entries.contains_key(*key));
     let classic = || {
         no_bindings()
             || matches_preset(entries, Profile::Classic)
@@ -2360,11 +2377,11 @@ fn mark_custom(s: &mut LiveStore) {
 }
 
 /// Makes `p` the active profile in the file's text and entries: a preset
-/// replaces every binding (options such as sensitivity stay), Custom only
-/// names the bindings as they are.
+/// replaces every binding (options such as sensitivity, and Clancy's own keys,
+/// stay), Custom only names the bindings as they are.
 fn apply_profile_to(raw_text: &mut String, entries: &mut HashMap<String, String>, p: Profile) {
     if p != Profile::Custom {
-        let names = binding_key_names();
+        let names = layout_key_names();
         *raw_text = remove_ini_keys(raw_text, &names);
         entries.retain(|k, _| !names.contains(&k.as_str()));
         for &(k, v) in p.preset() {
@@ -4600,6 +4617,17 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_only_a_hotkey_is_classic_pc_and_keeps_it() {
+        for start in ["hotkey_fps = F7\n", "profile = clancy\nhotkey_fps = F7\n"] {
+            let mut text = start.to_owned();
+            let mut entries = parse_ini_text(&text);
+            assert_eq!(load_profile(&mut text, &mut entries), Profile::Classic, "{start}");
+            assert_eq!(entries.get("hotkey_fps").map(String::as_str), Some("F7"));
+            assert_eq!(parse_ini_text(&text), entries);
+        }
+    }
+
+    #[test]
     fn profile_key_is_believed_only_while_bindings_match() {
         let mut classic = preset_entries(Profile::Classic);
         classic.insert("profile".to_owned(), "classic".to_owned());
@@ -4703,6 +4731,25 @@ mod tests {
         apply_profile_to(&mut text, &mut entries, Profile::Custom);
         assert_eq!(parse_ini_text(&text).get("jump").map(String::as_str), Some("J"));
         assert_eq!(infer_profile(&parse_ini_text(&text)), Profile::Custom);
+    }
+
+    #[test]
+    fn a_profile_and_a_reset_keep_clancys_own_keys() {
+        let mut text = "hotkey_menu = F1\nvehicle_auto_center_key = F7\njump = J\n".to_owned();
+        let mut entries = parse_ini_text(&text);
+        let kept = |text: &str, entries: &HashMap<String, String>| {
+            assert_eq!(&parse_ini_text(text), entries, "text and entries agree");
+            assert_eq!(entries.get("hotkey_menu").map(String::as_str), Some("F1"));
+            assert_eq!(entries.get("vehicle_auto_center_key").map(String::as_str), Some("F7"));
+        };
+        for p in [Profile::Classic, Profile::Modern] {
+            apply_profile_to(&mut text, &mut entries, p);
+            kept(&text, &entries);
+            assert_eq!(infer_profile(&entries), p);
+        }
+        reset_all_in(&mut text, &mut entries, Profile::Custom);
+        kept(&text, &entries);
+        assert_eq!(entries.get("jump").map(String::as_str), Some("B"));
     }
 
     #[test]

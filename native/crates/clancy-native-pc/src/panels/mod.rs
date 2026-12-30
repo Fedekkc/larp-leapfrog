@@ -204,6 +204,8 @@ pub(crate) fn over(size: [u32; 2]) -> Vec<Arc<Pane>> {
 
 /// The menu reads what the player chose in it. (`settings`: the file they are in, which has been read.)
 pub fn load(settings: std::path::PathBuf) {
+    // (The keys the player gave the panels: `bindings.ini` alone tells of them only once it changes.)
+    mnk::reload_menu_hotkeys();
     f1::load(settings);
 }
 
@@ -220,13 +222,13 @@ pub(crate) fn message(message: u32, wparam: usize, lparam: isize) -> bool {
     }
     let again = lparam & STILL_DOWN != 0;
     let key = |down| tell(Event::Key { vk: which(wparam, lparam), down });
-    // (While the menu waits for a key, any may be it.)
-    let ours = !mnk::capturing_rebind();
+    let is_menu = mnk::is_menu_key(wparam);
+    // (While the menu waits for a key, any may be it. The menu's own key comes before all others: without it nobody gets to where they are changed.)
+    let ours = !mnk::capturing_rebind() && !is_menu;
     let limits_vk = usize::from(mnk::hotkey_limits());
     let overlay_vk = usize::from(mnk::hotkey_overlay());
     let fps_vk = usize::from(mnk::hotkey_fps());
     let more_vk = usize::from(mnk::hotkey_overlay_more());
-    let is_menu = mnk::is_menu_key(wparam);
     match message {
         WM_KEYDOWN | WM_SYSKEYDOWN if ours && limits_vk != 0 && wparam == limits_vk => {
             if !again {

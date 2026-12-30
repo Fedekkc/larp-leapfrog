@@ -694,9 +694,20 @@ impl Views {
 
     /// Slot `slot` has been written: whoever borrows it has the same words for it.
     fn tell_borrowers(&self, slot: u32) {
-        for place in self.places.borrowers(slot) {
+        let borrowers = self.places.borrowers(slot);
+        if !borrowers.is_empty() {
+            self.in_passes(slot);
+        }
+        for place in borrowers {
             let _making = self.places.making(place);
             self.tell(place);
+        }
+    }
+
+    /// A ready table names the view in `slot`: if that is of a texture of the files, the passes of every frame read it, and it stays on the card if any does.
+    fn in_passes(&self, slot: u32) {
+        if let Some(Keep::File(t)) = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&slot) {
+            t.named_by_passes();
         }
     }
 
@@ -1021,6 +1032,7 @@ impl Views {
             if let Some(anew) = self.places.borrow(place, lender, records::sum(&w)) {
                 self.counts.same.fetch_add(1, Relaxed);
                 if anew {
+                    self.in_passes(lender);
                     self.tell(place);
                     // (As long as nobody else makes the place a view: that one's texture would be let go here. Its own slot stays as it is until
                     // then, for lists that read it still: what it showed is kept for them.)
@@ -1310,7 +1322,7 @@ impl Views {
         }
     }
 
-    /// larp-leapfrog 3: a program that must not wait for its memory reads or writes what the slot shows ([`super::fork_owner::is_vital`]).
+    /// larp-leapfrog 3: a program that must not wait for its memory reads or writes what the slot shows ([`super::fork_vital::is_vital`]).
     pub(crate) fn vital(&self, slot: u32) {
         let tex = match self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&slot) {
             Some(Keep::Ours(t, ..)) => t.clone(),
@@ -1318,7 +1330,7 @@ impl Views {
         };
         if tex.is_vital() {
             let t = &tex.title;
-            tracing::info!("leapfrog3: owner: never goes: a texture of {}x{}x{}, format {}, {} KiB", t.width, t.height, t.depth, tex.format, tex.bytes >> 10);
+            tracing::info!("leapfrog3: vital: never goes: a texture of {}x{}x{}, format {}, {} KiB", t.width, t.height, t.depth, tex.format, tex.bytes >> 10);
         }
     }
 

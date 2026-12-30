@@ -43,7 +43,7 @@ struct Ran {
 struct AtOnce {
     gpu: Arc<Gpu>,
     ran: Arc<Mutex<Ran>>,
-    open: Mutex<HashMap<usize, (ID3D12CommandAllocator, Instant, Vec<Box<dyn Send>>)>>,
+    open: Mutex<HashMap<usize, (ID3D12CommandAllocator, Instant)>>,
     next: AtomicUsize,
 }
 
@@ -55,7 +55,7 @@ impl Lists for AtOnce {
             let a: ID3D12CommandAllocator = self.gpu.device.CreateCommandAllocator(kind).unwrap();
             let list: ID3D12GraphicsCommandList = self.gpu.device.CreateCommandList(0, kind, &a, None).unwrap();
             let number = self.next.fetch_add(1, Relaxed);
-            self.open.lock().unwrap().insert(number, (a, Instant::now(), Vec::new()));
+            self.open.lock().unwrap().insert(number, (a, Instant::now()));
             Ok(Open { list: list.cast().unwrap(), number, name: 0, marks: Vec::new(), crumbs: Vec::new() })
         }
     }
@@ -70,15 +70,12 @@ impl Lists for AtOnce {
         self.open.lock().unwrap().remove(&open.number);
         self.ran.lock().unwrap().wasted += 1;
     }
-    fn keep(&self, number: usize, what: Box<dyn Send>) {
-        self.open.lock().unwrap().get_mut(&number).expect("it is open").2.push(what);
-    }
     fn still(&self, f: &mut dyn FnMut()) -> Result<(), [usize; 2]> {
         let open = self.open.lock().unwrap();
         if open.is_empty() { Ok(f()) } else { Err([open.len(), 0]) }
     }
     fn through(&self, when: Instant) -> bool {
-        self.open.lock().unwrap().values().all(|(_, since, _)| *since > when)
+        self.open.lock().unwrap().values().all(|(_, since)| *since > when)
     }
 }
 

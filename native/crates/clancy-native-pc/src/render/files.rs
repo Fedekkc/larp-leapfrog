@@ -87,6 +87,11 @@ impl FileTexture {
     pub(crate) fn resource(&self) -> &ID3D12Resource {
         &self.there.resource
     }
+
+    /// A table that all passes of a frame share has a view of it.
+    pub(crate) fn named_by_passes(&self) {
+        self.there.named_by_passes();
+    }
 }
 
 /// Who writes the views of the files' textures into slots. A slot has a turn, which ends when something else is written into it.
@@ -594,8 +599,7 @@ impl Store {
         if s.users == 0 {
             self.kept.remove(&s.since);
             self.kept_bytes -= s.bytes;
-            // (larp-leapfrog 3, [`super::fork_cold`]: somebody has it again.)
-            s.tex.keep(false);
+            s.tex.set_nobodys(false);
         }
         s.users += 1;
         Some(s.tex.clone())
@@ -645,6 +649,7 @@ impl Store {
             self.host.clear_resident(name, &key);
             return;
         }
+        tex.set_nobodys(true);
         self.times += 1;
         if let Some(s) = self.named.get_mut(&name) {
             s.since = self.times;
@@ -652,8 +657,6 @@ impl Store {
         }
         self.kept.insert(self.times, name);
         self.kept_bytes += bytes;
-        // (larp-leapfrog 3, [`super::fork_cold`]: nobody can read it now, so it is the first to lie beside the card.)
-        tex.keep(true);
     }
 
     /// Lets go of those nobody has, but for so many bytes. The textures that left VRAM.
@@ -1215,10 +1218,6 @@ impl Files {
         let cacheable = name.is_some() && matches!(r.kind, Kind::Whole | Kind::InPlace) && !r.cpu_read && !r.shifted && r.layout.is_some();
         let found = name.and_then(|n| store.find(n, &r.key));
         let tex = found.clone().or_else(|| r.layout.as_ref().map(|l| Tex::new(&self.card, &r.key, l, first)));
-        // (larp-leapfrog 3, [`super::fork_cold`]: the title asks for it now. A new one says so by itself.)
-        if let Some(t) = &found {
-            t.touch();
-        }
         let host = if found.is_none() && cacheable && !(r.latest.is_some() && first > r.target) {
             match (name, tex.as_ref(), r.layout.as_ref()) {
                 (Some(n), Some(_), Some(l)) => match store.host.find(n, &r.key) {
@@ -1731,8 +1730,6 @@ impl Files {
     pub(crate) fn work(&self) {
         self.ranks.join();
         super::strayed::begin(self.card.luid());
-        // (larp-leapfrog 3: only if CLANCY_FORK_TEST_PRESSURE_MB asks for it.)
-        super::fork_pressure::begin();
         if let Some(card) = super::figures::card_ids() {
             super::itself::begin(card);
         }
@@ -1824,9 +1821,7 @@ impl Files {
     fn trim(&self) {
         let budget = self.card.budget();
         if let Some((room, used)) = budget {
-            // (larp-leapfrog 3: of what is outside, what is to be believed and is missed.)
-            let outside = super::fork_owner::to_bring_back(super::fork_room::outside(super::strayed::bytes()));
-            self.card.fetch_back(outside, used, room);
+            self.card.fetch_back(super::strayed::bytes(), used, room);
         }
         let (_, spare) = self.card.memory();
         // (While some lie beside the card, those nobody shows go first.)
@@ -1860,7 +1855,6 @@ impl Files {
             drop(snap);
         }
         let kept = books.store.kept_bytes;
-        super::fork_owner::set_kept(kept);
         let pressure = budget.is_some_and(|(room, used)| under_pressure(room, used));
         let most = budget.map_or(UNTOLD, |(budget, used)| {
             let others = used.saturating_sub(spare + kept);
@@ -1968,10 +1962,6 @@ impl Files {
                 r.look_at = (2 * r.slots.len()).max(64);
             }
             r.slots.insert(slot, (turn, words.copied()));
-            // (larp-leapfrog 3, [`super::fork_cold`]: the title wrote a view of it.)
-            if let Some(t) = &r.shown {
-                t.touch();
-            }
         }
         self.seen(handle, words)
     }
@@ -2022,8 +2012,6 @@ impl Files {
             self.wait(limit, &For::Handle(handle), ready);
         }
         let tex = self.books().get(handle)?.shown.clone()?;
-        // (larp-leapfrog 3, [`super::fork_cold`]: a draw is about to read it.)
-        tex.touch();
         shown(&tex, words)
     }
 
@@ -2093,16 +2081,6 @@ impl Files {
         }
         self.counts.released.fetch_add(1, Relaxed);
         books.remove(handle, self.frame.load(Relaxed))
-    }
-
-    /// Local-VRAM heaps holding streamed textures, for residency reclaim when headroom returns.
-    pub(crate) fn pageables(&self) -> Vec<(windows::Win32::Graphics::Direct3D12::ID3D12Pageable, u64)> {
-        self.card.pageables()
-    }
-
-    /// larp-leapfrog 3: see [`super::files_card::Card::fork_quiet`].
-    pub(crate) fn fork_quiet<T>(&self, most: std::time::Duration, f: impl FnOnce(bool) -> T) -> T {
-        self.card.fork_quiet(most, f)
     }
 
     pub(crate) fn line(&self) -> String {
@@ -2282,6 +2260,9 @@ impl Files {
             unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) }
         };
         let tex = layout.as_ref().filter(|_| !bytes.is_empty()).map(|l| Tex::new(&self.card, &key, l, 0));
+        if let Some(tex) = &tex {
+            tex.came_whole();
+        }
         let mut r = Record::new(key, layout.clone(), Kind::Whole);
         (r.latest, r.whole, r.flying) = (tex.clone(), true, u32::from(tex.is_some()));
         r.loaded = Some(Loading { named: false, told: false, objects: 0, start: bytes[..l.row_prefix_len.min(bytes.len())].into() });

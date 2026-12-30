@@ -35,6 +35,7 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
     files_free_mib=100 files_beside_mib=50 files_kept_mib=25 snap_mib=16 buf_mib=900 buf_empty=2 rays_mib=400 rays_tri_mib=60
     bench_mib=64 stream_mib=1800 stream_tex_mib=700 stream_tex_budget_mib=691 h50=870 h100=4 long=6 cause=waiting_for_card:70% cause2=unexplained:20%
     asleep_n=7 asleep_mib=190 asleep_wait_mib=0 slept=9 woke=1 woke_early=1 woke_lost=0 sleep_rests=0
+    files_hot_beside_mib=12 files_swapped_mib=340 rays_waited=1200
 
 (es una sola línea; los números son de ejemplo). `na` = no se sabe.
 
@@ -52,7 +53,7 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
 | `files_*` | texturas de archivos: heaps en la placa, libre en ellos, heaps al lado (RAM, a propósito), guardadas "para después" |
 | `snap_mib` | snapshots visibles por la GPU |
 | `buf_mib`, `buf_empty` | heaps de `space` en la placa (buffers del título), y cuántos están vacíos (cantidad, no MiB) |
-| `rays_mib`, `rays_tri_mib`, `bench_mib` | memoria de las estructuras de rayos, triángulos al lado, bench de builds. Las dos primeras cuentan los bloques de 2 MiB **con memoria** (no lo repartido). Desde 3.1.9, en Radeon (`CLANCY_RT_STAYS_MAPPED`), un bloque no se devuelve nunca: **solo suben**, son el máximo de la sesión. `bench_mib` no cambia con eso |
+| `rays_mib`, `rays_tri_mib`, `bench_mib` | memoria de las estructuras de rayos, triángulos al lado, bench de builds. Las dos primeras cuentan los bloques de 2 MiB **con memoria** (no lo repartido). En Radeon un bloque vacío se queda mientras a la placa le sobra lugar y, desde 3.1.10, **vuelve** cuando le falta (menos de 768 MiB libres) y lleva 300 cuadros o 5 s vacío: suben y bajan. `bench_mib`: desde 3.1.11 arranca en 8 MiB por contexto (64 en total) en placas de ≤ 9 GiB, contra 32 (256) |
 | `stream_*` | lo que el motor del juego transmite: todo, sus texturas y el presupuesto de esas. 0 si la placa no usa budgets que siguen al margen (≥ 10 GiB) |
 | `h50`, `h100` | cuadros de más de 50 y 100 ms. A 15 fps **todos** pasan los 50 ms: ahí mirar `long` |
 | `long` | cuadros que se sienten: más de 1,5 veces lo usual y al menos 6 ms más (regla de upstream) |
@@ -61,10 +62,10 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
 | `asleep_wait_mib` | copiadas a RAM y con las vistas dadas vuelta, pero todavía en la placa: esperan los 6 cuadros de upstream y que la placa termine las listas empezadas antes (salvaguarda del fork). Tiene que volver a 0 en el minuto siguiente; si se queda, mandar el log |
 | `slept` | cuántas se pusieron a dormir desde que arrancó (el `N old pictures` de la línea de texturas de upstream) |
 | `woke`, `woke_early`, `woke_lost` | cuántas volvieron de afuera porque alguien las escribió (`MakeResident`); cuántas se escribieron antes de salir de la placa; cuántas no volvieron y se rehicieron vacías. `woke` + `woke_early` es el `came back` de upstream. |
-| `rc_n`, `rc_ms`, `rc_ms_max` | (3.1.9-leapfrog3.3) reclaims de upstream hasta ahora; milisegundos que tardó el último (con sus esperas) y el más largo de la sesión: **eso es el tirón** |
-| `rc_tex_mib`, `rc_rays_mib`, `rc_buf_mib`, `rc_files_mib` | MiB de cada clase que el **último** reclaim sacó y volvió a pedir: texturas de render (con las «vital»), heaps de rayos, heaps de buffers y de datos de cuadro (3.1.9), heaps de texturas de archivos (3.1.9; 0 si no había 128 MiB libres o si su cola estaba ocupada). Es lo que **pasó por el reclaim**, no lo que estaba afuera: Windows no dice qué trajo. Lo que volvió es la caída de `out_mib` |
-| `rc_all_tex_mib`, `rc_all_rays_mib`, `rc_all_buf_mib`, `rc_all_files_mib` | lo mismo, sumado desde que arrancó |
 | `sleep_rests` | veces que despertaron más de 6 en un minuto: cada vez no duerme ninguna por 10 minutos, y a la tercera vez ninguna más en la sesión (`leapfrog3: beds: …`) |
+| `files_hot_beside_mib` | (3.4) de `files_beside_mib`, lo que upstream 3.1.11 cuenta como **caliente** (`files_heat.rs`, frío ≤ 2): cerca de la cámara y pedido fino. Lo mira una vez por segundo. Tiene que tender a 0; si queda alto, la placa se quedó sin nada más frío que cambiar |
+| `files_swapped_mib` | acumulado: MiB de texturas calientes que volvieron a la placa en el lugar de otras más frías |
+| `rays_waited` | acumulado: veces que una estructura de rayos nueva de un archivo esperó otro cuadro por falta de lugar (`rays_turns.rs`). Una misma cuenta cada cuadro que espera |
 
 Causas: las de `slow.rs` (`programs`, `textures`, `making_textures`, `mapping`, `heaps`, `buffers`, `pages`, `lists`, `waiting_for_card`,
 `screen`, `windows_memory`, `driver`, `compiling`, `disk_programs`, `report`, `texture_books`, `space_books`). De cada una cuenta solo lo que
@@ -118,12 +119,12 @@ timestamps. Apagado, el camino es el de upstream. Prendido, no sale la línea la
 Corre en el hilo que cierra el cuadro, una vez por minuto, y lo que tarda se anota como `report` (si alargó un cuadro, lo dice la misma línea).
 MEDIDO en el código, no en una placa:
 - `buf_empty` (heaps de buffers vacíos): un `try_lock` de los libros de `Space` y una pasada por unos cientos de heaps. **Nunca espera**: si otro hilo
-  tiene el lock, usa la cuenta anterior. Lo mismo vale para la mirada cada 60 cuadros de `fork_owner::look_at_idle`. (Hasta 3.1 esperaba ese lock.)
+  tiene el lock, usa la cuenta anterior.
 - `tex_mib`/`tex_over_mib`: la lista de texturas de render se lee con su lock de lectura y se copia (unos cientos de `Arc`), como hace la vista de depuración
   de upstream. Puede esperar a quien esté creando o soltando una textura, que lo tiene un instante. No se sacó del hilo del cuadro: pasarlo a otro hilo
   pedía otra copia de la lista o un lock más largo, y el costo es de microsegundos una vez por minuto. INFERIDO, sin medir.
 - `files_*`: el lock de los heaps de archivos, para una suma. Ese lock lo toma también el hilo que muda texturas; sus tramos son cortos.
-- `CLANCY_FORK_WATCH=0` saca todo esto (y la línea `cold:`).
+- `CLANCY_FORK_WATCH=0` saca todo esto.
 
 ## Dónde está
 

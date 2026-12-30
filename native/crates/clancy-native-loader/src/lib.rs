@@ -41,6 +41,7 @@ pub mod resolve;
 mod stacks;
 mod threads;
 mod thunks;
+mod title_faults;
 mod tls;
 #[cfg(feature = "diagnostics")]
 mod tls_watch;
@@ -56,6 +57,7 @@ pub use frame_pools::wait_for_pools;
 pub use script_guard::guard_scripts;
 pub use empty_draws::leave_out_empty_draws;
 pub use script_null::answer_gone_objects;
+pub use title_faults::{enable_title_faults, title_fault_notice};
 pub use after::call_after;
 pub use detour::{DetourError, call_site, call_stub, detour, jmp_site, jump_site, near_data, patch, replace, swap, take};
 pub use prepare::{PrepareError, PreparedImage, prepare};

@@ -1,51 +1,34 @@
-# Numbers and names of upstream that the fork or its simulator rest on without calling them by path (those are found by upstream_check.py itself).
+# Numbers and names of upstream that the fork or its docs rest on without calling them by path (those are found by upstream_check.py itself).
 # file <TAB> name <TAB> what of ours depends on it. Add a line when a doc of ours quotes a number of upstream.
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_ROOM	128 MiB since 3.1.6 (384 before): headroom of the reclaim's normal path; fork_owner::fits replaces it with CLANCY_FORK_RECLAIM=1; sim `used + 128.0` (Upstream::V316)
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_FORCED_OUTSIDE	256 MiB (3.1.6): from there the reclaim runs without headroom; sim `missed >= 256.0`, strayed's own test, docs
-native/crates/clancy-native-pc/src/render/strayed.rs	take_reclaim_if_needed	the fork changed its arguments (outside as believed and missed, headroom as a bool) and added BROKEN: re-do on a change
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_CHUNK	16 pageables put away and brought back at a time (docs)
-native/crates/clancy-native-pc/src/render/textures.rs	split_pageables	the fork adds what never goes (vital) and leaves out what the window showed: re-do on a change; hooks.rs calls it with 300 frames
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_OUTSIDE	128 MiB: fork_room TRIGGER is the same number on purpose
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_COOLDOWN	60 s: Hold leans on it; sim `last_reclaim`
-native/crates/clancy-native-pc/src/render/strayed.rs	EVERY	3 s between looks at what is outside: sim reads `seen` every 12 steps; ROOM_NET's "3 s late"
-native/crates/clancy-native-pc/src/render/strayed.rs	WORTH_A_WORD	64 MiB: track counts what is outside from there
-native/crates/clancy-native-pc/src/render/files_card.rs	OUTSIDE	192 MiB: fetch_back's threshold, which the fork lowers to 128
-native/crates/clancy-native-pc/src/render/files_card.rs	ROOM	384 MiB: fetch_back's room, which the fork replaces by fits(); fork_room NEED_UPSTREAM is the same number written out
-native/crates/clancy-native-pc/src/render/files_card.rs	SNAPSHOT_CHUNK	4 MiB since 3.1.6 (16 before): what a small snapshot beside the card keeps alive (docs; the trace of the sim is of 16)
+native/crates/clancy-native-pc/src/render/strayed.rs	EVERY	3 s between looks at what is outside: out_mib of the watch line is that late (docs)
+native/crates/clancy-native-pc/src/render/strayed.rs	WORTH_A_WORD	64 MiB: CLANCY_FORK_TRACK counts what is outside from there
+native/crates/clancy-native-pc/src/render/files_card.rs	OUTSIDE	192 MiB: fetch_back's threshold, the only way back for what Windows moved out since 3.1.10 (docs)
+native/crates/clancy-native-pc/src/render/files_card.rs	ROOM	384 MiB free for STEADY: fetch_back's room; a card of 8 GB hardly ever has it (docs)
+native/crates/clancy-native-pc/src/render/files_card.rs	SNAPSHOT_CHUNK	4 MiB since 3.1.6 (16 before): what a small snapshot beside the card keeps alive (docs)
 native/crates/clancy-native-pc/src/render/files_card.rs	GIVE_AT_ONCE	16 MiB of empty snapshot chunks go back every 25 ms (docs)
-native/crates/clancy-native-pc/src/render/files_card.rs	STEADY	10 s: fetch_back's patience; sim `Back::Wanted`
+native/crates/clancy-native-pc/src/render/files_card.rs	STEADY	10 s: fetch_back's patience (docs)
 native/crates/clancy-native-pc/src/render/files_card.rs	SHORT	768 MiB: the note "on 8 GB short() is nearly always on"
-native/crates/clancy-native-pc/src/render/files_card.rs	COMFORT	512 MiB: sim, when textures go back on the card
-native/crates/clancy-native-pc/src/render/files_card.rs	TIDY	250 ms: one Room::step per look; sim STEP
-native/crates/clancy-native-pc/src/render/files_card.rs	REST	20 s: rest after a stubborn move
-native/crates/clancy-native-pc/src/render/files_card.rs	fetch_back	the fork changes its numbers in place
-native/crates/clancy-native-pc/src/render/files_card.rs	choose	"the least full heap goes first, not LRU" (docs)
-native/crates/clancy-native-pc/src/render/card.rs	SHORT	768 MiB: card::short(); press() counts as short for 2 s
+native/crates/clancy-native-pc/src/render/files_card.rs	COMFORT	512 MiB: when textures come back for those who asked to have them beside the card (docs)
+native/crates/clancy-native-pc/src/render/files_card.rs	fetch_back	upstream's alone since 3.4: only the docs quote its numbers
+native/crates/clancy-native-pc/src/render/card.rs	SHORT	768 MiB: card::short(): sleeping pictures, empty ray blocks and the turns of new structures go by it; on 8 GB nearly always (docs)
 native/crates/clancy-native-pc/src/render/card.rs	NOT_SHORT	SHORT + 256 MiB
-native/crates/clancy-native-pc/src/render/card.rs	short	release (c) and the reserve lean on it
-native/crates/clancy-native-pc/src/render/limit.rs	CLOSE	256 MiB: sim `left`
-native/crates/clancy-native-pc/src/render/limit.rs	CLOSEST	64 MiB: "upstream's line is budget - 64"; fork_reserve raises it to 192
-native/crates/clancy-native-pc/src/render/limit.rs	FREE	512 MiB: sim `left` while not too full
-native/crates/clancy-native-pc/src/render/limit.rs	ROOMY	1 GiB under the room ends "too full": sim `turns`
-native/crates/clancy-native-pc/src/render/limit.rs	ROOMY_LASTS	20 s: sim `turns`
-native/crates/clancy-native-pc/src/render/limit.rs	LASTS	3 s: sim `turns`
-native/crates/clancy-native-pc/src/render/limit.rs	COMFORT_CLOSE	128 MiB: sim, back on the card while too full
-native/crates/clancy-native-pc/src/render/limit.rs	left_for_files	the fork's room goes through it
+native/crates/clancy-native-pc/src/render/limit.rs	CLOSE	64 MiB since 3.1.11 (256 before): what stays free once the card was too full; CLANCY_FORK_TRACK adds its margin to it, which is why it is off
+native/crates/clancy-native-pc/src/render/limit.rs	CLOSEST	64 MiB: as CLOSE since 3.1.11, so what counts least (tex_over_mib) no longer changes the line (docs)
+native/crates/clancy-native-pc/src/render/limit.rs	FREE	512 MiB: what stays free while the card is not too full (docs)
+native/crates/clancy-native-pc/src/render/limit.rs	ROOMY	1 GiB under the room ends "too full" (docs)
+native/crates/clancy-native-pc/src/render/limit.rs	ROOMY_LASTS	20 s of ROOMY (docs)
+native/crates/clancy-native-pc/src/render/limit.rs	LASTS	3 s over the room by MARGIN begin "too full" (docs)
+native/crates/clancy-native-pc/src/render/limit.rs	COMFORT_CLOSE	64 MiB since 3.1.11 (128 before): room besides for a heap to come back unasked (docs)
+native/crates/clancy-native-pc/src/render/limit.rs	left_for_files	CLANCY_FORK_TRACK's room goes through it
 native/crates/clancy-native-pc/src/render/limit.rs	set_behind	"N MiB go first" are render textures (docs)
-native/crates/clancy-native-pc/src/render/space.rs	SPARE	48 MiB of empty heaps kept; CLANCY_FORK_SPARE makes it 16
-native/crates/clancy-native-pc/src/render/space.rs	KEPT	300 frames an empty heap is kept
-native/crates/clancy-native-pc/src/render/structures.rs	BENCH	32 MiB: bench_tidy's threshold
-native/crates/clancy-native-pc/src/render/structures.rs	LARGE_FOR	20 s: bench_tidy's idle time
+native/crates/clancy-native-pc/src/render/structures.rs	BENCH	32 MiB for each context's builds; BENCH_SMALL on small cards (docs, bench_mib)
 native/crates/clancy-native-pc/src/render/stale.rs	OLD	3600 frames: when a render texture is "surely over with"
 native/crates/clancy-native-pc/src/render/sharpen.rs	USUAL	0.2 upstream, 0.5 ours: if upstream changes it, drop our commit cf3300a4
 native/crates/clancy-native-pc/src/render/xess.rs	switch	XeSS FG resume (CLANCY_FORK_XESS_RESUME) calls it earlier than upstream
 native/crates/clancy-native-pc/src/render/fsr.rs	versions	CLANCY_FSR_VERSION splits it into versions_with_ids
-native/crates/clancy-native-pc/src/system/streamed.rs	STANDS	12 s: fork_stream's budget follows it
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_SPIKE_COOLDOWN	10 s (3.1.8) instead of RECLAIM_COOLDOWN when more went out since the last reclaim; sim `rests` (Upstream::V318), docs
-native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_SPIKE_BYTES	32 MiB more outside than at the last reclaim (3.1.8); sim `outside_then + 32.0`, docs
 native/crates/clancy-native-pc/src/render/asleep.rs	FRAMES	8 frames between the copy to system RAM and turning the views (3.1.8): "one picture every nine frames" (docs)
 native/crates/clancy-native-pc/src/render/asleep.rs	QUIET	300 frames of rest when no stale picture was found (docs)
-native/crates/clancy-native-pc/src/render/asleep.rs	frame_at	fork_beds::off is hooked into its condition (small card, short, switch): re-do on a change; sim `sleeps && short`
+native/crates/clancy-native-pc/src/render/asleep.rs	frame_at	fork_beds::off is hooked into its condition (small card, short, switch): re-do on a change
 native/crates/clancy-native-pc/src/render/textures.rs	RESTS	1 MiB: the least a stale render target has to have to sleep (docs)
 native/crates/clancy-native-pc/src/render/textures.rs	over_with	the fork leaves out what the window showed and what never goes (fork_beds::stays): re-do on a change
 native/crates/clancy-native-pc/src/render/textures.rs	sleeps	the fork writes down since when no view shows it (fork_unseen): re-do on a change
@@ -55,10 +38,23 @@ native/crates/clancy-native-pc/src/render/card.rs	small	9 GiB and less: where st
 native/crates/clancy-native-pc/src/render/stale.rs	drawing	stale pictures sleep only while the world draws (3.1.8); docs
 native/crates/clancy-native-pc/src/render/stale.rs	OLD_PICTURE	1200 frames: a picture of the frame's size that is none of the frame's is over with; docs
 native/crates/clancy-native-pc/src/render/views.rs	rests	turns persistent views to the stand-in in system RAM (3.1.8); the fork's Evict waits for lists begun before it returned
-native/crates/clancy-native-pc/src/render/space.rs	pageables	3.1.9: every heap of the buffers and of the frames' data on the card goes with each reclaim (hooks.rs); the fork holds the mapping queue meanwhile (Mapper::fork_held) and its own CLANCY_FORK_OWNER_BUFFERS is gone; sim Physics::back_buffers
-native/crates/clancy-native-pc/src/render/files_card.rs	pageables	3.1.9: the files' heaps on the card go with a reclaim that has RECLAIM_ROOM of headroom (hooks.rs); the fork holds the files' queue meanwhile (Card::fork_quiet) and fetch_now no longer runs with the reclaim on; sim Physics::back_files
-native/crates/clancy-native-pc/src/render/rays_far.rs	stays_mapped	3.1.9, on by itself on Radeon: a block of the structures never gives its memory back (field.rs); rays_mib of the watch line is the most there was; sim Physics::rays_stay
+native/crates/clancy-native-pc/src/render/rays_far.rs	stays_mapped	3.1.9, on by itself on Radeon; since 3.1.10 an empty block goes back when the card is short (field.rs goes): rays_mib of the watch line falls again
 native/crates/clancy-native-pc/src/render/rays_far.rs	far	3.1.9, on by itself on Radeon: the structure with nothing in it has one triangle out of reach; with CLANCY_FORK_RT=off nothing walks it (docs/LEAPFROG3-RT.md)
 native/crates/clancy-native-pc/src/render/rays_far.rs	GATHERS	3.1.9: two programs whose indirect dispatches stand between full barriers on Radeon; both are among the programs the pack without rays replaces (same numbers): docs/LEAPFROG3-RT.md
-native/crates/clancy-native-pc/src/render/field.rs	KEPT	300 frames an empty block of the structures kept its memory; with stays_mapped (3.1.9, Radeon) for good
+native/crates/clancy-native-pc/src/render/field.rs	KEPT	300 frames a block stays empty before it may go; KEPT_FOR is the same in time
 native/crates/clancy-native-pc/src/engine/small.rs	level	3.1.9: the nearest objects ask it too (nearest::AT), so the player's texture detail and upstream's relief reach them: never a finer level than before (docs)
+native/crates/clancy-native-pc/src/render/limit.rs	MARGIN	64 MiB over the room for LASTS: only then textures go beside the card (3.1.11; docs)
+native/crates/clancy-native-pc/src/render/limit.rs	LENT	32 MiB a hot texture that has just come may take of CLOSE (3.1.11; docs)
+native/crates/clancy-native-pc/src/render/card.rs	copy_barriers	3.1.11: no barriers on queues that only copy, with AMD's driver (docs): a guard, not to be turned off
+native/crates/clancy-native-pc/src/render/files_heat.rs	cold	3.1.11: which files' textures leave a full card; took the place of CLANCY_FORK_COLD (docs)
+native/crates/clancy-native-pc/src/render/files_heat.rs	HOT	files_hot_beside_mib of the watch line counts up to it
+native/crates/clancy-native-pc/src/render/files_heat.rs	exchange	3.1.11: hot ones beside the card change places with colder ones on it (docs)
+native/crates/clancy-native-pc/src/render/files_card.rs	weigh	3.1.11: fills Beside::hot once a second, which fork_stand reads for the watch line
+native/crates/clancy-native-pc/src/render/files_card.rs	WEIGHED	1 s between two looks at which textures change places (docs)
+native/crates/clancy-native-pc/src/render/files_card.rs	SWAPS	96 textures at the most change places in a look (docs)
+native/crates/clancy-native-pc/src/render/files_card.rs	SWAPPED	30 s one that changed places stays (docs)
+native/crates/clancy-native-pc/src/render/rays_turns.rs	ALWAYS	16 new structures of files come in with every frame, however full (3.1.11; docs)
+native/crates/clancy-native-pc/src/render/rays_turns.rs	waits	rays_waited of the watch line is what it says yes to
+native/crates/clancy-native-pc/src/render/structures.rs	BENCH_SMALL	8 MiB on cards of 9 GiB and less (3.1.11): took the place of the fork's shared bench (docs, bench_mib)
+native/crates/clancy-native-pc/src/render/field.rs	goes	3.1.10: empty blocks of the structures go back on Radeon when the card is short (docs/LEAPFROG3-RT.md, the risk)
+native/crates/clancy-native-pc/src/render/field.rs	KEPT_FOR	5 s: KEPT for a card so full that 300 frames take longer

@@ -131,7 +131,8 @@ impl App {
                 return Err(None);
             }
         };
-        let Some(files) = options::Files::of(&layer, self.s.get("game_dir")) else { return Err(Some("opt_no_game")) };
+        let Some(mut files) = options::Files::of(&layer, self.s.get("game_dir")) else { return Err(Some("opt_no_game")) };
+        files.native = self.native_wanted();
         let o = &mut self.opts;
         if o.files.as_ref() != Some(&files) || o.read.is_none_or(|t| t.elapsed().as_secs_f32() >= 1.0) {
             o.values = options::Values::read(&cat, &files);
@@ -324,6 +325,7 @@ impl App {
             // (XeSS without Intel's file runs as FSR: [`play::menu_choices`].)
             Some("why_fsr_only")
         } else if self.s.get("fsr_version") != "newest" {
+            // (larp-leapfrog 3: in the native engine too, which goes by the version chosen here.)
             Some("why_fsr4_only")
         } else {
             None

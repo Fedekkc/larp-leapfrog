@@ -1,5 +1,6 @@
-//! What light does under skin. The engine lays its scattering over the lit picture in draws of their own; Ray Reconstruction takes by how much the
-//! picture's brightness changed there, and keeps the detail of skin that it would smooth away otherwise.
+//! What light does under skin. The engine lays its scattering over the lit picture in draws of their own; Ray Reconstruction can take by how much the
+//! picture's brightness changed there. It gets that only if asked for (`CLANCY_RR_SSS_GUIDE=1`): with it the library takes the detail of skin for such
+//! light and smooths it away, and beards, pores and tattoos are gone.
 //!
 //! Right before the first of those draws `shaders/rr_skin.hlsl` writes how bright the picture is, and before the next thing the recorder does what
 //! was added. From Clancy's `dlss/rr/color_guides.rs` (GPL-3.0-or-later).
@@ -32,10 +33,15 @@ unsafe impl Send for Kept {}
 
 static KEPT: Mutex<Kept> = Mutex::new(Kept { pass: None, skin: None, left: Vec::new() });
 
-/// `CLANCY_RR_SSS_GUIDE=0` turns it off, as in Classic.
+/// `CLANCY_RR_SSS_GUIDE=1` turns it on. Without that nothing is measured, and the library gets no guide.
 fn wanted() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("CLANCY_RR_SSS_GUIDE").is_ok_and(|v| ["0", "off", "false", "no"].contains(&v.trim().to_ascii_lowercase().as_str())))
+    *ON.get_or_init(|| wanted_by(std::env::var("CLANCY_RR_SSS_GUIDE").ok().as_deref()))
+}
+
+/// [`wanted`] with the switch saying `asked`.
+pub(super) fn wanted_by(asked: Option<&str>) -> bool {
+    asked.is_some_and(|v| ["1", "on", "true", "yes"].contains(&v.trim().to_ascii_lowercase().as_str()))
 }
 
 /// Whether a draw with this program for its pixels is one of them.

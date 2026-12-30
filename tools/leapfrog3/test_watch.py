@@ -42,12 +42,12 @@ class Watch(unittest.TestCase):
         lines = [stamp(60 * n, minute(n)) for n in (1, 2, 3)] + [stamp(600 + 60 * n, minute(n, 30.0)) for n in (1, 2)]
         self.assertEqual(watch.analyse(lines)["resumen"]["minutos"], 2)
 
-    def test_reclaims_by_class(self):
-        more = dict(rc_n=3, rc_ms=84, rc_ms_max=310, rc_all_tex_mib=396, rc_all_rays_mib=1200, rc_all_buf_mib=4500, rc_all_files_mib=240)
-        r = watch.analyse([stamp(60, minute(1)), stamp(120, minute(2, **more))])
-        self.assertEqual(r["resumen"]["reclaims"], {"n": 3, "ms_max": 310.0, "tex": 396.0, "rays": 1200.0, "buf": 4500.0, "files": 240.0})
-        self.assertIn("Reclaims de upstream: 3; el mas largo 310 ms", watch.report(r))
-        self.assertIsNone(watch.analyse([stamp(60, minute(1, rc_n=0))])["resumen"]["reclaims"])
+    def test_what_upstream_does_on_a_full_card(self):
+        lines = [stamp(60 * n, minute(n, files_hot_beside_mib=hot, files_swapped_mib=100 * n, rays_waited=7 * n)) for n, hot in ((1, 0), (2, 40), (3, 10))]
+        r = watch.analyse(lines)
+        self.assertEqual(r["resumen"]["alivio"], {"hot_p50": 10.0, "hot_max": 40.0, "swapped": 300.0, "rays_waited": 21.0})
+        self.assertIn("p50 10 MiB, max 40; volvieron por otras mas frias 300 MiB", watch.report(r))
+        self.assertIsNone(watch.analyse([stamp(60, minute(1))])["resumen"]["alivio"], "a log from before 3.1.11")
 
     def test_values_nobody_knows(self):
         r = watch.analyse([stamp(60, minute(1, free_p50="na", gpu_pct="na", cause="none"))])

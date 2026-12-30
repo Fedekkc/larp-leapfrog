@@ -612,6 +612,13 @@ fn water_has_guides_of_its_own() {
     assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
 }
 
+/// With that guide the library smooths tattoos and beards away.
+#[test]
+fn the_library_hears_of_light_under_skin_only_when_asked_to() {
+    assert!([None, Some(""), Some("0"), Some("off"), Some("?")].iter().all(|&asked| !skin::wanted_by(asked)));
+    assert!(["1", " on ", "True", "YES"].iter().all(|&asked| skin::wanted_by(Some(asked))));
+}
+
 #[test]
 fn the_light_under_skin_is_what_its_draws_added() {
     let _one = held(&MEASURES);

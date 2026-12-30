@@ -234,12 +234,17 @@ impl Sound {
     /// # Safety
     /// The engine's table, on the thread that has it.
     unsafe fn results(&self, table: &Table) {
+        let mut pending = false;
         for (at, stream) in self.streams.0.iter().enumerate() {
             // SAFETY: by contract; there are as many entries.
             let (entry, state) = unsafe { (table.entries.add(at), (*table.entries.add(at)).state) };
             let way = stream.way.load(Acquire);
             // Also a stream that ends or begins anew has its slot until no thread is at it.
-            if state == 0 || way == ON_ITS_WAY || (state == READY && way == NONE) {
+            if way == ON_ITS_WAY {
+                pending |= state != 0;
+                continue;
+            }
+            if state == 0 || (state == READY && way == NONE) {
                 continue;
             }
             stream.way.store(NONE, Relaxed);
@@ -261,6 +266,9 @@ impl Sound {
                     _ => {}
                 }
             }
+        }
+        if pending {
+            self.crew.hurry(Haste::Now);
         }
     }
 }
@@ -527,6 +535,35 @@ mod tests {
             }));
             assert!(samples(stream).unwrap() == whole);
         }
+    }
+
+    #[test]
+    fn a_pending_packet_wakes_a_resting_thread_on_results_while_another_is_busy() {
+        let (sound, table): (&'static Sound, _) = (Box::leak(Box::new(Sound::new(None))), table());
+        sound.begin();
+        let packets = packets(2, 2, 7);
+        let whole = linear(&packets, 2);
+        let (blocker, victim) = (begin(sound, &table), begin(sound, &table));
+        results(sound, &table);
+        assert!(crate::crew::soon(|| matches!(sound.crew.counts(), (0, r) if r >= 2)));
+
+        // Occupy one decoder thread on `blocker` by holding its lock once its packet is queued.
+        let hold = lock(&sound.streams.0[blocker as usize].decoding);
+        sound.streams.0[blocker as usize].way.store(ON_ITS_WAY, Release);
+        sound.crew.send(Job::Packet(blocker as usize), Haste::Now);
+        assert!(crate::crew::soon(|| matches!(sound.crew.counts(), (1, r) if r >= 1)));
+
+        // Queue `victim` with Haste::Soon while thread 1 is blocked; `results` escalates to Haste::Now
+        // so a resting thread decodes it immediately.
+        give(sound, &table, victim, &packets[0], 0, 2);
+        assert!(crate::crew::soon(|| {
+            results(sound, &table);
+            state(victim) == DECODED
+        }));
+        assert!(samples(victim).unwrap() == whole[0]);
+
+        sound.streams.0[blocker as usize].way.store(NONE, Release);
+        drop(hold);
     }
 
     #[test]

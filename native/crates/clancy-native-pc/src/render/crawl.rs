@@ -108,6 +108,12 @@ fn is_over([used, room]: [u64; 2]) -> bool {
     used > room + room / 10
 }
 
+/// Whether memory explains slow frames: more is in use than there is room for, or Windows has put some of ours outside the card, where every read
+/// of it is slow. A note from then would send every later start on this PC by copies for nothing.
+fn is_memory(memory: Option<[u64; 2]>, outside: u64) -> bool {
+    outside >= super::strayed::WORTH_A_WORD || memory.is_some_and(is_over)
+}
+
 /// The card took so many milliseconds for each of the frames that were looked at.
 pub(super) fn took(ms: f64) {
     let Some(file) = FILE.get() else { return };
@@ -115,7 +121,7 @@ pub(super) fn took(ms: f64) {
     if NEVER.load(Relaxed) {
         return;
     }
-    if super::card::memory_used().is_some_and(is_over) {
+    if is_memory(super::card::memory_used(), super::strayed::bytes()) {
         return;
     }
     let pc = PC.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -153,6 +159,14 @@ mod tests {
         assert_eq!(then(1906.0, false, true, Some(Note::NoUse)), None);
         // They help: the note stays as it is.
         assert_eq!(then(18.5, true, false, Some(Note::Copies)), None);
+    }
+
+    #[test]
+    fn memory_outside_the_card_is_no_slow_card() {
+        let mib = |n: u64| n << 20;
+        assert!(is_memory(Some([mib(6200), mib(7030)]), mib(192)));
+        assert!(is_memory(Some([mib(7800), mib(7030)]), 0));
+        assert!(!is_memory(Some([mib(6200), mib(7030)]), 0) && !is_memory(None, 0));
     }
 
     #[test]

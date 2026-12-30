@@ -138,7 +138,7 @@ pub(super) fn over_with(all: &[Lies], now: u32) -> Vec<bool> {
     all.iter().map(|l| (now.saturating_sub(l.last) >= OLD_PICTURE && picture(l)) || (is_old(l.last, now) && (over(l) || larger(l)))).collect()
 }
 
-/// These count more than anything else (larp-leapfrog 3, [`super::fork_owner::is_vital`]).
+/// These count more than anything else (larp-leapfrog 3, [`super::fork_vital::is_vital`]).
 pub(super) fn count_most(these: &[&ID3D12Resource]) {
     count_as(these, D3D12_RESIDENCY_PRIORITY_MAXIMUM);
 }

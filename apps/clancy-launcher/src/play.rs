@@ -1571,6 +1571,7 @@ fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -
         let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
         let (extra, held) = native_choices(s, matches!(run, Run::Native), &before, &read(&ini));
         file.extend(extra);
+        let carried = if matches!(run, Run::Native) { crate::options::native_carried(&read(&ini), &read(&menu_ini)) } else { Vec::new() };
         // The mouse as F10 keeps it, in controls.ini (a variable would fix F10's rows).
         let controls_ini = crate::options::controls_path(layer);
         let controls = controls_choices(s);
@@ -1582,6 +1583,7 @@ fn launch(s: &Settings, layer: &Layer, run: Run, int8: &crate::dlssint8::Gate) -
                 values.retain(|(k, _)| !held.contains(k));
                 let own: Values = values.iter().filter_map(|(k, v)| crate::options::native_line(&read(&ini), k, v)).collect();
                 values.extend(own);
+                values.extend(carried);
                 set_ini_values(&ini, &values)
             }),
             ("menu_style.ini", set_ini_values(&menu_ini, &to_write("menu", &menu, &before, &read(&menu_ini)))),

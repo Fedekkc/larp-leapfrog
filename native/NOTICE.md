@@ -802,3 +802,31 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/{rays_far.rs,rays.rs,field.rs,programs.rs,recorder.rs}` (three Radeon ray-tracing stability guards), `engine/small.rs` (texture detail reaching nearest textures), `system/{tasks.rs,comfort.rs,window.rs}` (shutdown queue drain and Windows power plan respect), and `crates/clancy-native-formats/src/xma.rs` (cap XMA bit count at frame data length):
 - From Mandy by OreoFR and MoonEyes (GPL-3.0-or-later; `75e37e9bd`, `437fc5677`, `26643832b`, `6113ded33`, `2a692a0a9`).
+
+`crates/clancy-native-pc/src/render/card.rs` (`copy_barriers`), `files_card.rs` (`Card::next`), `carry.rs` (`Carrier::send`) and the watched lists of `testgpu.rs` (no barrier on a queue that only copies, on AMD's cards):
+- From Mandy by underlight3d (GPL-3.0-or-later; `00899e89e`, `42d88167b`), whose first form is after mynzjerko (`cf59e51`, GPL-3.0-or-later).
+
+`crates/clancy-native-pc/src/render/rr/skin.rs` and `dlss.rs` (Ray Reconstruction gets no guide for the light under skin, which cost tattoos and beards):
+- From Mandy by OreoFR (GPL-3.0-or-later; `f1b5f57ca`).
+
+`crates/clancy-native-pc/src/render/streamline.rs` (`rested`, `gives_back`) and `screen.rs` (DLSS frame generation goes off first, and its memory some presents later):
+- From Mandy by OreoFR (GPL-3.0-or-later; `ba3966e32`).
+`crates/clancy-native-pc/src/render/structures.rs` (`BENCH_SMALL`, `bench_bytes`: less of a small card kept for builds of ray structures to work in):
+- From Mandy by OreoFR (GPL-3.0-or-later; `298ad59d6`).
+
+`crates/clancy-native-pc/src/system/threads.rs` (`started`: a thread's block is read before the thread runs):
+- From Mandy by MoonEyes (GPL-3.0-or-later; `602f5798d`).
+
+`crates/clancy-native-pc/src/engine/entry_type.rs` (a pack's entry that no table has a type for is passed over):
+- From Clancy (`apps/clancy/src/entry_type.rs`), whose idea is from VODKA, pull request #3135 by HombaGay420 (GPL-3.0-or-later), as the `NOTICE` of the repository says.
+
+`crates/clancy-native-loader/src/title_faults.rs` (known faults of the game's own code, answered as the game answers "there is none"):
+- From Mandy by OreoFR (GPL-3.0-or-later; `crates/leonida-loader/src/title_faults.rs` at `aced9d161`). There: `slot` and `names` after KittenSX (`known_faults.rs`),
+  `nameless` after Darner by way of LarpSandwich Native (MochaMishu) and Tequila, `part` after PengVIn by way of Suspect Native (DKSus17) and Tequila, `collector`
+  and `helper` after larpcity/larp 1.4.1 and WingVIn, all GPL-3.0-or-later.
+
+`crates/clancy-native-pc/src/engine/unheld.rs` (a search without end in the last job of a view):
+- From Mandy by OreoFR (GPL-3.0-or-later; `b15a15056`), after Fidelity's `heap_events.rs`, by way of Hustler AMD (GPL-3.0-or-later).
+
+`crates/clancy-native-pc/src/engine/empty_interior.rs` (an interior's slot with no object):
+- From Clancy (`apps/clancy/src/hooks.rs`); the same guard is in PengVIn, after mythical-larp and VIne-xmem (GPL-3.0-or-later).

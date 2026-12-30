@@ -17,8 +17,7 @@ use std::collections::HashMap;
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
@@ -29,7 +28,6 @@ use windows::core::{Interface, w};
 use super::card::{Intel, Radeon};
 use super::fast::Sum;
 use super::field::{ALIGN, Field};
-use super::fork_bench::Shared;
 use super::mapper::Mapper;
 use super::views::Mapped;
 use crate::d3d::err;
@@ -318,7 +316,7 @@ pub(crate) struct Counts {
     pub(super) made_small: AtomicU64,
     pub(super) unpacked: AtomicU64,
     pub(super) triangles: AtomicU64,
-    /// The buffers builds work in, one of each recorder that has built, and their bytes. They stay. (Or those all share: [`Rays::shared_bench`].)
+    /// The buffers builds work in, one of each recorder that has built, and their bytes. They stay.
     pub(super) benches: AtomicU64,
     pub(super) bench_bytes: AtomicU64,
     /// Sizes the engine asked for; memory it took and gave back; what there was none for.
@@ -333,6 +331,9 @@ pub(crate) struct Counts {
     /// The most bytes the engine counted in a frame for its own structures, and how many it allows.
     counted: AtomicU64,
     allowed: AtomicU64,
+    /// How often a new one of a file had to wait for room ([`turns`]), and the most in one frame.
+    waited: AtomicU64,
+    waited_most: AtomicU64,
     /// Programs that were given one that has memory, but was never built: they get the one with nothing in it.
     pub(super) early: AtomicU64,
     /// The engine's room for the corners of moving objects.
@@ -391,6 +392,8 @@ pub(crate) struct Rays {
     fading: Mutex<Vec<(u64, u64, u64)>>,
     /// The stretch the engine deals out by itself.
     dealt: Mutex<Vec<(u64, u64)>>,
+    /// Which new ones of files the engine takes into a frame.
+    turns: Turns,
     pub(super) signature: ID3D12RootSignature,
     programs: [ID3D12PipelineState; 4],
     /// A structure with no instances, for programs whose own is not there.
@@ -408,8 +411,6 @@ pub(crate) struct Rays {
     frame: AtomicU64,
     old: Mutex<Vec<(u64, ID3D12Resource)>>,
     drops: Drops<ID3D12Resource>,
-    /// larp-leapfrog 3: what all recorders' builds work in, if they share it.
-    pub(super) bench: OnceLock<Option<Arc<Shared<ID3D12Resource>>>>,
     /// What became of each structure, if somebody looks at them ([`super::listing::follows_rays`]): when, what, its address, and a number.
     past: Mutex<Vec<(u64, &'static str, u64, u64)>>,
     pub(super) counts: Counts,
@@ -419,6 +420,11 @@ pub(crate) struct Rays {
 unsafe impl Send for Rays {}
 // SAFETY: as above.
 unsafe impl Sync for Rays {}
+
+/// Whether new structures of files wait while the engine's room is full and the card is short of memory (`CLANCY_NATIVE_RAYS_WAIT=0`: none does).
+pub(super) fn new_ones_wait() -> bool {
+    super::stays_on("CLANCY_NATIVE_RAYS_WAIT")
+}
 
 /// What reads and writes structures, and what builds them, waits for what did before.
 pub(super) fn barrier(list: &ID3D12GraphicsCommandList7) {
@@ -548,12 +554,12 @@ impl Rays {
             taken: Mutex::default(),
             fading: Mutex::default(),
             dealt: Mutex::default(),
+            turns: Turns::new(new_ones_wait()),
             signature,
             programs,
             frame: AtomicU64::new(0),
             old: Mutex::default(),
             drops: Drops::new(super::stays_on("CLANCY_NATIVE_RAYS_DROP")),
-            bench: OnceLock::new(),
             past: Mutex::default(),
             counts: Counts::default(),
         })
@@ -637,11 +643,6 @@ impl Rays {
             }
             self.sizes(&of, &of.geometries())
         }
-    }
-
-    /// Backed heaps holding ray tracing structures, for residency reclaim.
-    pub(crate) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
-        self.structures.pageables()
     }
 
     /// Memory for a structure: its address.
@@ -845,12 +846,18 @@ impl Rays {
         self.old.lock().unwrap_or_else(|e| e.into_inner()).push((self.frame.load(Relaxed), buffer));
     }
 
-    /// larp-leapfrog 3 ([`super::fork_bench`]): the bench all recorders share; none: each has its own. Settled when the first build asks.
-    pub(super) fn shared_bench(&self) -> Option<&Arc<Shared<ID3D12Resource>>> {
-        self.bench.get_or_init(Shared::wanted).as_ref()
+    /// Whether a new structure of a file the engine is about to take into the frame waits for a later one ([`turns`]). `most`: the bytes there is room
+    /// for in the engine's books.
+    pub(super) fn waits(&self, most: u64) -> bool {
+        self.on && self.turns.waits(most, super::card::short())
     }
 
-    /// How full the engine's own lists for rays were in a frame ([`Counts`]).
+    /// One that did not wait was counted with so many bytes.
+    pub(super) fn came(&self, bytes: u64) {
+        self.turns.came(bytes);
+    }
+
+    /// How full the engine's own lists for rays were in a frame ([`Counts`]), now that it is over.
     pub(super) fn full(&self, materials: u64, files: [u64; 2], bytes: [u64; 2]) {
         let c = &self.counts;
         c.materials.fetch_max(materials, Relaxed);
@@ -858,6 +865,9 @@ impl Rays {
         c.files_full.fetch_add(u64::from(files[0] != 0 && files[0] >= files[1]), Relaxed);
         c.counted.fetch_max(bytes[0], Relaxed);
         c.allowed.store(bytes[1], Relaxed);
+        let waited = self.turns.ended(bytes[0], bytes[1], super::card::short());
+        c.waited.fetch_add(waited, Relaxed);
+        c.waited_most.fetch_max(waited, Relaxed);
     }
 
     pub(super) fn frame(&self) {
@@ -880,15 +890,6 @@ impl Rays {
         if !done.is_empty() {
             self.drops.release(done);
         }
-        if let Some(shared) = self.bench.get().and_then(Option::as_ref) {
-            // (Nobody has a piece of these, so the card is through with every list that did.)
-            let (gone, [benches, bytes]) = shared.frame(Instant::now());
-            if !gone.is_empty() {
-                self.drops.release(gone);
-            }
-            self.counts.benches.store(benches, Relaxed);
-            self.counts.bench_bytes.store(bytes, Relaxed);
-        }
     }
 
     /// The buffers programs look a hit's triangle up in, for files: what their names end in, and the bytes that are used.
@@ -909,12 +910,13 @@ impl Rays {
         text
     }
 
-    /// The counters in one line.
-    /// larp-leapfrog 3 ([`super::fork_watch`]): bytes of memory behind the structures, and behind the triangles beside them.
-    pub(super) fn fork_memory(&self) -> (u64, u64) {
-        (self.structures.bytes().1, self.pool.bytes().1)
+    /// larp-leapfrog 3 ([`super::fork_watch`]): bytes of memory behind the structures, and behind the triangles beside them; and how often a new structure
+    /// waited for room so far ([`turns`]).
+    pub(super) fn fork_memory(&self) -> ([u64; 2], u64) {
+        ([self.structures.bytes().1, self.pool.bytes().1], self.counts.waited.load(Relaxed))
     }
 
+    /// The counters in one line.
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);
@@ -931,6 +933,7 @@ impl Rays {
              {} triangles kept; {alive} there ({built} built), {} MiB in pieces of the engine's {} MiB, {} MiB in all with {} MiB of memory, triangles beside them {} of {} MiB; \
              {} sizes asked, {} taken, {} given back, {} without memory; {} times one was named before it was built; at most in a frame since the last line: \
              {} materials (16384 fit), {} new of files; {} frames with as many new ones as may be; {} of the engine's {} MiB counted; \
+             {} times a new one of files waited for room, at most {} in a frame; {} MiB of structures and {} of triangles given back and waiting their frames; \
              the builds work in {} buffers of {} MiB{}{}",
             n(&c.built),
             n(&c.of_files),
@@ -957,6 +960,10 @@ impl Rays {
             n(&c.files_full),
             c.counted.swap(0, Relaxed) >> 20,
             n(&c.allowed) >> 20,
+            n(&c.waited),
+            c.waited_most.swap(0, Relaxed),
+            self.structures.leaving() >> 20,
+            self.pool.leaving() >> 20,
             n(&c.benches),
             n(&c.bench_bytes) >> 20,
             c.corners.line(),
@@ -1054,6 +1061,10 @@ fn empty(device: &ID3D12Device, own: &ID3D12Device5, queue: &ID3D12CommandQueue,
 #[path = "rays_far.rs"]
 pub(super) mod far;
 use far::Far;
+
+#[path = "rays_turns.rs"]
+mod turns;
+use turns::Turns;
 
 #[cfg(test)]
 #[path = "rays_tests.rs"]

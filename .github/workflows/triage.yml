@@ -1,0 +1,75 @@
+# Sorts the issues (tools/triage_issues.py): labels when one is opened, changed or answered, and once a day a digest of all open ones in this run's
+# summary and, with the repository secret DISCORD_ISSUES_WEBHOOK, in Discord. It writes no comment and closes nothing. What an issue says is only ever
+# read from a file by main's own code, never put into a command.
+name: triage
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: triage-${{ github.event.issue.number || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  label:
+    if: github.event_name != 'schedule' && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: tools
+      - run: |
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
+          if [ -n "$NUMBER" ]; then
+            gh issue view "$NUMBER" -R "$GITHUB_REPOSITORY" --json number,title,body,labels,createdAt,comments > "$RUNNER_TEMP/issues.json"
+          else
+            gh issue list -R "$GITHUB_REPOSITORY" --state open -L 500 --json number,title,body,labels,createdAt,comments > "$RUNNER_TEMP/issues.json"
+          fi
+          python3 tools/triage_issues.py label --apply --latest "$latest" < "$RUNNER_TEMP/issues.json"
+  digest:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DISCORD_ISSUES_WEBHOOK: ${{ secrets.DISCORD_ISSUES_WEBHOOK }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: tools
+      - run: |
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName || true)
+          gh issue list -R "$GITHUB_REPOSITORY" --state open -L 500 --json number,title,body,labels,createdAt > "$RUNNER_TEMP/issues.json"
+          python3 tools/triage_issues.py digest --discord --latest "$latest" < "$RUNNER_TEMP/issues.json" | tee -a "$GITHUB_STEP_SUMMARY"
+  # The suggestions made in Discord, read by a bot that sees that one channel and nothing else (tools/suggestions.py). Without its token: nothing.
+  suggestions:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_ISSUES_WEBHOOK: ${{ secrets.DISCORD_ISSUES_WEBHOOK }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: tools
+      - run: python3 tools/suggestions.py --channel 1587713812210130947 --discord | tee -a "$GITHUB_STEP_SUMMARY"

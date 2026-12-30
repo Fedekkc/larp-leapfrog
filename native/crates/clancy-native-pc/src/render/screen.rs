@@ -169,31 +169,6 @@ impl Screen {
         }
     }
 
-    /// larp-leapfrog 3: `f` runs while nothing goes to the card from here, and is told whether what went by the window's own queue is done after so long at
-    /// the most. (The engine's queue, which takes the rest, is the caller's to wait for.) `None`: somebody is at it, and it did not run.
-    pub(crate) fn fork_at_rest<T>(&self, f: impl FnOnce(&dyn Fn(std::time::Duration) -> bool) -> T) -> Option<T> {
-        // (Not waited for: who shows a picture may wait for the thread that asks.)
-        let mut s = self.0.try_lock().ok()?;
-        let last = match &mut s.front {
-            Some(front) => Some((front.air.fence.clone(), front.air.mark(&front.queue).ok()?)),
-            None => None,
-        };
-        Some(f(&|most| {
-            let began = Instant::now();
-            // SAFETY: a plain query.
-            last.as_ref().is_none_or(|(fence, n)| loop {
-                let done = unsafe { fence.GetCompletedValue() };
-                if done >= *n {
-                    break done != u64::MAX;
-                }
-                if began.elapsed() >= most {
-                    break false;
-                }
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            })
-        }))
-    }
-
     pub(crate) fn line(&self) -> String {
         let s = lock(&self.0);
         let chain = s.chain.as_ref().map_or("no window yet".into(), |c| {
@@ -276,6 +251,7 @@ impl State {
         if self.chain.as_ref().is_some_and(|c| c.through) && streamline::is_over() {
             // (A window has one set of buffers at a time: these go first.)
             self.settle()?;
+            streamline::gives_back();
             self.let_go();
             self.plain = None;
         }
@@ -450,6 +426,8 @@ impl State {
         if through {
             let plain = plain.as_ref().map(|p| &p.0);
             streamline::before_present(&streamline::Shows { frame: marked, size, inputs: inputs.as_ref(), plain, field: field.as_ref(), canvas });
+            // SAFETY: a plain query.
+            streamline::rested([self.air.n, unsafe { self.air.fence.GetCompletedValue() }]);
         }
         // (Who sees to the times of generated pictures wants no wait here.)
         if let Some(intel) = &chain.intel {

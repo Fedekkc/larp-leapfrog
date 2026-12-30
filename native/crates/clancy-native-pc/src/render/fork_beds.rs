@@ -5,7 +5,7 @@
 //! its switch is `CLANCY_NATIVE_PICTURES_SLEEP=0`). What is left of it are the precautions, on upstream's path:
 //!
 //! * **Which never sleep** ([`stays`]): what the window showed once, whose queue is none of the engine's and may read it while those are at rest, and what
-//!   a program binds that must not wait for its memory ([`super::fork_owner::is_vital`]).
+//!   a program binds that must not wait for its memory ([`super::fork_vital::is_vital`]).
 //! * **When one is put away** ([`ready`]): upstream waits six frames after the views were turned. Here the card also has to be through with every list
 //!   that was begun before they were, which is what could still read it. Until then it lies on the card and beside it.
 //! * **How often they wake** ([`woke`]): more than [`WAKES`] in a minute, and what counts as over with is not: none goes to sleep for [`RESTS`], and
@@ -50,7 +50,7 @@ pub(super) struct Counts {
 }
 
 fn active() -> bool {
-    super::fork_room::active()
+    super::fork_profile::active()
 }
 
 /// Whether a texture never sleeps: the window showed it, or it never goes.

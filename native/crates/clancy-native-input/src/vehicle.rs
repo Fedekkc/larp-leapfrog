@@ -494,6 +494,7 @@ pub fn seat() -> Seat {
     let base = BASE.load(Ordering::Acquire);
     // SAFETY: `BASE` is set only for the image of build b99f876b.
     let (seat, veh_type, wheelchair) = unsafe { seat_in(base) }.unwrap_or((Seat::None, None, false));
+    ON_MOTORBIKE.store(seat == Seat::Driver && is_motorbike(veh_type), Ordering::Relaxed);
     let code = seat as u8;
     if LAST.swap(code, Ordering::Relaxed) != code {
         /// The changes that were said: a player's log tells which keys counted where, and does not fill with it.
@@ -1005,6 +1006,17 @@ fn gears_of(veh_type: Option<u32>) -> bool {
     veh_type.is_none_or(|t| t > 31 || ((VEH_TYPE_AIRCRAFT_MASK | VEH_TYPE_BOAT_MASK | VEH_TYPE_BICYCLE_MASK) >> t) & 1 == 0)
 }
 
+/// Whether the player rode a motorbike, by its model's type, when [`seat`] looked last. False where that cannot be told.
+pub(crate) fn on_motorbike() -> bool {
+    ON_MOTORBIKE.load(Ordering::Relaxed)
+}
+
+static ON_MOTORBIKE: AtomicBool = AtomicBool::new(false);
+
+fn is_motorbike(veh_type: Option<u32>) -> bool {
+    veh_type == Some(7)
+}
+
 /// Whether the local player is in a vehicle, in any seat (`clancy-native-pc` `engine::view_angle`, for the angle of the view in a vehicle): [`in_vehicle`]
 /// on the image kept whether or not the keys drive, so it needs no `bindings.ini`. False where that cannot tell.
 pub fn player_in_vehicle() -> bool {
@@ -1181,6 +1193,7 @@ mod tests {
         // a car, a quad, a motorbike and the unknown shift; aircraft, a bicycle and boats do not
         assert!([Some(0), Some(2), Some(7), Some(99), None].into_iter().all(gears_of));
         assert!([1, 5, 6, 8, 9, 10, 11].into_iter().all(|t| !gears_of(Some(t))));
+        assert!(is_motorbike(Some(7)) && [Some(0), Some(2), Some(8), Some(99), None].into_iter().all(|t| !is_motorbike(t)));
     }
 
     #[test]

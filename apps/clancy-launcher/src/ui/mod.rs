@@ -2587,7 +2587,9 @@ impl App {
                 (deps::DLSS_OLDER[1].0.into(), format!("{} ({})", deps::DLSS_OLDER[1].0, t("v_dlss_cnn"))),
             ],
             "sharpening" => {
-                let mut v = vec![("default".to_owned(), t("v_sharp_default")), ("off".to_owned(), t("v_off_f"))];
+                // (The two engines' own differ.)
+                let usual = if self.native_wanted() { "v_sharp_default_native" } else { "v_sharp_default" };
+                let mut v = vec![("default".to_owned(), t(usual)), ("off".to_owned(), t("v_off_f"))];
                 for x in ["0.2", "0.4", "0.5", "0.6", "0.8"] {
                     v.push((x.to_owned(), self.num(x)));
                 }
@@ -2652,6 +2654,7 @@ impl App {
             "pipeline_wait" => vec![("off".into(), t("v_off_f")), ("4".into(), "4 ms".into()), ("8".into(), "8 ms".into()), ("16".into(), "16 ms".into())],
             _ => Vec::new(),
         };
+        let pairs = if self.native_wanted() && matches!(key, "frame_generation" | "window_mode") { without_normal_only(pairs, self.s.get(key), &t("v_normal_only")) } else { pairs };
         pairs.into_iter().unzip()
     }
 
@@ -3431,6 +3434,10 @@ impl App {
             p.read_progress();
         }
         if p.compiles {
+            // (A Skip is no crash. One behind a game is not counted at all.)
+            if p.stop.is_some() && !p.behind && let Some(layer) = &self.root.layer {
+                engine::skipped_compile(layer);
+            }
             let how = (p.then_play, p.behind);
             drop(p);
             self.compile_ended(ctx, code, how);
@@ -4624,9 +4631,30 @@ impl eframe::App for App {
     }
 }
 
+/// What the native engine does not have (MVFG, the exclusive full screen) is not offered for a game in it. One chosen before stays in the
+/// list, saying whose it is, so that it is not lost for the normal engine.
+fn without_normal_only(mut pairs: Vec<(String, String)>, chosen: &str, word: &str) -> Vec<(String, String)> {
+    pairs.retain_mut(|(value, label)| {
+        if !(value.starts_with("mvfg ") || value == "fullscreen") {
+            return true;
+        }
+        *label = format!("{label} ({word})");
+        value == chosen
+    });
+    pairs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_native_engine_lacks_is_not_offered_for_it() {
+        let pairs = || ["off", "mvfg 2x", "mvfg 3x", "dlss 2x"].map(|v| (v.to_owned(), v.to_owned())).to_vec();
+        let of = |chosen| super::without_normal_only(pairs(), chosen, "normal").into_iter().map(|(v, l)| format!("{v}={l}")).collect::<Vec<_>>();
+        assert_eq!(of("off"), ["off=off", "dlss 2x=dlss 2x"]);
+        assert_eq!(of("mvfg 3x"), ["off=off", "mvfg 3x=mvfg 3x (normal)", "dlss 2x=dlss 2x"]);
+    }
 
     #[test]
     fn the_default_cap_is_30_and_the_benchmark_aims_at_the_players_cap() {
@@ -6507,9 +6535,11 @@ mod tests {
         app.poll_prepare(&ctx);
         assert!(app.preparing.as_ref().is_some_and(|p| p.compiles && p.second && p.then_play && !p.behind) && app.native.game.is_none());
         // Skipped: its game all the same, in the native engine.
+        std::fs::write(native.join("compiling.txt"), "1\n").unwrap();
         app.skip_prepare();
         app.prep.runs[1].leave(preload::EXIT_STOPPED);
         app.poll_prepare(&ctx);
+        assert!(!native.join("compiling.txt").exists(), "a skip is not counted as a crash");
         assert!(app.native.game.is_some() && app.native.after && app.dialogs.is_empty() && app.prep.games == 0);
         // The game open, then closed: the rest.
         app.poll_after();

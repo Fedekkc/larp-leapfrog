@@ -242,7 +242,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     // the rows changed this session (`tabs`).
     (
         QUICK,
-        &[("look.section.quick", &["+picture_preset", "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation", "reflex", "antilag2"])],
+        &[("look.section.quick", &["+picture_preset", "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation", "frame_generator", "reflex", "antilag2"])],
     ),
     // Clancy's F1 order: picture, screen effects, lighting, memory, frame
     // generation, display and info, stats panel, controls, tools.
@@ -256,9 +256,9 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.presets", &["+picture_preset"]),
             (
                 "look.section.output",
-                &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "upscaler", "upscaler_mode", "scaling_mode", "frame_rate", "menus_60", "reflex", "antilag2", "frame_warp", "frame_warp_reach", "+adapter"],
+                &["resolution", "*console", "+aspect_ratio", "+ultrawide", "+ultrawide_scale", "+supersampling", "+stretch", "+pause_bars", "+cutscene_bars", "frame_rate", "menus_60", "reflex", "antilag2", "frame_warp", "frame_warp_reach", "+adapter"],
             ),
-            ("look.section.upscaler", &["+dlss_preset", "fsr4_model", "upscaler_sharpening", "+sharpener"]),
+            ("look.section.upscaler", &["upscaler", "upscaler_mode", "scaling_mode", "+dlss_preset", "fsr4_model", "upscaler_sharpening", "+sharpener"]),
             ("look.section.detail", &["+mip_bias", "+aniso", "taa", "draw_distance", "car_detail_distance"]),
             ("look.section.world", &["crowd_density", "traffic_density"]),
             ("look.section.ray_tracing", &["+ray_reconstruction", "+rr_preset", "+rr_raw", "fsr_ray_regen", "+water_filter", "reflection_quality", "full_reflections", "reflection_sparkles", "+hw_rt_host", "+hw_rt_positions", "+hw_rt_compact"]),
@@ -1234,7 +1234,7 @@ fn tabs(s: &State) -> Vec<Tab> {
     if let Some(quick) = tabs.iter_mut().find(|t| t.name == QUICK) {
         if let Some(first) = quick.sections.first_mut() {
             if neural::for_this_card() {
-                first.items.insert(6.min(first.items.len()), Item::Neural("enabled"));
+                first.items.insert(7.min(first.items.len()), Item::Neural("enabled"));
             }
         }
         let cards: Vec<Item> = quick.sections.first().map(|s| s.items.clone()).unwrap_or_default();
@@ -2016,7 +2016,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
             Some((r.values.len(), r.at))
         }
         Item::Trainer(i) if super::trainer::is_toggle(i) => Some((2, usize::from(crate::panels::f1::base::trainer::is_on(i)))),
-        Item::Opt(o) if s.opts[o].env.is_none() => Some((s.opts[o].def.choices.len() + 1, menu::index(s.opts[o].wanted))),
+        Item::Opt(o) if s.opts[o].env.is_none() => Some((entries_of_opt(&s.opts[o]), menu::index(s.opts[o].wanted))),
         Item::Text => Some((TEXTS.len(), TEXTS.iter().position(|t| t.0 == text_size(s).0).unwrap_or(TEXT_DEFAULT))),
         Item::Heap => {
             let now = super::extra::asked().or(super::extra::heap().flatten());
@@ -2944,7 +2944,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                 Some(var) => s.menu.note = Some(crate::panels::f1::base::core::i18n::format("menu.note.fixed_by_env", &[&var])),
                 None if act & RESET != 0 => menu::change(s, o, None),
                 None => {
-                    let count = s.opts[o].def.choices.len() + 1;
+                    let count = entries_of_opt(&s.opts[o]);
                     let now = menu::index(s.opts[o].wanted);
                     let next = if back { (now + count - 1) % count } else { (now + 1) % count };
                     menu::change(s, o, menu::pick(next));
@@ -3348,8 +3348,11 @@ fn view(s: &State) -> View {
                             pending: false,
                         },
                         None => {
-                            let values: Vec<String> = std::iter::once(opt.display_text(None))
+                            let auto = auto_name(opt);
+                            let limit = limit_of(opt);
+                            let values: Vec<String> = std::iter::once(auto.clone().unwrap_or_else(|| opt.display_text(None)))
                                 .chain((0..opt.def.choices.len()).map(|i| opt.display_text(Some(i))))
+                                .take(entries_of_opt(opt))
                                 .collect();
                             let texts: Vec<&str> = opt.def.choices.iter().map(|c| c.text).collect();
                             let control = match opt.wanted {
@@ -3358,10 +3361,11 @@ fn view(s: &State) -> View {
                             };
                             let pending = opt.wanted != opt.running && matches!(opt.when(s.live), When::Start(_));
                             pending_any |= pending;
-                            let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| with_size(s, opt, j.checked_sub(1), v)).collect();
-                            let value = if opt.wanted.is_none() && (!s.menu.look.expert || matches!(opt.def.key, "upscaler" | "upscaler_mode")) {
+                            let values: Vec<String> = values.into_iter().enumerate().map(|(j, v)| beyond(limit, j, with_size(s, opt, j.checked_sub(1), v))).collect();
+                            let value = if let Some(name) = auto.filter(|_| opt.wanted.is_none()) {
+                                name
+                            } else if opt.wanted.is_none() && (!s.menu.look.expert || matches!(opt.def.key, "upscaler" | "upscaler_mode")) {
                                 let name=match opt.def.key {
-                                    "upscaler"=>t("menu.auto").to_owned(),
                                     // (Its size stands behind it, and there is no room for both.)
                                     "upscaler_mode"=>super::display_choice(opt.def.target, opt.def.target.layer_default().unwrap_or_default()),
                                     _ if opt.def.target.layer_default()==Some("off")=>t("menu.off_default").to_owned(),
@@ -3370,7 +3374,7 @@ fn view(s: &State) -> View {
                                     _=>opt.display_text(None),
                                 };
                                 with_height(s, opt, None, name)
-                            } else {with_height(s, opt, opt.wanted, opt.display_text(opt.wanted))};
+                            } else {beyond(limit, menu::index(opt.wanted), with_height(s, opt, opt.wanted, opt.display_text(opt.wanted)))};
                             Line::Row { label, value, values, control, dim: unused(s, opt), pending }
                         }
                     }
@@ -3683,11 +3687,14 @@ fn view(s: &State) -> View {
             // "Default (Clancy): DLSS ...", the value known after a colon.
             let detail = shown.strip_prefix(short).map(str::trim).and_then(|d| d.strip_prefix('(')).and_then(|d| d.strip_suffix(')'));
             let default_text = match detail {
+                _ if auto_name(opt).is_some() => auto_name(opt).unwrap_or_default(),
                 Some(d) if !d.is_empty() => format!("{whose}: {d}"),
                 _ => whose.to_owned(),
             };
             let mut options = vec![(with_size(s, opt, None, default_text), opt.wanted.is_none())];
-            options.extend((0..opt.def.choices.len()).map(|i| (with_size(s, opt, Some(i), opt.display_text(Some(i))), opt.wanted == Some(i))));
+            let limit = limit_of(opt);
+            options.extend((0..opt.def.choices.len()).map(|i| (beyond(limit, i + 1, with_size(s, opt, Some(i), opt.display_text(Some(i)))), opt.wanted == Some(i))));
+            options.truncate(entries_of_opt(opt));
             let mut notes = Vec::new();
             if opt.def.key == "upscaler" && neural::for_this_card() {
                 notes.push(t("neural.see_tab").to_owned());
@@ -3919,6 +3926,44 @@ fn value_of(opt: &super::Opt) -> Option<f64> {
         Some((_, v)) => Some(*v),
         None => opt.wanted.map(|i| opt.def.choices[i].value),
     }
+}
+
+/// The most pictures to a frame that whoever generates them now makes, with its name, for the row of how many; none for every other row, and where
+/// that is not known.
+fn limit_of(opt: &super::Opt) -> Option<(&'static str, u32)> {
+    (opt.def.key == "frame_generation").then(crate::render::generate::most_here).flatten()
+}
+
+/// How many entries the row offers, its default the first of them: the pictures nobody here can make are left out. One that is chosen all the same
+/// (the generator was changed after it) stays, with those before it.
+fn offered_entries(choices: usize, most: Option<u32>, chosen: usize) -> usize {
+    // (The default, off, then 2x on: the entry of so many pictures to a frame is the one after it.)
+    most.map_or(choices + 1, |most| (most as usize + 2).max(chosen + 1).min(choices + 1))
+}
+
+fn entries_of_opt(opt: &super::Opt) -> usize {
+    offered_entries(opt.def.choices.len(), limit_of(opt).map(|(_, most)| most), menu::index(opt.wanted))
+}
+
+/// The entry's text, saying so where it is more than is made here.
+fn beyond(limit: Option<(&'static str, u32)>, entry: usize, text: String) -> String {
+    match limit {
+        Some((who, most)) if entry > most as usize + 1 => {
+            format!("{text} · {}", crate::panels::f1::base::core::i18n::format("look.frames.up_to", &[&who, &(most + 1)]))
+        }
+        _ => text,
+    }
+}
+
+/// "Automatic (DLSS)": who it is where the player left it open, for the upscaler and the frame generator. (The table's own word for the generator
+/// names DLSS on every card.)
+fn auto_name(opt: &super::Opt) -> Option<String> {
+    let who = match opt.def.key {
+        "upscaler" => crate::render::upscaler::in_use().map(|who| who.map_or_else(|| t("menu.game_default").to_owned(), str::to_owned)),
+        "frame_generator" => crate::render::generate::in_use().map(str::to_owned),
+        _ => return None,
+    };
+    Some(who.map_or_else(|| t("menu.auto").to_owned(), |who| format!("{} ({who})", t("menu.auto"))))
 }
 
 /// The output size chosen (at the next start), else the console's default.
@@ -4208,5 +4253,22 @@ mod restart_tests {
         }
         assert_eq!(restart_of("look.save_restart", None, |_| false), "look.save_restart");
         assert_eq!(Files::of("look.save_restart"), None);
+    }
+}
+
+#[cfg(test)]
+mod offered_tests {
+    use super::offered_entries;
+
+    #[test]
+    fn a_generator_of_one_picture_offers_nothing_past_2x() {
+        // Six choices (off, 2x to 6x) and the default.
+        assert_eq!(offered_entries(6, Some(1), 0), 3);
+        assert_eq!(offered_entries(6, Some(3), 0), 5);
+        assert_eq!(offered_entries(6, Some(5), 0), 7);
+        assert_eq!(offered_entries(6, None, 0), 7);
+        // 4x chosen before FSR was: it stays in sight.
+        assert_eq!(offered_entries(6, Some(1), 4), 5);
+        assert_eq!(offered_entries(6, Some(1), 6), 7);
     }
 }

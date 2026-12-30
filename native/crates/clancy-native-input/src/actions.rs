@@ -45,6 +45,18 @@ const ACTIONS: [Action; 21] = [
     action("skip_cutscene", 0xcdc4_e4e9, 0xcdc4_e4e9, 0xcdc4_e4e9),
 ];
 const NITROUS: usize = 0;
+/// Actions of cars alone. On a motorbike the rider leans with Shift and Ctrl, so these leave them those keys.
+const OF_CARS: [&str; 2] = ["nitrous", "vehicle_duck"];
+
+/// Whether a key leans the rider of a motorbike: Shift or Ctrl, of either side.
+fn leans(vk: u8) -> bool {
+    matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3)
+}
+
+/// The keys of an action's line that are its own where the player sits: on a motorbike those of [`OF_CARS`] are without the ones that lean.
+fn own_keys(line: &str, keys: &[u8], motorbike: bool) -> Vec<u8> {
+    keys.iter().copied().filter(|&vk| !(motorbike && OF_CARS.contains(&line) && leans(vk))).collect()
+}
 
 /// On foot these press their button and not the control: it does the same, and answers the prompts that ask for it. The first two are the buttons of the
 /// game's own layout "Classic", as `bindings.ini` names them; in another layout of the game's the action is on another button ([`foot_button`]).
@@ -138,8 +150,9 @@ pub(crate) fn poll(held: impl Fn(u8) -> bool, focus: &[u8], seat: Seat, world: b
     let button = |of: &[(&str, u32)], line| of.iter().find(|(l, _)| place == 0 && *l == line).map(|(_, bits)| *bits);
     // (Without the controls a key keeps what `bindings.ini` has it do. On a wheel, they are the wheel's.)
     if !wheel && crate::controls_ready() {
+        let motorbike = place == 1 && crate::vehicle::on_motorbike();
         for (i, (action, keys)) in ACTIONS.iter().zip(&bound.actions).enumerate().filter(|(_, (a, _))| a.controls[place] != 0) {
-            if !claims(&mut taken, keys) {
+            if !claims(&mut taken, &own_keys(action.line, keys, motorbike)) {
                 continue;
             }
             nitrous |= i == NITROUS;
@@ -208,6 +221,16 @@ mod tests {
             assert_eq!(of.controls[place], crate::native_actions::joaat(name), "{line}");
         }
         assert!(poll(|_| true, &[], Seat::None, false, false).claimed.is_empty());
+    }
+
+    #[test]
+    fn on_a_motorbike_shift_and_ctrl_lean_whatever_a_car_does_with_them() {
+        let keys = [0x10, 0x11, 0xA0, 0xA3, 0x4E];
+        assert_eq!(own_keys("nitrous", &keys, true), [0x4E]);
+        assert_eq!(own_keys("vehicle_duck", &keys, true), [0x4E]);
+        assert_eq!(own_keys("nitrous", &keys, false), keys);
+        assert_eq!(own_keys("headlight_mode", &keys, true), keys, "an action a motorbike has too");
+        assert!(OF_CARS.iter().all(|line| ACTIONS.iter().any(|a| a.line == *line)));
     }
 
     #[test]

@@ -101,7 +101,7 @@ Al final upstream lo dejó **automático**: comparte solo si las propias no entr
 | Lista de compute que todavía usa A mientras la gráfica toma B | CÓDIGO `submit.rs`: una cola gráfica y cuatro de compute | hasta la etapa 4, las que se vean en compute, aparte; el estimador dice cuántos MiB son |
 | Agua, bordes, bloques de color | tabla de arriba | formatos aparte, regla por bytes, ceros |
 | Page fault por heap soltado o reutilizado temprano | seis arreglos en el motor normal | retiro por heap |
-| Residencia: `stale::count` y `reclaim_pageables` trabajan por textura; una *placed* no es residente por sí misma, lo es su heap | CÓDIGO `stale.rs`, `strayed.rs`; lo otro, reglas de D3D12 | prioridad y Evict por heap; toca archivos de otros cambios |
+| Residencia: `stale::count` y el sueño de `asleep.rs` trabajan por textura; una *placed* no es residente por sí misma, lo es su heap | CÓDIGO `stale.rs`, `strayed.rs`; lo otro, reglas de D3D12 | prioridad y Evict por heap; toca archivos de otros cambios |
 | Vistas que apuntan a la que fue pisada: leen basura, no fallan | INFERIDO | nada: en la consola pasa igual |
 
 ### Etapas (cada una apagada por defecto, con su interruptor)

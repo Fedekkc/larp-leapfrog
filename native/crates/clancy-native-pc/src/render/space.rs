@@ -68,7 +68,7 @@ const PER: u64 = STEP / GRANULE;
 /// The size of a heap whose granules are dealt out one by one. One granule in use keeps all of it, so smaller ones leave less of them half empty. But
 /// Windows counts and moves each by itself: with 1 MiB there were 1,700 of them, and one player's card drew 11 fps where it had drawn 25.
 /// Whole allocations such as the lasting copies of constants keep their own sizes.
-pub(super) const HEAP: u64 = 4 << 20;
+const HEAP: u64 = 4 << 20;
 /// Frames such a heap stays with nothing in it.
 const KEPT: u64 = 300;
 /// They go back one by one, so far apart: Windows takes 0.25 ms for each MiB, nobody else gets to the card's memory meanwhile, and after a fast drive
@@ -132,22 +132,7 @@ struct Heap {
 
 /// Empty heaps above the reserve, regardless of their age.
 fn excess_heaps(empty: usize) -> usize {
-    empty.saturating_sub(spare())
-}
-
-/// larp-leapfrog 3 (`CLANCY_FORK_SPARE=1`, off by default): 16 MiB of empty heaps stay instead of [`SPARE`] while the card's memory is short. (Off,
-/// for heaps are made ahead of need under [`LOW`], 32 MiB: with less spare than that they could be made and let go over and over.)
-fn spare() -> usize {
-    const SMALL: usize = (16 << 20) / HEAP as usize;
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| {
-        let on = std::env::var("CLANCY_FORK_SPARE").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true" | "yes"));
-        if on {
-            tracing::info!("leapfrog3: spare: {} MiB of empty buffer heaps stay while memory is short (instead of {})", (SMALL as u64 * HEAP) >> 20, (SPARE as u64 * HEAP) >> 20);
-        }
-        on
-    });
-    if on && super::card::short() { SMALL } else { SPARE }
+    empty.saturating_sub(SPARE)
 }
 
 /// A heap by its number.
@@ -2164,15 +2149,9 @@ impl Space {
         Ok(())
     }
 
-    /// larp-leapfrog 3 ([`super::hooks`], the reclaim): whether what the processor writes for the card comes by copies. Those go by a queue of their
-    /// own that nobody waits for there, into the very heaps upstream 3.1.9 would put away ([`Self::pageables`]): there they stay.
-    pub(super) fn fork_by_copies(&self) -> bool {
-        self.copies
-    }
-
-    /// larp-leapfrog 3 ([`super::fork_watch`], [`super::fork_owner::look_at_idle`]): how many of the heaps that are dealt out in pieces have nothing in
+    /// larp-leapfrog 3 ([`super::fork_watch`]): how many of the heaps that are dealt out in pieces have nothing in
     /// them. Asked by the thread that ends the frame, so it never waits for the books: while somebody else has them, it is what it was the last
-    /// time. (One look at each heap's count, a few hundred of them: microseconds, once a minute and every sixty frames.)
+    /// time. (One look at each heap's count, a few hundred of them: microseconds, once a minute.)
     pub(super) fn fork_empty_heaps(&self) -> u64 {
         static LAST: AtomicU64 = AtomicU64::new(0);
         if let Ok(b) = self.backing.try_lock() {
@@ -2184,31 +2163,6 @@ impl Space {
     /// Bytes of the heaps, without what of the frames' data lies in ordinary memory.
     pub(super) fn bytes_on_card(&self) -> u64 {
         self.counts.heaps.load(Relaxed).saturating_sub(self.arena.get().map_or(0, |b| b.len - b.on_card) + self.counts.beside.load(Relaxed))
-    }
-
-    /// Active buffer/frame-arena heaps in local VRAM, for residency reclaim when Windows demotes them to RAM.
-    pub(crate) fn pageables(&self) -> Vec<(ID3D12Pageable, u64)> {
-        let b = self.backing.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out = Vec::new();
-        for t in &b.heaps {
-            if let Some(h) = &t.heap {
-                // Include whole heaps (frame arena, persistent buffers) and non-empty dealt heaps.
-                if t.shows.is_empty() || t.used > 0 {
-                    // SAFETY: plain query of a live heap's description.
-                    let desc = unsafe { h.heap.GetDesc() };
-                    let is_local = desc.Properties.Type == D3D12_HEAP_TYPE_DEFAULT
-                        || desc.Properties.Type == D3D12_HEAP_TYPE_GPU_UPLOAD
-                        || (desc.Properties.Type == D3D12_HEAP_TYPE_CUSTOM
-                            && desc.Properties.MemoryPoolPreference == D3D12_MEMORY_POOL_L1);
-                    if is_local {
-                        if let Ok(p) = h.heap.cast::<ID3D12Pageable>() {
-                            out.push((p, desc.SizeInBytes));
-                        }
-                    }
-                }
-            }
-        }
-        out
     }
 
     /// The counters in one line.

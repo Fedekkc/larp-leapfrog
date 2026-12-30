@@ -146,9 +146,6 @@ pub(crate) trait Lists: Send + Sync {
     fn send(&self, open: Open, token: usize);
     /// Nothing in it is worth running.
     fn waste(&self, open: Open);
-    /// larp-leapfrog 3 ([`super::fork_bench`]): `what` is dropped when the card is through with list `number` ([`Open::number`]), which is open now, or when
-    /// it is clear that it will never run; not before.
-    fn keep(&self, number: usize, what: Box<dyn Send>);
     /// Runs `f` when there is no list that was begun and that the card is not through with; none is begun meanwhile. An error: it did not come to
     /// that soon; so many were not sent yet, and so many the card had.
     fn still(&self, f: &mut dyn FnMut()) -> Result<(), [usize; 2]>;
@@ -688,7 +685,7 @@ pub(crate) struct Recorder {
     copies: Rows,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
     went: u64,
-    /// larp-leapfrog 3: what the program at hand binds never goes ([`super::fork_owner::is_vital`]).
+    /// larp-leapfrog 3: what the program at hand binds never goes ([`super::fork_vital::is_vital`]).
     vital: bool,
     /// The frame in which the piece and the block of the ring were taken.
     frame: u64,
@@ -859,8 +856,6 @@ impl Recorder {
         let open = unsafe { self.begin_draw() };
         if open {
             self.no_draw_next();
-            // (larp-leapfrog 3.)
-            self.bench_tidy();
         }
         open
     }
@@ -952,8 +947,6 @@ impl Recorder {
     pub(crate) fn end(&mut self) {
         self.loose = false;
         self.no_draw_next();
-        // (larp-leapfrog 3.)
-        self.bench_ends();
         let Some(mut open) = self.open.take() else { return };
         let r = self.shared();
         self.end_queries(&open.list);
@@ -1350,7 +1343,7 @@ impl Recorder {
                 let names = self.program.as_ref().map(|(_, p)| p.names()).unwrap_or_default();
                 self.mark(object as u64, || names.clone());
             }
-            self.vital = super::fork_owner::is_vital(self.hashes()[0]);
+            self.vital = super::fork_vital::is_vital(self.hashes()[0]);
             let named = self.arguments(&list, pipe, made, 0);
             self.vital = false;
             if !named {
@@ -2086,7 +2079,7 @@ impl Recorder {
         if self.r.views.is_coming(slot) {
             self.r.views.bring(slot);
         }
-        // (larp-leapfrog 3: what the program at hand binds never goes, [`super::fork_owner::is_vital`].)
+        // (larp-leapfrog 3: what the program at hand binds never goes, [`super::fork_vital::is_vital`].)
         if self.vital {
             self.r.views.vital(slot);
         }

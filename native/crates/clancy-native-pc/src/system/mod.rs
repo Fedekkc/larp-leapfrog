@@ -8,7 +8,6 @@ mod shortcuts;
 pub(crate) mod cores;
 pub(crate) mod ending;
 mod files;
-mod fork_stream;
 mod heap_check;
 mod heap_watch;
 mod icon;

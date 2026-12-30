@@ -151,8 +151,6 @@ struct Pair {
     begun: bool,
     sent: bool,
     since: Instant,
-    /// See [`Lists::keep`].
-    kept: Vec<Box<dyn Send>>,
 }
 
 /// What goes out with the next call, and what is told of with the next signal.
@@ -294,54 +292,6 @@ impl Submission {
     /// That was all of a call of the engine's: it goes out.
     pub(crate) fn sent(&self, which: usize) {
         self.flush(which, &mut lock(&self.cards[which].going));
-    }
-
-    /// Drains all queues while holding their locks so no new work is submitted, then runs `f` with the GPU idle.
-    /// Returns `false` if any queue did not finish within `timeout` or the device is lost.
-    pub(crate) fn with_idle(&self, timeout: Duration, f: impl FnOnce()) -> bool {
-        let mut guards: [MutexGuard<'_, Going>; QUEUES] = std::array::from_fn(|i| lock(&self.cards[i].going));
-        let mut targets = [0u64; QUEUES];
-        for (i, g) in guards.iter_mut().enumerate() {
-            self.flush(i, g);
-            g.signalled += 1;
-            targets[i] = g.signalled;
-            // SAFETY: each queue signals its own fence.
-            if unsafe { self.cards[i].queue.Signal(&self.cards[i].done, targets[i]) }.is_err() {
-                return false;
-            }
-        }
-        let deadline = Instant::now() + timeout;
-        // SAFETY: manual-reset event closed before returning.
-        let Ok(event) = (unsafe { CreateEventW(None, false, false, None) }) else { return false };
-        let mut ok = true;
-        for (i, &want) in targets.iter().enumerate() {
-            // SAFETY: plain fence query and bounded wait on our event.
-            unsafe {
-                let done = self.cards[i].done.GetCompletedValue();
-                if done == u64::MAX {
-                    ok = false;
-                    break;
-                }
-                if done >= want {
-                    continue;
-                }
-                if self.cards[i].done.SetEventOnCompletion(want, event).is_err() {
-                    ok = false;
-                    break;
-                }
-                let left = deadline.saturating_duration_since(Instant::now()).as_millis().min(u32::MAX as u128) as u32;
-                if WaitForSingleObject(event, left).0 != 0 || self.cards[i].done.GetCompletedValue() < want {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        // SAFETY: event created above.
-        let _ = unsafe { CloseHandle(event) };
-        if ok {
-            f();
-        }
-        ok
     }
 
     fn flush(&self, which: usize, g: &mut Going) {
@@ -487,14 +437,12 @@ impl Submission {
     }
 
     fn give_back(&self, pair: usize) {
-        let (kind, kept) = {
+        let kind = {
             let pair = &mut lock(&self.pairs)[pair];
             (pair.begun, pair.sent) = (false, false);
             self.counts.longest.fetch_max(pair.since.elapsed().as_micros() as u64, Relaxed);
-            (pair.kind, std::mem::take(&mut pair.kept))
+            pair.kind
         };
-        // (Before anybody can begin it anew, and not under the lock.)
-        drop(kept);
         lock(&self.free[kind]).push(pair);
         *lock(&self.more.0) = true;
         self.more.1.notify_one();
@@ -620,7 +568,7 @@ impl Lists for Submission {
             (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
         };
         let mut pairs = lock(&self.pairs);
-        pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now(), kept: Vec::new() });
+        pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now() });
         Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new() })
     }
 
@@ -634,10 +582,6 @@ impl Lists for Submission {
 
     fn waste(&self, open: Open) {
         self.give_back(open.number);
-    }
-
-    fn keep(&self, number: usize, what: Box<dyn Send>) {
-        lock(&self.pairs)[number].kept.push(what);
     }
 
     fn still(&self, f: &mut dyn FnMut()) -> Result<(), [usize; 2]> {

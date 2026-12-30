@@ -442,9 +442,30 @@ only samples them, and they are far more than anything else. As soon as there is
 gives its textures back and they come again into the card. 2 GiB of the PC's memory stay free. The log's line of the files' textures ends with
 "N MiB of heaps beside the card". What it costs in frames is not measured.
 
-Without being asked the same happens while the game has more on the card than there is room for, once that has lasted three seconds: then as many of
-these textures go as it takes until 256 MiB are free, and they come back when there is room. Else Windows chooses what lies outside: on a player's card
-of 8 GB it took what the rays walk through, and a frame took 300 ms from then on. `CLANCY_CARD_RELIEF=0` turns that off. They come back as soon as 128 MiB more than they need are free, and what is surely over with (below) counts as free.
+Without being asked the same happens while the game has more on the card than there is room for, by 64 MiB or more, once that has lasted three seconds: then as many of
+these textures go as it takes until 64 MiB are free, and they come back when there is room. Else Windows chooses what lies outside: on a player's card
+of 8 GB it took what the rays walk through, and a frame took 300 ms from then on. `CLANCY_CARD_RELIEF=0` turns that off. They come back as soon as 64 MiB more than they need are free, and what is surely over with (below) counts as free.
+
+### Which textures go beside the card
+
+What the card reads of a texture there it reads over the bus, in every frame. So it matters which ones they are (`files_heat.rs`). Nobody says what the card
+reads: programs find most textures by numbers in the data of materials. What is known without asking the card:
+
+| | colder by |
+|---|---|
+| each level the engine leaves out, which it does by distance | 2 |
+| each time it is four times as large as 64 KiB (it is read for the pixels it covers, not for its size) | 1 |
+| it came whole with a resource, near or far | 1 |
+
+One that nobody has is the coldest, one that a table shared by all passes has named the hottest. This does not know what is behind the player or a wall.
+
+- The heap the card reads least of leaves first, and the one beside it that is read most comes back first.
+- Once a second hot ones beside the card (up to 2) change places with those on it that are colder by 2 or more: 96 textures and one heap's bytes at the most either way.
+  The cold ones leave first, the hot ones take their places the second after. One that did so stays for 30 seconds.
+- A hot one that has just come may take up to 32 MiB of what is to stay free. A cold one goes beside a full card while something hot lies there.
+
+The log's line says how much of what lies beside the card is hot, how much of it the engine wants at the finest level, and how many came back for
+colder ones. `CLANCY_CARD_RELIEF_COLD=0` chooses the emptiest heap, as before, and nothing changes places. What it brings in frames is not measured.
 
 F3 names what nobody shows any more and only stays while there is room "KEPT FOR LATER", beside the files' textures. It fills a card up to 1 GiB below what
 Windows gives (one of 24 GB up to 3.3 GiB below), and goes first when anything needs the room; so it does not count where F3 decides whether to write the card's memory in red.
@@ -713,6 +734,15 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   (with the other's hardly ever, and then for seconds), while something behind glass came and went from frame to frame. That this list was the
   reason is likely, not proven. One function says how many fit (the tables are made by it as well); it says 16384 for both now. The log's line on
   structures tells how full the lists were (`State::how_full`).
+* **New ones wait while there is no room** (`rays_turns.rs`). The engine has a most for the bytes of what rays may hit in a frame (250 MiB, or 500; it
+  counts the console's bytes, ours are some 2.4 times that). A structure that was there and finds no room is given back; a new one of a file is taken
+  without a look (`+0x29302A` knows only how many are new, 256 at the most), pushes out another, and that one is new in the next frame. Players' logs from
+  cards with 8 GB have 1000 to 2500 built a second that way for minutes, and 300 to 750 MiB more memory, as what is given back waits six frames. So while that
+  room is full and the card is short of memory, 16 new ones of files come in with a frame and the others wait. The question is put in the call at
+  `+0x29301D`, which only a new structure of a file comes by: what the engine makes itself (cars, people) is counted at `+0x29302A` too and never waits.
+  One that waits is told that there may be no new ones, and its materials are taken off the engine's list again. A 32nd of the room stays free for the
+  engine's own, which do look at it. What rays see is as much as before, but the same from one frame to the next; what is new there can come later. The
+  log's line on structures tells how many waited, and how much memory was given back and still waits its frames.
 * **Lists of instances are cleaned** all the same, as a guard: a card's builder may never come back from an instance whose address is no structure.
   The build takes a copy of the list, in which `instances` of `rays.hlsl` has struck out (address 0) every instance whose structure is not a
   built one of ours or that lies nowhere. The list of places tells: `all ones` is "no structure here", one less is "a structure without
@@ -908,6 +938,8 @@ start on. It is settled once, before the card is opened, because Streamline has 
 The queue for graphics is then the one behind Streamline's, and the window has four buffers, made by its factory. Before each present it is told the frame's
 constants (camera, jitter, scale of the movements) and given depth, movements and the picture without interface and panels, if there are any over it. Reflex and its
 markers go through it, and Reflex is on while it generates, whatever the setting says. It rests while another window is in front, in menus, films and loads.
+Turned off by the player it keeps its memory for eight more presents, and until the card is through with what came before them; then the log says that it
+gives it back. A change of the window's size only turns it off.
 
 What fails at the start leaves all of it to ours. A failed present, buffers that are refused, or 60 frames one after the other that should have had pictures and
 got none, do so while the game runs: the window's buffers are made anew without it. So does a Streamline that stands still again and again: five times in a minute
@@ -1052,12 +1084,15 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `CLANCY_FSR_FG_HOLD_FRAMES=<n>` | so many of the world's first frames, after the start or a loading screen, go without generated pictures of FSR's or XeSS's (120 on AMD's and Intel's cards under Windows, else none; 0: none) |
 | `CLANCY_RT_FAST_UPDATES=1`, `0` | structures of geometry that are brought up to date later are built to be built fast (usual on Intel's cards but the Arc A series), or as the engine asks |
 | `CLANCY_NATIVE_RENDER_GPU_UPLOAD=0` | Windows is taken not to have heaps of the card's that the processor writes, to try those of NVIDIA's driver (`CLANCY_CVV=1`), or copies in their place |
+| `CLANCY_COPY_QUEUE_BARRIER=0`, `1` | lists on a queue that only copies have no barrier in them, and what builds on something they copied goes into a list handed in after them (`files_card.rs`, `Card::next`; `carry.rs`, `Carrier::send`), or they have one before it. By itself `0` on AMD's cards under Windows, where such a barrier is known to have stopped the card (`0x887A0006`), `1` on every other card and under Wine |
 | `CLANCY_VSYNC=1` | every present waits for the screen's refresh (as `sync_interval`) |
 | `CLANCY_NO_TEARING=1` | presents are left to the desktop, which shows them with the refresh; pictures of Streamline's frame generation wait for the refresh, where it says that they can |
 | `CLANCY_PERF_OVERLAY=simple`, `=full` | the figures (F3, F9) are there from the start |
 | `CLANCY_ANISO=<0 to 16>`, `CLANCY_ANISOTROPY`, `CLANCY_ANISO_ALL=1` | samples for surfaces seen at a slant (0: the engine's own); the same from the launcher; also where the engine's sampler asks for one alone |
 | `CLANCY_NATIVE_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `CLANCY_NATIVE_RENDER_RAYS=0` | no structures for rays are built: all are empty |
+| `CLANCY_NATIVE_RAYS_WAIT=0` | new structures of files come into the frame however full the engine's room for structures is, also on a card that is short of memory, as they did (`rays_turns.rs`) |
+| `CLANCY_NATIVE_BUILDS_ROOM_MB=<n>` | each context that records has so many MiB (up to 256, made a power of two) for the builds of structures for rays to work in, at first; without it 32, and 8 on a card with at most 9 GiB (there are eight contexts: 64 MiB of the card and not 256). A build that needs more gets it (`structures.rs`) |
 | `CLANCY_NATIVE_RENDER_TIMES=1`, `=2`, `=0` | the card's clock for all frames, or for none (else a few of every 3,600) |
 | `CLANCY_NATIVE_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
 | `CLANCY_NATIVE_RENDER_TOP_BUILD=1` | a trial: structures of instances are built as the engine asks (fast to build), not to be traced fast |
@@ -1151,9 +1186,9 @@ What the model gets besides, each found by a program of the engine's and each by
 * **How mirrored things move by themselves** (`rr/objects.rs`, `rr_objects.hlsl`): the ray's hit names an instance of the scene it was traced in; where that
   instance stood in the scene before is added to the above. The last four scenes are kept for it, on the card.
 * **Water** (`rr/water.rs`, `rr_water.hlsl`): the same guides as for glass, for its surface. Glass before water goes over it. The log: `knows of water`.
-* **Light under skin** (`rr/skin.rs`, `rr_skin.hlsl`): the engine lays its scattering over the lit picture in draws of their own. How bright the picture is
-  is measured before the first and behind the last of them, and the difference goes to DLSS. `CLANCY_RR_SSS_GUIDE=0` leaves it out. The log: `knows of skin`.
-  Nobody has yet seen the game run with it.
+* **Light under skin** (`rr/skin.rs`, `rr_skin.hlsl`), only with `CLANCY_RR_SSS_GUIDE=1`: the engine lays its scattering over the lit picture in draws of their own. How bright the picture is
+  is measured before the first and behind the last of them, and the difference goes to DLSS. The log: `knows of skin`. By itself it is left out, and
+  nothing is measured: with it DLSS takes the detail of skin for such light and smooths it away, and beards, pores and tattoos are gone.
 * **Raw reflections** (`rr_raw`, "Beer RR", off by default). Five programs run in another form while the engine's filters are off
   (`rr::raw`): the three that begin rays take their two random numbers from a hash of the pixel and the frame in place of a table of 128 by 128 that repeats
   (`clancy-native-shader`, `emit/lower/raw_rays.rs`), the one that leaves rays out for the budget keeps all of them, and the one that says which points get a ray takes

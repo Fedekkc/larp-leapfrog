@@ -1,5 +1,5 @@
 # larp-leapfrog 3: builds the native engine (workspace native/) on Windows, runs the fork's GPU-free tests and uploads an
-# "overlay" zip with the bin\native files that replace those of the upstream release VERSION names (3.1.9). Fork-only workflow: it does not
+# "overlay" zip with the bin\native files that replace those of the upstream release VERSION names (3.1.11). Fork-only workflow: it does not
 # publish releases or tags.
 name: leapfrog3-native
 
@@ -16,19 +16,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sim:
-    # The memory simulator (docs/LEAPFROG3-SIM.md): no card, no Windows. It runs the engine's own fork_room.rs; the tables of the report have to be its.
+  tools:
+    # The log readers and upstream_check.py: no card, no Windows. (The memory simulator went with what it modelled, upstream 3.1.10: docs/LEAPFROG3-SIM.md.)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Toolchain (rust-toolchain.toml)
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: Tests of the simulator, with fork_room's own
-        run: cargo test --release --manifest-path tools/leapfrog3/sim/Cargo.toml
-      - name: The report's tables again (same seed, same numbers)
-        run: cargo run --release --manifest-path tools/leapfrog3/sim/Cargo.toml -- --check docs/LEAPFROG3-SIM.md
-      - name: Tests of the log readers (watch.py, pressure_report.py)
+      - name: Tests of tools/leapfrog3
         run: python3 -m unittest discover -s tools/leapfrog3 -v
 
   native:
@@ -65,7 +59,7 @@ jobs:
       - name: Tests without a GPU (fork logic + memory limits)
         shell: pwsh
         run: |
-          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::fork_ system::fork_stream system::aim without_rays_no_program_traces render::slow render::limit render::strayed::tests::what_is_always_there_does_not_count render::fsr::the_version_asked_for_is_the_newest_that_begins_with_it what_the_upscaler_draws_unasked_is_what_f1_names render::xess::tests::what_a_present_says_is_counted render::xess::tests::the_engines_frames render::xess::tests::it_goes_on_from_the_second_frame go_without_the_pass_for_glass what_a_list_keeps_goes_when_the_card_is_through_with_it a_piece_of_the_shared_bench_is_where_its_address_says no_more_builds_run_beside_each_other_than_the_card_bears the_forks_sums_are_of_timed_frames
+          cargo test --manifest-path native/Cargo.toml --target-dir target/native -p clancy-native-pc --lib -- render::fork_ system::aim without_rays_no_program_traces render::slow render::limit render::strayed::tests::what_is_always_there_does_not_count render::fsr::the_version_asked_for_is_the_newest_that_begins_with_it what_the_upscaler_draws_unasked_is_what_f1_names render::xess::tests::what_a_present_says_is_counted render::xess::tests::the_engines_frames render::xess::tests::it_goes_on_from_the_second_frame go_without_the_pass_for_glass render::files_heat render::rays::turns a_small_card_gives_less_room_to_builds memory_that_stays_goes_when_the_card_is_short lists_of_copies_have_no_barriers the_forks_sums_are_of_timed_frames
           if ($LASTEXITCODE -ne 0) { throw "tests failed" }
           # What the fork changed around them. The runner has no card: these run with Windows' own renderer (WARP), one after the other. WARP makes no
           # buffer with 4 GiB of addresses, so whatever needs the engine's address space (most of recorder, structures and views) cannot run here: with one
@@ -87,7 +81,7 @@ jobs:
         run: |
           $remap = "--remap-path-prefix=$env:GITHUB_WORKSPACE=clancy --remap-path-prefix=$env:USERPROFILE=user"
           $env:RUSTFLAGS = $remap
-          cargo build --release -p clancy-native --manifest-path native/Cargo.toml --target-dir target/native
+          cargo build --locked --release -p clancy-native --manifest-path native/Cargo.toml --target-dir target/native
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
           Get-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe | Format-Table Name, Length
 
@@ -110,7 +104,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $nat | Out-Null
           Copy-Item target/native/release/clancy_native.dll, target/native/release/clancy-native.exe -Destination $nat
           Copy-Item native/NOTICE.md, native/THIRD-PARTY-NOTICES.md -Destination $nat
-          Copy-Item docs/LEAPFROG3*.md, tools/leapfrog3/watch.py, tools/leapfrog3/present.py, tools/leapfrog3/cost.py, tools/leapfrog3/pressure_report.py, tools/leapfrog3/alias_estimate.py, tools/leapfrog3/upstream_check.py, tools/leapfrog3/upstream_watch.tsv -Destination $out
+          Copy-Item docs/LEAPFROG3*.md, tools/leapfrog3/watch.py, tools/leapfrog3/present.py, tools/leapfrog3/cost.py, tools/leapfrog3/alias_estimate.py, tools/leapfrog3/upstream_check.py, tools/leapfrog3/upstream_watch.tsv -Destination $out
           Copy-Item docs/LEAPFROG3-OVERLAY-README.txt -Destination (Join-Path $out 'README-overlay.txt')
           Copy-Item LICENSE -Destination $out
           $sha = git rev-parse HEAD
