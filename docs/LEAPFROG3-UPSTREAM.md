@@ -1,6 +1,6 @@
 # larp-leapfrog 3: seguir a upstream
 
-Upstream ([ka1qux/clancy-larp](https://github.com/ka1qux/clancy-larp)) saca versiones casi a diario (3.0.0 el 27/12, 3.1.0–3.1.2 el 28/12, 3.1.3, 3.1.4, 3.1.5 y 3.1.6 el 29/12)
+Upstream ([ka1qux/clancy-larp](https://github.com/ka1qux/clancy-larp)) saca versiones casi a diario (3.0.0 el 27/12, 3.1.0–3.1.2 el 28/12, 3.1.3 a 3.1.8 el 29/12)
 y toca la misma zona que el fork. Acá está cómo se mira una versión nueva sin rebasar a ciegas, qué trajo cada una, y qué de lo nuestro tendría sentido
 ofrecerle al autor. Cada afirmación está marcada **MEDIDO** (salió de un comando o del código), **INFERIDO** (se deduce) o **SUPUESTO**.
 
@@ -38,6 +38,14 @@ lo mostraba (`stale.rs` `now`, dos definiciones): **una fila de la sección 3 co
 Y un número compartido se separó: `fork_room::NEED_UPSTREAM` era `strayed::RECLAIM_ROOM` porque `fetch_back` y el reclaim pedían los mismos 384 MiB;
 3.1.6 bajó el del reclaim a 128 y con el fork apagado `fetch_back` habría cambiado sin que nadie lo tocara. Ahora está escrito aparte.
 
+Con v3.1.8 (MEDIDO): la sección 1 marcó 21 archivos (11 son los `texts/*.txt` del launcher) y 5 «LIKELY CONFLICT»; el merge chocó en 2 (`VERSION`,
+`views.rs`). **La sección 3 no marcó nada y sin embargo el merge no compilaba**: `textures.rs` entró solo con dos `sleeps()` (el de upstream y el
+nuestro, con otra firma) y con los dos mecanismos de dormir enganchados uno detrás del otro en `of()`. La herramienta mira nombres que el fork *llama*,
+no nombres que el fork *define* y upstream define también: cuando upstream agrega un módulo que hace lo mismo que uno nuestro, hay que leerlo entero.
+Tampoco vio el cooldown nuevo del reclaim (una constante nueva, no una línea de definición cambiada): ahora está en `upstream_watch.tsv`.
+Y **`Cargo.lock` de upstream quedó en 3.1.7** con `Cargo.toml` en 3.1.8 (los dos, el de la raíz y el de `native/`): el CI del launcher compila con
+`--locked` y falla. Se corrigen a mano las 14 (raíz) y 16 (`native/`) líneas `version = "3.1.7"` de los paquetes `clancy-*`. Mirarlo en cada versión.
+
 Cuando un doc nuestro cite un número nuevo de upstream, agregarle una línea a `upstream_watch.tsv`.
 
 ## 2. Procedimiento, paso a paso
@@ -64,6 +72,102 @@ Nombres: la rama integrada sobre el tag `vA.B.C` es `v3-ABC-int` (`v3-314-int`).
 9. El jugador instala el overlay **sobre la release oficial de esa misma versión** (el `render.pipelines` y el pack son los de ella) y prueba. No se publica nada antes.
 
 ## 3. Qué trajo cada versión
+
+### v3.1.7 y v3.1.8 (29/12, 4 commits) → rama `v3-318-int`
+
+MEDIDO con la herramienta y leyendo los diffs. Las líneas son las de `v3-318-int`; `R` = `native/crates/clancy-native-pc/src/render`.
+
+| Commit | Qué trae | Para una RX 6600 de 8 GB |
+|---|---|---|
+| `8308b0a7` (3.1.8) | **las texturas de render muertas duermen en RAM y se sacan de la placa con `Evict`** (`R/asleep.rs`, nuevo); **reclaim a los 10 s** si salieron 32 MiB más desde el anterior; aviso de ReBAR apagado en Intel Arc (launcher) | **sí**: es lo mismo que nuestro `CLANCY_FORK_SLEEP`, hecho por el autor y **prendido por defecto** |
+| `2ab16e27` (3.1.7) | los datos duraderos de cuadro (`R/cached.rs`, `R/space.rs`) se reservan con `MEM_WRITE_WATCH` y se copian solo las páginas de 4 KiB escritas (`GetWriteWatch`); si falla, copia entera como antes. `CLANCY_WRITE_WATCH=0` lo apaga; en Wine no se usa | tiempo de procesador por cuadro, no memoria de la placa. INFERIDO: menos trabajo en el hilo que termina el cuadro. Sin medir |
+| `ed4944e7` | teclas de Clancy editables con TrueKeys activo; F9/F10 se pueden capturar (launcher) | no toca el nativo |
+| `ab5db4b4` | versión 3.1.7 | – |
+
+**`8308b0a7`, dormir, en detalle** (MEDIDO en el diff; atribuido en `native/NOTICE.md` a Mandy, de OreoFR):
+- *Cuándo* (`R/asleep.rs:68`): placa de ≤ 9 GiB (`card::small`, `R/card.rs:307`) **y** `card::short()` (`R/card.rs:302`): menos de 768 MiB libres bajo el
+  budget, y desde ahí hasta que haya 1024 (`SHORT`/`NOT_SHORT`, `:234`). En una RX 6600 con budget ~6,6 GiB y uso > 5,8 eso es **casi siempre**. Además
+  el mundo tiene que estar dibujándose (`stale::drawing`, `R/stale.rs:33`: 8 imágenes anchas escritas en los últimos 16 cuadros): no en menús ni cargas.
+- *Qué es «muerta»* (`R/textures.rs:653` `over_with`): lo que `stale::over_with` ya marcaba (imagen del tamaño del cuadro sin escribirse hace 1200
+  cuadros y que no es una de las del cuadro; o 3600 cuadros y pisada por otra o más grande que el cuadro), **y además** 2D, sin multisample, sin
+  gemelas (las de depth con copia para shaders quedan afuera), ≥ 1 MiB (`RESTS`, `:40`), dibujable y que el procesador del título no lea en el lugar.
+- *Cuánto por pasada*: **una** textura, la más grande. Se le hace una copia (`CopyResource`, `R/asleep.rs:85`) a una textura sustituta en RAM visible
+  para la placa (heap `L0`, `limit::ordinary`, `R/textures.rs:679` `stand_beside`; solo si la PC tiene RAM de sobra, `limit::ordinary_has`), se esperan
+  **8 cuadros** (`FRAMES`, `R/asleep.rs:17`) y se da vuelta (`sleeps`, `R/textures.rs:705`); al cuadro siguiente busca otra. O sea ~1 cada 9 cuadros,
+  **sin tope de MiB por minuto**. Si no encuentra ninguna, o no puede crear la sustituta, espera 300 cuadros (`QUIET`).
+- *Las vistas* (`R/views.rs:1351` `rests`): la textura sale de los libros; cada slot **persistente** que la mostraba (anotados desde ahora en
+  `seen_in`, `:423`) se vuelve a escribir y pasa a mostrar la sustituta; los slots de un solo draw que se escriban después también (`:1624`). **Solo
+  lectura (SRV)**: una vista para escribir desde un shader (UAV) persistente queda mostrando nada y anotada como «no nacida»; una UAV de un draw, o
+  quien la ata como destino o depth, o quien copia **hacia** ella, la despierta (`Textures::of` → `awake`). Quien copia **desde** ella lee la sustituta
+  (`R/transfer.rs:750`). Depth sin gemelas entra si su formato se puede crear sin la marca de depth; si no, `an old picture stays on the card` y sigue.
+- *El `Evict`* (`R/textures.rs:769` `off_the_card`, llamado en cada fin de cuadro): 6 cuadros después de dar vuelta las vistas (`FRAMES` de
+  `textures.rs`, el mismo plazo con que upstream libera texturas), si nadie la escribió mientras tanto. No mira el resultado de `Evict`.
+- *Despertar* (`awake`, `:743`): cuando alguien la va a escribir. `MakeResident` (un intento, en el hilo que la pide), vuelve a los libros, y
+  `Views::born` vuelve a apuntar las vistas a la original y jubila la sustituta. Si `MakeResident` falla, la textura se descarta y se hace otra vacía
+  (se iba a escribir igual).
+- Interruptor: `CLANCY_NATIVE_PICTURES_SLEEP=0` (`R/asleep.rs:21`). Línea del log (la de texturas, por minuto): `N old pictures with M MiB left a
+  full card, K came back`.
+
+**El reclaim más rápido** (`R/strayed.rs:30–33`, `:81` `take_reclaim_if_needed`): la regla es la de 3.1.6 (≥ 128 MiB afuera con 128 libres, o ≥ 256 sin
+mirar el lugar). Lo nuevo es el descanso: **10 s en vez de 60** si afuera hay ≥ 32 MiB **más** que cuando corrió el reclaim anterior
+(`RECLAIM_SPIKE_COOLDOWN`, `RECLAIM_SPIKE_BYTES`); si no, 60 s como antes. La cadencia de la cuenta de «afuera» (cada 3 s) no cambió.
+
+**¿Respeta las precauciones de nuestra auditoría?** (MEDIDO en el código de upstream, antes de tocar nada)
+
+| Precaución | Upstream 3.1.8 | En `v3-318-int` |
+|---|---|---|
+| No tocar lo que mostró la ventana (su cola no es del motor; XeSS/FSR/FG leen ahí) | **no**: `over_with` no sabe qué mostró la ventana | agregado: `fork_beds::stays` (`R/textures.rs:664`), con las `vital` |
+| `Evict` solo cuando la placa terminó con todo lo que pudo leerla | a medias: espera 6 cuadros contados, no pregunta a las colas | agregado: además `Lists::through(desde que se dieron vuelta las vistas)` (`fork_beds::ready`, `R/textures.rs:779`): lo mismo que hacía nuestro `put_away` |
+| Cola de la ventana y mapper quietos antes del `Evict` | no | **no agregado**: la ventana no lee lo que nunca mostró (fila 1) y el mapper nombra heaps, no texturas propias; frenar las colas una vez cada 9 cuadros sería un tirón continuo. En el reclaim sigue como estaba |
+| Lo que vuelve, vuelve seguro | un intento de `MakeResident`; si falla se pierde el contenido, no la placa (la textura se rehace) | igual que upstream; contado (`woke_lost`) |
+| Freno si lo «muerto» no lo estaba | no hay | agregado: más de 6 despertares en un minuto → no duerme ninguna por 10 minutos, y a la tercera vez ninguna más en la sesión (`fork_beds::woke`) |
+| `outside` fantasma / reclaim de más | no hay (y el descanso de 10 s lo agrava: un salto fantasma de 32 MiB dispara otro) | sigue el filtro del fork (`believes`, 4 miradas): al reclaim se le pasa lo que se cree y hace falta |
+
+**Riesgo en una RX 6600** (INFERIDO; nada de esto se midió en el juego):
+- *Colgar la placa*: bajo. El camino es más prudente que un `Evict` a secas: nadie tiene una vista de la original cuando sale, y quien la quiere
+  escribir la pide primero. Lo que quedaba abierto (ventana, plazo contado en cuadros) es lo que se agregó arriba.
+- *Rendimiento*: una «muerta» que en realidad se lee todos los cuadros (la imagen congelada detrás de un menú, según el propio `stale.rs`) pasa a
+  leerse de RAM por el bus (PCIe 4.0 **x8** en esa placa). Una pantalla entera por cuadro son ~30 MiB: se nota poco. Varias a la vez, no se sabe.
+- *RAM*: cada dormida ocupa su tamaño en RAM compartida («beside» de DXGI sube lo que baja el uso). Con 16 GB y el juego en ~10, 250 MiB más cuentan.
+- *Ritmo*: sin tope por minuto, al cruzar los 768 MiB libres por primera vez duerme todo lo muerto en segundos (una copia de pantalla cada 9 cuadros).
+- *Si el contador de «afuera» contara lo evictado* (SUPUESTO que no: lo evictado no es memoria compartida con la placa): aparecería un `outside`
+  fantasma del tamaño de lo dormido y un reclaim cada 10–60 s. Mirar `out_mib` contra `asleep_mib` en el primer log.
+
+**Conflictos y cómo se resolvieron** (MEDIDO):
+- `VERSION` → `3.1.8-leapfrog3.3`.
+- `R/views.rs`: se tomó **entero el de upstream** (`seen_in`, `empty`, `rests`, `stand_in_for`) y se le volvió a poner lo único nuestro que no era de
+  dormir: `Views::vital`. Se fueron `Naps`, `doze`, `wake`, `is_napping` y el `Asked` dentro de `Keep::Ours`.
+- `R/textures.rs` entró solo y mal (dos `sleeps`, dos despertares en `of()`): quedó el de upstream. Se fueron `Sleeper`, `sleepers`, `wanted`, `doze`,
+  `dozes`, `put_away`, `wake`, `wake_those`, `wakes_soon`; `get`, `fitting`, `of` y `let_go` volvieron a ser los de upstream.
+- Se borraron `R/fork_sleep.rs`, `R/sleep_tests.rs` (y su paso del CI), `Used::asked`/`is_asked_for` (`stale.rs`), `SMALL_WINDOWS` (`space.rs`), la entrada
+  `CLANCY_FORK_SLEEP` del perfil, `fork_owner::dead_to_go`, y en `recorder.rs` el despertar por slot y el `|| fork_sleep::any()`.
+- Entraron solos, revisados: `hooks.rs` (su `beds.frame` junto a nuestro reclaim), `strayed.rs` (su descanso de 10 s con nuestro `BROKEN` y
+  `should_reclaim`), `stale.rs`, `card.rs`, `space.rs`/`cached.rs`, `recorder.rs` (`on_rest`), `transfer.rs`, el launcher y los 11 `texts/*.txt`.
+- `Cargo.lock` (raíz) y `native/Cargo.lock`: 3.1.7 → 3.1.8 a mano (arriba).
+
+**(a) Upstream ya lo cubre: qué de lo nuestro se quitó**
+- **`CLANCY_FORK_SLEEP` entero.** No quedan dos mecanismos de dormir. Diferencias de técnica: el nuestro anulaba las vistas (quien leía sin avisar veía
+  negro) y despertaba al leer; el de upstream deja una copia legible en RAM y despierta solo al escribir. El de upstream es mejor en eso: no hay
+  camino de lectura que pueda quedar en negro. El nuestro tenía tope de 128 MiB por minuto y pedía 600 cuadros más de espera; upstream no.
+- Lo que quedó del nuestro son **cuatro salvaguardas sobre el camino de upstream** (`R/fork_beds.rs`, 120 líneas con sus tests, y 5 enganches de una
+  línea en `asleep.rs` y `textures.rs`): la tabla de arriba, más los contadores de la línea `watch:`. Con `CLANCY_FORK=0` no hacen nada.
+- `fork_owner` sigue (cuenta qué de lo de afuera son muertas), pero ya no le pide a nadie que duerma nada: las muertas dormidas salen de
+  `limit::behind`, así que lo que el owner da por «muertas afuera» baja solo a medida que duermen.
+
+**(b) Choques**: un solo dormir (upstream), un solo reclaim (upstream, con nuestros resguardos), una sola cuenta de `outside`. El reclaim no toca las
+dormidas: `split_pageables` recorre los libros y ellas no están (MEDIDO). `stale::put_behind` tampoco las ve: `tex_over_mib` de la línea `watch:` baja
+cuando duermen, y lo dormido está en `asleep_mib`.
+
+**(c) Supuestos del simulador que cambian**
+- `Upstream::V318` en `sim/src/model.rs`: mientras la placa está corta las muertas dejan de contar en el uso (SUPUESTO: 3/4 de ellas pueden dormir, a
+  32 MiB/s) y el reclaim descansa 10 s tras un salto de 32 MiB. `Physics.pictures_sleep`/`card_reclaim` son los dos interruptores de upstream.
+  `Fork.sleep` se fue con `CLANCY_FORK_SLEEP`. **Las tablas se rehicieron**; T11 compara 3.1.6 con 3.1.8 y T12 es la sesión medida (ver `LEAPFROG3-SIM.md`).
+- `limit::left_for_files` reserva `max(256 − muertas, 64)` MiB cuando la placa está pasada: con las muertas dormidas la reserva sube de 64 a 256 y
+  **salen más texturas de archivos de la placa** (el simulador lo muestra: «MiB a RAM» 6777 → 7723 sin fork). Es de upstream consigo mismo.
+- `upstream_watch.tsv`: nuevos `RECLAIM_SPIKE_COOLDOWN`, `RECLAIM_SPIKE_BYTES`, `asleep.rs` `FRAMES`/`QUIET`/`on`, `RESTS`, `card::small`, `over_with`,
+  `sleeps`, `off_the_card`, `stale::drawing`.
+
+Sin medir en el juego: todo lo de 3.1.7 y 3.1.8. El overlay de `v3-318-int` va sobre la release oficial **3.1.8**.
 
 ### v3.1.5 y v3.1.6 (29/12, 8 commits) → rama `v3-316-int`
 

@@ -41,3 +41,17 @@ native/crates/clancy-native-pc/src/render/sharpen.rs	USUAL	0.2 upstream, 0.5 our
 native/crates/clancy-native-pc/src/render/xess.rs	switch	XeSS FG resume (CLANCY_FORK_XESS_RESUME) calls it earlier than upstream
 native/crates/clancy-native-pc/src/render/fsr.rs	versions	CLANCY_FSR_VERSION splits it into versions_with_ids
 native/crates/clancy-native-pc/src/system/streamed.rs	STANDS	12 s: fork_stream's budget follows it
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_SPIKE_COOLDOWN	10 s (3.1.8) instead of RECLAIM_COOLDOWN when more went out since the last reclaim; sim `rests` (Upstream::V318), docs
+native/crates/clancy-native-pc/src/render/strayed.rs	RECLAIM_SPIKE_BYTES	32 MiB more outside than at the last reclaim (3.1.8); sim `outside_then + 32.0`, docs
+native/crates/clancy-native-pc/src/render/asleep.rs	FRAMES	8 frames between the copy to system RAM and turning the views (3.1.8): "one picture every nine frames" (docs)
+native/crates/clancy-native-pc/src/render/asleep.rs	QUIET	300 frames of rest when no stale picture was found (docs)
+native/crates/clancy-native-pc/src/render/asleep.rs	frame_at	fork_beds::off is hooked into its condition (small card, short, switch): re-do on a change; sim `sleeps && short`
+native/crates/clancy-native-pc/src/render/textures.rs	RESTS	1 MiB: the least a stale render target has to have to sleep (docs)
+native/crates/clancy-native-pc/src/render/textures.rs	over_with	the fork leaves out what the window showed and what never goes (fork_beds::stays): re-do on a change
+native/crates/clancy-native-pc/src/render/textures.rs	sleeps	the fork writes down since when no view shows it (fork_unseen): re-do on a change
+native/crates/clancy-native-pc/src/render/textures.rs	awake	the fork counts wakes there (fork_beds::woke, lost): re-do on a change
+native/crates/clancy-native-pc/src/render/textures.rs	off_the_card	the fork holds the Evict until Lists::through (fork_beds::ready): re-do on a change
+native/crates/clancy-native-pc/src/render/card.rs	small	9 GiB and less: where stale pictures sleep (3.1.8); docs
+native/crates/clancy-native-pc/src/render/stale.rs	drawing	stale pictures sleep only while the world draws (3.1.8); docs
+native/crates/clancy-native-pc/src/render/stale.rs	OLD_PICTURE	1200 frames: a picture of the frame's size that is none of the frame's is over with; docs
+native/crates/clancy-native-pc/src/render/views.rs	rests	turns persistent views to the stand-in in system RAM (3.1.8); the fork's Evict waits for lists begun before it returned

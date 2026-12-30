@@ -201,7 +201,7 @@ def blocks(minutes):
     table = []
     for n, of in sorted(by.items()):
         row = {"desde": n * BLOCK_MIN, "hasta": (n + 1) * BLOCK_MIN}
-        for key in ("fps_p50", "fps_p5", "fps_gen", "gpu_pct", "free_p50", "free_p5", "out_p50", "tex_mib", "files_mib", "files_beside_mib", "rays_mib", "stream_tex_mib"):
+        for key in ("fps_p50", "fps_p5", "fps_gen", "gpu_pct", "free_p50", "free_p5", "out_p50", "tex_mib", "asleep_mib", "files_mib", "files_beside_mib", "rays_mib", "buf_mib", "stream_tex_mib"):
             row[key] = med([m.get(key) for m in of])
         row["out_max"] = max((m["out_max"] for m in of if m.get("out_max") is not None), default=None)
         row["long"] = sum(m.get("long") or 0 for m in of) / len(of)
@@ -309,8 +309,8 @@ def report(result):
     out, s = [f"Fuente: {result['fuente']}"], result["resumen"]
     if not s["minutos"]:
         return "No hay lineas de fps ni de watch en el mundo: nada que medir."
-    keys = ["fps_p50", "fps_p5", "fps_gen", "gpu_pct", "free_p50", "free_p5", "out_p50", "out_max", "tex_mib", "files_mib", "files_beside_mib", "rays_mib", "stream_tex_mib"]
-    head = ["min", "fps", "p5", "c/gen", "gpu%", "margen", "m.p5", "afuera", "af.max", "render", "archivos", "al lado", "rayos", "stream", "tirones/m", ">100/m", "causa"]
+    keys = ["fps_p50", "fps_p5", "fps_gen", "gpu_pct", "free_p50", "free_p5", "out_p50", "out_max", "tex_mib", "asleep_mib", "files_mib", "files_beside_mib", "rays_mib", "buf_mib", "stream_tex_mib"]
+    head = ["min", "fps", "p5", "c/gen", "gpu%", "margen", "m.p5", "afuera", "af.max", "render", "dormido", "archivos", "al lado", "rayos", "buffers", "stream", "tirones/m", ">100/m", "causa"]
     rows = [
         [f"{b['desde']}-{b['hasta']}", *(cell(b[k], 1 if k in ("fps_p50", "fps_p5") else 0) for k in keys), cell(b["long"], 1), cell(b["h100"], 1), b["cause"]]
         for b in result["bloques"]

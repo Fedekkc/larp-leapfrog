@@ -34,6 +34,7 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
     free_p5=41 free_p50=86 out_mib=0 out_p50=0 out_max=0 demoted_at_s=na tex_mib=1500 tex_over_mib=300 files_mib=2000
     files_free_mib=100 files_beside_mib=50 files_kept_mib=25 snap_mib=16 buf_mib=900 buf_empty=2 rays_mib=400 rays_tri_mib=60
     bench_mib=64 stream_mib=1800 stream_tex_mib=700 stream_tex_budget_mib=691 h50=870 h100=4 long=6 cause=waiting_for_card:70% cause2=unexplained:20%
+    asleep_n=7 asleep_mib=190 asleep_wait_mib=0 slept=9 woke=1 woke_early=1 woke_lost=0 sleep_rests=0
 
 (es una sola línea; los números son de ejemplo). `na` = no se sabe.
 
@@ -47,7 +48,7 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
 | `free_p5`, `free_p50` | budget − uso, una muestra por segundo |
 | `out_mib/p50/max` | lo que Windows sacó de la placa (`strayed::bytes`, se actualiza cada 3 s; ±64 MiB es ruido) |
 | `demoted_at_s` | `world_s` en que empezó la primera democión sostenida; queda fijo |
-| `tex_mib`, `tex_over_mib` | texturas donde se dibuja; de esas, las "surely over with" que ya tienen la prioridad más baja (se revisa cada 600 cuadros) |
+| `tex_mib`, `tex_over_mib` | texturas donde se dibuja **que están en los libros** (desde 3.1.8 las dormidas no cuentan acá); de esas, las "surely over with" que ya tienen la prioridad más baja (se revisa cada 600 cuadros) |
 | `files_*` | texturas de archivos: heaps en la placa, libre en ellos, heaps al lado (RAM, a propósito), guardadas "para después" |
 | `snap_mib` | snapshots visibles por la GPU |
 | `buf_mib`, `buf_empty` | heaps de `space` en la placa (buffers del título), y cuántos están vacíos (cantidad, no MiB) |
@@ -56,6 +57,11 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
 | `h50`, `h100` | cuadros de más de 50 y 100 ms. A 15 fps **todos** pasan los 50 ms: ahí mirar `long` |
 | `long` | cuadros que se sienten: más de 1,5 veces lo usual y al menos 6 ms más (regla de upstream) |
 | `cause`, `cause2` | a qué se fueron los ms de más de los `long`, con su parte |
+| `asleep_n`, `asleep_mib` | (3.3) texturas de render muertas que upstream 3.1.8 tiene **ahora** dormidas fuera de la placa (`Evict` hecho), y sus MiB: eso es lo que le sacó al uso. No están en `tex_mib` |
+| `asleep_wait_mib` | copiadas a RAM y con las vistas dadas vuelta, pero todavía en la placa: esperan los 6 cuadros de upstream y que la placa termine las listas empezadas antes (salvaguarda del fork). Tiene que volver a 0 en el minuto siguiente; si se queda, mandar el log |
+| `slept` | cuántas se pusieron a dormir desde que arrancó (el `N old pictures` de la línea de texturas de upstream) |
+| `woke`, `woke_early`, `woke_lost` | cuántas volvieron de afuera porque alguien las escribió (`MakeResident`); cuántas se escribieron antes de salir de la placa; cuántas no volvieron y se rehicieron vacías. `woke` + `woke_early` es el `came back` de upstream. |
+| `sleep_rests` | veces que despertaron más de 6 en un minuto: cada vez no duerme ninguna por 10 minutos, y a la tercera vez ninguna más en la sesión (`leapfrog3: beds: …`) |
 
 Causas: las de `slow.rs` (`programs`, `textures`, `making_textures`, `mapping`, `heaps`, `buffers`, `pages`, `lists`, `waiting_for_card`,
 `screen`, `windows_memory`, `driver`, `compiling`, `disk_programs`, `report`, `texture_books`, `space_books`). De cada una cuenta solo lo que
