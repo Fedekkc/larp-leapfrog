@@ -107,6 +107,11 @@ pub(crate) struct Mapped {
 
 impl Mapped {
     pub(crate) fn new(device: &ID3D12Device, bytes: u64) -> Result<Mapped, String> {
+        Self::made(device, bytes, cvv::by_windows(device))
+    }
+
+    /// `whole`: with memory of its own, which only Windows' kind can have; else in a heap.
+    fn made(device: &ID3D12Device, bytes: u64, whole: bool) -> Result<Mapped, String> {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: bytes,
@@ -126,7 +131,7 @@ impl Mapped {
         };
         // SAFETY: a plain creation, mapped for good.
         unsafe {
-            if cvv::by_windows(device) {
+            if whole {
                 device.CreateCommittedResource(&heap.Properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r)
             } else {
                 // (The buffer keeps its heap.)
@@ -136,8 +141,11 @@ impl Mapped {
             }
             .map_err(err("a mapped buffer"))?;
             let resource = r.ok_or("no buffer")?;
-            // (The tables' words, the places of the structures for rays: every pass reads them, and they counted no more than anything else.)
-            super::card::stays_whole(device, &resource);
+            // (The tables' words, the places of the structures for rays: every pass reads them, and they counted no more than anything else. Only
+            // what has memory of its own may be told so: for one in a heap Windows takes the device away, and the heap has been told.)
+            if whole {
+                super::card::stays_whole(device, &resource);
+            }
             let mut cpu = std::ptr::null_mut();
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;
             Ok(Mapped { va: resource.GetGPUVirtualAddress(), cpu: cpu as usize, resource, bytes, short: 0 })
@@ -2139,6 +2147,18 @@ fn whole_buffer(bytes: u64, unordered: bool) -> [u32; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The way of a card whose memory the processor cannot write: every start ended there where the buffer was told to stay and not its heap.
+    #[test]
+    fn a_mapped_buffer_in_a_heap_leaves_the_device_alone() {
+        let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
+        for whole in [cvv::by_windows(&gpu.device), false] {
+            let made = Mapped::made(&gpu.device, 70_000, whole).unwrap();
+            made.put(3, 7);
+            // SAFETY: a plain question.
+            unsafe { gpu.device.GetDeviceRemovedReason() }.unwrap();
+        }
+    }
 
     /// What a run of 20 views from all over costs, asked for one by one and at once. (`--ignored --nocapture`)
     #[test]

@@ -67,18 +67,27 @@ fn the_form_by_the_depth_runs_where_the_pipeline_allows_it() {
         (OTHER, 2, 4, Vec::new(), more),
     ];
     let pack = pack("by_depth", &all);
-    let spared = |pixel, mut g: Graphics, by_depth| {
+    let spared = |pixel, mut g: Graphics, takes| {
         let p = Pipeline { compute: None, mesh: Some(M), vertex: None, pixel: Some(pixel), graphics: Some(g.clone()) };
         let mut programs = Programs::of(&pack, &p, false).unwrap();
-        let says = spare_with(&pack, &mut programs, Some(&mut g), by_depth);
+        let says = spare_with(&pack, &mut programs, Some(&mut g), takes);
         let Pixel::Of(shader) = programs.pixel else { panic!("no pixel program") };
         assert_eq!(shader.stage, Stage::Pixel);
         (says, *shader.code == depth[..], g.depth.DepthFunc == D3D12_COMPARISON_FUNC_GREATER)
     };
-    assert_eq!(spared(P, world(), true), ("by depth", true, true));
-    assert_eq!(spared(P, world(), false), ("", false, false));
+    assert_eq!(spared(P, world(), Takes::All), ("by depth", true, true));
+    assert_eq!(spared(P, world(), Takes::None), ("", false, false));
+    assert_eq!(spared(P, world(), Takes::Stopped), ("", false, false), "no card was seen to stop in it");
     let mut glass = world();
     glass.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-    assert_eq!(spared(P, glass, true), ("", false, false));
-    assert_eq!(spared(OTHER, world(), true), ("", false, false), "it takes what the mesh program does not hand on");
+    assert_eq!(spared(P, glass, Takes::All), ("", false, false));
+    assert_eq!(spared(OTHER, world(), Takes::All), ("", false, false), "it takes what the mesh program does not hand on");
+}
+
+#[test]
+fn by_itself_only_the_programs_cards_stopped_in_are_taken() {
+    let [unset, on, off, odd] = [None, Some(" On "), Some("0"), Some("?")].map(Takes::of);
+    assert_eq!([unset, on, off, odd], [Takes::Stopped, Takes::All, Takes::None, Takes::Stopped]);
+    assert!(STOPPED.is_sorted() && STOPPED.iter().all(|&p| unset.has(p) && on.has(p) && !off.has(p)));
+    assert_eq!([unset, on, off].map(|t| t.has(P)), [false, true, false]);
 }

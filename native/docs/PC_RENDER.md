@@ -1105,6 +1105,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `CLANCY_MESH_REST=1` | no mesh pipeline stays bound in front of work that is no draw, to try it on a card that stops; off by itself |
 | `CLANCY_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name, and of what size an indirect draw or dispatch was; every instance of a ray list is looked at (slow) |
 | `CLANCY_NATIVE_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
+| `CLANCY_NATIVE_KILL_BY_DEPTH=<0 or 1>` | RX 7000 cards: which pixel programs behind a mesh program leave pixels out by a depth of 0 and not by `discard`, where such cards stop; without it those players' cards stopped in, `1` all that can, `0` none |
 | `CLANCY_NATIVE_RENDER_EVERY=<frames>` | how often the counts are logged |
 | `CLANCY_NATIVE_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
 | `CLANCY_NATIVE_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
