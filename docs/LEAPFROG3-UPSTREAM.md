@@ -1,6 +1,6 @@
 # larp-leapfrog 3: seguir a upstream
 
-Upstream ([ka1qux/clancy-larp](https://github.com/ka1qux/clancy-larp)) saca versiones casi a diario (3.0.0 el 27/12, 3.1.0–3.1.2 el 28/12, 3.1.3 a 3.1.9 el 29/12)
+Upstream ([ka1qux/clancy-larp](https://github.com/ka1qux/clancy-larp)) saca versiones casi a diario (3.0.0 el 27/12, 3.1.0–3.1.2 el 28/12, 3.1.3 a 3.1.9 el 29/12, 3.1.10 y 3.1.11 el 30/12)
 y toca la misma zona que el fork. Acá está cómo se mira una versión nueva sin rebasar a ciegas, qué trajo cada una, y qué de lo nuestro tendría sentido
 ofrecerle al autor. Cada afirmación está marcada **MEDIDO** (salió de un comando o del código), **INFERIDO** (se deduce) o **SUPUESTO**.
 
@@ -24,7 +24,7 @@ Qué saca:
 |---|---|---|
 | 1. Archivos con enganches que upstream cambió | la lista de archivos **no está escrita**: son los de `base..fork` que upstream también tiene (M/D/R) | «LIKELY CONFLICT» = un cambio de ellos a ≤ 3 líneas de uno nuestro. Avisa de más (ver abajo): sirve para saber **dónde mirar** aunque el merge entre solo |
 | 2. Merge de prueba | `git merge-tree --write-tree fork tag` | la lista real de conflictos de texto. Que no haya no dice que compile |
-| 3. Nombres y números de upstream | (a) lo que nuestras líneas llaman por ruta (`super::strayed::bytes`), encontrado solo; (b) `tools/leapfrog3/upstream_watch.tsv`: los números que citan el fork, el simulador y los docs (`ROOM`, `OUTSIDE`, `RECLAIM_*`, `SHORT`, `CLOSEST`, `SPARE`…) | una fila = cambió la **línea de definición**. Si cambia un número de (b), las tablas de `LEAPFROG3-SIM.md` ya no describen a upstream: revisar `sim/src/model.rs` |
+| 3. Nombres y números de upstream | (a) lo que nuestras líneas llaman por ruta (`super::strayed::bytes`), encontrado solo; (b) `tools/leapfrog3/upstream_watch.tsv`: los números que citan el fork y los docs (`ROOM`, `OUTSIDE`, `SHORT`, `CLOSE`, `ALWAYS`…) | una fila = cambió la **línea de definición**. Si cambia un número de (b), el doc que lo cita quedó viejo |
 | 4. Commits para leer | los que tocan un archivo con enganches o nombran memoria, AMD, 8 GB, rayos, XeSS/FSR, cuelgues | upstream escribe **solo títulos** (sin cuerpo): hay que leer el diff de los que importan |
 
 Límites (MEDIDO): contra v3.1.4 la sección 1 marcó 7 archivos y el merge real chocó en 2 (`VERSION`, `dlss.rs`); los otros 5 entraron solos y bien.
@@ -51,6 +51,11 @@ justo en el reclaim). Esta vez los `Cargo.lock` de upstream **sí** estaban al d
 paquetes en 3.1.9): se tomaron los de upstream. La sección 3 no marcaba nada antes de agregar las líneas nuevas al `.tsv`, y de nuevo lo importante
 era un nombre que upstream **define** y hace lo que uno nuestro: `Space::pageables` contra nuestro `Space::fork_pageables`.
 
+Con v3.1.11 (MEDIDO): la sección 1 marcó 30 archivos y 9 «LIKELY CONFLICT», y el merge chocó en esos 9. La sección 3 marcó 16 filas, 13 de ellas
+«gone»: **cuando la mayoría de los nombres desaparece no hay que rehacer enganches, hay que borrar los nuestros**. Lo que no marcó, otra vez, fue lo que
+upstream *agregó* y hace lo mismo que algo nuestro (`files_heat.rs` contra `fork_cold`, `BENCH_SMALL` contra el bench compartido). Los `Cargo.lock` vinieron al
+día. También hubo un texto del launcher que en el fork era falso (`v_sharp_default_native`, «0,2»): mirar los textos que nombran un valor que el fork cambia.
+
 Cuando un doc nuestro cite un número nuevo de upstream, agregarle una línea a `upstream_watch.tsv`.
 
 ## 2. Procedimiento, paso a paso
@@ -61,22 +66,90 @@ Nombres: la rama integrada sobre el tag `vA.B.C` es `v3-ABC-int` (`v3-314-int`).
 2. `python3 tools/leapfrog3/upstream_check.py --fetch vNUEVO --out /tmp/informe.md`.
 3. Leer, del informe: los conflictos de la sección 2, las filas de la 3, y el diff de cada commit de la 4 que toque
    `files_card.rs`, `card.rs`, `strayed.rs`, `limit.rs`, `space.rs`, `structures.rs`, `textures.rs`, `stale.rs`, `hooks.rs`, `streamed.rs`, `xess.rs`, `fsr.rs`, `sharpen.rs`
-   (`git show <sha> -- <archivo>`). Preguntas: ¿arregló algo que el fork también arregla? ¿cambió algo que el simulador da por cierto?
+   (`git show <sha> -- <archivo>`). Preguntas: ¿arregló algo que el fork también arregla? (entonces lo nuestro se va) ¿cambió algo que un doc da por cierto?
 4. `git checkout -b v3-NUEVO-int origin/v3-ANTERIOR-int && git merge --no-ff --no-commit vNUEVO`.
    Merge y no rebase: la integrada tiene merges de las ramas de trabajo, y con merge la próxima vez `base..fork` sigue siendo «lo nuestro».
 5. Conflictos: `VERSION` siempre (`<upstream>-leapfrog3.N`). En código, quedarse con **lo de upstream y volver a poner nuestro enganche encima**, nunca al revés.
-   Después, aunque no haya conflicto: mirar las filas de la sección 3 (funciones duplicadas, constantes que el fork reusa para otra cosa) y correr el
-   simulador (`cargo test` compila `fork_room.rs` y `fork_owner.rs` en Linux; el resto del nativo solo compila en el CI de Windows).
+   Después, aunque no haya conflicto: mirar las filas de la sección 3 (funciones duplicadas, constantes que el fork reusa para otra cosa). El nativo solo
+   compila para Windows: lo verifica el CI (o la PC del jugador).
    Si upstream reescribió la función donde enganchamos, no forzar: dejar ese enganche afuera, anotarlo en la sección 3 y rehacerlo aparte.
 6. Texto que nombra la versión: `docs/LEAPFROG3-INSTALAR.md`, `docs/LEAPFROG3-OVERLAY-README.txt`, las dos primeras líneas de `docs/LEAPFROG3.md` y
    el comentario de `.github/workflows/leapfrog3-native.yml`. (El overlay ya saca la base de `VERSION`; los workflows ya corren en `v3-*`.)
 7. Commit, push y CI: `gh run list -R Fedekkc/larp-leapfrog -b v3-NUEVO-int`, `gh run watch <id>`, `gh run view <id> --log-failed`.
-   Tienen que quedar verdes `sim`, `native` y `launcher`. El paso «Whole crate tests» es informativo: fallan a veces ~11 tests que pierden la GPU WARP,
+   Tienen que quedar verdes `tools`, `native` y `launcher`. El paso «Whole crate tests» es informativo: fallan a veces ~11 tests que pierden la GPU WARP,
    `whoever_waits_lends_his_rank…` y `what_a_draw_wants_is_made_first`; no son regresiones.
 8. Agregar la versión a la sección 3 de este doc (qué trajo, qué se superpone, qué supuesto cambia).
 9. El jugador instala el overlay **sobre la release oficial de esa misma versión** (el `render.pipelines` y el pack son los de ella) y prueba. No se publica nada antes.
 
 ## 3. Qué trajo cada versión
+
+(Las secciones de 3.1.9 para atrás son historia: describen enganches, tablas y un simulador que 3.4 quitó.)
+
+### v3.1.10 y v3.1.11 (30/12, 2 commits: `70536370`, `4dd41feb`) → rama `v3-3111-int`
+
+MEDIDO leyendo los diffs. Las líneas son las de `v3-3111-int`; `R` = `native/crates/clancy-native-pc/src/render`.
+
+**(a) 3.1.10: se va el reclaim, vuelve la memoria de rayos**
+- **El reclaim completo se borró**: `ask_reclaim`, `take_reclaim_if_needed`, `reclaim_pageables` (`strayed.rs`), `split_pageables`, los tres `pageables()`,
+  `Submission::with_idle` y el bloque de `hooks.rs`. `CLANCY_CARD_RECLAIM` ya no existe. **No lo reemplaza nada que traiga memoria**: queda `fetch_back`
+  (`R/files_card.rs:1260`; ≥ 192 MiB afuera y 384 libres por 10 s, `:47`), que en 8 GB casi nunca corre. El título del commit dice por qué («no more memory
+  recovery stops»): los tirones que causaba.
+- **Bloques de rayos vacíos** (`R/field.rs:93` `goes`, `:98` `idle`): en Radeon (`STAYS_MAPPED`) se quedan mientras sobre lugar; con `card::short()` (< 768 MiB
+  libres, `R/card.rs:316`) vuelven a los 300 cuadros vacíos, o a los 5 s y al menos 6 cuadros. Su comentario: retenerlos dejaba 1288 MiB tomados por 750 en uso.
+  Riesgo en `LEAPFROG3-RT.md`: es desmapear otra vez lo que 3.1.9 dejó de desmapear por un «device removed».
+
+**(b) 3.1.11: qué texturas salen** (`R/files_heat.rs`, `R/files_card.rs`)
+- *Cuán fría es una* (`files_heat.rs:35`): 2 puntos por cada nivel fino que el motor no pide (máx 3 niveles; lo decide la distancia), 1 por cada vez que es 4×
+  más grande que 64 KiB (máx 4), 1 si vino entera con un recurso. Nadie la tiene: 15. Está en una tabla que comparten todos los pases: 0. Caliente es ≤ 2
+  (`:17`); fría para irse directo, ≥ 4 (`:19`).
+- *Cuánto lee la placa* (`:44`): `bytes / 4^frío`. Sale el heap con la suma **más chica** y vuelve el de la más grande (`files_card.rs:1172` `turn_of`); antes, el
+  menos lleno.
+- *Cambio de lugares* (`files_heat.rs:52` `exchange`, `files_card.rs:1184` `weigh`, cada 1 s): una caliente al lado entra por una de la placa ≥ 2 puntos más fría; hasta
+  96 texturas y un heap (16 MiB) por sentido; la que se movió se queda 30 s (`:56–59`). No pueden intercambiarse de ida y vuelta (su test).
+- *Las recién llegadas* (`files_card.rs:1017`): una caliente puede tomar hasta 32 MiB de lo que se deja libre; una fría va al lado si hay algo caliente esperando.
+- `CLANCY_CARD_RELIEF_COLD=0` vuelve al heap menos lleno. «What it brings in frames is not measured», dice su propia documentación.
+
+**(c) 3.1.11: cuándo se está pasado** (`R/limit.rs`)
+- Empieza con **64 MiB de más** (`:47` `MARGIN`) por 3 s; antes, con un byte. Se dejan libres **64 MiB** (`:56` `CLOSE`; antes 256, menos las muertas). Vuelven con 64 MiB
+  además de lo que ocupan (`:66`; antes 128). Medido por ellos en logs de tres PCs: Windows saca algo en 1 de 20 miradas hasta 256 MiB de más, en 1 de 3 hasta 512
+  y en 9 de 10 más allá.
+- `card.rs`: `CLANCY_CARD_SIZE_MB` (`:233`), solo para tests: la placa cuenta como una más chica. `CLANCY_CARD_BUDGET_MB` no cambió de comportamiento, solo su
+  documentación: limita lo que se usa, no el tamaño que decide lo demás.
+
+**(d) 3.1.11: las estructuras de rayos esperan turno** (`R/rays_turns.rs`, `R/hooks_rays.rs:147`, `:241`)
+- Con el cupo del motor lleno (lo contado + 1/32 ≥ el máximo) **y** la placa corta, entran 16 nuevas de archivos por cuadro (`rays_turns.rs:13`) y las demás esperan
+  otro cuadro. Las que hace el motor (autos, gente) no esperan. Sigue así hasta que el cupo se vacía, aunque la placa afloje (`:29`), para no oscilar.
+- Antes cada nueva echaba a otra que volvía a ser nueva: 1000–2500 builds por segundo y 300–750 MiB de más en placas de 8 GB (medido por ellos).
+- `CLANCY_NATIVE_RAYS_WAIT=0` lo apaga. Y el espacio de los builds arranca en 8 MiB por contexto en ≤ 9 GiB (`R/structures.rs:11`; `CLANCY_NATIVE_BUILDS_ROOM_MB`).
+
+**(e) 3.1.11: guarda para AMD** (`R/card.rs:147`): las colas que solo copian van sin barreras con el driver de AMD en Windows, porque una global ahí frenó placas
+(`0x887A0006`). Lo que depende de otra copia va en una lista aparte (`files_card.rs:1792`, `carry.rs`). `CLANCY_COPY_QUEUE_BARRIER` lo fuerza. **Nos conviene mucho.**
+
+**(f) Lo demás de 3.1.11**: 29 lugares del juego con fallas conocidas respondidos en vez de cerrarse (`title_faults.rs`, `CLANCY_FAULT_GUARD`), interiores sin objeto, entradas sin tipo y una
+tarea que giraba para siempre (`engine/empty_interior.rs`, `entry_type.rs`, `unheld.rs`); Streamline devuelve su memoria al apagarse (NVIDIA); audio; launcher.
+
+**Conflictos** (9: `VERSION`, `files.rs`, `files_card.rs`, `hooks.rs`, `limit.rs`, `rays.rs`, `strayed.rs`, `structures.rs`, `textures.rs`): se partió del archivo de upstream y se
+repuso solo lo que queda. `files.rs`, `limit.rs`, `mapper.rs`, `card.rs`, `submit_tests.rs`, `structures_tests.rs` y `recorder_tests.rs` son **iguales a los de upstream**.
+
+**Qué de lo nuestro se quitó, y por qué**
+
+| Quitado | Por qué |
+|---|---|
+| Salvaguardas del reclaim (`fork_at_rest`, `fork_held`, `fork_quiet`, `fork_by_copies`, `BROKEN`, `fork_vital_again`), `CLANCY_FORK_RECLAIM` | no hay reclaim que cuidar |
+| `CLANCY_FORK_SQUEEZE`, `fetch_now`, `ROOM_NET`, `believes`, nuestros umbrales de `fetch_back` | hacían lugar para el reclaim. `fetch_back` vuelve a ser el de upstream |
+| `CLANCY_FORK_RELEASE` (`card::press`) | hacía contar la placa como corta 2 s; en 8 GB ya lo está, y ahora «corta» también decide los bloques y turnos de rayos |
+| `fork_owner` salvo lo «vital» | decidía qué valía la pena traer |
+| `CLANCY_FORK_COLD` | lo mismo que `files_heat.rs`, con otra señal |
+| `CLANCY_FORK_BENCH`, `BENCH_SHARED` | con 8 MiB por contexto no queda de dónde ahorrar, y compartirlo era lo más riesgoso del fork |
+| `CLANCY_FORK_RESERVE_MB` (192), `RETURN` | upstream bajó a 64 lo que se deja libre, y midió que con 192 se pierde 3 % de fps |
+| `CLANCY_FORK_STREAM` | restaba lo que está al lado del presupuesto del streaming; ahora que algo frío esté al lado es lo normal |
+| `CLANCY_FORK_SPARE` | apagado siempre; con menos repuesto que `LOW` podía crear y soltar heaps en ciclo |
+| Prueba de presión, simulador | probaban y modelaban lo de arriba |
+
+`CLANCY_FORK_TRACK` quedó, reescrito en `R/fork_track.rs`, **apagado**: choca con (c).
+
+Sin medir en el juego: todo lo de 3.1.10 y 3.1.11.
+
 
 ### v3.1.9 (29/12, 3 commits; el de la versión es `9fd189ba`, los otros dos ponen `VERSION` y los `Cargo.lock` de 3.1.8 al día) → rama `v3-319-int`
 
@@ -471,12 +544,11 @@ Para aislar un parche: `git diff v3.1.4 v3-314-int -- <archivos>` y sacarle los 
 |---|---|---|---|---|---|
 | 1 | Nitidez por defecto 0.5 en el nativo | `cf3300a4` | `R/render/sharpen.rs:14` (`USUAL` 0.2 → 0.5) y `R/panels/f1/base/settings.rs:116` (el texto «0.2»). 2 líneas | MEDIDO: el otro motor usa 0.5 desde 2.0 (`crates/clancy-gpu/src/sharpen.rs`, `DEFAULT`, «0.2 until 2.0»); el nativo quedó en 0.2 también en 3.1.4 | captura lado a lado en el juego (FSR y sin upscaler); puede ser una elección del autor: preguntarlo como incoherencia entre motores |
 | 2 | El nativo respeta `CLANCY_FSR_VERSION` | `6abffdc7` | `R/render/fsr.rs`: `OVERRIDE_VERSION` (86), `struct OverrideVersion` (113), `versions_with_ids` (305), `asked_version` y su test (322–340), la cadena en `Context::of` (438–455). ~48 líneas, un archivo | MEDIDO: el launcher manda la variable y el otro motor la usa (`crates/clancy-gpu/src/fsr.rs:493`); `git grep` en `native/` de 3.1.4 no la encuentra; test sin GPU en el CI | probar en una AMD que el log diga `FSR: version 3.1.x … as CLANCY_FSR_VERSION=3 asks` y que la imagen sea de FSR 3; el id 5 de `ffxOverrideVersion` está tomado del header de FidelityFX, sin ejecutar |
-| 3 | Cuenta neta del lugar para ~~el reclaim y~~ `fetch_back` (el reclaim lo resolvió upstream en 3.1.6 con 128 MiB o sin lugar: proponer solo `fetch_back`) | `fcbc6066` (`fits`, `on_card`) | upstream: `R/render/hooks.rs:1056–1062` y `R/render/files_card.rs` `fetch_back` (`used + ROOM <= room` → `used − outside + ROOM <= room`), más leer `strayed::bytes()` antes. ~6 líneas sin `fork_room` | MEDIDO en el log: salieron 256 MiB y el uso de DXGI no bajó (sigue contando lo de afuera), así que pedir `uso + 384 ≤ budget` pide el lugar dos veces; con 86 MiB libres de mediana no se cumple nunca. Simulador: T6 de `LEAPFROG3-SIM.md` | **lo más valioso y lo menos probado**: una sesión en la RX 6600 que muestre `reclaimed residency` corriendo y lo de afuera bajando; medir cuánto frena cada reclaim (riesgo: 2,5 → 5,4 reclaims en 2 h en el simulador) |
 | 4 | Log de la memoria que pide XeSS FG | `d8f1cad4` (parte) | `R/render/xess.rs:494–501`: un `tracing::info!` con `properties.buffers/textures/constants/descriptors`. 8 líneas | los campos ya los devuelve la librería de Intel y upstream no los muestra; sin riesgo (solo log) | ver el número en un log real, para decir cuánto pesa en 8 GB |
 | 5 | XeSS FG se reanuda tras una pausa como en el otro motor | `d740656e` (parte) | `R/render/xess.rs`: `streak` (374), `resumes`/`steady` (411–435), ceros en 527 y 551, el orden prender-y-describir (572–580), `reset: … !ran` (598); test en `xess_tests.rs:13`. ~45 líneas | MEDIDO en el código: el otro motor lo hace así desde 2.0 (`CLANCY_XESS_FG_STEADY=resume`, `xefg.rs`); en el nativo el primer cuadro tras una pausa se describía con FG apagado y se perdía el «no hay cuadro anterior». Test sin GPU | `native/docs/PC_RENDER.md` dice que XeSS FG nativo solo se probó en una NVIDIA sin HDR: hace falta probarlo en la RX 6600 (salir de menú, video y carga) antes y después. Ojo con `b4dd0959` (3.1.3): upstream ya pausa FG antes de cambiar la cuenta de cuadros; proponerlo como continuación de eso |
-| 6 | Soltar el bench de builds de rayos ocioso | `d8f1cad4` (parte) | `R/render/structures.rs:454–474` (`bench_tidy`) y su llamada en `R/render/recorder.rs:845`. ~25 líneas | INFERIDO del código: un bench > 32 MiB queda vivo si ese recorder no vuelve a construir | medir cuántos MiB devuelve en una sesión (`leapfrog3: bench: an idle ray-build bench of N MiB goes back`); sin ese número no se propone |
 
-No candidatos por ahora: `fork_room` (track/squeeze), `fork_reserve`, `fork_stream` y el perfil `8gb` (grandes, sin probar en el juego, y upstream va por otro camino con
-`texture_relief`); `CLANCY_FORK_RT` y el shader final (cambian la imagen).
+(Los que faltan en la numeración, la cuenta neta del lugar y el bench ocioso, perdieron su objeto en 3.1.10 y 3.1.11.) Candidato nuevo, sin probar: las salvaguardas de
+`fork_beds.rs` (no dormir lo que mostró la ventana; esperar a la placa antes del `Evict`), que upstream sigue sin tener.
+No candidatos: `CLANCY_FORK_RT` y el shader final (cambian la imagen).
 
-Orden sugerido, cuando el jugador haya probado: 4 y 1 (triviales) → 2 → 5 → 3 con el log de la sesión como evidencia. Uno por PR, en inglés, con el log adjunto.
+Orden sugerido, cuando el jugador haya probado: 4 y 1 (triviales) → 2 → 5. Uno por PR, en inglés, con el log adjunto.
