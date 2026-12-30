@@ -1107,16 +1107,17 @@ extern "system" fn frame_ends() -> u64 {
                         const SOON: std::time::Duration = std::time::Duration::from_millis(200);
                         rested = through(SOON)
                             && s.r.space.mapper().fork_held(SOON, |mapped| {
-                                mapped
-                                    && s.r.views.files.fork_quiet(SOON, |quiet| {
+                                if mapped {
+                                    s.r.views.files.fork_quiet(SOON, |quiet| {
                                         if !quiet && file_count > 0 {
                                             items.truncate(files_at);
                                             (files_busy, file_count, file_bytes) = (true, 0, 0);
                                         }
                                         done = super::strayed::reclaim_pageables(&s.r.device, &items, &cold);
-                                        s.r.textures.fork_vital_again();
-                                        true
-                                    })
+                                    });
+                                    s.r.textures.fork_vital_again();
+                                }
+                                mapped
                             });
                     })
                 }) == Some(true)

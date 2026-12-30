@@ -717,6 +717,7 @@ pub(super) mod tests {
         let said = gpu.complaints();
         assert!(said.is_empty(), "{said:?}");
     }
+
     /// larp-leapfrog 3 ([`Mapper::fork_held`]): for a reclaim the queue has done what was asked for before, and hears nothing new until the heap it would
     /// be named is back on the card.
     #[test]
