@@ -1,12 +1,30 @@
 # larp-leapfrog 3: ray tracing barato o apagado (`CLANCY_FORK_RT`)
 
-Solo motor nativo. **Apagado por defecto**: sin la variable todo queda como en upstream 3.1.3.
+Solo motor nativo. **Apagado por defecto**: sin la variable todo queda como en upstream.
 
 | `CLANCY_FORK_RT` | Qué hace |
 |---|---|
 | sin poner, `on` | upstream |
 | `min` | mismo camino de render, con menos trabajo de rayos |
 | `off` | no se construye nada para rayos y ningún programa traza; la luz indirecta se estima |
+
+## Las guardas de Radeon de upstream 3.1.9 y `CLANCY_FORK_RT`
+
+Upstream 3.1.9 trae tres guardas para Radeon con el driver de AMD en Windows (`render/rays_far.rs`), **prendidas solas** en una RX 6600. No son del
+fork y no dependen de `CLANCY_FORK_RT`. MEDIDO en el código; el detalle con líneas está en `LEAPFROG3-UPSTREAM.md` («v3.1.9», (b)).
+
+| Guarda | Qué hace | Con `RT=min` | Con `RT=off` |
+|---|---|---|---|
+| `CLANCY_RT_EMPTY_TOP` | la estructura «sin escena» lleva un triángulo inalcanzable: recorrerla ya no cuelga la placa | actúa igual | la estructura se arma igual al arrancar y **nadie la recorre** (los 64 programas vienen del pack sin rayos). No choca; es la red si algún programa que traza se nos escapara |
+| `CLANCY_RT_GATHER_BARRIER` | barreras completas alrededor de los dispatch indirectos de `Primary_GatherVBuffer_WithFar` e `IrradianceCache_GatherVBuffer_WithFar` | actúa igual | esos dos están entre los que el pack sin rayos reemplaza, con el mismo número: siguen entre barreras. Inofensivo |
+| `CLANCY_RT_STAYS_MAPPED` | la memoria de las estructuras (bloques de 2 MiB) no se devuelve nunca: evita un «device removed» | la memoria de rayos queda en el **máximo** de la sesión (medido con `min`: 350–580 MiB → ~580) | sin builds no hay nada que retener (2 MiB) |
+
+- Antes de 3.1.9 este doc decía que con `CLANCY_NATIVE_RENDER_RAYS=0` «an AMD card was seen not to come back» de trazar una escena vacía: eso es lo
+  que `CLANCY_RT_EMPTY_TOP` arregla en upstream. `CLANCY_FORK_RT=off` sigue siendo mejor (no traza nada), y ahora tiene esa red debajo.
+- `STAYS_MAPPED` cambia cómo leer `rays_mib`: ya no baja al salir de una zona pesada. Sin `RT=min` se midió 160 → 986 MiB: quedaría en ~986 por el
+  resto de la sesión (simulador: P30 de una democión sostenida 51 % con la guarda contra 27 % sin ella, en sesiones **sin** `RT=min`). Es el precio de
+  no perder la placa; lo que lo baja es pedir menos rayos, no apagar la guarda.
+- Con el bench (`bench_tidy` de upstream, `CLANCY_FORK_BENCH_SHARED` del fork): no se tocan; el bench son buffers aparte y se sigue soltando.
 
 ## Cómo se pone
 

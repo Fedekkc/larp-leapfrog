@@ -52,7 +52,7 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
 | `files_*` | texturas de archivos: heaps en la placa, libre en ellos, heaps al lado (RAM, a propósito), guardadas "para después" |
 | `snap_mib` | snapshots visibles por la GPU |
 | `buf_mib`, `buf_empty` | heaps de `space` en la placa (buffers del título), y cuántos están vacíos (cantidad, no MiB) |
-| `rays_mib`, `rays_tri_mib`, `bench_mib` | memoria de las estructuras de rayos, triángulos al lado, bench de builds |
+| `rays_mib`, `rays_tri_mib`, `bench_mib` | memoria de las estructuras de rayos, triángulos al lado, bench de builds. Las dos primeras cuentan los bloques de 2 MiB **con memoria** (no lo repartido). Desde 3.1.9, en Radeon (`CLANCY_RT_STAYS_MAPPED`), un bloque no se devuelve nunca: **solo suben**, son el máximo de la sesión. `bench_mib` no cambia con eso |
 | `stream_*` | lo que el motor del juego transmite: todo, sus texturas y el presupuesto de esas. 0 si la placa no usa budgets que siguen al margen (≥ 10 GiB) |
 | `h50`, `h100` | cuadros de más de 50 y 100 ms. A 15 fps **todos** pasan los 50 ms: ahí mirar `long` |
 | `long` | cuadros que se sienten: más de 1,5 veces lo usual y al menos 6 ms más (regla de upstream) |
@@ -61,6 +61,9 @@ de 5 s y no de cada cuadro, así que el p5 no es comparable con el de `watch`. S
 | `asleep_wait_mib` | copiadas a RAM y con las vistas dadas vuelta, pero todavía en la placa: esperan los 6 cuadros de upstream y que la placa termine las listas empezadas antes (salvaguarda del fork). Tiene que volver a 0 en el minuto siguiente; si se queda, mandar el log |
 | `slept` | cuántas se pusieron a dormir desde que arrancó (el `N old pictures` de la línea de texturas de upstream) |
 | `woke`, `woke_early`, `woke_lost` | cuántas volvieron de afuera porque alguien las escribió (`MakeResident`); cuántas se escribieron antes de salir de la placa; cuántas no volvieron y se rehicieron vacías. `woke` + `woke_early` es el `came back` de upstream. |
+| `rc_n`, `rc_ms`, `rc_ms_max` | (3.1.9-leapfrog3.3) reclaims de upstream hasta ahora; milisegundos que tardó el último (con sus esperas) y el más largo de la sesión: **eso es el tirón** |
+| `rc_tex_mib`, `rc_rays_mib`, `rc_buf_mib`, `rc_files_mib` | MiB de cada clase que el **último** reclaim sacó y volvió a pedir: texturas de render (con las «vital»), heaps de rayos, heaps de buffers y de datos de cuadro (3.1.9), heaps de texturas de archivos (3.1.9; 0 si no había 128 MiB libres o si su cola estaba ocupada). Es lo que **pasó por el reclaim**, no lo que estaba afuera: Windows no dice qué trajo. Lo que volvió es la caída de `out_mib` |
+| `rc_all_tex_mib`, `rc_all_rays_mib`, `rc_all_buf_mib`, `rc_all_files_mib` | lo mismo, sumado desde que arrancó |
 | `sleep_rests` | veces que despertaron más de 6 en un minuto: cada vez no duerme ninguna por 10 minutos, y a la tercera vez ninguna más en la sesión (`leapfrog3: beds: …`) |
 
 Causas: las de `slow.rs` (`programs`, `textures`, `making_textures`, `mapping`, `heaps`, `buffers`, `pages`, `lists`, `waiting_for_card`,

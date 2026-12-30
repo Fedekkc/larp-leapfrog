@@ -10,8 +10,8 @@ salvaguardas (`render/fork_beds.rs`). La sección 2 describe el camino de upstre
 | Orden de qué sale, y qué no hace falta traer | `render/fork_owner.rs` (`CLANCY_FORK_OWNER`) | prendido con el perfil `8gb`. Desde 3.2 `CLANCY_FORK_RECLAIM` está en `0`: el owner cuenta y da prioridades, pero no pide reclaims (ni su «prueba») sin `CLANCY_FORK_RECLAIM=1` |
 | Dormir texturas de render muertas | **upstream**: `render/asleep.rs`, `textures.rs`, `views.rs` (`CLANCY_NATIVE_PICTURES_SLEEP`) | **prendido** en placas de ≤ 9 GiB (3.1.8) |
 | Salvaguardas sobre eso | `render/fork_beds.rs` | con el fork activo (`CLANCY_FORK=0` las saca) |
-| Buffers (`space.rs`) en el reclaim | `Space::fork_pageables` (`CLANCY_FORK_OWNER_BUFFERS`) | implementado, **apagado** |
-| Reclaim con todas las colas quietas | `hooks.rs`, `screen.rs` `fork_at_rest`, `mapper.rs` `fork_through` | siempre (también el de upstream) |
+| Buffers (`space.rs`) y texturas de archivos en el reclaim | **upstream 3.1.9**: `Space::pageables`, `Card::pageables` | **prendido** con el reclaim. Lo nuestro (`Space::fork_pageables`, `CLANCY_FORK_OWNER_BUFFERS`) se quitó |
+| Reclaim con todas las colas quietas | `hooks.rs`, `screen.rs` `fork_at_rest`, `mapper.rs` `fork_held`, `files_card.rs` `fork_quiet` | siempre (también el de upstream) |
 
 ## 1. El dueño
 
@@ -43,15 +43,20 @@ por hilo la niebla, 3,6 las sondas; las sondas esperan 500–950 ciclos en cada 
 justo ellos los que se frenan, y nada nuestro puede darle prioridad ni traerlo. Esos datos son de una RX 7000: falta verlos en RDNA2. Si es eso, sirven
 no llegar a 431 MiB afuera, o una variante de esos programas que no vuelque.
 
-### Buffers en el reclaim: por qué está apagado
+### Buffers en el reclaim: por qué estaba apagado, y qué pasó con 3.1.9
 - Con Resizable BAR los heaps están mapeados y los hilos del juego los escriben cuando quieren, aunque las colas estén quietas. La documentación de `Evict`,
   la de residencia y la de *GPU upload heaps* no dicen si se puede escribir un heap mientras está afuera. INFERIDO: sí, porque Windows ya lo hace solo al sacarlos.
 - Sin Resizable BAR se escriben por una cola de copias (`carry.rs`) que nadie espera ahí: excluidos siempre.
-- Con `CLANCY_FORK_OWNER_BUFFERS=1` van 64 MiB por reclaim, rotando. (El test que lo ejercitaba en WARP, `sleep_tests`, se fue con nuestro sleep.)
+- **3.1.9**: upstream los metió al reclaim, **todos** (no 64 MiB rotando) y sin ninguna precaución sobre las escrituras de la CPU ni sobre la cola
+  de copias de «sin Resizable BAR» (`Space::pageables` incluye también los heaps `DEFAULT`). Como gana upstream, `CLANCY_FORK_OWNER_BUFFERS` y
+  `Space::fork_pageables` se quitaron. Lo que el fork le agrega: la cola que mapea memoria queda **frenada** durante el reclaim
+  (`Mapper::fork_held`; esa cola es también la que lleva las copias sin Resizable BAR: `Mapper::before` las ordena detrás), y la de texturas de
+  archivos también (`Card::fork_quiet`). Las escrituras por el mapeo siguen sin poder frenarse: riesgo aceptado de upstream, INFERIDO bajo (primera
+  viñeta). Detalle en `LEAPFROG3-UPSTREAM.md`, «v3.1.9».
 
 ## 2. Dormir (upstream 3.1.8) y lo que el fork le agrega
 
-`R` = `native/crates/clancy-native-pc/src/render`, líneas de `v3-318-int`. MEDIDO en el código salvo donde dice otra cosa.
+`R` = `native/crates/clancy-native-pc/src/render`, líneas de `v3-318-int` (3.1.9 no tocó `asleep.rs`, `textures.rs` ni `views.rs`: siguen valiendo). MEDIDO en el código salvo donde dice otra cosa.
 
 **El camino de upstream** (`R/asleep.rs`, una textura por vez, al final de cada cuadro):
 1. Condición (`:68`): placa ≤ 9 GiB, `card::short()` (menos de 768 MiB libres; sigue hasta que haya 1024), el mundo dibujándose, y el interruptor.
@@ -138,6 +143,8 @@ tienen dos tests de lógica (`fork_beds::tests`), sin placa. En la RX 6600 falta
    falte nada. La línea `owner:` lo aclara.
 
 ## Simulador (T11 de `LEAPFROG3-SIM.md`, rehecha con 3.1.8)
+
+(Números de las tablas sobre **3.1.8**. Con 3.1.9 —reclaim completo y rayos que se quedan— están en `LEAPFROG3-SIM.md`, «Qué cambia 3.1.9».)
 
 | Supuesto (reclaim 50 % / 100 %) | | P30 | P60 | P120 | min con ≥ 128 MiB que hacen falta, p50 |
 |---|---|---|---|---|---|

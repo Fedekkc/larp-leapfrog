@@ -1,6 +1,6 @@
 # larp-leapfrog 3: seguir a upstream
 
-Upstream ([ka1qux/clancy-larp](https://github.com/ka1qux/clancy-larp)) saca versiones casi a diario (3.0.0 el 27/12, 3.1.0–3.1.2 el 28/12, 3.1.3 a 3.1.8 el 29/12)
+Upstream ([ka1qux/clancy-larp](https://github.com/ka1qux/clancy-larp)) saca versiones casi a diario (3.0.0 el 27/12, 3.1.0–3.1.2 el 28/12, 3.1.3 a 3.1.9 el 29/12)
 y toca la misma zona que el fork. Acá está cómo se mira una versión nueva sin rebasar a ciegas, qué trajo cada una, y qué de lo nuestro tendría sentido
 ofrecerle al autor. Cada afirmación está marcada **MEDIDO** (salió de un comando o del código), **INFERIDO** (se deduce) o **SUPUESTO**.
 
@@ -46,6 +46,11 @@ Tampoco vio el cooldown nuevo del reclaim (una constante nueva, no una línea de
 Y **`Cargo.lock` de upstream quedó en 3.1.7** con `Cargo.toml` en 3.1.8 (los dos, el de la raíz y el de `native/`): el CI del launcher compila con
 `--locked` y falla. Se corrigen a mano las 14 (raíz) y 16 (`native/`) líneas `version = "3.1.7"` de los paquetes `clancy-*`. Mirarlo en cada versión.
 
+Con v3.1.9 (MEDIDO): la sección 1 marcó 9 archivos y 4 «LIKELY CONFLICT», y el merge chocó en esos 4 (`VERSION`, los dos `Cargo.lock` y `hooks.rs`,
+justo en el reclaim). Esta vez los `Cargo.lock` de upstream **sí** estaban al día (los arregló él mismo después del tag 3.1.8, `a36e68db`; 14 y 16
+paquetes en 3.1.9): se tomaron los de upstream. La sección 3 no marcaba nada antes de agregar las líneas nuevas al `.tsv`, y de nuevo lo importante
+era un nombre que upstream **define** y hace lo que uno nuestro: `Space::pageables` contra nuestro `Space::fork_pageables`.
+
 Cuando un doc nuestro cite un número nuevo de upstream, agregarle una línea a `upstream_watch.tsv`.
 
 ## 2. Procedimiento, paso a paso
@@ -72,6 +77,135 @@ Nombres: la rama integrada sobre el tag `vA.B.C` es `v3-ABC-int` (`v3-314-int`).
 9. El jugador instala el overlay **sobre la release oficial de esa misma versión** (el `render.pipelines` y el pack son los de ella) y prueba. No se publica nada antes.
 
 ## 3. Qué trajo cada versión
+
+### v3.1.9 (29/12, 3 commits; el de la versión es `9fd189ba`, los otros dos ponen `VERSION` y los `Cargo.lock` de 3.1.8 al día) → rama `v3-319-int`
+
+MEDIDO leyendo el diff entero (308 líneas, 20 archivos). Las líneas son las de `v3-319-int`; `R` = `native/crates/clancy-native-pc/src/render`.
+Atribuido en `native/NOTICE.md` a Mandy (OreoFR y MoonEyes), salvo el reclaim completo, que es del autor.
+
+| Qué trae | Dónde | Para una RX 6600 de 8 GB |
+|---|---|---|
+| **Reclaim completo**: entran los heaps de buffers / datos de cuadro y, con lugar, los de texturas de archivos | `R/space.rs:2184`, `R/files_card.rs:1725`, `R/hooks.rs:1090` | **sí**: es lo que en las sesiones medidas quedaba afuera sin volver |
+| **Tres guardas de ray tracing para Radeon** con driver de Windows, prendidas solas | `R/rays_far.rs` (nuevo), `R/rays.rs`, `R/field.rs`, `R/programs.rs`, `R/recorder.rs` | **sí**: una RX 6600 es `Radeon::Rdna2` (`R/card.rs:61`) |
+| Las texturas **más cercanas** también preguntan su nivel | `engine/small.rs:32` | nunca piden más que antes (abajo) |
+| Cierre: la cola de tareas ya no puede perder un trabajo ni dejar a alguien esperando | `system/tasks.rs` | no toca la memoria; menos cuelgues **al salir** |
+| XMA: un cabezal estéreo roto ya no gira para siempre | `clancy-native-formats/src/xma.rs:931` | audio; un cuelgue menos |
+| El plan de energía de Windows puede apagar la pantalla si el juego no pidió mantenerla | `system/window.rs`, `system/comfort.rs:59` | – |
+
+**(a) El reclaim completo, en detalle** (MEDIDO en el código)
+
+- *Cuándo*: no cambió (`R/strayed.rs:81`): ≥ 128 MiB afuera con `uso + 128 ≤ budget`, o ≥ 256 MiB afuera sin mirar el lugar; 60 s de descanso, o 10 s
+  tras un salto de 32 MiB. No hay interruptor nuevo: `CLANCY_CARD_RECLAIM=0` apaga todo junto.
+- *Qué heaps entran* (`R/hooks.rs:1074–1097`, en este orden en `v3-319-int`): (1) las texturas de render «vital» del fork, (2) los heaps de
+  estructuras de rayos (`Field::pageables`, bloques de 2 MiB), (3) las demás texturas de render «hot», (4) **nuevo**: `Space::pageables`
+  (`R/space.rs:2184`): **todos** los heaps enteros (arena de cuadro, copias duraderas) y **todos** los heaps de 4 MiB con algo adentro, si son memoria
+  local de la placa (`DEFAULT`, `GPU_UPLOAD` o `CUSTOM` con pool `L1`); (5) **nuevo, solo si `uso + 128 MiB ≤ budget`** (`R/hooks.rs:1093`, el mismo
+  `RECLAIM_ROOM`): `Card::pageables` (`R/files_card.rs:1725`), los heaps de texturas de archivos que están en la placa (`!beside`) y tienen algo.
+  En upstream el orden es hot, rayos, buffers, archivos; el fork solo adelanta sus «vital». Las «cold» bajan a prioridad `LOW` como desde 3.1.6.
+- *Cuánto*: en lo medido, `buf_mib` 1584–2188 MiB son 400–550 heaps de 4 MiB, más 175–290 bloques de rayos con `RT=min` (350–580 MiB), más las
+  texturas hot: **2–3 GiB por reclaim**, contra ~0,5–1 antes. Sin tope por pasada: no hay rotación ni presupuesto de MiB.
+- *Tandas* (`R/strayed.rs:35`, `:116`): `SetResidencyPriority HIGH` a todo de una vez, y después `Evict` + `MakeResident` **de a 16** (`RECLAIM_CHUNK`),
+  una tanda detrás de la otra: 40–60 pares de llamadas. Cada heap está afuera solo entre su `Evict` y el `MakeResident` de su tanda.
+- *¿Aquieta las colas antes de sacar heaps que la CPU escribe mapeados?* Upstream espera **las 5 colas del motor** (`Lists::with_idle`,
+  `R/submit.rs:301`, hasta 2 s, con sus candados tomados: no entra ninguna lista nueva). **No** espera ni frena: la cola de la ventana, la cola que
+  mapea memoria (`R/mapper.rs`, que nombra justo estos heaps en `UpdateTileMappings`), la cola de copias de las texturas de archivos
+  (`R/files_card.rs:968`) ni **los hilos del juego que escriben en los buffers mapeados** (heaps `GPU_UPLOAD`, `R/space.rs:117`). O sea: el riesgo
+  que nos hizo dejar `CLANCY_FORK_OWNER_BUFFERS=0` **upstream no lo evita: lo acepta**. No hay ninguna precaución en el código sobre las escrituras
+  de la CPU.
+- *¿Es peligroso?* INFERIDO, no medido: (1) Windows ya saca esos mismos heaps por su cuenta mientras el juego los escribe (es exactamente lo que
+  cuenta `outside`), y el juego sigue: el mapeo de la CPU sobrevive a que el heap cambie de lugar. (2) `Evict` no invalida el puntero mapeado ni la
+  dirección de GPU (el test de upstream `evict_and_make_resident_keeps_contents_and_address`, `R/strayed.rs`, lo prueba para un buffer `DEFAULT`
+  en WARP; no para `GPU_UPLOAD` ni con escrituras a la vez). (3) Lo que la documentación de Microsoft prohíbe es que **la GPU** use un recurso
+  mientras está evictado, y eso sí se puede asegurar. Lo que sigue sin documentar: escribir por el mapeo durante el `Evict`. **SUPUESTO** que es
+  seguro por (1); la ventana es de microsegundos a milisegundos por tanda.
+- *Cuánto tarda / tironea* (INFERIDO): si los heaps estaban en la placa, el par `Evict`/`MakeResident` casi no hace nada (Windows no llega a sacarlos):
+  decenas de ms para 2–3 GiB. Lo que estaba afuera vuelve copiándose por el bus: con 450–513 MiB afuera, **0,1–0,3 s**. Peor caso, placa pasada del
+  budget y Windows sacando de verdad cada tanda (`R/space.rs:71`: «0,25 ms por MiB» al soltar un heap): **~0,5–1,5 s** de cuadro congelado, hasta una
+  vez por minuto (o a los 10 s). El log lo dice: `… in T ms`, y en `watch:` `rc_ms`/`rc_ms_max`.
+- *Camino forzado en placa llena* (≥ 256 MiB afuera sin lugar): entran los buffers (HIGH) pero **no** los archivos. INFERIDO: al volver los buffers
+  Windows saca otra cosa, y lo que queda con prioridad normal son las texturas de archivos y lo que duerme: puede cambiar «buffers afuera» por
+  «archivos afuera», que duele menos (se leen menos por cuadro), y repetirse cada minuto. Es lo que hay que mirar en el primer log.
+
+**¿Respeta las precauciones de nuestra auditoría?** (MEDIDO en el código de upstream, y qué quedó en `v3-319-int`)
+
+| Precaución | Upstream 3.1.9 | En `v3-319-int` |
+|---|---|---|
+| Cola de la ventana quieta | no | **sigue** (`Screen::fork_at_rest`, `R/hooks.rs:1105`): XeSS/FSR/FG leen por ahí |
+| La cola que mapea memoria | no | **reforzada**: antes solo se esperaba que terminara lo pedido; ahora además **no se le dice nada nuevo** hasta que todo volvió (`Mapper::fork_held`, `R/mapper.rs:400`). Con los heaps de buffers adentro, es la cola que los nombra todo el tiempo |
+| La cola de las texturas de archivos | no (no es una de las 5) | **nueva** (`Card::fork_quiet`, `R/files_card.rs:1743`): la placa terminó con todo lo enviado y no sale ninguna lista mientras dura; si en 200 ms no terminó, **los heaps de archivos no entran esa vez** y lo demás sí (el log lo dice) |
+| No tocar lo que mostró la ventana; las «vital» primero y a `MAXIMUM` después | no | **sigue** (`split_pageables`, `fork_vital_again`) |
+| `outside` fantasma | no | **sigue** (`fork_room::believes`, `fork_owner`): más importante ahora, que un reclaim de más mueve 2–3 GiB |
+| Lo que no vuelve se reintenta 200 veces y el reclaim se apaga | un reintento por ítem | **sigue** (`BROKEN`, `R/strayed.rs`) |
+| Escrituras de la CPU en heaps mapeados durante el `Evict` | no | **no agregado**: habría que frenar los hilos del juego, y no hay dónde. Queda como riesgo aceptado de upstream (arriba) |
+
+**(b) Las tres guardas de Radeon** (`R/rays_far.rs`). Las tres valen `radeon.is_some() && !wine` (`:29`): en una RX 6600 con el driver de AMD en
+Windows están **prendidas sin poner nada**. `=0` apaga cada una, `=1` la fuerza en otra placa.
+
+| Guarda | Qué problema | Qué hace | Costo |
+|---|---|---|---|
+| `CLANCY_RT_EMPTY_TOP` (`:34`, `R/rays.rs:533`, `:1022`) | cuelgues de Radeon al recorrer un TLAS de **0 instancias** (el que recibe todo programa cuya estructura no existe todavía, `Rays::nothing`) | ese TLAS «vacío» se arma con **una** instancia de un BLAS de **un** triángulo a 10 000 km (`FAR = 1e7`): ningún rayo lo alcanza, pero el recorrido ya no es el caso degenerado | un BLAS y un TLAS mínimos (KiB) dentro del primer bloque de 2 MiB, una vez al arrancar. Nada por cuadro |
+| `CLANCY_RT_GATHER_BARRIER` (`:44`, `R/programs.rs:199`, `R/recorder.rs:1382`) | cuelgues en los `Dispatch` **indirectos** de los dos «gather lejanos»: `Primary_GatherVBuffer_WithFar` (`3592426e3e9142d8`, sondas de pantalla) e `IrradianceCache_GatherVBuffer_WithFar` (`b58eb3ca6ee46427`) | una barrera completa (`rays::barrier`: estructuras + memoria, `SYNC_ALL`) antes y otra después de cada dispatch indirecto de esos dos programas | 4 barreras globales por cuadro. INFERIDO: fracciones de ms; puede impedir que el driver solape esos dos pases con sus vecinos. Sin medir |
+| `CLANCY_RT_STAYS_MAPPED` (`:39`, `R/field.rs:142`, `:229`) | `DEVICE_REMOVED` del driver cuando se **desmapean** tiles ociosos del buffer reservado de las estructuras | un bloque de 2 MiB que se quedó sin piezas **ya no se devuelve nunca** (antes: a los 300 cuadros). Vale para las estructuras y para los triángulos al lado (`Rays::pool`) | **memoria**: abajo |
+
+- **¿`RT_STAYS_MAPPED` sube la memoria de rayos?** Sí: la deja en su **máximo de la sesión**. Los bloques vacíos se reusan (las direcciones quedan
+  libres y con memoria detrás), así que no crece sin fin, pero nunca baja. Estimado con lo medido: con `RT=min` los rayos anduvieron entre 350 y
+  580 MiB → queda en ~580 (**+0 a +230 MiB** según el momento, ~+100 de media si pasaba la mitad del tiempo en cada extremo; SUPUESTO el reparto); sin
+  `RT=min`, 160 → 986: **hasta +800 MiB** al salir de una zona pesada. Más los triángulos (42 → 246 medidos: hasta +200 sin `min`). Con `RT=off`: nada
+  (2 MiB fijos). El simulador lo modela con la columna `rays_mib` de la traza (`Physics::rays_stay`; filas «sin que los rayos se queden» de T7 y T11).
+  Es el costo de no perder la placa: **no se toca**. Refuerza el caso de `RT=min`.
+- **`rays_mib` / `rays_tri_mib` / `bench_mib` de `watch:`** (revisado): `rays_mib` y `rays_tri_mib` cuentan los **bloques con heap**
+  (`Field::bytes().1 = backed × 2 MiB`, `R/field.rs:262`), no lo repartido: con la guarda siguen midiendo bien lo que hay en la placa, y pasan a ser un
+  máximo que solo sube. `bench_mib` son los buffers de trabajo de los builds (`R/rays.rs:890`), que no son un `Field`: la guarda no los toca.
+- **Con `CLANCY_FORK_RT=min`**: nada choca. `min` baja ajustes del motor y saltea actualizaciones; las tres guardas actúan igual. Menos pico de
+  rayos = menos memoria retenida por `STAYS_MAPPED`.
+- **Con `CLANCY_FORK_RT=off`**: (1) *triángulo inalcanzable*: la estructura vacía se arma igual al arrancar (`Rays::on_a_card` no mira nuestro modo), y
+  con `off` **nadie la recorre**: los 64 programas vienen del pack sin rayos (todo rayo es un fallo sin trazar) y lo que todavía trazaría queda afuera.
+  No choca: cambia el contenido de una estructura que esos programas no miran. **Nos conviene**: es la red para lo que upstream llama
+  `CLANCY_NATIVE_RENDER_RAYS=0` y para cualquier programa que se nos escape, justo el caso que `fork_rt.rs` describe («an AMD card was seen not to
+  come back from such a trace»). (2) *Barreras*: los dos gather son de los que el pack sin rayos reemplaza **con el mismo número**
+  (`pack/.../ours.rs:53`, `:61`), así que siguen marcados `alone` y sus dispatches indirectos siguen entre barreras: inofensivo, mismo costo.
+  (3) *`STAYS_MAPPED`*: sin builds no hay bloques que retener.
+- **Con `bench_tidy` / `CLANCY_FORK_BENCH_SHARED`**: no se tocan. El bench (el de upstream por recorder o el compartido del fork) son buffers
+  propios, no tiles del buffer reservado: `STAYS_MAPPED` no los retiene y `bench_tidy` los sigue soltando. Las barreras de los gather no pasan por
+  el bench (son dispatches de programas del juego, no builds). INFERIDO del código; `BENCH_SHARED` sigue apagado en el perfil.
+
+**(c) Texturas cercanas** (`engine/small.rs:32`, `:161`): un objeto con alguna parte más cerca que el primer umbral recibía el nivel más fino (3) **sin
+preguntar**; ahora salta a donde los demás llaman a `level()` (`:17`), con su distancia. `level()` devuelve `3 − umbrales pasados − COARSER`, y multiplica
+la distancia por el alivio de texturas (`texture_relief::farther`). Para un objeto cercano sin alivio y con el detalle de texturas en su máximo da 3:
+**lo mismo que antes**. Cambia cuando el jugador bajó «detalle de texturas» (`COARSER` > 0, `settings/mod.rs:501`) o cuando upstream está aliviando
+la placa: ahí lo cercano también baja. **En 8 GB no sube el uso: solo puede bajarlo** (INFERIDO del código; el nombre «near texture detail» del
+commit se lee al revés). A cambio, con la placa apretada lo que está pegado a la cámara puede verse menos nítido que en 3.1.8.
+
+**Conflictos y cómo se resolvieron** (MEDIDO):
+- `VERSION` → `3.1.9-leapfrog3.3`. `Cargo.lock` y `native/Cargo.lock`: los de upstream (al día).
+- `R/hooks.rs`, en el reclaim: upstream agrega `space.pageables()` y `files.pageables()` donde el fork agregaba `fork_pageables`. Quedó **lo de
+  upstream** (todos los heaps de buffers; archivos con lugar), detrás del orden del fork, y la espera pasó de «ventana + mapper terminó» a «ventana +
+  mapper frenado + cola de archivos frenada». El mensaje de upstream quedó igual.
+- Entraron solos, revisados: `space.rs`, `files.rs`, `files_card.rs`, `rays.rs`, `recorder.rs`, `field.rs`, `programs.rs`, `rays_far.rs` y lo de `system/`.
+
+**(a) Upstream ya lo cubre: qué de lo nuestro se quitó o se apagó**
+- **`CLANCY_FORK_OWNER_BUFFERS`, `fork_owner::buffers_too`/`BUFFERS` y `Space::fork_pageables`: quitados.** Hacían lo mismo que `Space::pageables`
+  (de a 64 MiB, rotando, apagado). No quedan dos caminos para los heaps de buffers. Ponerla no hace nada.
+- **`fetch_now` (mudar texturas de archivos a memoria nueva al final de un squeeze): apagado mientras el reclaim de upstream esté prendido**
+  (`R/files_card.rs`, en `budget`). El reclaim ya trae esos heaps donde están; mudar además las mismas texturas eran dos mecanismos sobre los
+  mismos heaps. Con `CLANCY_CARD_RECLAIM=0` vuelve a mudar. El squeeze (`CLANCY_FORK_SQUEEZE`, apagado en el perfil) queda solo como «bajar el tope
+  para hacer los 128 MiB que el reclaim de archivos pide». El código de `fetch_now` sigue: quitarlo es rehacer `fork_room` y su simulador, y conviene
+  hacerlo con un log que confirme que el reclaim de archivos trae lo que promete.
+- `Mapper::fork_through` → reemplazado por `fork_held`.
+- **Siguen**: `fork_beds` (dormir) sin cambios; `fork_owner` (cuenta de muertas, `fits`, `held_back`, «vital»); `fork_room` (track, release, believes).
+
+**(b) Choques**: un solo reclaim y una sola lista de heaps (la de upstream). Lo que se superpone y se dejó: `CLANCY_FORK_RELEASE` suelta heaps de
+buffers **vacíos** cuando hay memoria afuera, y el reclaim de upstream solo toma los que tienen algo (`t.used > 0`): no pisan los mismos heaps.
+`stale.rs` pone `MINIMUM` a las muertas y el reclaim `HIGH` a los buffers: de upstream consigo mismo.
+
+**(c) Supuestos del simulador que cambian** (`Upstream::V319`, `sim/src/model.rs`; tablas rehechas)
+- «El reclaim alcanza lo que salió»: 50 % hasta 3.1.8 → **70 %** (sin lugar: + buffers) y **80 %** (con 128 MiB libres: + archivos). De dónde sale,
+  en `LEAPFROG3-SIM.md`. T7 y T11 lo barren (50 % también en 3.1.9; 0 %; 100 %).
+- `Physics::rays_stay`: en una Radeon la memoria de rayos es el máximo de la sesión.
+- `upstream_watch.tsv`: nuevos `space.rs pageables`, `files_card.rs pageables`, `rays_far.rs stays_mapped`/`far`/`GATHERS`, `field.rs KEPT`,
+  `small.rs level`.
+
+Sin medir en el juego: todo lo de 3.1.9. El overlay de `v3-319-int` va sobre la release oficial **3.1.9**.
 
 ### v3.1.7 y v3.1.8 (29/12, 4 commits) → rama `v3-318-int`
 

@@ -1,13 +1,22 @@
-# larp-leapfrog 3 (3.1.8-leapfrog3.3)
+# larp-leapfrog 3 (3.1.9-leapfrog3.3)
 
-Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.8**, solo sobre el **motor nativo** (`native/`).
+Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.9**, solo sobre el **motor nativo** (`native/`).
 Objetivo: que en placas de 8 GB (probado contra el log de una RX 6600) Windows no deje memoria del juego
 "moved out" en la RAM para siempre, y si lo hace, traerla de vuelta.
 
-Rama `v3-318-int`: la `v3-316-int` (3.2: las seis ramas `w2`/`w3`: owner, bench compartido, registro de alias, línea `present:`, `PERF`, texturas
-frías) con upstream **v3.1.8** mergeado. Qué trajo cada versión de upstream y qué supuestos toca: `LEAPFROG3-UPSTREAM.md`.
+Rama `v3-319-int`: la `v3-318-int` (3.3) con upstream **v3.1.9** mergeado. Qué trajo cada versión de upstream y qué supuestos toca: `LEAPFROG3-UPSTREAM.md`.
 
-**Lo que cambia con 3.1.8 sin tocar ningún interruptor (3.3)**: upstream ahora **duerme las texturas de render muertas**: en placas de ≤ 9 GiB con
+**Lo que cambia con 3.1.9 sin tocar ningún interruptor** (detalle, con archivo y línea, en `LEAPFROG3-UPSTREAM.md`):
+- **El reclaim es completo**: además de texturas de render «hot» y heaps de rayos, saca y vuelve a pedir **todos los heaps de buffers y datos de
+  cuadro** y, con 128 MiB libres, **los de texturas de archivos**: 2–3 GiB por pasada en una RX 6600. Upstream solo aquieta las colas del motor; el
+  fork además frena la cola que mapea memoria y la de las texturas de archivos mientras dura. Nuestro `CLANCY_FORK_OWNER_BUFFERS` **se quitó** (era
+  lo mismo, de a 64 MiB y apagado) y `fetch_now` ya no corre con el reclaim prendido.
+- **Tres guardas de ray tracing para Radeon**, prendidas solas en una RX 6600 (`CLANCY_RT_EMPTY_TOP`, `CLANCY_RT_GATHER_BARRIER`,
+  `CLANCY_RT_STAYS_MAPPED`). La tercera hace que la memoria de rayos **no baje nunca** en la sesión: `rays_mib` es un máximo. No se apagan.
+- Las texturas más cercanas también respetan el detalle de texturas y el alivio de upstream: nunca piden más que antes.
+- Recetas nuevas en `LEAPFROG3-INSTALAR.md`: **RECOMENDADA RX 6600** (`CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1;CLANCY_FORK_RT=min`) y **RT APAGADO**.
+
+**Lo que cambió con 3.1.8 y sigue (3.3)**: upstream **duerme las texturas de render muertas**: en placas de ≤ 9 GiB con
 menos de 768 MiB libres las copia a RAM, apunta ahí las vistas de lectura y saca la original de la placa (`Evict`); si el juego la vuelve a escribir,
 vuelve (`MakeResident`). Es lo que hacía nuestro `CLANCY_FORK_SLEEP`, que **se quitó**: queda un solo mecanismo, el de upstream, prendido como en
 upstream, con cuatro salvaguardas del fork encima (`render/fork_beds.rs`: no duerme lo que mostró la ventana ni lo `vital`; el `Evict` espera a que la
@@ -137,7 +146,8 @@ Con `set`, `setx` o un .bat **no llegan** al juego: el launcher borra las `CLANC
 | `CLANCY_FORK_STREAM` | perfil: **0** | `1`: el streaming del título sigue al budget real (`LEAPFROG3-PREVENCION.md`); `0` = upstream | medio: texturas borrosas si baja de más; en los picos baja más lento que upstream |
 | `CLANCY_FORK_RECLAIM` | perfil: **0** | `0`: el reclaim es el de upstream 3.1.6, con su lugar (128 MiB libres por la cuenta de DXGI, o ninguno con ≥ 256 MiB afuera). `1`: el lugar lo cuenta el fork (`fork_room::fits`: neto, y según cuánto hay afuera). **Casi redundante desde 3.1.6** (el simulador no los distingue) | con 1: algún reclaim más entre 128 y 256 MiB afuera con la placa llena |
 | `CLANCY_FORK_OWNER` | perfil: 1 | contabilidad y prioridades: qué cuenta como afuera "que hace falta", prioridad máxima a lo que ligan niebla y sondas, orden dentro de un reclaim; `0` = como 3.1. No saca nada de la placa por sí solo (ver abajo) | bajo: hasta 20 s más antes de traer algo |
-| `CLANCY_FORK_OWNER_BUFFERS` | perfil: 0 | `1`: buffers en el reclaim, de a 64 MiB | **medio**: el juego los escribe mientras tanto y Microsoft no lo documenta |
+| ~~`CLANCY_FORK_OWNER_BUFFERS`~~ | **quitada** (3.1.9) | los heaps de buffers entran al reclaim por upstream (`Space::pageables`), todos y siempre; ponerla no hace nada | el riesgo que la tenía apagada (el juego los escribe mientras tanto y Microsoft no lo documenta) ahora es de upstream: `CLANCY_CARD_RECLAIM=0` es lo único que lo apaga |
+| `CLANCY_RT_EMPTY_TOP`, `CLANCY_RT_GATHER_BARRIER`, `CLANCY_RT_STAYS_MAPPED` | 1 en Radeon con driver de Windows (upstream, 3.1.9) | guardas contra cuelgues y «device removed» del driver de AMD con ray tracing (`LEAPFROG3-RT.md`) | `STAYS_MAPPED`: la memoria de rayos no se devuelve (máximo de la sesión). **No apagar** |
 | `CLANCY_FORK_WATCH` | 1 | línea por minuto en el log | – |
 | `CLANCY_FORK_PRESENT` | 1 | línea por minuto `leapfrog3: present:` (qué frena el cuadro; `LEAPFROG3-PRESENT.md`) | – |
 | `CLANCY_FORK_PASS_TIMES` | 0 | `1`: tiempos de GPU por pase; `2`: por programa | bajo: solo para medir |
@@ -167,7 +177,8 @@ MEDIDO en el código, **con `RECLAIM=0` y `SQUEEZE=0` `OWNER` no retira nada de 
   corre solo, y la prueba solo le dice cuánto hay afuera de verdad. Si el reclaim no trajo nada, no se repite hasta 20 min después.
 - `is_vital` marca lo que ligan dos programas (niebla, sondas) con prioridad de residencia **máxima** (`SetResidencyPriority`): es un pedido de que *no* salgan.
 - Lo que saca memoria de la placa (`Evict`) es todo **de upstream**: su reclaim (3.1.6; saca y vuelve a pedir enseguida) y sus muertas que duermen
-  (3.1.8; saca y deja afuera hasta que alguien escriba). El fork no tiene ningún `Evict` propio: les pone condiciones a esos dos.
+  (3.1.8; saca y deja afuera hasta que alguien escriba). Desde 3.1.9 el reclaim alcanza también los heaps de buffers y, con lugar, los de
+  texturas de archivos. El fork no tiene ningún `Evict` propio: les pone condiciones a esos dos.
 
 **Las muertas que duermen (3.1.8) con el fork encima** (MEDIDO en el código; detalle en `LEAPFROG3-OWNER.md` y `LEAPFROG3-UPSTREAM.md`):
 - *Cuáles no* (`fork_beds::stays`): lo que la ventana mostró alguna vez y lo `vital`. Upstream no las distingue.
@@ -183,13 +194,14 @@ MEDIDO en el código, **con `RECLAIM=0` y `SQUEEZE=0` `OWNER` no retira nada de 
 - *Qué*: las «hot» de upstream (escritas en los últimos 300 cuadros y no muertas) más las que nunca salen (`vital`), que van primero; después heaps de
   rayos y el resto. Lo que mostró la ventana no entra ni en «hot» ni en «cold». A las «cold» upstream les baja la prioridad (`LOW`); a las `vital`
   nunca, y después del reclaim vuelven a `MAXIMUM` (upstream las deja en `HIGH` con las demás).
-- *Cómo*: igual que en 3.2: con las colas del motor quietas (2 s de tope), la cola de la ventana y el mapper terminados (200 ms; si no, se saltea y
-  se pierde el minuto), `MakeResident` reintentado hasta 200 veces, y ningún reclaim más si algo no volvió.
+- *Cómo*: con las colas del motor quietas (2 s de tope), la cola de la ventana terminada, **la cola que mapea memoria terminada y sin recibir nada
+  nuevo mientras dura** (3.1.9: nombra los heaps de buffers que ahora salen) y **la cola de las texturas de archivos terminada y frenada** (si no
+  terminó en 200 ms, esa vez los heaps de archivos no entran); si la ventana o el mapper no terminan en 200 ms, se saltea y se pierde el minuto; `MakeResident` reintentado hasta 200 veces, y ningún reclaim más si algo no volvió.
 
-### Con `CLANCY_FORK=0`: qué sigue distinto de upstream 3.1.8
+### Con `CLANCY_FORK=0`: qué sigue distinto de upstream 3.1.9
 
 `CLANCY_FORK=0` (o `CLANCY_FORK_PROFILE=off`, o una placa que no es AMD de menos de 10 GB) apaga todo lo que dice «perfil» en la tabla. MEDIDO en el
-diff contra `v3.1.8` (`git diff v3.1.8 -- native`), esto **no** depende de ese interruptor:
+diff contra `v3.1.9` (`git diff v3.1.9 -- native`), esto **no** depende de ese interruptor:
 
 | Qué | Dónde | Cómo se apaga |
 |---|---|---|
@@ -221,8 +233,11 @@ Todas las líneas del fork empiezan con `leapfrog3:`.
 - `leapfrog3: squeeze: X MiB outside for 15 s, Y MiB free of the Z MiB needed: files' room 256 MiB lower until there is` (con la cuenta neta, el lugar de lo que está afuera cuenta como libre en Y)
 - `leapfrog3: squeeze: room made in N s (…): moving textures into new memory and reclaiming`
 - `leapfrog3: fetch_back now: …` — texturas a heaps nuevos.
-- `PC renderer: N MiB outside the card (U of B MiB used): reclaimed residency for X of Y hot textures and Z ray heaps (M MiB; C cold lowered) in T ms` —
-  (upstream 3.1.6) el reclaim corrió: cuánto frenó (`T ms`) y con cuánto lugar (`U of B`). Antes, con el fork activo, `leapfrog3: owner: asked back: …`.
+- `PC renderer: N MiB outside the card (U of B MiB used): reclaimed residency for X of Y hot textures, Z ray heaps, S buffer heaps and F file heaps (M MiB; C cold lowered) in T ms` —
+  (upstream 3.1.6; con buffers y archivos desde 3.1.9) el reclaim corrió: cuánto frenó (`T ms`) y con cuánto lugar (`U of B`). Antes, con el fork
+  activo, `leapfrog3: owner: asked back in T ms: what never goes A of B MiB in n, ray heaps …, render textures …, buffer heaps …, file heaps …`
+  (por clase: cuánto pasó de cuánto había, y en cuántos; `; the files' queue was busy: their heaps stayed` si el fork dejó afuera los de archivos).
+- `PC renderer: rays that have no scene walk one with a single triangle out of their reach (CLANCY_RT_EMPTY_TOP)` — (upstream 3.1.9) una vez al arrancar en Radeon.
   Si sale **cada minuto** y N no baja, no está trayendo nada: probar `CLANCY_CARD_RECLAIM=0` y comparar tirones.
 - `PC renderer: skipped residency reclaim: queues did not drain in time` — no corrió (colas, ventana o mapper ocupados); vuelve a probar al minuto.
 - `textures: … N old pictures with M MiB left a full card, K came back` — (upstream 3.1.8, al final de su línea de texturas) cuántas muertas durmieron
