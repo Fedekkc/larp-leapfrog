@@ -824,6 +824,7 @@ switches are those of today).
 - From Mandy by OreoFR (GPL-3.0-or-later; `crates/leonida-loader/src/title_faults.rs` at `aced9d161`). There: `slot` and `names` after KittenSX (`known_faults.rs`),
   `nameless` after Darner by way of LarpSandwich Native (MochaMishu) and Tequila, `part` after PengVIn by way of Suspect Native (DKSus17) and Tequila, `collector`
   and `helper` after larpcity/larp 1.4.1 and WingVIn, all GPL-3.0-or-later.
+- `dirt` (a vehicle without the part with its items): from Mandy (GPL-3.0-or-later; `8aa5ec8e3`).
 
 `crates/clancy-native-pc/src/engine/unheld.rs` (a search without end in the last job of a view):
 - From Mandy by OreoFR (GPL-3.0-or-later; `b15a15056`), after Fidelity's `heap_events.rs`, by way of Hustler AMD (GPL-3.0-or-later).
@@ -849,3 +850,7 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/render/programs.rs` (`InTurn`: plants thrown up in a field and the lamps' shadows of power cables drawn in turn on RX 7000 cards):
 - From Mandy by OreoFR (GPL-3.0-or-later; `74ead144d`, `6fb4b75af`), after Coroq (`020ea0c9`) and larp (`85004632c`, gamingwithhomie, after BoogieWoogie23, Sauce and RYUKI; which draws wait is Hustler AMD's count).
+
+
+`crates/clancy-native-pc/src/engine/water_clock.rs` (small water goes on by the time a frame took):
+- After Xiaohu 4.2.0 (larpxiaohu, GPL-3.0-or-later; `2cd9da2`, `engine/water_clock.rs`), by way of Mandy by OreoFR (GPL-3.0-or-later; `762c88a6f`): the three calls and the step. Written anew.

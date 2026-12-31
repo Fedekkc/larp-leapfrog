@@ -20,7 +20,7 @@ pub(in crate::panels::f1) fn left_out(item: Item) -> bool {
 
 /// Rows of the menu's own file that do what they say here: the menu's own, the figures of F9, and the mouse's.
 const WORKS: &[&str] =
-    &["perf_overlay", "panel_shown", "menu_layout", "picture_preset", "sensitivity", "invert_y", "vehicle_auto_center", "gas_rise", "cutscene_gate", "cutscene_bars", "view_notice", "view_key", "quiet_behind", "building_notice", "lt_strength", "rt_strength",
+    &["perf_overlay", "panel_shown", "menu_layout", "picture_preset", "sensitivity", "invert_y", "vehicle_auto_center", "gas_rise", "cutscene_gate", "cutscene_bars", "view_notice", "view_key", "quiet_behind", "building_notice", "perf_warnings", "lt_strength", "rt_strength",
       "strength_step", "trigger_vibration_strength", "preload_workers", "ultrawide", "ultrawide_scale"];
 
 /// Rows whose question this program does not have: what it always does.

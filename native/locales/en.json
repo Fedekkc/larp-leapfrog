@@ -1134,6 +1134,8 @@
     "look.start.pause_idle.label": "Idle power saver",
     "look.start.perf_overlay.about": "The size the performance panel shows at from the start. F9 goes through small, medium, large and off while playing.",
     "look.start.perf_overlay.label": "Performance panel at start (F9)",
+    "look.start.perf_warnings.about": "A card at the top of the screen when VRAM or the PC's memory runs short, the processor or the graphics card holds the game back, or the shader cache's drive is almost full, saying what to change. It goes by itself. Changes at once.",
+    "look.start.perf_warnings.label": "Performance warnings",
     "look.start.picture_preset.about": "Sets resolution, console, DLSS, ray tracing and light at once: Ultra performance (most frames) up to Max (best look). Up to High, ray tracing is off: rooms look flat and floors do not reflect. Turn it on afterwards if your card can take it. Left and right pick one, Enter applies it, Space goes back. A row changed afterwards makes it Custom; rows a variable fixes are left as they are.",
     "look.start.picture_preset.ask": "Press Enter to apply this preset.",
     "look.start.picture_preset.custom": "Custom",
@@ -2772,6 +2774,22 @@
     "waiting.then": "The game may stutter where it is new to you. The rest is prepared at the next start.",
     "waiting.title": "Preparing graphics programs",
     "waiting.unknown": "working out how long it takes",
-    "waiting.why": "This happens at the first start and after a new graphics driver. It keeps the game from stuttering while you play."
+    "waiting.why": "This happens at the first start and after a new graphics driver. It keeps the game from stuttering while you play.",
+    "warnings.cpu.do": "In F10, lower {0} and {1}, or lower {2} for steadier frames.",
+    "warnings.cpu.title": "Processor at its limit",
+    "warnings.cpu.what": "The game uses {0}% of all the processor’s cores while the graphics card waits ({1}% busy): the processor holds the frame rate back, not the card.",
+    "warnings.decimal": ".",
+    "warnings.disk.do": "Free some space on {0}, at least a few GB.",
+    "warnings.disk.title": "Little room for the shader cache",
+    "warnings.disk.what": "Drive {1} has {0} GB free. With it full, compiled pipelines are not saved and are compiled again at the next start.",
+    "warnings.gpu.do": "In F10, set {0} to {1} or {2}.",
+    "warnings.gpu.title": "Graphics card at its limit",
+    "warnings.gpu.what": "The card is {0}% busy and the game runs at {1} fps.",
+    "warnings.ram.do": "Close other programs (browser, launchers, recording) and let Windows manage the page file.",
+    "warnings.ram.title": "PC memory almost full",
+    "warnings.ram.what": "{0} GB free of {1} GB. Windows moves memory to the disk and the game stutters.",
+    "warnings.vram_full.do": "In F10, set {0} one level down, or {1} to {2} or {3}.",
+    "warnings.vram_full.title": "VRAM full",
+    "warnings.vram_full.what": "{0} of {1} GB in use, past the budget: the card reads the rest from the PC’s memory and the game stutters."
   }
 }

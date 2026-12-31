@@ -639,6 +639,8 @@ pub(super) const STARTS: &[Start] = &[
     // The game is silent while another window is in front (`clancy_native_sound::quiet_behind`).
     Start { key: "quiet_behind", store: Store::Menu, values: OFF_ON, first: None },
     Start { key: "building_notice", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
+    // What holds the game back (`crate::panels::warns`).
+    Start { key: "perf_warnings", store: Store::Menu, values: SHOWN_HIDDEN, first: None },
     Start { key: "cutscene_gate", store: Store::Menu, values: OFF_ON, first: Some("CLANCY_CUTSCENE_GATE") },
     Start { key: "force_mfg_rtx40", store: Store::Menu, values: OFF_ON, first: Some("CLANCY_FORCE_MFG_RTX40") },
     Start { key: "what_limits_fps", store: Store::Menu, values: OFF_ON, first: Some("CLANCY_ADVISOR") },
@@ -1163,6 +1165,7 @@ pub(super) const LIVE_ROWS: &[&str] = &[
     "view_key",
     "quiet_behind",
     "building_notice",
+    "perf_warnings",
     "pace",
     "screenshot_folder",
     "pause_idle",
@@ -1368,6 +1371,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
     if o.key == "cutscene_bars" {
         // (The part keeps nothing but what is drawn now; the menu's file is read at the start.)
         crate::engine::cutscene_bars::show(value == "1");
+        return;
+    }
+    if o.key == "perf_warnings" {
+        crate::panels::warns::tell(value == "1");
         return;
     }
     if o.key == "building_notice" {

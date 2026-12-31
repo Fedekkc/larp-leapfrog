@@ -184,7 +184,12 @@ fn context_free(ctx: &CONTEXT) -> bool {
         && u64::from_le_bytes(head) & 0xffff_ffff != NONE_FREE
 }
 
-static PLACES: [Place; 29] = [
+/// A read of the part with a vehicle's items, which the title's lookup gives from 0x10 on: without one it gives 0x10.
+const fn items(at: usize, field: u64, code: &'static [(usize, Code)], what: &'static str) -> Place {
+    Place { name: "dirt", at, fault: Fault::Reads { register: rax, holds: 0x10, field }, answer: Answer::Instead(&ZEROS), code, what }
+}
+
+static PLACES: [Place; 32] = [
     // The kind of a streamed object: three tables are asked for its number, and only the first two answers are tested.
     // Met at the end of the loading, on some PCs at every start. The caller asks a table with the kind; 255 is the one
     // number that table answers "none" for, and the caller then leaves by its own way out.
@@ -435,6 +440,12 @@ static PLACES: [Place; 29] = [
         ],
         what: "a thread came to help with moving bodies when that work was over and gone: it leaves again",
     },
+    // The dirt on a vehicle. How it lies is left to chance, which begins at a number of the part with the vehicle's items, and whether the vehicle gets any
+    // is asked of what that part names. The title reads both without a look whether there is such a part. With 0 chance begins at 1, as the title makes of
+    // a 0 there, and the title takes its own way for a vehicle that gets no dirt. None of the three uses the register again.
+    items(0x96_79b9, 0x1c, &[(0x96_79b4, Code::new(21, 0x09d5_af8a_5123_2581))], "a vehicle had not the part with its items as its dirt was made: chance begins at 0"),
+    items(0x96_7af3, 0x10, &[(0x96_7aee, Code::new(12, 0xc4ae_8afa_a933_2d19))], "a vehicle had not the part with its items as its dirt was made: it gets none"),
+    items(0x96_7c4e, 0x10, &[(0x96_7c49, Code::new(12, 0x42f9_3310_7095_5756))], "a vehicle had not the part with its items as dirt was put on it: it gets none"),
 ];
 
 /// Where the known image is, 0 without it or with the guard off.
@@ -739,6 +750,26 @@ mod tests {
     #[test]
     fn an_object_of_no_known_kind_has_the_title_s_kind_for_none() {
         assert_eq!(goes_on(0x56_edab), (0x56_edae, 0xff));
+    }
+
+    /// A vehicle without the part with its items: the reads are 0x10 behind nothing, and find 0. Behind 0 itself, or in other code, they are another fault.
+    #[test]
+    fn a_vehicle_without_its_items_has_no_seed_and_gets_no_dirt() {
+        for (at, field) in [(0x96_79b9, 0x1c), (0x96_7af3, 0x10), (0x96_7c4e, 0x10)] {
+            let place = place(at);
+            let asked = |holds: u64, address: u64, stands: fn(usize, &Code) -> bool| {
+                let (mut fault, mut ctx) = faulting(place);
+                (ctx.Rax, fault.ExceptionInformation[1]) = (holds, address as usize);
+                let goes = answer(place, BASE_AT, &fault, &mut ctx, stands);
+                assert_eq!(ctx.Rip, (BASE_AT + at) as u64, "the same read again, or none");
+                assert_eq!(ctx.Rax, if goes { ZEROS.0.as_ptr() as u64 } else { holds });
+                goes
+            };
+            assert!(asked(0x10, 0x10 + field, there), "{at:#x}");
+            assert!(field as usize + 8 <= size_of::<Bytes>(), "{at:#x}: as far as there are zeros");
+            assert!(!asked(0, field, there) && !asked(0, 0x10 + field, there), "{at:#x}: nothing itself");
+            assert!(!asked(0x10, 0x10 + field, |_, _| false), "{at:#x}: other code");
+        }
     }
 
     /// The list of contacts is gone: the two that ask for the ground answer no, the search its first place.

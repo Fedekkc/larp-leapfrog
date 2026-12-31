@@ -4,6 +4,7 @@
 //! All of it happens on the panels' thread, twice a second while it is open ([`EVERY`]); what a hardware monitor shows comes from a thread of its own
 //! ([`sensors`]).
 pub(in crate::panels) mod canvas;
+pub(super) mod card;
 pub(super) mod line;
 mod look;
 pub(in crate::panels) mod medium;

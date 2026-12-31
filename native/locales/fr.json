@@ -1137,6 +1137,8 @@
     "look.start.pause_idle.label": "Économie d'énergie au repos",
     "look.start.perf_overlay.about": "La taille du panneau de performances dès le démarrage. F9 passe par petit, moyen, grand et éteint en jeu.",
     "look.start.perf_overlay.label": "Panneau de performances au démarrage (F9)",
+    "look.start.perf_warnings.about": "Une carte en haut de l'écran quand la VRAM ou la mémoire du PC manque, quand le processeur ou la carte graphique freine le jeu, ou quand le disque du cache de shaders est presque plein, avec ce qu'il faut changer. Elle disparaît seule. Effet immédiat.",
+    "look.start.perf_warnings.label": "Alertes de performance",
     "look.start.picture_preset.about": "Règle d'un coup résolution, console, DLSS, ray tracing et lumière : de Ultra performance (le plus d'images) à Max (le plus beau). Jusqu’à Élevé compris, le ray tracing est désactivé : les intérieurs paraissent plats et les sols ne reflètent rien. Activez-le ensuite si votre carte le supporte. Gauche et droite choisissent, Entrée applique, Espace revient. Une ligne changée ensuite le passe en Personnalisé ; les lignes fixées par une variable restent telles quelles.",
     "look.start.picture_preset.ask": "Appuyez sur Entrée pour appliquer ce préréglage.",
     "look.start.picture_preset.custom": "Personnalisé",
@@ -2775,6 +2777,22 @@
     "waiting.then": "Des saccades sont possibles dans les lieux nouveaux. Le reste sera préparé au prochain lancement.",
     "waiting.title": "Préparation des graphismes",
     "waiting.unknown": "calcul de la durée",
-    "waiting.why": "Cela arrive au premier lancement et après un nouveau pilote graphique. Cela évite les saccades en jeu."
+    "waiting.why": "Cela arrive au premier lancement et après un nouveau pilote graphique. Cela évite les saccades en jeu.",
+    "warnings.cpu.do": "Dans F10, baissez {0} et {1}, ou réduisez {2} pour des images plus régulières.",
+    "warnings.cpu.title": "Processeur à sa limite",
+    "warnings.cpu.what": "Le jeu utilise {0} % de tous les cœurs du processeur pendant que la carte graphique attend ({1} % d’utilisation) : c’est le processeur qui limite les images, pas la carte.",
+    "warnings.decimal": ",",
+    "warnings.disk.do": "Libérez de l’espace sur {0}, au moins quelques Go.",
+    "warnings.disk.title": "Peu de place pour le cache de shaders",
+    "warnings.disk.what": "Le disque {1} a {0} Go libres. S’il est plein, les pipelines compilées ne sont pas enregistrées et sont recompilées au prochain démarrage.",
+    "warnings.gpu.do": "Dans F10, mettez {0} sur {1} ou {2}.",
+    "warnings.gpu.title": "Carte graphique à sa limite",
+    "warnings.gpu.what": "La carte est occupée à {0} % et le jeu tourne à {1} IPS.",
+    "warnings.ram.do": "Fermez les autres programmes (navigateur, launchers, enregistrement) et laissez Windows gérer le fichier d’échange.",
+    "warnings.ram.title": "Mémoire du PC presque pleine",
+    "warnings.ram.what": "{0} Go libres sur {1} Go. Windows déplace de la mémoire sur le disque et le jeu saccade.",
+    "warnings.vram_full.do": "Dans F10, baissez {0} d’un niveau ou mettez {1} sur {2} ou {3}.",
+    "warnings.vram_full.title": "VRAM pleine",
+    "warnings.vram_full.what": "{0} sur {1} Go utilisés, au-delà du budget : la carte lit le reste dans la mémoire du PC et le jeu saccade."
   }
 }

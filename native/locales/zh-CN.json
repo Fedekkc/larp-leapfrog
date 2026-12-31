@@ -1137,6 +1137,8 @@
     "look.start.pause_idle.label": "闲置省电",
     "look.start.perf_overlay.about": "启动时性能面板的大小。游戏中按 F9 在小、中、大和关闭之间切换。",
     "look.start.perf_overlay.label": "启动时的性能面板 (F9)",
+    "look.start.perf_warnings.about": "当显存或电脑内存不足、处理器或显卡拖慢游戏，或着色器缓存所在的磁盘快满时，屏幕顶部会出现一张卡片，说明该改什么。它会自动消失。立即生效。",
+    "look.start.perf_warnings.label": "性能警告",
     "look.start.picture_preset.about": "一次设置分辨率、主机、DLSS、光线追踪和光照：从超级性能（帧数最多）到最高画质（画面最好）。“高”及以下的预设会关闭光线追踪：室内会显得平淡，地面没有反射。显卡性能足够时，可在之后手动开启。左右选择，Enter 应用，空格返回。之后手动改过的行会变为自定义；由变量固定的行保持不变。",
     "look.start.picture_preset.ask": "按 Enter 应用此预设。",
     "look.start.picture_preset.custom": "自定义",
@@ -2775,6 +2777,22 @@
     "waiting.then": "到新地点时可能卡顿，其余部分将在下次启动时准备。",
     "waiting.title": "正在准备图形程序",
     "waiting.unknown": "正在估算时间",
-    "waiting.why": "仅在首次启动和更新显卡驱动后进行，可避免游戏过程中卡顿。"
+    "waiting.why": "仅在首次启动和更新显卡驱动后进行，可避免游戏过程中卡顿。",
+    "warnings.cpu.do": "在 F10 中降低 {0} 和 {1}，或降低 {2} 让帧更平稳。",
+    "warnings.cpu.title": "处理器已到极限",
+    "warnings.cpu.what": "游戏占用了处理器全部核心的 {0}%，而显卡在等待（占用 {1}%）：限制帧率的是处理器，不是显卡。",
+    "warnings.decimal": ".",
+    "warnings.disk.do": "请在 {0} 上释放至少几 GB 空间。",
+    "warnings.disk.title": "着色器缓存空间不足",
+    "warnings.disk.what": "{1} 上仅剩 {0} GB。磁盘满后，编译好的管线不会被保存，下次启动时会重新编译。",
+    "warnings.gpu.do": "在 F10 中将 {0} 设为 {1} 或 {2}。",
+    "warnings.gpu.title": "显卡已到极限",
+    "warnings.gpu.what": "显卡占用 {0}%，游戏帧率为 {1} fps。",
+    "warnings.ram.do": "关闭其他程序（浏览器、启动器、录制），并让 Windows 自动管理分页文件。",
+    "warnings.ram.title": "电脑内存快满了",
+    "warnings.ram.what": "{1} GB 中仅剩 {0} GB 可用。Windows 会把内存移到磁盘，游戏会卡顿。",
+    "warnings.vram_full.do": "在 F10 中将 {0} 降低一级，或将 {1} 设为 {2} 或 {3}。",
+    "warnings.vram_full.title": "显存已满",
+    "warnings.vram_full.what": "已用 {0} / {1} GB，超出预算：显卡要从电脑内存读取其余部分，游戏会卡顿。"
   }
 }

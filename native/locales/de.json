@@ -1137,6 +1137,8 @@
     "look.start.pause_idle.label": "Energiesparen im Leerlauf",
     "look.start.perf_overlay.about": "Die Größe der Leistungsanzeige ab dem Start. F9 wechselt im Spiel zwischen klein, mittel, groß und aus.",
     "look.start.perf_overlay.label": "Leistungsanzeige beim Start (F9)",
+    "look.start.perf_warnings.about": "Eine Karte oben im Bild, wenn VRAM oder Arbeitsspeicher knapp wird, der Prozessor oder die Grafikkarte das Spiel bremst oder das Laufwerk des Shader-Caches fast voll ist. Sie sagt, was zu ändern ist, und verschwindet von selbst. Wirkt sofort.",
+    "look.start.perf_warnings.label": "Leistungswarnungen",
     "look.start.picture_preset.about": "Setzt Auflösung, Konsole, DLSS, Raytracing und Licht auf einmal: Ultra-Leistung (meiste Bilder) bis Max (bestes Bild). Bis einschließlich Hoch ist Raytracing aus: Räume wirken flach und Böden spiegeln nicht. Schalte es danach ein, wenn deine Karte es schafft. Links und rechts wählen, Enter wendet an, Leertaste geht zurück. Eine danach geänderte Zeile macht daraus Eigene; von einer Variablen festgelegte Zeilen bleiben, wie sie sind.",
     "look.start.picture_preset.ask": "Enter drücken, um diese Voreinstellung anzuwenden.",
     "look.start.picture_preset.custom": "Eigene",
@@ -2775,6 +2777,22 @@
     "waiting.then": "In neuen Gegenden kann das Spiel ruckeln. Der Rest wird beim nächsten Start vorbereitet.",
     "waiting.title": "Grafik wird vorbereitet",
     "waiting.unknown": "Dauer wird ermittelt",
-    "waiting.why": "Das passiert beim ersten Start und nach einem neuen Grafiktreiber. Es verhindert Ruckler beim Spielen."
+    "waiting.why": "Das passiert beim ersten Start und nach einem neuen Grafiktreiber. Es verhindert Ruckler beim Spielen.",
+    "warnings.cpu.do": "Im F10 {0} und {1} senken oder {2} verringern, für gleichmäßigere Bilder.",
+    "warnings.cpu.title": "Prozessor am Limit",
+    "warnings.cpu.what": "Das Spiel nutzt {0}% aller Prozessorkerne, während die Grafikkarte wartet ({1}% Last): der Prozessor bremst die Bildrate, nicht die Karte.",
+    "warnings.decimal": ",",
+    "warnings.disk.do": "Auf {0} Platz freigeben, mindestens einige GB.",
+    "warnings.disk.title": "Wenig Platz für den Shader-Cache",
+    "warnings.disk.what": "Laufwerk {1} hat {0} GB frei. Ist es voll, werden kompilierte Pipelines nicht gespeichert und beim nächsten Start neu kompiliert.",
+    "warnings.gpu.do": "Im F10 {0} auf {1} oder {2} stellen.",
+    "warnings.gpu.title": "Grafikkarte am Limit",
+    "warnings.gpu.what": "Die Karte ist zu {0}% ausgelastet und das Spiel läuft mit {1} FPS.",
+    "warnings.ram.do": "Andere Programme schließen (Browser, Launcher, Aufnahme) und die Auslagerungsdatei von Windows verwalten lassen.",
+    "warnings.ram.title": "Arbeitsspeicher fast voll",
+    "warnings.ram.what": "{0} GB von {1} GB frei. Windows lagert Speicher auf die Festplatte aus und das Spiel ruckelt.",
+    "warnings.vram_full.do": "Im F10 {0} eine Stufe senken oder {1} auf {2} oder {3} stellen.",
+    "warnings.vram_full.title": "VRAM voll",
+    "warnings.vram_full.what": "{0} von {1} GB belegt, über dem Budget: die Karte liest den Rest aus dem Arbeitsspeicher und das Spiel ruckelt."
   }
 }

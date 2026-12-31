@@ -1133,6 +1133,8 @@
     "look.start.pause_idle.label": "Oszczędzanie energii w bezczynności",
     "look.start.perf_overlay.about": "Rozmiar panelu wydajności po uruchomieniu gry. W trakcie gry F9 przełącza: mały, średni, duży i wyłączony.",
     "look.start.perf_overlay.label": "Panel wydajności przy starcie (F9)",
+    "look.start.perf_warnings.about": "Karta u góry ekranu, gdy brakuje VRAM lub pamięci komputera, gdy procesor lub karta graficzna ogranicza grę albo gdy dysk z pamięcią podręczną shaderów jest prawie pełny. Mówi, co zmienić, i znika sama. Działa od razu.",
+    "look.start.perf_warnings.label": "Ostrzeżenia o wydajności",
     "look.start.picture_preset.about": "Ustawia naraz rozdzielczość, konsolę, DLSS, ray tracing i światło: od Ultra wydajności (najwięcej klatek) do Maks. (najlepszy obraz). Do Wysokich włącznie ray tracing jest wyłączony: wnętrza wyglądają płasko, a podłogi nie odbijają. Włącz go potem, jeśli karta sobie z nim radzi. Lewo i prawo wybierają, Enter stosuje, Spacja cofa. Wiersz zmieniony potem daje Własne; wiersze ustalone zmienną zostają bez zmian.",
     "look.start.picture_preset.ask": "Naciśnij Enter, aby zastosować to ustawienie.",
     "look.start.picture_preset.custom": "Własne",
@@ -2771,6 +2773,22 @@
     "waiting.then": "W nowych miejscach gra może się przycinać. Reszta zostanie przygotowana przy następnym uruchomieniu.",
     "waiting.title": "Przygotowywanie grafiki",
     "waiting.unknown": "obliczanie czasu",
-    "waiting.why": "Dzieje się to przy pierwszym uruchomieniu i po zmianie sterownika. Zapobiega przycięciom podczas gry."
+    "waiting.why": "Dzieje się to przy pierwszym uruchomieniu i po zmianie sterownika. Zapobiega przycięciom podczas gry.",
+    "warnings.cpu.do": "W F10 obniż {0} i {1} albo zmniejsz {2}, by klatki były równiejsze.",
+    "warnings.cpu.title": "Procesor na limicie",
+    "warnings.cpu.what": "Gra używa {0}% wszystkich rdzeni procesora, a karta graficzna czeka ({1}% obciążenia): liczbę klatek ogranicza procesor, nie karta.",
+    "warnings.decimal": ",",
+    "warnings.disk.do": "Zwolnij miejsce na {0}, co najmniej kilka GB.",
+    "warnings.disk.title": "Mało miejsca na pamięć podręczną shaderów",
+    "warnings.disk.what": "Na dysku {1} zostało {0} GB. Gdy się zapełni, skompilowane pipeline'y nie są zapisywane i kompilują się znowu przy następnym starcie.",
+    "warnings.gpu.do": "W F10 ustaw {0} na {1} lub {2}.",
+    "warnings.gpu.title": "Karta graficzna na limicie",
+    "warnings.gpu.what": "Karta jest zajęta w {0}%, a gra działa w {1} kl./s.",
+    "warnings.ram.do": "Zamknij inne programy (przeglądarka, launchery, nagrywanie) i pozwól Windows zarządzać plikiem stronicowania.",
+    "warnings.ram.title": "Pamięć komputera prawie pełna",
+    "warnings.ram.what": "{0} GB wolne z {1} GB. Windows przenosi pamięć na dysk, a gra się przycina.",
+    "warnings.vram_full.do": "W F10 obniż {0} o jeden poziom albo ustaw {1} na {2} lub {3}.",
+    "warnings.vram_full.title": "VRAM pełna",
+    "warnings.vram_full.what": "{0} z {1} GB w użyciu, ponad budżet: karta czyta resztę z pamięci komputera, a gra się przycina."
   }
 }
