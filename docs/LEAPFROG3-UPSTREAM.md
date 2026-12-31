@@ -85,6 +85,13 @@ Nombres: la rama integrada sobre el tag `vA.B.C` es `v3-ABC-int` (`v3-314-int`).
 
 (Las secciones de 3.1.9 para atrás son historia: describen enganches, tablas y un simulador que 3.4 quitó.)
 
+### v3.1.17 (31/12, 1 commit: `d89b16bb`) → rama `v3-3117-int`
+
+- El conversor limpia más los programas de RX 6000 y RX 7000 (el pack de shaders se rehace: la primera preparación tarda más).
+- Un pipeline que el driver rechaza por falta de memoria se vuelve a pedir (antes quedaba sin dibujar: piel negra).
+- Las colas esperan lo que escribe la placa sin mirarlo una y otra vez (`CLANCY_NATIVE_RENDER_WORDS_WAKE`); cables enteros; más lugar para 55.000 objetos que cerraban el juego.
+- Conflictos: solo `VERSION`.
+
 ### v3.1.13 a v3.1.16 (30 y 31/12, 4 commits) → rama `v3-3116-int`
 
 - **3.1.15** `render/drivers_own.rs` (`CLANCY_NATIVE_DRIVERS_OWN`): la memoria *scratch* que el driver de AMD hace para cada cola pasa a contar más para Windows. Era

@@ -1,7 +1,7 @@
-# larp-leapfrog 3 (3.1.16-leapfrog3.4)
+# larp-leapfrog 3 (3.1.17-leapfrog3.4)
 
-Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.16**, solo sobre el **motor nativo** (`native/`), para jugar en una RX 6600 de 8 GB.
-Prioridad: que no pueda colgar la placa. Rama `v3-3116-int`: la `v3-3112-int` con upstream v3.1.16 mergeado.
+Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.17**, solo sobre el **motor nativo** (`native/`), para jugar en una RX 6600 de 8 GB.
+Prioridad: que no pueda colgar la placa. Rama `v3-3117-int`: la `v3-3116-int` con upstream v3.1.17 mergeado.
 
 **3.4 adelgaza.** Upstream resolvió a su manera casi todo lo que el fork hacía con la memoria, y donde los dos hacían lo mismo quedó lo suyo. El fork ya
 **no mueve, no retira ni trae memoria por su cuenta**. Lo que queda: ray tracing más barato o apagado, el modo rendimiento, mediciones, cuatro salvaguardas
