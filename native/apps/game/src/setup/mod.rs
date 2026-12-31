@@ -18,7 +18,8 @@ const LIBRARY: &str = "clancy_native.dll";
 const PACK: &str = "render.pack";
 const PACK_TAG: &[u8; 8] = b"CLNPACK2";
 /// Another number, and every player's pack is made again; what comes out the same is taken from the one before.
-const PACK_VERSION: u32 = 8;
+/// (9: the power cables and their shadows; on AMD's RX 6000 and RX 7000 kinds every program, which came out shorter.)
+const PACK_VERSION: u32 = 9;
 /// The oldest version anything is taken from. (With the fourth most programs for NVIDIA's cards came out otherwise, and two thousand for AMD's:
 /// packs from before it are of no use, whatever `clancy_native_pack` has in its lists.)
 const TAKEN_SINCE: u32 = 4;
@@ -256,11 +257,16 @@ fn fits(folder: &Path, kind: &str, versions: std::ops::RangeInclusive<u32>) -> b
     versions.into_iter().any(|version| said.trim() == note(kind, version, bytes))
 }
 
+/// The oldest version of the pack for a kind of card that programs are taken from.
+fn taken_since(card: clancy_native_pack::Card) -> u32 {
+    if card.rdna2 || card.rdna3 { 9 } else { TAKEN_SINCE }
+}
+
 fn pack(folder: &Path, game: &Path, kind: &str, far: &Far) -> Result<(), Refusal> {
+    let card = kind.parse().map_err(|()| other(format!("no kind of card to make programs for: `{kind}`")))?;
     if fits(folder, kind, PACK_VERSION..=PACK_VERSION) {
         return Ok(());
     }
-    let card = kind.parse().map_err(|()| other(format!("no kind of card to make programs for: `{kind}`")))?;
     // (What was begun for another card or version is of no use here.)
     let (making, here) = (folder.join("making"), format!("{kind}-{PACK_VERSION}"));
     for begun in std::fs::read_dir(&making).into_iter().flatten().flatten().filter(|e| e.file_name() != here.as_str()) {
@@ -282,7 +288,7 @@ fn pack(folder: &Path, game: &Path, kind: &str, far: &Far) -> Result<(), Refusal
     let all = containers.len() as u64;
     let out = folder.join("render.pack.part");
     let before = folder.join(PACK);
-    let before = fits(folder, kind, TAKEN_SINCE..=PACK_VERSION - 1).then_some(before.as_path());
+    let before = fits(folder, kind, taken_since(card)..=PACK_VERSION - 1).then_some(before.as_path());
     let tell = |done: u64, of: u64| far.say("compiling", (u128::from(done) * u128::from(all) / u128::from(of.max(1))) as u64, all);
     let went = clancy_native_pack::make(&containers, card, before, &work, &out, threads, &|_| Ok(()), &tell).map_err(other)?;
     let made: usize = went.made.iter().sum();

@@ -100,8 +100,18 @@ impl Inbox {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).extend(said);
         self.1.store(true, Release);
     }
+    /// Those that wait in the engine's block at `b`.
+    ///
+    /// # Safety
+    /// As [`waiting`].
+    pub(crate) unsafe fn put_waiting(&self, b: usize) {
+        // SAFETY: the caller's.
+        unsafe { waiting(b, &mut self.0.lock().unwrap_or_else(|e| e.into_inner())) };
+        self.1.store(true, Release);
+    }
     fn take(&self, said: &mut Vec<Said>) {
-        if self.1.swap(false, Acquire) {
+        // (Asked first: to exchange it takes the line from whoever has it, before every draw.)
+        if self.1.load(Relaxed) && self.1.swap(false, Acquire) {
             said.append(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()));
         }
     }
@@ -1773,10 +1783,11 @@ impl Recorder {
                 self.fixed.blend = Some(blend);
                 list.OMSetBlendFactor(Some(&blend.map(f32::from_bits)));
             }
-            let stencil: u32 = ctx!(self, at::STENCIL);
+            // (The byte the card takes: what else is in the word may change without it.)
+            let stencil = ctx!(self, at::STENCIL, u32) & 0xff;
             if self.fixed.stencil != Some(stencil) {
                 self.fixed.stencil = Some(stencil);
-                list.OMSetStencilRef(stencil & 0xff);
+                list.OMSetStencilRef(stencil);
             }
             let bounds = r.engine.depth_bounds(self.ctx).map(f32::to_bits);
             if self.fixed.bounds != Some(bounds) {
@@ -1786,7 +1797,10 @@ impl Recorder {
             if let Work::Groups { .. } | Work::Indirect { kind: 3, .. } = work {
                 return Some(work);
             }
-            self.vertex_buffers(list);
+            // (A program that takes its corners out of buffers by itself has no use for what is bound besides.)
+            if made.plan.inputs {
+                self.vertex_buffers(list);
+            }
             let topology: u8 = ctx!(self, at::TOPOLOGY);
             let (card, work) = match (topology, work) {
                 (engine::RECTANGLES, w) => (4, rectangles(made.rectangles, w).or_else(|| why(&r, "rectangles drawn in a way we cannot"))?),
@@ -1859,14 +1873,12 @@ impl Recorder {
             };
             n += 1;
         }
-        if self.vertices != views[..n] {
+        // (What lies in places behind them is not read, and with none the list keeps what it has.)
+        if n != 0 && self.vertices != views[..n] {
             self.vertices.clear();
             self.vertices.extend_from_slice(&views[..n]);
-            // (What lies in places behind them is not read.)
-            if n != 0 {
-                // SAFETY: views on our stack.
-                unsafe { list.IASetVertexBuffers(0, Some(&views[..n])) };
-            }
+            // SAFETY: views on our stack.
+            unsafe { list.IASetVertexBuffers(0, Some(&views[..n])) };
         }
     }
 

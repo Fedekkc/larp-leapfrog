@@ -824,7 +824,7 @@ switches are those of today).
 - From Mandy by OreoFR (GPL-3.0-or-later; `crates/leonida-loader/src/title_faults.rs` at `aced9d161`). There: `slot` and `names` after KittenSX (`known_faults.rs`),
   `nameless` after Darner by way of LarpSandwich Native (MochaMishu) and Tequila, `part` after PengVIn by way of Suspect Native (DKSus17) and Tequila, `collector`
   and `helper` after larpcity/larp 1.4.1 and WingVIn, all GPL-3.0-or-later.
-- `dirt` (a vehicle without the part with its items): from Mandy (GPL-3.0-or-later; `8aa5ec8e3`).
+- `dirt` and `look` (a vehicle without the part with its items): from Mandy (GPL-3.0-or-later; `8aa5ec8e3`, `56024e93f`).
 
 `crates/clancy-native-pc/src/engine/unheld.rs` (a search without end in the last job of a view):
 - From Mandy by OreoFR (GPL-3.0-or-later; `b15a15056`), after Fidelity's `heap_events.rs`, by way of Hustler AMD (GPL-3.0-or-later).
@@ -854,3 +854,23 @@ switches are those of today).
 
 `crates/clancy-native-pc/src/engine/water_clock.rs` (small water goes on by the time a frame took):
 - After Xiaohu 4.2.0 (larpxiaohu, GPL-3.0-or-later; `2cd9da2`, `engine/water_clock.rs`), by way of Mandy by OreoFR (GPL-3.0-or-later; `762c88a6f`): the three calls and the step. Written anew.
+
+
+`crates/clancy-native-pc/src/render/submit.rs` (`Signals`: a word the card writes wakes who follows the queues), `src/system/streamed.rs` (`Kept`: what came back last goes last) and `src/render/pipelines.rs` (a finished pipeline is listed before its waiters are woken), with their tests:
+- From Mandy by OreoFR (GPL-3.0-or-later; `1609d4fdf`, `5ea9ace99`, `bb95fe4e7`).
+
+
+`crates/clancy-native-formats/src/texture.rs` (the small levels of a texture are copied in runs: `walk`, `copy_runs`), with its test:
+- From Mandy by OreoFR (GPL-3.0-or-later; `e316f6294`).
+
+
+`pack/crates/clancy-native-shader/src/emit/mod.rs` (`set_tidy`), `shader.rs`, `bitcode/opt.rs` (`clean_up_for`) and `pack/crates/clancy-native-pack/src/lib.rs` (`Card::tidied`): the pack's clean-up stage for AMD's RX 6000 cards too:
+- From TrustNo1/Darner (GPL-3.0-or-later; `b91b513a`, PR #1401).
+
+
+`crates/clancy-native-sound/src/endpoint.rs` (`Breaks`), `crates/clancy-native-formats/src/xma.rs` (bits read eight bytes at once, `pcm`, `pcm_sse2`), `crates/clancy-native-pc/src/render/transfer.rs` (`Uploads::take` outside the lock) and `recorder.rs`, `hooks.rs`, `plan.rs` (vertex buffers only for programs that read them, barriers straight into the inbox):
+- From Mandy by OreoFR (GPL-3.0-or-later; `5de450f92`, `b59ebd0b9`, `bf9cc3889`, `fc29ba4b7`); the output in 16 bits eight samples at a time after VODKA by skuza (GPL-3.0-or-later; `fcffdc1`).
+
+
+`pack/crates/clancy-native-shader/src/emit/by_hash.rs` (`CABLES`: a power cable keeps all of its pixels) and `by_hash/code.rs` ("the overhead cables' sun shadows"), with their tests:
+- From Mandy by OreoFR (GPL-3.0-or-later; `f6e329b8f`, `4fc9fdc39`); the noise that takes a thin cable's pixels away after WingVIn 0.1.17 (`246e034a`, GPL-3.0-or-later).
