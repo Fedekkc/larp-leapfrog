@@ -160,7 +160,7 @@ struct Going {
     ran: Vec<(usize, Vec<u64>)>,
     notes: Vec<(u64, u32)>,
     signalled: u64,
-    /// The queue it goes to. Another takes its place now and then ([`Submission::renew`]).
+    /// The queue it goes to.
     queue: Option<ID3D12CommandQueue>,
 }
 
@@ -215,8 +215,6 @@ pub(crate) struct Submission {
     more: (Mutex<bool>, Condvar),
     cards: [Card; QUEUES],
     signals: Signals,
-    /// Queues that others took the place of, each with a fence that says 1 when it is through.
-    before: Mutex<Vec<(ID3D12CommandQueue, ID3D12Fence)>>,
     pub(crate) counts: Counts,
 }
 
@@ -242,7 +240,6 @@ impl Submission {
             ready: Default::default(),
             more: Default::default(),
             signals: Signals::new(device)?,
-            before: Mutex::default(),
             counts: Counts::default(),
         })
     }
@@ -250,39 +247,6 @@ impl Submission {
     /// The card's queue for one of the engine's, as it is now.
     pub(crate) fn queue(&self, which: usize) -> ID3D12CommandQueue {
         lock(&self.cards[which].going).queue.clone().expect("every card has its queue")
-    }
-
-    /// New queues of the card's take the place of those there are ([`super::renew`]). What they get runs behind all the old ones were given: order stays as
-    /// it was. `graphics`: that one too. (By the thread that shows the frames, before it gives the card anything for one.)
-    pub(crate) fn renew(&self, graphics: bool) -> Result<(), String> {
-        for card in self.cards.iter().skip(usize::from(!graphics)) {
-            let kind = if card.kind == 0 { D3D12_COMMAND_LIST_TYPE_DIRECT } else { D3D12_COMMAND_LIST_TYPE_COMPUTE };
-            // SAFETY: plain creations.
-            let (new, turn) = unsafe {
-                let new: ID3D12CommandQueue =
-                    self.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }).map_err(err("a queue anew"))?;
-                (new, self.device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE).map_err(err("a fence between two queues"))?)
-            };
-            let mut g = lock(&card.going);
-            let which = self.cards.iter().position(|c| std::ptr::eq(c, card)).unwrap_or(0);
-            self.flush(which, &mut g);
-            let Some(old) = &g.queue else { continue };
-            // SAFETY: live queues and a fence of ours. (The old one stays until it is through: `before`.)
-            unsafe {
-                new.Wait(&turn, 1).map_err(err("the new queue's wait"))?;
-                old.Signal(&turn, 1).map_err(err("the old queue's signal"))?;
-            }
-            if let Some(old) = g.queue.replace(new) {
-                lock(&self.before).push((old, turn));
-            }
-        }
-        Ok(())
-    }
-
-    /// The queues of before go, as far as the card is through with them.
-    pub(crate) fn let_go(&self) {
-        // SAFETY: a plain query.
-        lock(&self.before).retain(|(_, turn)| unsafe { turn.GetCompletedValue() } == 0);
     }
 
     /// The engine's queue `which` is given a list with this in it. (It may stay here until [`Self::sent`].)
