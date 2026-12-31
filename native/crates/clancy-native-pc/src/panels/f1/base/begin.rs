@@ -129,6 +129,7 @@ pub(crate) fn rows(settings: &Path) {
     super::at_once::begins(&kept);
     crate::settings::say_the_view(kept.get("view_notice").is_none_or(|v| v != "0"));
     crate::panels::building::tell(kept.get("building_notice").is_none_or(|v| v != "0"));
+    crate::panels::warns::tell(kept.get("perf_warnings").is_none_or(|v| v != "0"));
     super::super::look::quiet_behind(kept.get("quiet_behind").is_some_and(|v| v == "1"));
     crate::settings::let_f7(kept.get("view_key").is_none_or(|v| v != "0"));
     crate::render::generate::rest_in_cutscenes(kept.get("cutscene_gate").is_some_and(|v| v == "1"));

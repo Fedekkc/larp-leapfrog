@@ -803,13 +803,14 @@ impl Textures {
         let desc = |format: u32, flags: u32| Self::describe(&title, format, flags);
         // (Not the twins of depth, which are neither.)
         let near = |flags: u32| self.cards.one_queue && flags & (TARGET | DEPTH) != 0;
+        let away = flags & UNORDERED != 0 && flags & (TARGET | DEPTH) == 0 && super::probe::away("written", 0);
         let create = |format: u32, flags: u32, casts: &[u32]| -> windows::core::Result<Option<ID3D12Resource>> {
             let list: Vec<DXGI_FORMAT> = casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
             let mut r: Option<ID3D12Resource> = None;
             // SAFETY: a plain creation; the descriptions and the list live for the call.
             unsafe {
                 self.cards.device.CreateCommittedResource3(
-                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    &if away { super::limit::ordinary() } else { D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() } },
                     D3D12_HEAP_FLAG_NONE,
                     &desc(format, flags),
                     if near(flags) { D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON } else { D3D12_BARRIER_LAYOUT_COMMON },

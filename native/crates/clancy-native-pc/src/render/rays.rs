@@ -500,7 +500,7 @@ pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Reso
         Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         ..Default::default()
     };
-    let properties = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+    let properties = if super::probe::away("builds", bytes) { super::cvv::ORDINARY } else { D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() } };
     let device: ID3D12Device10 = device.cast().map_err(err("the device is no ID3D12Device10"))?;
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: a plain creation.
@@ -511,6 +511,7 @@ pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Reso
     let _ = unsafe { made.SetName(w!("the builds' bench")) };
     // (Written every frame: not to be moved out of the card before the textures of the files.)
     super::stale::count(&[&made], false);
+    super::probe::buffer(&device.cast().map_err(err("the device"))?, "for builds", &made);
     Ok(made)
 }
 

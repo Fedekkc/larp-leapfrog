@@ -355,9 +355,9 @@ pub(super) fn stays(device: &ID3D12Device, heap: &ID3D12Heap, above: bool) {
     let _ = unsafe { device.cast::<ID3D12Device1>().and_then(|d| d.SetResidencyPriority(1, &heap.cast().ok(), &how)) };
 }
 
-/// The same, above the rest, for a buffer that has memory of its own. (Of one in a heap of ours it is the heap that counts: nothing comes of it then.)
+/// The same, above the rest, for a buffer that has memory of its own. (Never for one in a heap: Windows takes the device away for that. There it is the heap: [`stays`].)
 pub(super) fn stays_whole(device: &ID3D12Device, buffer: &ID3D12Resource) {
-    // SAFETY: a live buffer; both lists live for the call. (If it fails the buffer counts as others do.)
+    // SAFETY: a live buffer with memory of its own; both lists live for the call. (If it fails the buffer counts as others do.)
     let _ = unsafe { device.cast::<ID3D12Device1>().and_then(|d| d.SetResidencyPriority(1, &buffer.cast().ok(), &D3D12_RESIDENCY_PRIORITY_MAXIMUM)) };
 }
 
@@ -368,7 +368,7 @@ pub(super) fn memory() -> Option<[u64; 3]> {
     Some([used, room, beside])
 }
 
-/// The same in a few words, for the log.
+/// [`memory`] in a few words, for the log.
 pub(super) fn memory_line([used, room, beside]: [u64; 3]) -> String {
     let strayed = super::strayed::bytes();
     let moved = if strayed < super::strayed::WORTH_A_WORD { String::new() } else { format!(" ({} MiB of the card's moved out by Windows)", strayed >> 20) };
@@ -578,6 +578,9 @@ pub(super) fn make() -> Result<(), String> {
             );
         }
         hear(&device);
+        if said.VendorId == 0x1002 {
+            super::drivers_own::stays();
+        }
         // (What the game's heaps are made of is opened from here on, before the game has it.)
         crate::system::pieces::open_with(&device)?;
         // (Before anything else is made with the device.)

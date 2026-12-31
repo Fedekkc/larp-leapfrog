@@ -85,6 +85,18 @@ Nombres: la rama integrada sobre el tag `vA.B.C` es `v3-ABC-int` (`v3-314-int`).
 
 (Las secciones de 3.1.9 para atrás son historia: describen enganches, tablas y un simulador que 3.4 quitó.)
 
+### v3.1.13 a v3.1.16 (30 y 31/12, 4 commits) → rama `v3-3116-int`
+
+- **3.1.15** `render/drivers_own.rs` (`CLANCY_NATIVE_DRIVERS_OWN`): la memoria *scratch* que el driver de AMD hace para cada cola pasa a contar más para Windows. Era
+  lo primero que salía de una placa llena, y los programas que la usan quedaban 20 a 40 veces más lentos: el colapso de `6697dff1…` (niebla) y `39f0e9ae…` (GI).
+- **3.1.14** remedio anterior al mismo problema (colas hechas de nuevo); 3.1.15 va a la causa. **3.1.13** arranque sin Resizable BAR y RX 7000.
+- **3.1.16** menos tirones con 16 GB de RAM y avisos en pantalla (`panels/warns.rs`): placa pasada de su límite, RAM, procesador o placa al tope, disco lleno.
+- `fetch_back` corta si falta lugar; barreras para los programas que arman bloques de textura (cuadrados de color en el piso y tatuajes).
+- Conflictos: `VERSION` y `apps/game/src/main.rs` (`compile` de upstream, más nuestro `no-rays`).
+
+Medido en la RX 6600 con 3.4 sobre 3.1.12: sin `CLANCY_FORK_TRACK`, 300 a 430 MiB afuera desde el minuto 6 y 11 a 23 fps; con `TRACK=1` y 300 MiB, 40 minutos con
+0 MiB afuera y mediana de 34,6 fps. Por eso la receta lo lleva prendido.
+
 ### v3.1.12 (30/12, 1 commit: `14f879f`) → rama `v3-3112-int`
 
 - `render/rays_packed.rs` (`CLANCY_NATIVE_RAYS_PACK`, solo en placas chicas): copia cada estructura de rayos de los archivos a su tamaño justo y, cuando la copia

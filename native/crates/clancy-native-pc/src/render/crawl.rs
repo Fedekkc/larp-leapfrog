@@ -40,10 +40,12 @@ enum Note {
 }
 
 impl Note {
+    /// (Versions up to 3.1.10 wrote "copies" and "no use", for cards too whose memory Windows had moved out. Those notes do not count any more: such a
+    /// PC went by copies at every start, which it had no need of. One that does crawl is found out again at its first start.)
     fn word(self) -> &'static str {
         match self {
-            Note::Copies => "copies",
-            Note::NoUse => "no use",
+            Note::Copies => "by copies",
+            Note::NoUse => "copies are no use",
         }
     }
 
@@ -159,6 +161,16 @@ mod tests {
         assert_eq!(then(1906.0, false, true, Some(Note::NoUse)), None);
         // They help: the note stays as it is.
         assert_eq!(then(18.5, true, false, Some(Note::Copies)), None);
+    }
+
+    #[test]
+    fn notes_of_older_versions_do_not_count() {
+        let pc = "A card, driver 32.0.21045.35002, Windows 26300";
+        assert_eq!(Note::of(&format!("copies: {pc}\n"), pc), None);
+        assert_eq!(Note::of(&format!("no use: {pc}\n"), pc), None);
+        for note in [Note::Copies, Note::NoUse] {
+            assert_eq!(Note::of(&format!("{}: {pc}\n", note.word()), pc), Some(note));
+        }
     }
 
     #[test]

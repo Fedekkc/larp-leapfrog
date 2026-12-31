@@ -1,7 +1,7 @@
-# larp-leapfrog 3 (3.1.12-leapfrog3.4)
+# larp-leapfrog 3 (3.1.16-leapfrog3.4)
 
-Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.12**, solo sobre el **motor nativo** (`native/`), para jugar en una RX 6600 de 8 GB.
-Prioridad: que no pueda colgar la placa. Rama `v3-3112-int`: la `v3-3111-int` con upstream v3.1.12 mergeado.
+Fork GPL de [Clancy](https://github.com/ka1qux/clancy-larp) **v3.1.16**, solo sobre el **motor nativo** (`native/`), para jugar en una RX 6600 de 8 GB.
+Prioridad: que no pueda colgar la placa. Rama `v3-3116-int`: la `v3-3112-int` con upstream v3.1.16 mergeado.
 
 **3.4 adelgaza.** Upstream resolvió a su manera casi todo lo que el fork hacía con la memoria, y donde los dos hacían lo mismo quedó lo suyo. El fork ya
 **no mueve, no retira ni trae memoria por su cuenta**. Lo que queda: ray tracing más barato o apagado, el modo rendimiento, mediciones, cuatro salvaguardas
@@ -80,6 +80,7 @@ uno: `LEAPFROG3-UPSTREAM.md`, «v3.1.10 y v3.1.11».
 | `CLANCY_RT_EMPTY_TOP`, `CLANCY_RT_GATHER_BARRIER` | 1 | **guardas** contra cuelgues con rayos (3.1.9). **No tocar** |
 | `CLANCY_RT_STAYS_MAPPED` | 1 | los bloques de rayos vacíos se quedan mientras haya lugar; con la placa corta vuelven (3.1.10). **No tocar** (`LEAPFROG3-RT.md`) |
 | `CLANCY_NATIVE_RAYS_WAIT` | 1 | `0`: las estructuras nuevas no esperan turno (3.1.11) |
+| `CLANCY_NATIVE_DRIVERS_OWN` | 1 en AMD | `0`: la memoria *scratch* del driver vuelve a ser lo primero que Windows saca de una placa llena (3.1.15) |
 | `CLANCY_NATIVE_RAYS_PACK` | 1 en placas chicas | `0`: las estructuras de rayos de archivos no se copian a su tamaño justo (3.1.12; upstream: ~900 MiB donde alcanzan ~330) |
 | `CLANCY_NATIVE_RAYS_STEADY` | 1 | `0`: el cupo de estructuras vuelve a achicarse con lo devuelto que espera sus cuadros (3.1.12) |
 | `CLANCY_NATIVE_BUILDS_ROOM_MB` | 8 por contexto | 1–256: espacio de trabajo inicial de los builds (3.1.11) |

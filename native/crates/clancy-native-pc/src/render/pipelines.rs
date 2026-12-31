@@ -193,16 +193,21 @@ const TOLD: u64 = 64;
 
 /// How many states stay on a PC with so many bytes of memory. What is there already nobody waits for: made during play one takes 2 ms, but now and then
 /// 90, when Windows is putting its file of them in order ([`super::finished`]).
+/// (Players with 16 GB drew with up to 7,000 in all and stood still for 1 to 12 s of a session for those that had no room; 2,300 more of them take 0.4 GB.)
 pub(crate) fn kept_with(memory: u64) -> usize {
     match memory >> 30 {
-        0..20 => KEPT,
-        20..44 => 2 * KEPT,
+        0..14 => KEPT,
+        14..44 => 2 * KEPT,
         _ => 4 * KEPT,
     }
 }
 
-/// As many as stay on this one.
+/// As many as stay on this one (`CLANCY_NATIVE_PIPELINES_KEPT`: so many instead).
 pub(crate) fn kept_here() -> usize {
+    let told = std::env::var("CLANCY_NATIVE_PIPELINES_KEPT").ok().and_then(|n| n.trim().parse().ok());
+    if let Some(told) = told.filter(|n: &usize| (256..=65536).contains(n)) {
+        return told;
+    }
     // SAFETY: a plain question; the structure says how large it is.
     let memory = unsafe {
         let mut all: MEMORYSTATUSEX = std::mem::zeroed();
@@ -2022,7 +2027,7 @@ pub(crate) mod tests {
     #[test]
     fn a_pc_with_more_memory_keeps_more_of_them() {
         // Windows says a little less than there is.
-        assert_eq!([8, 16, 32, 64].map(|gb: u64| kept_with((gb << 30) - (900 << 20))), [KEPT, KEPT, 2 * KEPT, 4 * KEPT]);
+        assert_eq!([8, 12, 16, 32, 64].map(|gb: u64| kept_with((gb << 30) - (900 << 20))), [KEPT, KEPT, 2 * KEPT, 2 * KEPT, 4 * KEPT]);
         assert!(kept_here() >= KEPT);
         // A thread that sleeps is not at work.
         let at_work = AtWork::now();

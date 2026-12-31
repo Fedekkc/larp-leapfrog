@@ -93,7 +93,7 @@ fn begin() -> Option<PathBuf> {
     }
     let failed = |why: String| {
         tracing::warn!("screenshot: {why}");
-        panels::notice(i18n::text("notice.shot.title"), i18n::format("notice.shot.failed", &[&why]));
+        panels::warning_notice(i18n::text("notice.shot.title"), i18n::format("notice.shot.failed", &[&why]));
         UNDER_WAY.store(false, Relaxed);
     };
     let path = place().map_err(failed).ok()?;

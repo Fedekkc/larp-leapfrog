@@ -68,6 +68,7 @@ mod uploads;
 pub(crate) mod title_exe;
 mod vehicle_pool;
 pub mod view_angle;
+pub mod water_clock;
 pub mod water_order;
 mod weather;
 mod weathers;

@@ -20,6 +20,7 @@ pub(crate) use overlay::temps::for_the_log as card_in_the_log;
 mod page;
 mod paint;
 pub(crate) mod waiting;
+pub(crate) mod warns;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::*};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -38,7 +39,7 @@ use crate::achievements::page::{self as awards_page, Go};
 use figures::Figures;
 use load::Load;
 use notice::Notices;
-pub(crate) use notice::{brief, lasting as lasting_notice, show as notice};
+pub(crate) use notice::{brief, lasting as lasting_notice, show as notice, warn as warning_notice};
 use page::Page;
 
 /// A panel as it lies over a picture.
@@ -101,7 +102,10 @@ pub(crate) fn changed() {
 pub fn install() {
     let (say, heard) = channel();
     match std::thread::Builder::new().name("pc-panels".into()).spawn(move || Panels::default().run(&heard)) {
-        Ok(_) => _ = THREAD.set(say),
+        Ok(_) => {
+            _ = THREAD.set(say);
+            warns::begins();
+        }
         Err(e) => tracing::warn!("panels: there are none: {e}"),
     }
     let begins = std::env::var("CLANCY_PERF_OVERLAY").unwrap_or_default();
@@ -526,10 +530,13 @@ impl Panels {
             self.painted[4] = self.awards.as_ref().and_then(|view| awards::paint(view, picture)).map(Arc::new);
         }
         if notice_changed {
-            self.painted[2] = self.notices.page().and_then(|page| self.paint(&page, 1.0, Place::Below));
+            self.painted[2] = self.notices.says().map(|says| self.card(&says, 0));
         }
         if making_changed {
-            self.painted[6] = self.making.page().and_then(|page| self.paint(&page, 1.0, Place::Above));
+            self.painted[6] = self.making.says().map(|says| self.card(&says, 0));
+        }
+        if notice_changed || making_changed {
+            self.one_under_the_other();
         }
         if figures == 0 {
             (self.painted[1], self.overlay) = (None, Default::default());
@@ -629,6 +636,24 @@ impl Panels {
         }
     }
 
+    /// A card that tells the player something, in the middle of the top, so far from the edge.
+    fn card(&self, says: &overlay::card::Says, below: u32) -> Arc<Pane> {
+        let [width, height] = self.picture;
+        let card = overlay::card::paint(says, overlay::card::scale(height), width);
+        let size = [card.w, card.h];
+        let at = [width.saturating_sub(card.w) / 2, (below + overlay::card::margin(height)).min(height.saturating_sub(card.h))];
+        Arc::new(Pane { at, size, texels: card.texels() })
+    }
+
+    /// The notice goes under the pipelines' card while that is there.
+    fn one_under_the_other(&mut self) {
+        let below = self.painted[6].as_ref().map_or(0, |card| card.at[1] + card.size[1]);
+        let Some(says) = self.notices.says() else { return };
+        if self.painted[2].as_ref().is_some_and(|notice| notice.at[1] != below + overlay::card::margin(self.picture[1])) {
+            self.painted[2] = Some(self.card(&says, below));
+        }
+    }
+
     /// A panel for the picture as it is; `scale`: of the usual size of its text.
     fn paint(&mut self, page: &Page, scale: f32, place: Place) -> Option<Arc<Pane>> {
         let [width, height] = self.picture.map(|n| n as f32);
@@ -639,8 +664,6 @@ impl Panels {
                 let free = [0, 1].map(|i| self.picture[i].saturating_sub(size[i]));
                 let margin = em.round() as u32;
                 let at = match place {
-                    Place::Below => [free[0] / 2, free[1].saturating_sub(4 * margin)],
-                    Place::Above => [free[0] / 2, margin.min(free[1])],
                     Place::Left => free.map(|n| margin.min(n)),
                     Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
                 };
@@ -658,10 +681,6 @@ impl Panels {
 
 #[derive(Clone, Copy)]
 enum Place {
-    /// In the middle, near the lower edge.
-    Below,
-    /// In the middle, at the upper edge.
-    Above,
     Left,
     Right,
 }

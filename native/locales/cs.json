@@ -1133,6 +1133,8 @@
     "look.start.pause_idle.label": "Úsporný režim při nečinnosti",
     "look.start.perf_overlay.about": "Velikost panelu výkonu při spuštění. Klávesou F9 při hraní přepnete malý, střední či velký panel nebo ho vypnete.",
     "look.start.perf_overlay.label": "Panel výkonu při spuštění (F9)",
+    "look.start.perf_warnings.about": "Karta nahoře na obrazovce, když dochází VRAM nebo paměť počítače, když hru brzdí procesor nebo grafická karta, nebo když je disk s mezipamětí shaderů skoro plný. Řekne, co změnit, a sama zmizí. Změní se hned.",
+    "look.start.perf_warnings.label": "Upozornění na výkon",
     "look.start.picture_preset.about": "Mění profil konzole, rozlišení, DLSS, ray tracing a osvětlení. Šipkami vyberte předvolbu od Maximálního výkonu po Nejvyšší kvalitu. Až po Vysokou je ray tracing vypnutý: místnosti vypadají ploše a podlahy nezrcadlí. Pokud to karta zvládne, zapni ho potom. Enter ji použije, mezerník zruší výběr. Ruční úprava některé volby přepne předvolbu na Vlastní. Proměnné prostředí mají přednost.",
     "look.start.picture_preset.ask": "Stisknutím klávesy Enter použijete tuto předvolbu.",
     "look.start.picture_preset.custom": "Vlastní",
@@ -2771,6 +2773,22 @@
     "waiting.then": "Na nových místech se hra může zasekávat. Zbytek se připraví při příštím spuštění.",
     "waiting.title": "Příprava grafiky",
     "waiting.unknown": "odhaduje se čas",
-    "waiting.why": "Děje se to při prvním spuštění a po novém ovladači grafiky. Brání zasekávání při hře."
+    "waiting.why": "Děje se to při prvním spuštění a po novém ovladači grafiky. Brání zasekávání při hře.",
+    "warnings.cpu.do": "V F10 snižte {0} a {1}, nebo snižte {2} pro vyrovnanější snímky.",
+    "warnings.cpu.title": "Procesor na hranici",
+    "warnings.cpu.what": "Hra využívá {0} % všech jader procesoru, zatímco grafická karta čeká (vytížená na {1} %): snímkovou frekvenci brzdí procesor, ne karta.",
+    "warnings.decimal": ",",
+    "warnings.disk.do": "Uvolněte na {0} místo, alespoň několik GB.",
+    "warnings.disk.title": "Málo místa pro mezipaměť shaderů",
+    "warnings.disk.what": "Na disku {1} je volných {0} GB. Když se zaplní, zkompilované pipeline se neuloží a při příštím spuštění se kompilují znovu.",
+    "warnings.gpu.do": "V F10 nastavte {0} na {1} nebo {2}.",
+    "warnings.gpu.title": "Grafická karta na hranici",
+    "warnings.gpu.what": "Karta je vytížená na {0} % a hra běží na {1} fps.",
+    "warnings.ram.do": "Zavřete jiné programy (prohlížeč, launchery, nahrávání) a nechte Windows spravovat stránkovací soubor.",
+    "warnings.ram.title": "Paměť počítače je skoro plná",
+    "warnings.ram.what": "Volných {0} GB z {1} GB. Windows odkládá paměť na disk a hra se zasekává.",
+    "warnings.vram_full.do": "V F10 snižte {0} o stupeň nebo nastavte {1} na {2} či {3}.",
+    "warnings.vram_full.title": "VRAM je plná",
+    "warnings.vram_full.what": "Využito {0} z {1} GB, nad rozpočet: karta čte zbytek z paměti počítače a hra se zasekává."
   }
 }

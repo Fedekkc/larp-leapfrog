@@ -1,7 +1,7 @@
 # larp-leapfrog 3.4: compilar en tu PC, instalar y validar
 
-3.4 va sobre la release oficial de **Clancy 3.1.12** (el `render.pipelines` y el pack tienen que ser los de esa). No se probó todavía en el juego.
-Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.12.
+3.4 va sobre la release oficial de **Clancy 3.1.16** (el `render.pipelines` y el pack tienen que ser los de esa). No se probó todavía en el juego.
+Hacelo sobre una **copia** de tu carpeta de Clancy 3.1.16.
 
 ## 1. Compilar (sin bajar artefactos)
 
@@ -35,19 +35,19 @@ Ojo: el motor queda en **`native\target\`**, no en `target\`, porque `native/` e
 Cada uno termina con un enlazado largo de un solo hilo (LTO completo) que parece colgado y no lo está. MEDIDO en el CI: 9 min el motor (con parte ya compilada por los tests) y 5 el
 launcher (con dependencias en caché). La primera vez en tu PC puede tardar más.
 
-Opcionales, no cambian cómo anda: `CLANCY_BUILD_ID` (el nombre que muestra F1; sin ella, 3.1.12), `CLANCY_NATIVE_USUAL` (otra lista de pipelines; sin ella, la del repo),
+Opcionales, no cambian cómo anda: `CLANCY_BUILD_ID` (el nombre que muestra F1; sin ella, 3.1.16), `CLANCY_NATIVE_USUAL` (otra lista de pipelines; sin ella, la del repo),
 `RUSTFLAGS=--remap-path-prefix=...` (que tu usuario de Windows no quede escrito en el .exe: conviene solo si lo vas a compartir). No pongas `CLANCY_PROFILE_TRAIN`.
 
 ## 2. Instalar
 
-1. Cerrá el juego y el launcher. Copiá la carpeta entera de Clancy 3.1.12 a otro lado (por ejemplo `Clancy-leapfrog`). Copiá también tus partidas.
-2. En la copia, guardá en `backup-3.1.12\` los tres que se reemplazan: `bin\native\clancy_native.dll`, `bin\native\clancy-native.exe`, `Clancy Launcher.exe`.
+1. Cerrá el juego y el launcher. Copiá la carpeta entera de Clancy 3.1.16 a otro lado (por ejemplo `Clancy-leapfrog`). Copiá también tus partidas.
+2. En la copia, guardá en `backup-3.1.16\` los tres que se reemplazan: `bin\native\clancy_native.dll`, `bin\native\clancy-native.exe`, `Clancy Launcher.exe`.
 3. Copiá encima los tres de la tabla. **No** toques `bin\native\render.pipelines`: sin él el launcher no ofrece el motor nativo.
 4. Abrí el `Clancy Launcher.exe` **de la copia**. *Inicio*, *Motor*: Nativo. JUGAR.
 
-La primera vez el launcher rehace el programa del juego (cambiaron esos dos archivos) y pasa por los pipelines. INFERIDO: `render.pack` no se rehace si ya estaba hecho con 3.1.12.
+La primera vez el launcher rehace el programa del juego (cambiaron esos dos archivos) y pasa por los pipelines. INFERIDO: `render.pack` no se rehace si ya estaba hecho con 3.1.16.
 
-**Volver atrás**: restaurá los tres de `backup-3.1.12\`. Una actualización desde el launcher también pisa los archivos del fork.
+**Volver atrás**: restaurá los tres de `backup-3.1.16\`. Una actualización desde el launcher también pisa los archivos del fork.
 
 ## 3. Las recetas
 
@@ -55,7 +55,7 @@ En el launcher: **Soporte > Más variables > «Variables de entorno»**. Es **to
 
 | Receta | Campo | Para qué |
 |---|---|---|
-| **RECOMENDADA RX 6600** | `CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1;CLANCY_FORK_RT=min` | jugar |
+| **RECOMENDADA RX 6600** | `CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1;CLANCY_FORK_RT=min;CLANCY_FORK_TRACK=1;CLANCY_FORK_MARGIN_MB=300` | jugar |
 | **RT APAGADO** | `CLANCY_FORK_PROFILE=8gb;CLANCY_FORK_PERF=1;CLANCY_FORK_RT=off` | si la placa igual se pasa del budget, o si hubo un cuelgue con rayos |
 | Base | `CLANCY_FORK_PROFILE=8gb` | para comparar imagen y fps |
 
@@ -95,6 +95,6 @@ Después, `python tools\leapfrog3\watch.py native-copia.log` resume las líneas 
 | `out_mib` alto y fps por el piso | cerrar otros programas; RT APAGADO | para comparar, `;CLANCY_FORK_TRACK=1;CLANCY_FORK_MARGIN_MB=150` |
 | Texturas que cambian de nitidez todo el tiempo | `;CLANCY_CARD_RELIEF_COLD=0` | mandar el log |
 | Sombras o reflejos de cosas nuevas que llegan tarde | `;CLANCY_NATIVE_RAYS_WAIT=0` (más memoria de rayos) | – |
-| Menos fps que con la 3.1.12 oficial en el mismo lugar | `CLANCY_FORK=0` y comparar | restaurar el backup |
+| Menos fps que con la 3.1.16 oficial en el mismo lugar | `CLANCY_FORK=0` y comparar | restaurar el backup |
 
 El log puede tener rutas con tu nombre de usuario: miralo antes de publicarlo.

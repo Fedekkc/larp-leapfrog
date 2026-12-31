@@ -430,6 +430,27 @@ starts it again. The log says when it begins and what is left; the line of the f
 about the card's memory say how much is outside now, and the F3 panel shows it as MOVED OUT from 64 MiB on. Not under Wine, which has no
 such counter. That new heaps bring it back is not yet measured in the game.
 
+### Scratch memory
+
+A program with more values than the card has registers keeps the rest in scratch memory, which the driver makes for each queue (2.4 KB for each lane of
+`39f0e9aeb156a61c`, the light from other surfaces: 288 MiB on an RX 7800 XT). On a full card Windows moves that out too. Measured without the game: such a
+program took 11 ms, and 466 with its scratch memory outside; it came back only when gigabytes more were
+free. `Evict` and `MakeResident` do nothing to it, new queues mostly got new scratch memory outside the card, and Direct3D has no call that says what it counts: to
+Windows it counts least of all. That is what players of 8 GB cards saw: 20 frames a second, then 4, with 400 MiB free, until the next start.
+
+So it is told Windows for the driver (`drivers_own.rs`, on AMD's cards, not under Wine). The driver asks the runtime for memory, and the runtime asks Windows
+(`NtGdiDdDDICreateAllocation`), in this process. That call leads through here: what was not asked for as a resource (`CreateResource` is not set) is the
+driver's own, and gets the highest rank (`D3DKMTSetAllocationPriority`). On an RX 7800 XT the scratch memory of a queue is one such call for 128, 128 and 26 MiB.
+Measured without the game, 550 MiB over what Windows gives: 11 ms in 4 runs of 4, and 255 ms in 4 of 4 without it. In the game, on a card filled to the brim: 46 to 51
+frames a second in 4 runs of 4, where it fell to 11 and stayed there. `CLANCY_NATIVE_DRIVERS_OWN=0` turns it off.
+
+And `39f0e9aeb156a61c` needs none any more, others less ([MAKING_THE_PACK.md](MAKING_THE_PACK.md), "Eight cells in a loop", "Loops that leave by their own end").
+
+Three more switches are for tests alone (`probe.rs`): `CLANCY_NATIVE_PROBE=1` has a queue of its own read a stretch of every heap every five seconds and says which
+kinds lie outside, and `CLANCY_NATIVE_AWAY=<kind>[/n],...` makes memory of a kind (each n-th piece) beside the card (`whole`, `dealt`, `field`, `mapped`, `builds`,
+`written`). `CLANCY_NATIVE_CROWD=<MiB>,<from>,<to>,<MiB>[,<at>,<MiB>]` holds so much of the card for nothing between two seconds of the run, and the next number of it after
+that (from a later second on the last one): Windows then moves out what it moves out on the players' full cards. (Another program that does so loses its own memory first.)
+
 ## A limit for the card's memory
 
 By itself the renderer goes by what Windows gives the game of the card's memory, and keeps a part of that free (`SHORT`, `RESERVE`). `limit.rs` takes
@@ -1105,6 +1126,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `CLANCY_MESH_REST=1` | no mesh pipeline stays bound in front of work that is no draw, to try it on a card that stops; off by itself |
 | `CLANCY_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name, and of what size an indirect draw or dispatch was; every instance of a ray list is looked at (slow) |
 | `CLANCY_NATIVE_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
+| `CLANCY_NATIVE_KILL_BY_DEPTH=<0 or 1>` | RX 7000 cards: which pixel programs behind a mesh program leave pixels out by a depth of 0 and not by `discard`, where such cards stop; without it those players' cards stopped in, `1` all that can, `0` none |
 | `CLANCY_NATIVE_RENDER_EVERY=<frames>` | how often the counts are logged |
 | `CLANCY_NATIVE_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
 | `CLANCY_NATIVE_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |

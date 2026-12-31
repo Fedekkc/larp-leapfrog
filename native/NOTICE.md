@@ -794,7 +794,7 @@ switches are those of today).
 `crates/clancy-native-loader/src/empty_draws.rs` (skipping draws whose pass has no pipeline), `crates/clancy-native-pc/src/engine/texture_relief.rs` (automatic distant texture relief when GPU memory is full), and `crates/clancy-native-pc/src/render/apart.rs` (per-thread cache-line separated view/recorder counters):
 - From VIctory Bogdy V3.4 (GPL-3.0-or-later; `545b6df`).
 
-`pack/crates/clancy-native-shader/src/emit/bitcode/opt/more.rs` (`kills_by_depth`), `pack/crates/clancy-native-pack/src/lib.rs` (`BY_DEPTH`, `is_rdna3`), and `crates/clancy-native-pc/src/render/by_depth.rs` (replacing `discard` with depth-0 rejection for mesh+pixel draws on AMD RX 7000 / RDNA 3 cards, opt-in via `CLANCY_NATIVE_KILL_BY_DEPTH=1`):
+`pack/crates/clancy-native-shader/src/emit/bitcode/opt/more.rs` (`kills_by_depth`), `pack/crates/clancy-native-pack/src/lib.rs` (`BY_DEPTH`, `is_rdna3`), and `crates/clancy-native-pc/src/render/by_depth.rs` (replacing `discard` with depth-0 rejection for mesh+pixel draws on AMD RX 7000 / RDNA 3 cards, by default for the programs players' cards stopped in):
 - From VIctory Bogdy V3.4 / V3.4.1 (GPL-3.0-or-later; `545b6df`, `b7ba3a7`), after quiet_orbit and DominickDuh.
 
 `crates/clancy-native-pc/src/render/asleep.rs`, `textures.rs`, `views.rs`, `transfer.rs` (copying stale render targets to system RAM and evicting them from VRAM on small cards under pressure) and Intel Arc Resizable BAR warning in the launcher:
@@ -824,6 +824,7 @@ switches are those of today).
 - From Mandy by OreoFR (GPL-3.0-or-later; `crates/leonida-loader/src/title_faults.rs` at `aced9d161`). There: `slot` and `names` after KittenSX (`known_faults.rs`),
   `nameless` after Darner by way of LarpSandwich Native (MochaMishu) and Tequila, `part` after PengVIn by way of Suspect Native (DKSus17) and Tequila, `collector`
   and `helper` after larpcity/larp 1.4.1 and WingVIn, all GPL-3.0-or-later.
+- `dirt` (a vehicle without the part with its items): from Mandy (GPL-3.0-or-later; `8aa5ec8e3`).
 
 `crates/clancy-native-pc/src/engine/unheld.rs` (a search without end in the last job of a view):
 - From Mandy by OreoFR (GPL-3.0-or-later; `b15a15056`), after Fidelity's `heap_events.rs`, by way of Hustler AMD (GPL-3.0-or-later).
@@ -833,3 +834,23 @@ switches are those of today).
 
 `pack/crates/clancy-native-shader/src/emit/bitcode/opt/more.rs` (`views_of_the_first_lane`: a place of 16 bits cut to them behind the first lane's read, with its test) and `SHORT_PLACES` of `pack/crates/clancy-native-pack/src/lib.rs`:
 - From Mandy by OreoFR (GPL-3.0-or-later; `14e0547b8`).
+
+
+`pack/crates/clancy-native-shader/src/emit/by_hash/code.rs` ("Light probes": eight cells asked in a loop) and `tests/light_probes.rs`:
+- From TrustNo1/Darner (GPL-3.0-or-later; `336f2a70`, PR #1346 by Avngr001).
+
+
+`pack/crates/clancy-native-shader/src/emit/leave.rs`, `lower.rs` (loops at their limit leave by their own end) and `pack/crates/clancy-native-pack/src/loops.rs`:
+- From TrustNo1/Darner (GPL-3.0-or-later; `1ac29631`, PR #1354); the idea and the shape of such loops from cool_fox's larp (`6becc5fc2`), by way of `ggwp`'s pull request 713.
+
+
+`crates/clancy-native-pc/src/render/recorder.rs` (`waits_for_blocks`) and `transfer.rs` (copies out of a texture shaders wrote):
+- From TrustNo1/Darner (GPL-3.0-or-later; `f474a841`; cause and places found by thelunt, after FrameHarbor's fix for tattoos).
+
+
+`crates/clancy-native-pc/src/render/programs.rs` (`InTurn`: plants thrown up in a field and the lamps' shadows of power cables drawn in turn on RX 7000 cards):
+- From Mandy by OreoFR (GPL-3.0-or-later; `74ead144d`, `6fb4b75af`), after Coroq (`020ea0c9`) and larp (`85004632c`, gamingwithhomie, after BoogieWoogie23, Sauce and RYUKI; which draws wait is Hustler AMD's count).
+
+
+`crates/clancy-native-pc/src/engine/water_clock.rs` (small water goes on by the time a frame took):
+- After Xiaohu 4.2.0 (larpxiaohu, GPL-3.0-or-later; `2cd9da2`, `engine/water_clock.rs`), by way of Mandy by OreoFR (GPL-3.0-or-later; `762c88a6f`): the three calls and the step. Written anew.

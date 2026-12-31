@@ -342,6 +342,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
                 &[
                     "+panel_shown",
                     "+building_notice",
+                    "+perf_warnings",
                     "+perf_overlay",
                     "+stats_fps",
                     "+stats_picture",
